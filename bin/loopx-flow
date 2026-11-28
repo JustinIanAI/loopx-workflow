@@ -1271,7 +1271,7 @@ branch_protection_ok() {
 # 本仓真实出现过三种载体：YAML frontmatter `status:`、`- **Status**:`、`- **方案状态**：`；
 # ADR 通用写法 `- **状态**：` / `- **决策状态**：` 同样被胶囊沿用，漏掉即 fail-open（#109 复审）。
 decisions_status_lines() {
-    grep -i -E '^[[:space:]]*(status[[:space:]]*:|[-*][[:space:]]*\*\*(Status|方案状态|状态|决策状态)\*\*[[:space:]]*[:：])' "$1" 2>/dev/null || true
+    grep -i -E '^[[:space:]]*(status[[:space:]]*:|([-*][[:space:]]*)?\*\*(Status|方案状态|状态|决策状态)\*\*[[:space:]]*[:：])' "$1" 2>/dev/null || true
 }
 
 # 否决/未知状态：状态值必须落在白名单内，任何一行不在白名单即阻断。
@@ -1279,7 +1279,7 @@ decisions_status_lines() {
 # 英文状态必须是完整词：`APPROVED FOR REVIEW` / `APPROVED PENDING` 之类的保留语不得被前缀
 # 放行（否则落款会把「有保留的批准」升级成 APPROVED BY HUMAN，#109 复审）。允许 `APPROVED`
 # 后接 `(by human)` 与括注（操作者/时间）。
-DECISIONS_STATUS_WHITELIST_RE='^((proposed|draft)([[:space:]]*[（(].*)?$|approved([[:space:]]+by([[:space:]]+human)?)?[[:space:]]*([（(].*)?$|(待评审|草案|提议|已批准|进行中))'
+DECISIONS_STATUS_WHITELIST_RE='^((proposed|draft)([[:space:]]*[（(].*)?$|approved([[:space:]]+by([[:space:]]+human)?)?[[:space:]]*([（(].*)?$|(待评审|草案|提议|已批准|进行中)[[:space:]]*$)'
 decisions_is_vetoed() {
     local line value
     while IFS= read -r line; do
@@ -1556,23 +1556,28 @@ const fs=require("fs");const file=process.argv[1],op=process.argv[2],ts=process.
 const stamp="APPROVED BY HUMAN ("+op+"@"+ts+")";
 let text=fs.readFileSync(file,"utf8");
 const bullet=/^- \*\*Status\*\*: .*$/m;
-if (bullet.test(text)) {
-  text=text.replace(bullet,"- **Status**: "+stamp);
-} else {
-  // frontmatter 胶囊（`---` 开头）必须在块内替换/新增 status 键；贴在 `---` 之前会写坏 YAML（#109 复审）。
-  // 空 frontmatter（`---` 紧跟 `---`）同样必须在块内写 status；否则会落在首行 `---` 之前，
-  // 恰好破坏 YAML（#109 复审 minor）。
-  const fm=/^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?=\r?\n|$)/m.exec(text);
-  if (fm) {
-    const nl=fm[0].includes("\r\n")?"\r\n":"\n";
-    const body=fm[1].replace(/\r?\n$/,"");
-    const lines=body?body.split(/\r?\n/):[];
-    const idx=lines.findIndex((l)=>/^status[ \t]*:/i.test(l));
-    if (idx>=0) lines[idx]="status: "+stamp; else lines.unshift("status: "+stamp);
+const hasBullet=bullet.test(text);
+if (hasBullet) text=text.replace(bullet,"- **Status**: "+stamp);
+// frontmatter 胶囊（`---` 开头）必须在块内替换/新增 status 键；贴在 `---` 之前会写坏 YAML（#109 复审）。
+// 空 frontmatter（`---` 紧跟 `---`）同样必须在块内写 status；否则会落在首行 `---` 之前，
+// 恰好破坏 YAML（#109 复审 minor）。
+const fm=/^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?=\r?\n|$)/m.exec(text);
+if (fm) {
+  const nl=fm[0].includes("\r\n")?"\r\n":"\n";
+  const body=fm[1].replace(/\r?\n$/,"");
+  const lines=body?body.split(/\r?\n/):[];
+  const idx=lines.findIndex((l)=>/^status[ \t]*:/i.test(l));
+  if (idx>=0) {
+    // 同一文件同时含 frontmatter status 与项目符号状态时，两处都必须是新落款，
+    // 否则会留一个陈旧值、形成同一文件两种状态（#109 复审 P3）。
+    lines[idx]="status: "+stamp;
     text="---"+nl+lines.join(nl)+nl+"---"+text.slice(fm[0].length);
-  } else {
-    text="- **Status**: "+stamp+"\n"+text;
+  } else if (!hasBullet) {
+    lines.unshift("status: "+stamp);
+    text="---"+nl+lines.join(nl)+nl+"---"+text.slice(fm[0].length);
   }
+} else if (!hasBullet) {
+  text="- **Status**: "+stamp+"\n"+text;
 }
 fs.writeFileSync(file,text);
 ' "$decision_file" "$principal" "$timestamp"; then

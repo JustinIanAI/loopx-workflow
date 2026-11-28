@@ -102,6 +102,28 @@ for (const [label, decisions, expect] of [
   });
 }
 
+// #109 复审 P3：frontmatter status 与项目符号状态共存时，两处都必须换成新落款，
+// 否则同一文件会留下一个陈旧状态值，gate 可能读到旧值。
+test('frontmatter 与项目符号双载体 → 两处落款一致', () => {
+  const dir = h.makeSandbox('gate1-dual-carrier-');
+  try {
+    const decisions = '---\nstatus: PROPOSED\n---\n\n# Decisions\n\n- **Status**: PROPOSED\n\n- D1: 双载体\n';
+    const capsule = h.writeCapsule(dir, FEATURE, { decisions });
+    h.writeConfig(dir, 'independent');
+    h.publishSpecPackage(dir, FEATURE);
+    approveLoopxMock(dir);
+    h.ghGate1Mock(dir, { feature: FEATURE, sha: h.lockedShaFile(capsule.contractPath) });
+
+    const r = h.run(dir, ['approve', 'contract', FEATURE]);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+
+    const written = fs.readFileSync(decisionsPath(dir), 'utf8');
+    assert.match(written, /^---\nstatus: APPROVED BY HUMAN \(/);
+    assert.match(written, /^- \*\*Status\*\*: APPROVED BY HUMAN \(/m);
+    assert.doesNotMatch(written, /PROPOSED/, '双载体都不得保留旧状态');
+  } finally { h.cleanup(dir); }
+});
+
 test('PROPOSED 决策下 --prepare 能打印签名模板，且零写入', () => {
   const { dir, capsule } = proposedCapsule('gate1-decisions-prepare-');
   try {
@@ -131,6 +153,10 @@ const NEGATIVE_DECISIONS = [
   // ADR 通用载体 `- **状态**：` / `- **决策状态**：` 必须同样被识别，否则中文否决会 fail-open（#109 复审）。
   ['状态 中文否决', '# Decisions\n\n- **状态**：已否决\n\n- D1: 否决\n'],
   ['决策状态 未知', '# Decisions\n\n- **决策状态**：FROZEN\n\n- D1: 未知状态\n'],
+  // 无项目符号的加粗状态行也是合法载体；漏识别会让 approve 直接落款覆盖否决（#109 复审 P3）。
+  ['无项目符号 REJECTED', '# Decisions\n\n**Status**: REJECTED\n\n- D1: 否决\n'],
+  // 中文白名单必须有结尾锚点：`草案（已否决）` 不能靠前缀放行（#109 复审 P3）。
+  ['中文草案带否决注释', '# Decisions\n\n- **Status**: 草案（已否决）\n\n- D1: 否决\n'],
 ];
 
 for (const [label, decisions] of NEGATIVE_DECISIONS) {
