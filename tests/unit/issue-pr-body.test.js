@@ -402,3 +402,84 @@ test('pr update --issue: 非法 --issue/--contract-impact 与 changed 缺 --adr 
     sandbox.cleanup(dir);
   }
 });
+
+test('pr create --issue: impact:R2 + contract_impact=none 缺 --contract-rationale → fail-closed', () => {
+  const dir = sandbox.makeSandbox('issue-pr-rationale-');
+  try {
+    sandbox.mockGh(dir, 'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi\nexit 0');
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'create', '--issue', '49', '--impact', 'R2', '--contract-impact', 'none']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /--contract-rationale/);
+    assert.match(res.stderr, /FAIL-CLOSED/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr create --issue 把 --contract-rationale 写进 loopx-impact 标记', () => {
+  const dir = sandbox.makeSandbox('issue-pr-rationale-marker-');
+  try {
+    const bodyFile = path.join(dir, 'pr-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "create" ]]; then cat > "' + bodyFile + '"; exit 1; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, [
+      'pr', 'create', '--issue', '49', '--impact', 'R2', '--contract-impact', 'none',
+      '--contract-rationale', '只改内部编排，公开契约未变'
+    ]);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    const found = /<!-- loopx-impact: (\{[^]*?\}) -->/.exec(body);
+    assert.ok(found, body);
+    const marker = JSON.parse(found[1]);
+    assert.strictEqual(marker.level, 'R2');
+    assert.strictEqual(marker.contract_impact, 'none');
+    assert.strictEqual(marker.contract_rationale, '只改内部编排，公开契约未变');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr update --issue 继承现有 contract_rationale，缺说明时不阻断（R2 + none）', () => {
+  const dir = sandbox.makeSandbox('issue-pr-rationale-inherit-');
+  try {
+    const bodyFile = path.join(dir, 'edited-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    const marker = {
+      level: 'R2', issue: 49, contract_impact: 'none',
+      adrs: [], regression: ['tests/unit/issues/issue-49.test.js'], rollback: 'revert',
+      contract_rationale: '只改内部编排，公开契约未变'
+    };
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  printf "%s" \'<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->\n<!-- loopx-impact: ' + JSON.stringify(marker) + ' -->\'',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then cat > "' + bodyFile + '"; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    const found = /<!-- loopx-impact: (\{[^]*?\}) -->/.exec(body);
+    assert.ok(found, body);
+    assert.strictEqual(JSON.parse(found[1]).contract_rationale, '只改内部编排，公开契约未变');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});

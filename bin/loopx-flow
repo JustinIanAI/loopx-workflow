@@ -2094,7 +2094,7 @@ HELPTXT
         create)
             local base="main"
             local draft="false"
-            local issue_id="" goal_id="" impact="" impact_explicit="false"
+            local issue_id="" goal_id="" impact="" impact_explicit="false" contract_rationale=""
             local -a regressions=()
             local contract_impact="none"
             local -a adrs=()
@@ -2130,6 +2130,11 @@ HELPTXT
                     --contract-impact)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --contract-impact 需要取值 none|changed${NC}" >&2; exit 1; }
                         contract_impact="$2"
+                        shift 2
+                        ;;
+                    --contract-rationale)
+                        [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --contract-rationale 需要取值${NC}" >&2; exit 1; }
+                        contract_rationale="$2"
                         shift 2
                         ;;
                     --adr)
@@ -2213,6 +2218,12 @@ HELPTXT
                     echo -e "${RED}[-] [FAIL-CLOSED] --contract-impact changed 必须用 --adr 指明至少一份 ADR（merge 会核验其在 PR head 上为 Accepted）。${NC}" >&2
                     exit 1
                 fi
+                # contract_impact=none 的 R2 允许不建 ADR，但必须书面说明为何不改契约（ADR-0023 决策 4）。
+                if [[ "$contract_impact" == "none" && "$impact" == "R2" ]] \
+                    && [[ -z "$(printf '%s' "$contract_rationale" | tr -d '[:space:]')" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] impact:R2 且 contract_impact=none 必须用 --contract-rationale 说明为何不改契约。${NC}" >&2
+                    exit 1
+                fi
                 if [[ "$current_branch" =~ ^fix/issue-([0-9]+) && "${BASH_REMATCH[1]}" != "$issue_id" ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] 当前分支 $current_branch 与 --issue $issue_id 不一致。${NC}" >&2
                     exit 1
@@ -2272,10 +2283,19 @@ HELPTXT
                 else
                     regressions_json="[\"tests/unit/issues/issue-${issue_id}.test.js\"]"
                 fi
+                local impact_marker_json
+                impact_marker_json="$(node -e '
+const [issue, level, contract, adrsJson, regressionsJson, rationale] = process.argv.slice(1);
+let adrs = []; try { adrs = JSON.parse(adrsJson || "[]"); } catch (e) { adrs = []; }
+if (!Array.isArray(adrs)) adrs = [];
+let regression = []; try { regression = JSON.parse(regressionsJson || "[]"); } catch (e) { regression = []; }
+if (!Array.isArray(regression) || !regression.length) regression = ["tests/unit/issues/issue-" + issue + ".test.js"];
+process.stdout.write(JSON.stringify({ level, issue: Number(issue), contract_impact: contract, adrs, regression, rollback: "revert the squash commit of this PR", contract_rationale: String(rationale || "") }));
+' "$issue_id" "$impact" "$contract_impact" "$adrs_json" "$regressions_json" "$contract_rationale")"
                 pr_body="${pr_body}
 
 <!-- loopx-meta: {\"goal_id\":\"${goal_id}\"} -->
-<!-- loopx-impact: {\"level\":\"${impact}\",\"issue\":${issue_id},\"contract_impact\":\"${contract_impact}\",\"adrs\":${adrs_json},\"regression\":${regressions_json},\"rollback\":\"revert the squash commit of this PR\"} -->"
+<!-- loopx-impact: ${impact_marker_json} -->"
             else
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature")"
             fi
@@ -2334,7 +2354,7 @@ fs.writeFileSync(file, JSON.stringify({
             ;;
         update)
             local upd_issue="" upd_goal="" upd_impact="" upd_contract="none" upd_title=""
-            local upd_impact_explicit="false" upd_contract_explicit="false"
+            local upd_impact_explicit="false" upd_contract_explicit="false" upd_rationale=""
             local -a upd_adrs=() upd_regressions=()
             while [[ $# -gt 0 ]]; do
                 case "$1" in
@@ -2350,6 +2370,9 @@ fs.writeFileSync(file, JSON.stringify({
                     --contract-impact)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --contract-impact 需要取值 none|changed${NC}" >&2; exit 1; }
                         upd_contract="$2"; upd_contract_explicit="true"; shift 2 ;;
+                    --contract-rationale)
+                        [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --contract-rationale 需要取值${NC}" >&2; exit 1; }
+                        upd_rationale="$2"; shift 2 ;;
                     --adr)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --adr 需要取值 docs/adr/*.md${NC}" >&2; exit 1; }
                         upd_adrs+=("$2"); shift 2 ;;
@@ -2434,6 +2457,10 @@ fs.writeFileSync(file, JSON.stringify({
                 if [[ "$upd_contract_explicit" != "true" ]]; then
                     if [[ -n "$upd_prev_contract" ]]; then upd_contract="$upd_prev_contract"; fi
                 fi
+                # 契约说明同样继承：否则一次仅改标题的 update 会丢掉 contract_impact=none 的理由。
+                if [[ -z "$upd_rationale" ]]; then
+                    upd_rationale="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (typeof d.contract_rationale === "string") process.stdout.write(d.contract_rationale); } catch (e) {}' "$upd_prev_marker")"
+                fi
                 # 显式参数只能抬、不能降：R2→R1 或 changed→none 会让 merge 侧的 rollback/ADR 义务直接消失。
                 if [[ "$upd_impact_explicit" == "true" && "$upd_prev_level" =~ ^R[012]$ ]]; then
                     local upd_prev_rank="" upd_new_rank=""
@@ -2456,6 +2483,12 @@ fs.writeFileSync(file, JSON.stringify({
                 fi
                 if [[ ! "$upd_contract" =~ ^(none|changed)$ ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] 非法 --contract-impact ${upd_contract}（只接受 none|changed）${NC}" >&2
+                    exit 1
+                fi
+                # 与 create 对称：R2 的 none 必须带书面理由，否则 merge 侧无法确认「为何不改契约」。
+                if [[ "$upd_contract" == "none" && "$upd_impact" == "R2" ]] \
+                    && [[ -z "$(printf '%s' "$upd_rationale" | tr -d '[:space:]')" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] impact:R2 且 contract_impact=none 必须用 --contract-rationale 说明为何不改契约。${NC}" >&2
                     exit 1
                 fi
                 if [[ "$upd_contract" == "changed" && ${#upd_adrs[@]} -eq 0 ]]; then
@@ -2498,7 +2531,7 @@ fs.writeFileSync(file, JSON.stringify({
                     upd_regressions_json="$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' "${upd_regressions[@]}")"
                 fi
                 upd_marker_json="$(node -e '
-const [issue, level, contract, adrsJson, regressionsJson, prevJson] = process.argv.slice(1);
+const [issue, level, contract, adrsJson, regressionsJson, prevJson, rationale] = process.argv.slice(1);
 let prev = {};
 try { prev = JSON.parse(prevJson || "{}") || {}; } catch (e) {}
 let adrs = [];
@@ -2514,8 +2547,8 @@ const regression = explicit.length
     ? prev.regression.map(String)
     : ["tests/unit/issues/issue-" + issue + ".test.js"]);
 const rollback = String(prev.rollback || "").trim() || "revert the squash commit of this PR";
-process.stdout.write(JSON.stringify({ level, issue: Number(issue), contract_impact: contract, adrs, regression, rollback }));
-' "$upd_issue" "$upd_impact" "$upd_contract" "$upd_adrs_json" "$upd_regressions_json" "$upd_prev_marker")"
+process.stdout.write(JSON.stringify({ level, issue: Number(issue), contract_impact: contract, adrs, regression, rollback, contract_rationale: String(rationale || prev.contract_rationale || "") }));
+' "$upd_issue" "$upd_impact" "$upd_contract" "$upd_adrs_json" "$upd_regressions_json" "$upd_prev_marker" "$upd_rationale")"
                 pr_body="${pr_body}
 
 <!-- loopx-meta: {\"goal_id\":\"${upd_goal}\"} -->
@@ -2856,6 +2889,10 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
   const regression = Array.isArray(marker.regression) ? marker.regression.map(String) : [];
   const required = regression.length ? regression : (issueId ? ["tests/unit/issues/issue-" + issueId + ".test.js"] : []);
   if (!required.length) { console.log("REGRESSION_UNKNOWN"); return; }
+  // 「回归证据」必须是测试文件：把实现文件或文档写进 regression[] 等于没有复现证据。
+  const isTest = (f) => /(^|\/)tests?\//.test(f) || /\.(test|spec)\.(js|ts|mjs|cjs)$/i.test(f);
+  const nonTest = required.filter((f) => !isTest(f));
+  if (nonTest.length) { console.log("REGRESSION_NOT_TEST " + nonTest.join(",")); return; }
   const missing = required.filter((f) => !files.has(f));
   if (missing.length) { console.log("REGRESSION_MISSING " + missing.join(",")); return; }
   if (level === "R2") {
@@ -2870,6 +2907,8 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
       return;
     }
     if (contract !== "none") { console.log("INVALID"); return; }
+    // contract_impact=none 的 R2 允许无 ADR，但必须书面说明为何不改契约（ADR-0023 决策 4）。
+    if (!String(marker.contract_rationale || "").trim()) { console.log("CONTRACT_RATIONALE_MISSING"); return; }
   }
   console.log((regression.length ? "OK " : "WARN_NO_REGRESSION ") + level);
 });
@@ -2896,6 +2935,12 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
             return 0 ;;
         REGRESSION_MISSING*)
             echo -e "${RED}[-] [FAIL-CLOSED] impact 回归证据缺失：PR 未包含 ${verdict#REGRESSION_MISSING }。${NC}" >&2
+            return 1 ;;
+        REGRESSION_NOT_TEST*)
+            echo -e "${RED}[-] [FAIL-CLOSED] impact 回归证据不是测试文件：${verdict#REGRESSION_NOT_TEST }。regression[] 必须指向 tests/ 下的用例（或 *.test.*）。${NC}" >&2
+            return 1 ;;
+        CONTRACT_RATIONALE_MISSING)
+            echo -e "${RED}[-] [FAIL-CLOSED] impact:R2 且 contract_impact=none，但 PR 标记没有 contract_rationale：必须说明为何不改契约。${NC}" >&2
             return 1 ;;
         REGRESSION_UNKNOWN)
             echo -e "${RED}[-] [FAIL-CLOSED] 无法确定复现测试：PR body 未声明 regression[]，且无法从分支推导 Issue 编号。${NC}" >&2
@@ -3091,6 +3136,12 @@ cmd_merge() {
             impact_issue="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && d.issue !== undefined) process.stdout.write(String(d.issue)); } catch (e) {}' "$impact_probe")"
             if [[ ! "$impact_issue" =~ ^[0-9]+$ ]]; then impact_issue=""; fi
         fi
+    fi
+    # 非 fix/* 分支但 Goal 是每 Issue Goal（issue-<id>-goal）：这仍是 Issue 交付。
+    # 否则「换个分支名 + 删掉 loopx-impact 标记」就能跳过回归/收据义务，只剩 meta 里的 Goal。
+    if [[ "$impact_active" == "false" && "$merge_goal_id" =~ ^issue-([0-9]+)-goal$ ]]; then
+        impact_active="true"
+        impact_issue="${BASH_REMATCH[1]}"
     fi
     if [[ "$state" != "MERGED" && -z "$merged_at" && "$impact_active" == "true" ]]; then
         merge_enforce_issue_impact "$pr_id" "$head_oid" "$head_ref" "$impact_issue" || exit 1
@@ -3829,7 +3880,7 @@ process.stdout.write(String(d.title ?? ""));
     fi
     # ADR-0023：R0 是纯文档/隔离配置，0 Goal、不建分支；impact 在这里是约束而非建议。
     if [[ "$impact" == "R0" && ( "$init_goal" == "true" || "$execute" == "true" ) ]]; then
-        echo -e "${RED}[-] [FAIL-CLOSED] impact:R0 不建 Goal、不建分支（ADR-0023）；请在 PR body 标记 loopx-impact 后直接走 Gate2。${NC}" >&2
+        echo -e "${RED}[-] [FAIL-CLOSED] impact:R0 不建 Goal、不跑 check（ADR-0023）；但仍需在 fix/issue-${issue_id} 分支上开 PR 并标记 loopx-impact 走 Gate2（禁止直推 main），因此不接受 --init-goal/--execute。${NC}" >&2
         exit 1
     fi
 
@@ -4015,7 +4066,7 @@ process.stdin.on("data", (chunk) => { raw += chunk; }).on("end", () => {
                 # R0 不建 Goal/分支/Receipt，提示必须与前面的 fail-closed 约束一致；
                 # 即使操作者显式传了 --goal-id，也不能给出 R1/R2 的 check 步骤。
                 [[ -z "$goal_id" ]] || echo -e "    ${YELLOW}[WARN] impact:R0 不使用 Goal ${goal_id}（ADR-0023）。${NC}"
-                echo -e "  - impact:R0（纯文档/隔离配置）按 ADR-0023 不建 Goal、不建分支、不跑 check；Gate2 仍是必需项："
+                echo -e "  - impact:R0（纯文档/隔离配置）按 ADR-0023 不建 Goal、不跑 check；但仍在 fix/issue-$issue_id 分支上开 PR，禁止直推 main，Gate2 仍是必需项："
                 echo -e "  1. git checkout -b fix/issue-$issue_id 并完成文档改动"
                 echo -e "  2. loopx-flow pr create --issue $issue_id --impact R0"
                 echo -e "  3. loopx-flow review <pr_id>"

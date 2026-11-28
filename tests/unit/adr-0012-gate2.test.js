@@ -767,3 +767,58 @@ test('P0-B：gh pr merge 携带 --match-head-commit，single_owner 校验操作�
   assert.match(flowSrc, /签署 Gate1 契约授权[\s\S]*read -r confirm_reply/);
   assert.match(flowSrc, /签发 Gate2 发布授权[\s\S]*read -r confirm_reply/);
 });
+
+test('impact 的 regression[] 必须是测试文件：实现文件或文档不算复现证据 → fail-closed', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(dir, {
+    level: 'R1', issue: 19, contract_impact: 'none',
+    adrs: [], regression: ['bin/loopx-flow'], rollback: 'revert'
+  }, ['bin/loopx-flow']);
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /不是测试文件/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '');
+  } finally { h.cleanup(dir); }
+});
+
+test('非 fix/* 分支但 Goal 是 issue-<id>-goal，且正文无 impact 标记 → fail-closed', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'chore/issue-19-body' });
+  fs.writeFileSync(path.join(dir, 'pr-body.txt'), '<!-- loopx-meta: {"goal_id":"issue-19-goal"} -->');
+  fs.writeFileSync(path.join(dir, 'impact.json'), JSON.stringify({
+    body: '<!-- loopx-meta: {"goal_id":"issue-19-goal"} -->',
+    files: [{ path: 'tests/unit/issues/issue-19.test.js' }]
+  }));
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /缺少 loopx-impact 标记/, '换个分支名也不能绕过 impact 校验');
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '');
+  } finally { h.cleanup(dir); }
+});
+
+test('impact:R2 + contract_impact=none 缺 contract_rationale → fail-closed；带说明则改在 Goal 门失败', () => {
+  const noReason = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(noReason.dir, {
+    level: 'R2', issue: 19, contract_impact: 'none',
+    adrs: [], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  });
+  try {
+    const r = h.run(noReason.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /为何不改契约/);
+    assert.strictEqual(fs.readFileSync(path.join(noReason.dir, 'gh-merge.log'), 'utf8'), '');
+  } finally { h.cleanup(noReason.dir); }
+
+  const reasoned = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(reasoned.dir, {
+    level: 'R2', issue: 19, contract_impact: 'none',
+    adrs: [], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert',
+    contract_rationale: '只改内部编排，公开契约与持久化 schema 未变'
+  });
+  try {
+    const r = h.run(reasoned.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.doesNotMatch(r.stderr, /为何不改契约/, '带说明后不再因契约说明阻断');
+    assert.match(r.stderr, /未登记/, '转而由 Goal 门 fail-closed');
+  } finally { h.cleanup(reasoned.dir); }
+});
