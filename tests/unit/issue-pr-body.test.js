@@ -71,6 +71,8 @@ test('Issue 正文自带的 loopx-meta / loopx-impact 标记不会混入 PR 正�
     fs.writeFileSync(path.join(dir, 'issue.md'), [
       '<!-- loopx-impact: {"level":"R0","contract_impact":"none","adrs":[],"regression":[],"rollback":""} -->',
       '',
+      '## 动机',
+      '',
       'Gate flaky on reruns',
       '',
       '<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->',
@@ -86,6 +88,8 @@ test('Issue 正文自带的 loopx-meta / loopx-impact 标记不会混入 PR 正�
 
     assert.strictEqual(res.status, 0, res.stderr);
     assert.match(res.stdout, /Gate flaky on reruns/);
+    assert.strictEqual((res.stdout.match(/^## 动机 \/ Motivation$/gm) || []).length, 1, '4-Part 章节不得重复');
+    assert.match(res.stdout, /^### 动机$/m, 'Issue 自带标题必须降一级');
     assert.doesNotMatch(res.stdout, /<!--\s*loopx-impact/, 'Issue 自带标记必须剥离，否则 merge 会读到错误分级');
     assert.doesNotMatch(res.stdout, /<!--\s*loopx-meta/);
   } finally {
@@ -159,6 +163,35 @@ test('pr update --issue 未显式传参时继承现有 R2 标记（不静默降�
     assert.deepStrictEqual(written.adrs, ['docs/adr/0023-x.md']);
     assert.deepStrictEqual(written.regression, ['tests/unit/issues/issue-49-alt.test.js']);
     assert.strictEqual(written.rollback, 'revert PR #115');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr create --issue 只在 LoopX 严格收据存在时才引用本地 gate-results.json', () => {
+  const dir = sandbox.makeSandbox('issue-pr-evidence-');
+  try {
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    sandbox.mockGh(dir, 'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi\nif [[ "$1" == "pr" && "$2" == "create" ]]; then exit 1; fi\nexit 0');
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+    fs.mkdirSync(path.join(dir, '.loopx/state'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.loopx/state/gate-results.json'), JSON.stringify({
+      head,
+      gates: [
+        { name: 'typecheck', status: 'passed' },
+        { name: 'lint', status: 'passed' },
+        { name: 'build', status: 'passed' },
+        { name: 'test', status: 'passed' }
+      ]
+    }));
+    const res = sandbox.run(dir, ['pr', 'create', '--issue', '49']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /未核验到 .*严格收据/, '没有 LoopX 收据时不得把本地 gate-results.json 当证据');
   } finally {
     sandbox.cleanup(dir);
   }

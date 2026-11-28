@@ -266,6 +266,11 @@ test('6b. --project 同时决定 workflow-plan 与 caller-repo-branch 的 --repo
     const escaped = other.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     assert.match(log, new RegExp('workflow-plan [^\\n]*--repo-path ' + escaped));
     assert.match(log, new RegExp('caller-repo-branch --repo-path ' + escaped));
+
+    // --init-goal 也必须落在 --project 指定的项目，而不是调用方仓库。
+    const initRes = run(dir, ['issue', '123', '--project', other, '--init-goal']);
+    assert.strictEqual(initRes.status, 0, `${initRes.stdout}${initRes.stderr}`);
+    assert.match(calls(dir), new RegExp('bootstrap --project ' + escaped));
   } finally {
     sandbox.cleanup(dir);
   }

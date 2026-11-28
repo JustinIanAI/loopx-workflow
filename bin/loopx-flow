@@ -2169,7 +2169,14 @@ HELPTXT
                 fi
                 local -a body_args=(--generate-pr-body --issue-body-file "$issue_body_file" --impact "$impact" --goal-id "$goal_id")
                 local gate_evidence="$PROJECT_ROOT/.loopx/state/gate-results.json" # loopx-allow: check 固化的实测证据
-                if [[ -f "$gate_evidence" ]]; then body_args+=(--gate-results "$gate_evidence"); fi
+                if [[ -f "$gate_evidence" ]]; then
+                    # 本地 gate-results.json 可被手工伪造：只有 LoopX 对该 Goal 存在严格收据时才写进 PR 验证矩阵。
+                    if run_loopx change-quality verify --goal-id "$goal_id" --format json >/dev/null 2>&1; then
+                        body_args+=(--gate-results "$gate_evidence")
+                    else
+                        echo -e "${YELLOW}[WARN] LoopX 未核验到 ${goal_id} 的严格收据；忽略本地 gate-results.json，PR 验证矩阵标 unverified。${NC}" >&2
+                    fi
+                fi
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" "${body_args[@]}")"
                 wf_unregister_temp_file "$issue_body_file"
                 rm -f "$issue_body_file"
@@ -2356,7 +2363,14 @@ fs.writeFileSync(file, JSON.stringify({
                 fi
                 local -a upd_args=(--generate-pr-body --issue-body-file "$upd_body_file" --impact "$upd_impact" --goal-id "$upd_goal")
                 local upd_gate_evidence="$PROJECT_ROOT/.loopx/state/gate-results.json" # loopx-allow: check 固化的实测证据
-                if [[ -f "$upd_gate_evidence" ]]; then upd_args+=(--gate-results "$upd_gate_evidence"); fi
+                if [[ -f "$upd_gate_evidence" ]]; then
+                    # 同上：本地证据必须由 LoopX 严格收据背书，否则不写进 PR 正文。
+                    if run_loopx change-quality verify --goal-id "$upd_goal" --format json >/dev/null 2>&1; then
+                        upd_args+=(--gate-results "$upd_gate_evidence")
+                    else
+                        echo -e "${YELLOW}[WARN] LoopX 未核验到 ${upd_goal} 的严格收据；忽略本地 gate-results.json，PR 验证矩阵标 unverified。${NC}" >&2
+                    fi
+                fi
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" "${upd_args[@]}")"
                 wf_unregister_temp_file "$upd_body_file"
                 rm -f "$upd_body_file"
@@ -2679,7 +2693,8 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
   const level = String(marker.level || "").toUpperCase();
   if (!/^R[012]$/.test(level)) { console.log("INVALID"); return; }
   if (level === "R0") {
-    const codeFiles = [...files].filter((f) => !/^(docs\/|\.github\/ISSUE_TEMPLATE\/|README|LICENSE|CHANGELOG|AGENTS\.md|GLOSSARY\.md)/.test(f));
+    // AGENTS.md / GLOSSARY.md 是 Agent 自动加载的指令面，改动可能改变行为，不算 R0 文档。
+    const codeFiles = [...files].filter((f) => !/^(docs\/|\.github\/ISSUE_TEMPLATE\/|README|LICENSE|CHANGELOG)/.test(f));
     console.log(codeFiles.length ? "R0_WITH_CODE " + codeFiles.slice(0, 5).join(",") : "OK R0");
     return;
   }
@@ -2879,11 +2894,14 @@ cmd_merge() {
     if [[ -z "$feature" && ! "$head_ref" =~ ^fix/issue-[0-9]+ ]]; then
         feature="$(resolve_pr_feature "$pr_id" "$head_ref")"
     fi
-    # Goal 解析优先级：显式 --goal-id > fix/issue-<id> 分支 > feature > PR body loopx-meta。
+    # Goal 解析优先级：显式 --goal-id > fix/issue-<id> 分支上的 PR body loopx-meta
+    # > feature > PR body loopx-meta。create 时 --goal-id X 写进 meta，分支默认值
+    # 不能覆盖它，否则会对错误的 Goal 做 stop/retire。
     local merge_goal_id="$goal_id_flag"
     if [[ -z "$merge_goal_id" ]]; then
         if [[ "$head_ref" =~ ^fix/issue-([0-9]+) ]]; then
-            merge_goal_id="issue-${BASH_REMATCH[1]}-goal"
+            merge_goal_id="$(resolve_pr_goal_id "$pr_id" || true)"
+            [[ -n "$merge_goal_id" ]] || merge_goal_id="issue-${BASH_REMATCH[1]}-goal"
         elif [[ -n "$feature" ]]; then
             merge_goal_id="${feature}-goal"
         else
@@ -3466,15 +3484,15 @@ process.exit(1);
 
 # 为 Issue 修复创建（或幂等复用）每 Issue Goal，并启用 change-quality 严格收据。
 issue_ensure_goal() {
-    local gid="$1" title="$2"
+    local gid="$1" title="$2" project_root="${3:-$PROJECT_ROOT}"
     if issue_goal_registered "$gid"; then
         echo -e "    ${YELLOW}[i] Goal ${gid} 已登记，跳过 bootstrap${NC}"
     else
         echo -e "${BLUE}==> 初始化每 Issue Goal: ${gid}${NC}"
         local state_file
-        state_file=".loopx/goals/${gid}/ACTIVE_GOAL_STATE.md" # loopx-allow: repo-relative path passed to --project "$PROJECT_ROOT"
+        state_file=".loopx/goals/${gid}/ACTIVE_GOAL_STATE.md" # loopx-allow: repo-relative path passed to --project <project_root>
         if ! run_loopx bootstrap \
-            --project "$PROJECT_ROOT" \
+            --project "$project_root" \
             --goal-id "$gid" \
             --display-name "Issue fix: ${title:-$gid}" \
             --state-file "$state_file"; then
@@ -3708,7 +3726,7 @@ process.stdout.write(codes.map((code) => String(code)).join(", "));
         fix_pr)
             if [[ "$init_goal" == "true" ]]; then
                 [[ -n "$goal_id" ]] || goal_id="issue-$issue_id-goal"
-                issue_ensure_goal "$goal_id" "$issue_title" || exit 1
+                issue_ensure_goal "$goal_id" "$issue_title" "$project_root" || exit 1
             fi
             if [[ "$execute" == "true" && -z "$goal_id" ]]; then
                 echo -e "${RED}[-] [FAIL-CLOSED] --execute 需要 --goal-id <gid> 或 --init-goal：Issue 修复必须绑定每 Issue Goal。${NC}" >&2

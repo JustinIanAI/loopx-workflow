@@ -357,6 +357,15 @@ test('impact:R0 纯文档 PR 免收据但必须仍走 Gate2；出现代码文件
     assert.strictEqual(blocked.status, 1);
     assert.match(blocked.stderr, /R0 豁免失效/);
   } finally { h.cleanup(code.dir); }
+
+  // AGENTS.md 是 Agent 自动加载的指令面，改动可能改变行为，不能以 R0 免收据合入。
+  const agents = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(agents.dir, { level: 'R0', issue: 19, contract_impact: 'none', adrs: [], regression: [], rollback: '' }, ['AGENTS.md']);
+  try {
+    const blocked = h.run(agents.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(blocked.status, 1);
+    assert.match(blocked.stderr, /R0 豁免失效/);
+  } finally { h.cleanup(agents.dir); }
 });
 
 test('impact:R1 缺少随 PR 变更的复现测试 → merge 非 0', () => {
@@ -518,6 +527,24 @@ test('issue_goal_registered 认 CODEX_HOME 下的全局 registry（与 doctor �
     const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1', CODEX_HOME: path.join(dir, 'codexhome') });
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.match(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), /merged/);
+  } finally { h.cleanup(dir); }
+});
+
+test('fix/issue-* 的 Goal 优先取 PR body loopx-meta，分支默认值不得覆盖', () => {
+  const { dir } = setup({
+    mode: 'single_owner',
+    headRef: 'fix/issue-19',
+    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+  });
+  registerGoal(dir, 'custom-issue-goal');
+  fs.writeFileSync(path.join(dir, 'pr-body.txt'), '<!-- loopx-meta: {"goal_id":"custom-issue-goal"} -->');
+  fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment('none'));
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    const calls = fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8');
+    assert.match(calls, /pr-review --goal-id custom-issue-goal/);
+    assert.doesNotMatch(calls, /--goal-id issue-19-goal/);
   } finally { h.cleanup(dir); }
 });
 

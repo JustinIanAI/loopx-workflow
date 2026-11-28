@@ -966,6 +966,17 @@ function extractRisks(feature, repoRoot) {
   return 'NOT_PROVIDED';
 }
 
+// Issue 正文里的标题要降一级再嵌入 4-Part 正文，否则自带的 `## 动机` 会与
+// `## 动机 / Motivation` 同级，出现重复章节。围栏代码块内的 # 注释不动。
+function demoteHeadings(text) {
+  let inFence = false;
+  return String(text || '').split('\n').map((line) => {
+    if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; return line; }
+    if (inFence) return line;
+    return line.replace(/^(#{1,5})(\s+)/, '#$1$2');
+  }).join('\n');
+}
+
 function buildBody(feature, diff, repoRoot, opts = {}) {
   const root = repoRoot || resolveRepoRoot(process.cwd());
   const files = [...new Set([...diff.matchAll(/^diff --git a\/(.+?) b\/(.+?)$/gm)].map(m => m[2]))];
@@ -983,6 +994,7 @@ function buildBody(feature, diff, repoRoot, opts = {}) {
       .replace(/<!--\s*loopx-(?:meta|impact):[\s\S]*?-->/g, '')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
+    issueBody = demoteHeadings(issueBody);
   }
   const motivation = issueBody ? issueBody.slice(0, 2000) : extractMotivation(feature, root);
   const approach = issueBody
