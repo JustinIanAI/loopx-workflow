@@ -47,8 +47,6 @@ test('--issue-body-file 生成含 Issue 动机与真实 diff 的 PR 正文，不
     const res = spawnSync(process.execPath, [
       AUTH, '--generate-pr-body',
       '--issue-body-file', path.join(dir, 'issue.md'),
-      '--impact', 'R1',
-      '--goal-id', 'issue-19-goal',
       '--diff-file', path.join(dir, 'diff.patch')
     ], { cwd: dir, encoding: 'utf8', timeout: 180000 });
 
@@ -81,9 +79,7 @@ test('Issue 正文自带的 loopx-meta / loopx-impact 标记不会混入 PR 正�
 
     const res = spawnSync(process.execPath, [
       AUTH, '--generate-pr-body',
-      '--issue-body-file', path.join(dir, 'issue.md'),
-      '--impact', 'R2',
-      '--goal-id', 'issue-49-goal'
+      '--issue-body-file', path.join(dir, 'issue.md')
     ], { cwd: dir, encoding: 'utf8', timeout: 180000 });
 
     assert.strictEqual(res.status, 0, res.stderr);
@@ -168,6 +164,59 @@ test('pr update --issue 未显式传参时继承现有 R2 标记（不静默降�
   }
 });
 
+test('pr update --issue 未传 --goal-id 时继承现有 loopx-meta，不重绑默认 Goal', () => {
+  const dir = sandbox.makeSandbox('issue-pr-goal-inherit-');
+  try {
+    const bodyFile = path.join(dir, 'edited-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    const impact = { level: 'R1', issue: 49, contract_impact: 'none', adrs: [], regression: ['tests/unit/issues/issue-49.test.js'], rollback: 'revert' };
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  printf "%s" \'<!-- loopx-meta: {"goal_id":"custom-issue-goal"} -->\n<!-- loopx-impact: ' + JSON.stringify(impact) + ' -->\'',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then cat > "' + bodyFile + '"; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    assert.match(body, /<!-- loopx-meta: \{"goal_id":"custom-issue-goal"\} -->/, '既有 Goal 必须继承，否则 merge 会把补偿打到默认 Goal');
+    assert.doesNotMatch(body, /"goal_id":"issue-49-goal"/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr create --issue 显式 --impact 覆盖 Issue 声明时必须告警', () => {
+  const dir = sandbox.makeSandbox('issue-pr-impact-warn-');
+  try {
+    const bodyFile = path.join(dir, 'pr-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "- **Impact**: R2"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "create" ]]; then cat > "' + bodyFile + '"; exit 1; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'create', '--issue', '49', '--impact', 'R1']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /覆盖 Issue #49 声明的 R2/, '降级必须显式告警，不能静默');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('pr create --issue 只在 LoopX 严格收据存在时才引用本地 gate-results.json', () => {
   const dir = sandbox.makeSandbox('issue-pr-evidence-');
   try {
@@ -209,7 +258,7 @@ test('pr update --issue 读取现有标记失败 → fail-closed（不静默降�
     execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
     const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49']);
     assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
-    assert.match(res.stderr, /无法读取 PR #115 正文/, '读不到既有标记时必须阻断，不能重写成 R1');
+    assert.match(res.stderr, /无法读取 PR #115 (正文|的 loopx-meta)/, '读不到既有标记时必须阻断，不能重写成 R1 或重绑 Goal');
   } finally {
     sandbox.cleanup(dir);
   }

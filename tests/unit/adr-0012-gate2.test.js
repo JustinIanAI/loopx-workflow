@@ -59,7 +59,7 @@ function setup(opts = {}) {
     '  if [[ "$args" == *"state,mergedAt,reviewDecision,headRefOid,headRefName,baseRefName"* ]]; then echo "' + state + '%%' + decision + '%' + head + '%' + headRef + '%main"; exit 0; fi',
     '  if [[ "$args" == *"body,files"* ]]; then cat "' + files.impact + '"; exit 0; fi',
     '  if [[ "$args" == *"--json body"* ]]; then ' + (opts.bodyFail ? 'exit 1' : 'cat "' + files.body + '"; exit 0') + '; fi',
-    '  if [[ "$args" == *"--json files"* ]]; then cat "' + files.paths + '"; exit 0; fi',
+    '  if [[ "$args" == *"--json files"* ]]; then ' + (opts.filesFail ? 'exit 1' : 'cat "' + files.paths + '"; exit 0') + '; fi',
     '  if [[ "$args" == *"headRefOid,headRefName,isDraft"* ]]; then echo "' + head + '%' + headRef + '%' + draft + '"; exit 0; fi',
     '  if [[ "$args" == *"isDraft"* ]]; then echo "' + draft + '"; exit 0; fi',
     '  if [[ "$args" == *"headRefOid"* ]]; then echo "' + head + '"; exit 0; fi',
@@ -204,6 +204,21 @@ test('release-approve principal != accepted_by → 非 0', () => {
     const r = h.run(dir, ['release-approve', '1']);
     assert.strictEqual(r.status, 1, r.stdout + r.stderr);
     assert.match(r.stderr + r.stdout, /accepted_by|principal/);
+  } finally { h.cleanup(dir); }
+});
+
+test('release-approve --prepare 读不到变更文件 → fail-closed（不产出缺 adr-accepted 的模板）', () => {
+  const { dir } = setup({ mode: 'single_owner', filesFail: true });
+  const marker = {
+    level: 'R2', issue: 49, contract_impact: 'changed',
+    adrs: ['docs/adr/0023-issue-impact-levels-and-fix-delivery.md'],
+    regression: [], rollback: 'revert'
+  };
+  fs.writeFileSync(path.join(dir, 'pr-body.txt'), '<!-- loopx-impact: ' + JSON.stringify(marker) + ' -->');
+  try {
+    const r = h.run(dir, ['release-approve', '1', '--prepare']);
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr + r.stdout, /无法读取 PR #1 的正文\/变更文件/);
   } finally { h.cleanup(dir); }
 });
 

@@ -692,8 +692,6 @@ function parseArgs(argv) {
     else if (a === '--repo') o.repo = argv[++i];
     else if (a === '--feature') o.feature = argv[++i];
     else if (a === '--issue-body-file') o.issueBodyFile = argv[++i];
-    else if (a === '--impact') o.impact = argv[++i];
-    else if (a === '--goal-id') o.goalId = argv[++i];
     else if (a === '--gate-results') o.gateResultsFile = argv[++i];
     else if (a === '--agent-bin' || a.startsWith('--agent-bin=')) {
       if (!a.startsWith('--agent-bin=')) o.agentBin = argv[++i];

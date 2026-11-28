@@ -1018,33 +1018,56 @@ resolve_pr_feature() {
     printf '%s' "$feature"
 }
 
-# PR body 的 loopx-meta 标记（唯一实现）：只认 HTML 注释标记，跳过围栏/行内示例，
-# 取最后一条（生成的标记永远追加在末尾）。正文里任意位置的 "goal_id": "..." 不算声明，
-# 否则内嵌的 Issue 正文可以把 Goal 生命周期补偿劫持到无关 Goal。
-pr_meta_marker_json() {
-    local pr_id="$1" body
-    body="$(gh pr view "$pr_id" --json body --jq '.body // ""' 2>/dev/null)" || return 2
-    [[ -n "$body" ]] || return 0
-    printf '%s' "$body" | node -e '
+# PR body 机器标记的统一解析（唯一实现）：$1=meta|impact，$2=目标 Issue 编号（仅 impact 用）。
+# 只认 HTML 注释标记，跳过围栏/行内 code 里的示例；正文里任意位置的 "goal_id": "..." 不算声明。
+pr_marker_from_body() {
+    node -e '
 let raw = "";
 process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
+  const kind = String(process.argv[1] || "impact");
+  const issueId = String(process.argv[2] || "");
   let text = String(raw);
   text = text.replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1[^\n]*$/gm, "");
   const open = text.search(/^[ \t]*(```|~~~)[^\n]*$/m);
   if (open >= 0) text = text.slice(0, open);
   text = text.replace(/`[^`\n]*`/g, "");
-  const re = /<!--\s*loopx-meta:\s*(\{[\s\S]*?\})\s*-->/g;
-  let pick = null;
+  const re = new RegExp("<!--\\s*loopx-" + kind + ":\\s*(\\{[\\s\\S]*?\\})\\s*-->", "g");
+  const found = [];
   let m;
   while ((m = re.exec(text)) !== null) {
     try {
       const d = JSON.parse(m[1]);
-      if (d && typeof d === "object" && !Array.isArray(d)) pick = d;
+      if (d && typeof d === "object" && !Array.isArray(d)) found.push(d);
     } catch (e) { /* 非法标记忽略，调用方按缺失处理 */ }
+  }
+  let pick = null;
+  if (kind !== "impact") {
+    pick = found.length ? found[found.length - 1] : null;
+  } else if (issueId) {
+    for (let i = found.length - 1; i >= 0 && !pick; i -= 1) {
+      if (String(found[i].issue || "") === issueId) pick = found[i];
+    }
+    if (!pick && found.length) {
+      const last = found[found.length - 1];
+      // 显式声明了别的 Issue 时返回它，让合并侧以 ISSUE_MISMATCH 硬阻断；
+      // 未声明 issue 的旧标记只在唯一时才兜底，多条并存视为未声明。
+      if (String(last.issue || "")) pick = last;
+      else if (found.length === 1) pick = last;
+    }
+  } else if (found.length) {
+    pick = found[found.length - 1];
   }
   if (pick) process.stdout.write(JSON.stringify(pick));
 });
-'
+' "$1" "${2:-}"
+}
+
+# 读取 PR body 并解析标记；读取失败返回 2，与「正文里没有标记」区分开（调用方要 fail-closed）。
+pr_marker_read() {
+    local body
+    body="$(gh pr view "$1" --json body --jq '.body // ""' 2>/dev/null)" || return 2
+    [[ -n "$body" ]] || return 0
+    printf '%s' "$body" | pr_marker_from_body "$2" "${3:-}"
 }
 
 # 从 PR body 的 loopx-meta 读取 Goal id（Issue/Feature 共用同一机器标记）。
@@ -2138,20 +2161,23 @@ HELPTXT
                     exit 1
                 fi
                 [[ -n "$goal_id" ]] || goal_id="issue-${issue_id}-goal"
-                # 未显式传 --impact 时从 Issue 正文读取（loopx-impact 标记或 Impact: 行），
-                # 与 cmd_issue 同一解析，避免 R0 纯文档 Issue 被静默写成 R1。
-                if [[ "$impact_explicit" != "true" ]]; then
-                    local issue_impact_probe issue_impact_parsed
-                    issue_impact_probe="$(gh issue view "$issue_id" --json body --jq '.body // ""' 2>/dev/null || true)"
-                    if [[ -n "$issue_impact_probe" ]]; then
-                        issue_impact_parsed="$(printf '%s' "$issue_impact_probe" | issue_impact_from_body)"
-                        case "$issue_impact_parsed" in
-                            R0|R1|R2) impact="$issue_impact_parsed" ;;
-                            INVALID:*)
-                                echo -e "${RED}[-] [FAIL-CLOSED] Issue #$issue_id 的 impact 分级非法（${issue_impact_parsed#INVALID:}），只接受 R0|R1|R2。${NC}" >&2
-                                exit 1 ;;
-                        esac
+                # 总是读 Issue 正文的 impact 声明（loopx-impact 标记或 Impact: 行）：
+                # 未显式传 --impact 时继承；显式覆盖时必须告警，避免把 R2 静默写成 R1。
+                local issue_impact_probe issue_impact_parsed=""
+                issue_impact_probe="$(gh issue view "$issue_id" --json body --jq '.body // ""' 2>/dev/null || true)"
+                if [[ -n "$issue_impact_probe" ]]; then
+                    issue_impact_parsed="$(printf '%s' "$issue_impact_probe" | issue_impact_from_body)"
+                    if [[ "$issue_impact_parsed" == INVALID:* ]]; then
+                        echo -e "${RED}[-] [FAIL-CLOSED] Issue #$issue_id 的 impact 分级非法（${issue_impact_parsed#INVALID:}），只接受 R0|R1|R2。${NC}" >&2
+                        exit 1
                     fi
+                fi
+                if [[ "$impact_explicit" == "true" ]]; then
+                    if [[ "$issue_impact_parsed" =~ ^R[012]$ && "$issue_impact_parsed" != "$impact" ]]; then
+                        echo -e "    ${YELLOW}[WARN] CLI --impact $impact 覆盖 Issue #$issue_id 声明的 ${issue_impact_parsed}。${NC}" >&2
+                    fi
+                elif [[ "$issue_impact_parsed" =~ ^R[012]$ ]]; then
+                    impact="$issue_impact_parsed"
                 fi
                 [[ -n "$impact" ]] || impact="R1"
                 if [[ ! "$impact" =~ ^R[012]$ ]]; then
@@ -2202,7 +2228,7 @@ HELPTXT
                     echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 Issue #$issue_id 正文，拒绝生成无动机的 PR。${NC}" >&2
                     exit 1
                 fi
-                local -a body_args=(--generate-pr-body --issue-body-file "$issue_body_file" --impact "$impact" --goal-id "$goal_id")
+                local -a body_args=(--generate-pr-body --issue-body-file "$issue_body_file")
                 local gate_evidence
                 gate_evidence="$(gate_evidence_path "$feature" "$goal_id")"
                 if [[ -f "$gate_evidence" ]]; then
@@ -2348,7 +2374,17 @@ fs.writeFileSync(file, JSON.stringify({
                     echo -e "${RED}[-] [FAIL-CLOSED] 当前分支 $current_branch 与 --issue $upd_issue 不一致。${NC}" >&2
                     exit 1
                 fi
-                [[ -n "$upd_goal" ]] || upd_goal="issue-${upd_issue}-goal"
+                # Goal 继承：显式 --goal-id > 现有 PR 的 loopx-meta > 默认 issue-<id>-goal。
+                # 不继承会让一次仅改标题的 pr update 把权威 Goal 重绑到默认值（merge 优先采信 meta）。
+                if [[ -z "$upd_goal" ]]; then
+                    local upd_prev_meta
+                    upd_prev_meta="$(pr_meta_marker_json "$pr_id")" || {
+                        echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 loopx-meta，拒绝重绑 Goal。${NC}" >&2
+                        exit 1
+                    }
+                    upd_goal="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (typeof d.goal_id === "string") process.stdout.write(d.goal_id); } catch (e) {}' "$upd_prev_meta")"
+                    [[ -n "$upd_goal" ]] || upd_goal="issue-${upd_issue}-goal"
+                fi
                 # 继承顺序：显式参数 > 现有 PR 标记 > Issue 正文 > 默认值。
                 # 不继承会把已声明的 R2 静默重写成 R1 + contract_impact=none，并丢掉 rollback/adrs。
                 local upd_prev_marker
@@ -2400,7 +2436,7 @@ fs.writeFileSync(file, JSON.stringify({
                     echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 Issue #$upd_issue 正文。${NC}" >&2
                     exit 1
                 fi
-                local -a upd_args=(--generate-pr-body --issue-body-file "$upd_body_file" --impact "$upd_impact" --goal-id "$upd_goal")
+                local -a upd_args=(--generate-pr-body --issue-body-file "$upd_body_file")
                 local upd_gate_evidence
                 upd_gate_evidence="$(gate_evidence_path "$feature" "$upd_goal")"
                 if [[ -f "$upd_gate_evidence" ]]; then
@@ -2690,49 +2726,11 @@ gate_evidence_path() {
 # loopx-impact 标记选取的唯一实现：跳过围栏/行内代码里的示例标记，按本分支 Issue 编号匹配；
 # 多条却都不匹配时视为未声明（fail-closed），只有唯一一条无 issue 字段的旧标记才兜底。
 # 输出选中标记 JSON。
-pr_impact_marker_json() {
-    local pr_id="$1" issue_id="$2" body
-    # 读取失败返回 2，与「正文里没有标记」区分开：调用方必须 fail-closed，
-    # 否则会把已声明的 R2 静默降级成默认 R1。
-    body="$(gh pr view "$pr_id" --json body --jq '.body // ""' 2>/dev/null)" || return 2
-    [[ -n "$body" ]] || return 0
-    printf '%s' "$body" | node -e '
-let raw = "";
-process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
-  const issueId = String(process.argv[1] || "");
-  // 只认正文里的真实声明：围栏代码块与行内 code span 里的示例标记不是声明。
-  let text = String(raw);
-  text = text.replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1[^\n]*$/gm, "");
-  const open = text.search(/^[ \t]*(```|~~~)[^\n]*$/m);
-  if (open >= 0) text = text.slice(0, open);
-  text = text.replace(/`[^`\n]*`/g, "");
-  const re = /<!--\s*loopx-impact:\s*(\{[\s\S]*?\})\s*-->/g;
-  const found = [];
-  let m;
-  while ((m = re.exec(text)) !== null) {
-    let parsed = null;
-    try { parsed = JSON.parse(m[1]); } catch (e) { parsed = null; }
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) found.push(parsed);
-  }
-  let pick = null;
-  if (issueId) {
-    for (let i = found.length - 1; i >= 0 && !pick; i -= 1) {
-      if (String(found[i].issue || "") === issueId) pick = found[i];
-    }
-    if (!pick && found.length) {
-      const last = found[found.length - 1];
-      // 显式声明了别的 Issue 时返回它，让合并侧以 ISSUE_MISMATCH 硬阻断；
-      // 未声明 issue 的旧标记只在唯一时才兜底，多条并存视为未声明。
-      if (String(last.issue || "")) pick = last;
-      else if (found.length === 1) pick = last;
-    }
-  } else if (found.length) {
-    pick = found[found.length - 1];
-  }
-  if (pick) process.stdout.write(JSON.stringify(pick));
-});
-' "$issue_id"
-}
+# loopx-impact 标记（唯一实现）：按本分支 Issue 编号选取，规则同 pr_marker_from_body。
+pr_impact_marker_json() { pr_marker_read "$1" impact "${2:-}"; }
+
+# loopx-meta 标记：取最后一条（生成的标记永远追加在末尾）。
+pr_meta_marker_json() { pr_marker_read "$1" meta; }
 
 # 标记等级（唯一实现，Goal 门与 impact 校验共用同一份选择规则）。
 pr_impact_level() {
@@ -2871,7 +2869,7 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
                     local accepted_by comments_json
                     accepted_by="$(auth_accepted_by 2>/dev/null || true)"
                     if [[ -z "$accepted_by" ]]; then
-                        echo -e "${RED}[-] [FAIL-CLOSED] 本 PR 变更了 $adr，但配置缺少 accepted_by，无法核验 ADR 接受授权。${NC}" >&2
+                        echo -e "${RED}[-] [FAIL-CLOSED] 本 PR 变更了 ${adr}，但配置缺少 accepted_by，无法核验 ADR 接受授权。${NC}" >&2
                         return 1
                     fi
                     comments_json="$(gh api "repos/$repo/issues/$pr_id/comments" --paginate 2>/dev/null || true)"
@@ -2921,8 +2919,10 @@ release_adr_accept_lines() {
     local pr_id="$1" marker files
     marker="$(pr_impact_marker_json "$pr_id" "")" || return 2
     [[ -n "$marker" ]] || return 0
-    files="$(gh pr view "$pr_id" --json files --jq '.files[].path' 2>/dev/null || true)"
-    [[ -n "$files" ]] || return 0
+    # 读不到变更文件就不能断言「没有需要接受的 ADR」：返回 2 让 Gate2 模板生成失败，
+    # 而不是产出一份缺 adr-accepted 行的模板、把问题推迟到 merge 才暴露。
+    files="$(gh pr view "$pr_id" --json files --jq '.files[].path' 2>/dev/null)" || return 2
+    [[ -n "$files" ]] || return 2
     printf '%s' "$files" | node -e '
 let raw = "";
 process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
@@ -3931,20 +3931,22 @@ process.stdin.on("data", (chunk) => { raw += chunk; }).on("end", () => {
             fi
 
             echo -e "  - 裁决为 ${BOLD}Issue 修复管线${NC}: 复现测试先 FAIL (tests/unit/issues/issue-$issue_id.test.js) → 修复 → 四门禁 → check → PR → Gate2。Impact=${BOLD}$impact${NC}"
-            if [[ -n "$goal_id" ]]; then
+            if [[ "$impact" == "R0" ]]; then
+                # R0 不建 Goal/分支/Receipt，提示必须与前面的 fail-closed 约束一致；
+                # 即使操作者显式传了 --goal-id，也不能给出 R1/R2 的 check 步骤。
+                [[ -z "$goal_id" ]] || echo -e "    ${YELLOW}[WARN] impact:R0 不使用 Goal ${goal_id}（ADR-0023）。${NC}"
+                echo -e "  - impact:R0（纯文档/隔离配置）按 ADR-0023 不建 Goal、不建分支、不跑 check；Gate2 仍是必需项："
+                echo -e "  1. git checkout -b fix/issue-$issue_id 并完成文档改动"
+                echo -e "  2. loopx-flow pr create --issue $issue_id --impact R0"
+                echo -e "  3. loopx-flow review <pr_id>"
+                echo -e "  4. loopx-flow release-approve <pr_id> --prepare（Owner 发布 gate=2 评论后 merge）"
+            elif [[ -n "$goal_id" ]]; then
                 echo -e "${BLUE}下一步:${NC}"
                 echo -e "  1. loopx-flow check --goal-id $goal_id"
                 echo -e "  2. loopx-flow pr create --issue $issue_id --goal-id $goal_id --impact $impact"
                 echo -e "  3. loopx-flow review <pr_id>"
                 echo -e "  4. loopx-flow release-approve <pr_id> --prepare"
                 echo -e "  5. loopx-flow merge <pr_id> --goal-id $goal_id"
-            elif [[ "$impact" == "R0" ]]; then
-                # R0 不建 Goal/分支/Receipt，提示必须与前面的 fail-closed 约束一致。
-                echo -e "  - impact:R0（纯文档/隔离配置）按 ADR-0023 不建 Goal、不建分支、不跑 check；Gate2 仍是必需项："
-                echo -e "  1. git checkout -b fix/issue-$issue_id 并完成文档改动"
-                echo -e "  2. loopx-flow pr create --issue $issue_id --impact R0"
-                echo -e "  3. loopx-flow review <pr_id>"
-                echo -e "  4. loopx-flow release-approve <pr_id> --prepare（Owner 发布 gate=2 评论后 merge）"
             else
                 echo -e "  首次接入: loopx-flow issue $issue_id --init-goal（创建 issue-$issue_id-goal）"
                 echo -e "  或指定既有 Goal: loopx-flow issue $issue_id --goal-id <gid>"

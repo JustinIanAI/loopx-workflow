@@ -186,6 +186,19 @@ test('2e. impact:R0 dry-run 的下一步提示不得引导 --init-goal（与 fai
   }
 });
 
+test('2f. impact:R0 即使显式给 --goal-id 也不打印 R1/R2 的 check 步骤', () => {
+  const dir = setup({ issue: { body: '- **Impact**: R0\n' } });
+  try {
+    const res = run(dir, ['issue', '123', '--goal-id', 'issue-123-goal']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.doesNotMatch(res.stdout, /check --goal-id/, 'R0 不跑 check');
+    assert.match(res.stdout, /不使用 Goal issue-123-goal/);
+    assert.match(res.stdout, /pr create --issue 123 --impact R0/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('3. invalid impact fails closed (CLI value and Issue body value)', () => {
   const cliDir = setup();
   try {
