@@ -135,7 +135,7 @@ test('pr update --issue 未显式传参时继承现有 R2 标记（不静默降�
     const marker = {
       level: 'R2', issue: 49, contract_impact: 'changed',
       adrs: ['docs/adr/0023-x.md'],
-      regression: ['tests/unit/issues/issue-49.test.js'],
+      regression: ['tests/unit/issues/issue-49-alt.test.js'],
       rollback: 'revert PR #115'
     };
     sandbox.mockGh(dir, [
@@ -157,7 +157,34 @@ test('pr update --issue 未显式传参时继承现有 R2 标记（不静默降�
     assert.strictEqual(written.level, 'R2');
     assert.strictEqual(written.contract_impact, 'changed');
     assert.deepStrictEqual(written.adrs, ['docs/adr/0023-x.md']);
+    assert.deepStrictEqual(written.regression, ['tests/unit/issues/issue-49-alt.test.js']);
     assert.strictEqual(written.rollback, 'revert PR #115');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr create --issue --regression 覆盖默认复现测试路径', () => {
+  const dir = sandbox.makeSandbox('issue-pr-regression-');
+  try {
+    const bodyFile = path.join(dir, 'pr-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "create" ]]; then cat > "' + bodyFile + '"; exit 1; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'create', '--issue', '49', '--regression', 'tests/unit/issues/custom-49.test.js']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    const found = /<!-- loopx-impact: (\{[^]*?\}) -->/.exec(body);
+    assert.ok(found, body);
+    assert.deepStrictEqual(JSON.parse(found[1]).regression, ['tests/unit/issues/custom-49.test.js']);
   } finally {
     sandbox.cleanup(dir);
   }

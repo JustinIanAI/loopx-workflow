@@ -207,6 +207,7 @@ usage() {
                           （fix/issue-<id> 分支自动绑定 issue-<id>-goal；Issue 路径不写 05-evidence）
   pr <action> [feature]   按 PR #7545 官方标准从胶囊生成 4-Part 描述并提交/预览/更新 PR (create|preview|update|ready)
                           pr create|update --issue <id> 用 Issue 正文生成 body 并写 loopx-meta / loopx-impact 标记
+                          [--regression <path>]... 覆盖默认复现测试路径 tests/unit/issues/issue-<id>.test.js
                           pr update <pr> [--title <t>] 同时修正标题，避免标题宣称未交付范围
   review <pr_id> [--model <id>] [--reasoning-effort <level>]
                           执行 L2 交付审查并顶置 LoopX 原生五段式评审报告（复用 pr-review review_template）
@@ -2027,6 +2028,7 @@ HELPTXT
             local base="main"
             local draft="false"
             local issue_id="" goal_id="" impact="" impact_explicit="false"
+            local -a regressions=()
             local contract_impact="none"
             local -a adrs=()
             local passthru_args=()
@@ -2066,6 +2068,11 @@ HELPTXT
                     --adr)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --adr 需要取值 docs/adr/*.md${NC}" >&2; exit 1; }
                         adrs+=("$2")
+                        shift 2
+                        ;;
+                    --regression)
+                        [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --regression 需要取值测试文件路径${NC}" >&2; exit 1; }
+                        regressions+=("$2")
                         shift 2
                         ;;
                     --draft)
@@ -2166,14 +2173,19 @@ HELPTXT
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" "${body_args[@]}")"
                 wf_unregister_temp_file "$issue_body_file"
                 rm -f "$issue_body_file"
-                local adrs_json="[]"
+                local adrs_json="[]" regressions_json="[]"
                 if [[ ${#adrs[@]} -gt 0 ]]; then
                     adrs_json="$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' "${adrs[@]}")"
+                fi
+                if [[ ${#regressions[@]} -gt 0 ]]; then
+                    regressions_json="$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' "${regressions[@]}")"
+                else
+                    regressions_json="[\"tests/unit/issues/issue-${issue_id}.test.js\"]"
                 fi
                 pr_body="${pr_body}
 
 <!-- loopx-meta: {\"goal_id\":\"${goal_id}\"} -->
-<!-- loopx-impact: {\"level\":\"${impact}\",\"issue\":${issue_id},\"contract_impact\":\"${contract_impact}\",\"adrs\":${adrs_json},\"regression\":[\"tests/unit/issues/issue-${issue_id}.test.js\"],\"rollback\":\"revert the squash commit of this PR\"} -->"
+<!-- loopx-impact: {\"level\":\"${impact}\",\"issue\":${issue_id},\"contract_impact\":\"${contract_impact}\",\"adrs\":${adrs_json},\"regression\":${regressions_json},\"rollback\":\"revert the squash commit of this PR\"} -->"
             else
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature")"
             fi
@@ -2233,7 +2245,7 @@ fs.writeFileSync(file, JSON.stringify({
         update)
             local upd_issue="" upd_goal="" upd_impact="" upd_contract="none" upd_title=""
             local upd_impact_explicit="false" upd_contract_explicit="false"
-            local -a upd_adrs=()
+            local -a upd_adrs=() upd_regressions=()
             while [[ $# -gt 0 ]]; do
                 case "$1" in
                     --issue)
@@ -2251,6 +2263,9 @@ fs.writeFileSync(file, JSON.stringify({
                     --adr)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --adr 需要取值 docs/adr/*.md${NC}" >&2; exit 1; }
                         upd_adrs+=("$2"); shift 2 ;;
+                    --regression)
+                        [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --regression 需要取值测试文件路径${NC}" >&2; exit 1; }
+                        upd_regressions+=("$2"); shift 2 ;;
                     --title)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --title 需要取值${NC}" >&2; exit 1; }
                         upd_title="$2"; shift 2 ;;
@@ -2349,21 +2364,29 @@ fs.writeFileSync(file, JSON.stringify({
                 if [[ ${#upd_adrs[@]} -gt 0 ]]; then
                     upd_adrs_json="$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' "${upd_adrs[@]}")"
                 fi
-                local upd_marker_json
+                local upd_marker_json upd_regressions_json="[]"
+                if [[ ${#upd_regressions[@]} -gt 0 ]]; then
+                    upd_regressions_json="$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' "${upd_regressions[@]}")"
+                fi
                 upd_marker_json="$(node -e '
-const [issue, level, contract, adrsJson, prevJson] = process.argv.slice(1);
+const [issue, level, contract, adrsJson, regressionsJson, prevJson] = process.argv.slice(1);
 let prev = {};
 try { prev = JSON.parse(prevJson || "{}") || {}; } catch (e) {}
 let adrs = [];
 try { adrs = JSON.parse(adrsJson || "[]"); } catch (e) { adrs = []; }
 if (!Array.isArray(adrs)) adrs = [];
 if (!adrs.length && Array.isArray(prev.adrs)) adrs = prev.adrs.map(String);
-const regression = Array.isArray(prev.regression) && prev.regression.length
-  ? prev.regression.map(String)
-  : ["tests/unit/issues/issue-" + issue + ".test.js"];
+let explicit = [];
+try { explicit = JSON.parse(regressionsJson || "[]"); } catch (e) { explicit = []; }
+if (!Array.isArray(explicit)) explicit = [];
+const regression = explicit.length
+  ? explicit.map(String)
+  : (Array.isArray(prev.regression) && prev.regression.length
+    ? prev.regression.map(String)
+    : ["tests/unit/issues/issue-" + issue + ".test.js"]);
 const rollback = String(prev.rollback || "").trim() || "revert the squash commit of this PR";
 process.stdout.write(JSON.stringify({ level, issue: Number(issue), contract_impact: contract, adrs, regression, rollback }));
-' "$upd_issue" "$upd_impact" "$upd_contract" "$upd_adrs_json" "$upd_prev_marker")"
+' "$upd_issue" "$upd_impact" "$upd_contract" "$upd_adrs_json" "$upd_regressions_json" "$upd_prev_marker")"
                 pr_body="${pr_body}
 
 <!-- loopx-meta: {\"goal_id\":\"${upd_goal}\"} -->
@@ -3707,7 +3730,7 @@ process.stdout.write(codes.map((code) => String(code)).join(", "));
                 local -a plan_args=(issue-fix workflow-plan \
                     --repo "$repo_label" \
                     --issue-ref "$issue_id" \
-                    --repo-path "$PROJECT_ROOT" \
+                    --repo-path "$project_root" \
                     --base-branch "$base_branch" \
                     --issue-branch "$issue_branch" \
                     --format json)
@@ -3752,7 +3775,7 @@ process.stdin.on("data", (chunk) => { raw += chunk; }).on("end", () => {
                     exit 1
                 fi
                 local dirty
-                dirty="$(git -C "$PROJECT_ROOT" status --porcelain 2>/dev/null || true)"
+                dirty="$(git -C "$project_root" status --porcelain 2>/dev/null || true)"
                 if [[ -n "$dirty" ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] --execute 要求工作区干净：请先提交或暂存改动。${NC}" >&2
                     printf '%s\n' "$dirty" >&2
@@ -3760,7 +3783,7 @@ process.stdin.on("data", (chunk) => { raw += chunk; }).on("end", () => {
                 fi
                 local branch_json
                 if ! branch_json="$(run_loopx issue-fix caller-repo-branch \
-                    --repo-path "$PROJECT_ROOT" \
+                    --repo-path "$project_root" \
                     --repo "$repo_label" \
                     --issue-ref "$issue_id" \
                     --base-branch "$base_branch" \

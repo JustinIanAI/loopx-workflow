@@ -255,6 +255,22 @@ test('6. --execute creates the fix/issue-<id> branch through caller-repo-branch'
   }
 });
 
+test('6b. --project 同时决定 workflow-plan 与 caller-repo-branch 的 --repo-path', () => {
+  const dir = setup();
+  const other = path.join(dir, 'other-project');
+  fs.mkdirSync(other, { recursive: true });
+  try {
+    const res = run(dir, ['issue', '123', '--project', other, '--execute', '--goal-id', 'issue-123-goal']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const log = calls(dir);
+    const escaped = other.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(log, new RegExp('workflow-plan [^\\n]*--repo-path ' + escaped));
+    assert.match(log, new RegExp('caller-repo-branch --repo-path ' + escaped));
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('7. --execute refuses a dirty worktree before creating the branch', () => {
   const dir = setup();
   try {
