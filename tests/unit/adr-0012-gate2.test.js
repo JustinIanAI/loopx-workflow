@@ -711,6 +711,20 @@ test('非 fix/issue-* 分支带 loopx-impact 标记时同样执行 impact 校验
   } finally { h.cleanup(dir); }
 });
 
+test('非 fix/issue-* 分支的 R1 标记但缺 loopx-meta → 合入前必须绑定 Goal（不得整段跳过）', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'chore/issue-19-cleanup' });
+  setImpact(dir, {
+    level: 'R1', issue: 19, contract_impact: 'none',
+    adrs: [], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  }, ['tests/unit/issues/issue-19.test.js']);
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /R1\/R2 交付必须绑定 Goal/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '');
+  } finally { h.cleanup(dir); }
+});
+
 test('set -u 下无参调用 status --next / release-approve 不会报 unbound variable', () => {
   const root = path.resolve(__dirname, '../..');
   const r1 = h.run(root, ['status', '--next']);

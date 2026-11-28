@@ -247,6 +247,37 @@ test('pr create --issue 只在 LoopX 严格收据存在时才引用本地 gate-r
   }
 });
 
+test('pr update --issue 显式 --impact/--contract-impact 不能低于现有标记', () => {
+  const dir = sandbox.makeSandbox('issue-pr-update-downgrade-');
+  try {
+    const marker = {
+      level: 'R2', issue: 49, contract_impact: 'changed',
+      adrs: ['docs/adr/0023-x.md'],
+      regression: ['tests/unit/issues/issue-49.test.js'],
+      rollback: 'revert PR #115'
+    };
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  printf "%s" \'<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->\n<!-- loopx-impact: ' + JSON.stringify(marker) + ' -->\'',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const downgraded = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49', '--impact', 'R1']);
+    assert.strictEqual(downgraded.status, 1, `${downgraded.stdout}${downgraded.stderr}`);
+    assert.match(downgraded.stderr, /低于现有标记的 R2/);
+
+    const contractDowngrade = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49', '--contract-impact', 'none']);
+    assert.strictEqual(contractDowngrade.status, 1, `${contractDowngrade.stdout}${contractDowngrade.stderr}`);
+    assert.match(contractDowngrade.stderr, /低于现有标记的 changed/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('pr update --issue 读取现有标记失败 → fail-closed（不静默降级）', () => {
   const dir = sandbox.makeSandbox('issue-pr-update-readfail-');
   try {

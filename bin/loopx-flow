@@ -2413,8 +2413,10 @@ fs.writeFileSync(file, JSON.stringify({
                     echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 正文，拒绝在不知道既有标记的情况下重写（会把 R2 静默降级为 R1）。${NC}" >&2
                     exit 1
                 }
+                local upd_prev_level
+                upd_prev_level="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.level === "string") process.stdout.write(d.level.toUpperCase()); } catch (e) {}' "$upd_prev_marker")"
                 if [[ "$upd_impact_explicit" != "true" ]]; then
-                    upd_impact="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.level === "string") process.stdout.write(d.level.toUpperCase()); } catch (e) {}' "$upd_prev_marker")"
+                    upd_impact="$upd_prev_level"
                 fi
                 if [[ -z "$upd_impact" ]]; then
                     local upd_issue_probe upd_impact_parsed
@@ -2427,10 +2429,26 @@ fs.writeFileSync(file, JSON.stringify({
                     fi
                 fi
                 [[ -n "$upd_impact" ]] || upd_impact="R1"
+                local upd_prev_contract
+                upd_prev_contract="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.contract_impact === "string") process.stdout.write(d.contract_impact); } catch (e) {}' "$upd_prev_marker")"
                 if [[ "$upd_contract_explicit" != "true" ]]; then
-                    local upd_prev_contract
-                    upd_prev_contract="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.contract_impact === "string") process.stdout.write(d.contract_impact); } catch (e) {}' "$upd_prev_marker")"
                     if [[ -n "$upd_prev_contract" ]]; then upd_contract="$upd_prev_contract"; fi
+                fi
+                # 显式参数只能抬、不能降：R2→R1 或 changed→none 会让 merge 侧的 rollback/ADR 义务直接消失。
+                if [[ "$upd_impact_explicit" == "true" && "$upd_prev_level" =~ ^R[012]$ ]]; then
+                    local upd_prev_rank="" upd_new_rank=""
+                    case "$upd_prev_level" in R0) upd_prev_rank=0 ;; R1) upd_prev_rank=1 ;; R2) upd_prev_rank=2 ;; esac
+                    case "$upd_impact" in R0) upd_new_rank=0 ;; R1) upd_new_rank=1 ;; R2) upd_new_rank=2 ;; esac
+                    if [[ -n "$upd_prev_rank" && -n "$upd_new_rank" && "$upd_new_rank" -lt "$upd_prev_rank" ]]; then
+                        echo -e "${RED}[-] [FAIL-CLOSED] --impact ${upd_impact} 低于现有标记的 ${upd_prev_level}：不能降级。${NC}" >&2
+                        echo -e "    💡 若确实需要下调，先修正 Issue 正文的分级再重新生成 PR 正文（ADR-0023）。" >&2
+                        exit 1
+                    fi
+                fi
+                if [[ "$upd_contract_explicit" == "true" && "$upd_prev_contract" == "changed" && "$upd_contract" == "none" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] --contract-impact none 低于现有标记的 changed：不能降级。${NC}" >&2
+                    echo -e "    💡 契约影响一旦声明为 changed，撤回需要 ADR 说明而不是改标记（ADR-0023）。" >&2
+                    exit 1
                 fi
                 if [[ ! "$upd_impact" =~ ^R[012]$ ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] 非法影响分级 --impact ${upd_impact}（只接受 R0|R1|R2）${NC}" >&2
@@ -3098,7 +3116,9 @@ cmd_merge() {
         fi
     fi
     # R1/R2 的 Issue 交付在合入前必须能核验到该 Goal 的 LoopX 严格收据（ADR-0023）。
-    if [[ "$state" != "MERGED" && -z "$merged_at" && "$impact_active" == "true" && -n "$merge_goal_id" ]]; then
+    # 注意不能加 `-n "$merge_goal_id"` 前提：非 fix/issue-* 分支只带标记、正文没有 meta 时
+    # Goal 为空，加了就整段跳过，正好是绕过每 Issue Goal+Receipt 义务的口子。
+    if [[ "$state" != "MERGED" && -z "$merged_at" && "$impact_active" == "true" ]]; then
         local issue_impact_level
         issue_impact_level="$(pr_impact_level "$pr_id" "$impact_issue")" || {
             echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 impact 标记，无法判定收据义务。${NC}" >&2
