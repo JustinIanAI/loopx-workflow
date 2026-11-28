@@ -210,6 +210,40 @@ test('请求 feature 与当前分支不一致 → fail-closed，不清另一特�
   } finally { h.cleanup(dir); }
 });
 
+// feat/* 与 feature/* 并存（本仓库 #113/#110 等即 feat/ 前缀）：错配守卫必须同样生效，
+// 否则同名 HEAD 的无关 PR 可清掉任意请求 feature 的 pending 标记（#104 复审 minor）。
+test('feat/* 分支上的 feature 错配 → 同样 fail-closed，不清另一特性的标记', () => {
+  const dir = h.makeSandbox('gate1-featmismatch-');
+  try {
+    h.writeCapsule(dir, FEATURE);
+    h.writeConfig(dir, 'independent');
+    execFileSync('git', ['checkout', '-q', '-b', `feat/${FEATURE}`], { cwd: dir, stdio: 'ignore' });
+    replayGhMock(dir);
+    const other = 'another-feature';
+    const marker = pendingMarker(dir, other);
+
+    const r = h.run(dir, ['pr', 'create', other]);
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr + r.stdout, /与请求的 feature=another-feature 不一致/);
+    assert.strictEqual(fs.existsSync(marker), true, '错配时不得清除其它特性标记');
+  } finally { h.cleanup(dir); }
+});
+
+// 读回既有 PR 时 --no-draft 同样不生效（Draft PR 只能在页面上标记 ready），必须与 --draft 一样披露。
+test('pr create --no-draft 命中既有 PR → 披露未生效参数，不静默返回 0', () => {
+  const dir = h.makeSandbox('gate1-nodraft-');
+  try {
+    h.writeCapsule(dir, FEATURE);
+    h.writeConfig(dir, 'independent');
+    execFileSync('git', ['checkout', '-q', '-b', `feature/${FEATURE}`], { cwd: dir, stdio: 'ignore' });
+    replayGhMock(dir);
+
+    const r = h.run(dir, ['pr', 'create', FEATURE, '--no-draft']);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stderr, /既有 PR 未应用参数: .*--no-draft/, '被忽略的 --no-draft 必须披露');
+  } finally { h.cleanup(dir); }
+});
+
 test('远端领先（本地未拉取）→ Gate1 非 0，禁止签落后于远端的 HEAD', () => {
   const { dir, capsule, published } = publishedCapsule('gate1-ahead-');
   const clone = fs.mkdtempSync(path.join(os.tmpdir(), 'gate1-ahead-clone-'));

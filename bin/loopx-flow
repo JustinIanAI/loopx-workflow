@@ -1986,7 +1986,7 @@ HELPTXT
                     --draft)
                         draft="true"; shift ;;
                     --no-draft)
-                        draft="false"; shift ;;
+                        draft="false"; no_draft_explicit=1; shift ;;
                     *)
                         if [[ -z "$feature" ]]; then
                             feature="$1"
@@ -2036,7 +2036,8 @@ HELPTXT
             if [[ -n "$existing_pr_url" ]]; then
                 # 错配防护：分支 feature/foo 上的 PR 不能被当作 feature=bar 的展示（会清错标记）。
                 local branch_feature=""
-                if [[ "$current_branch" =~ ^(feature|fix)/(.+) ]]; then branch_feature="${BASH_REMATCH[2]}"; fi
+                # feat/* 与 feature/* 同为特性分支命名（本仓库两者并存），fix/* 不参与展示但同样护住不误清标记。
+                if [[ "$current_branch" =~ ^(feature|feat|fix)/(.+) ]]; then branch_feature="${BASH_REMATCH[2]}"; fi
                 if [[ -n "$feature" && -n "$branch_feature" && "$branch_feature" != "$feature" ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] 当前分支 ${current_branch} 对应 feature=${branch_feature}，与请求的 feature=${feature} 不一致${NC}" >&2
                     echo -e "    拒绝把该 PR 视为 $feature 的规格包展示。请检出 $feature 的分支，或显式指定正确的特性名。" >&2
@@ -2057,6 +2058,8 @@ HELPTXT
                 local -a ignored_args=()
                 [[ "$base" != "main" ]] && ignored_args+=("--base $base")
                 [[ "$draft" == "true" ]] && ignored_args+=("--draft")
+                # 既有 PR 已存在时 --no-draft 同样不生效（Draft PR 需在页面手动标记 ready），必须披露。
+                [[ "${no_draft_explicit:-0}" == "1" ]] && ignored_args+=("--no-draft")
                 [[ "$title" != "feat(${feature}): implement ${feature} aligned with PR #7545 protocol" ]] && ignored_args+=("--title")
                 [[ ${#passthru_args[@]} -gt 0 ]] && ignored_args+=("${passthru_args[*]}")
                 if [[ ${#ignored_args[@]} -gt 0 ]]; then
