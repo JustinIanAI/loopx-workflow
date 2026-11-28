@@ -1280,7 +1280,19 @@ decisions_is_vetoed() {
     local line value
     while IFS= read -r line; do
         [[ -z "${line//[[:space:]]/}" ]] && continue
-        if [[ "$line" == *：* ]]; then value="${line#*：}"; else value="${line#*:}"; fi
+        # 按「最先出现的冒号」切分（半角/全角都算）：值本身可能含全角冒号
+        # （`APPROVED（人工复核：通过）`），若整行含全角冒号就一律按全角切，会把值从内部
+        # 切断成残值、落不到白名单而被误判为否决（#109 复审 minor）。
+        local head_half="${line%%:*}" head_full="${line%%：*}"
+        if [[ "$line" != *:* ]]; then
+            value="${line#*：}"
+        elif [[ "$line" != *：* ]]; then
+            value="${line#*:}"
+        elif (( ${#head_half} <= ${#head_full} )); then
+            value="${line#*:}"
+        else
+            value="${line#*：}"
+        fi
         # 值可能带反引号/加粗符号，旧胶囊甚至会写 `方案状态：\`Status: APPROVED BY HUMAN\``；
         # 去掉装饰与内嵌标签后再做白名单前缀判定（硬熔断胶囊 hard-guard 即此形态）。
         value="$(printf '%s' "$value" \

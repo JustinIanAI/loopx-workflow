@@ -122,6 +122,7 @@ const NEGATIVE_DECISIONS = [
   ['方案状态 DEFERRED', '# Decisions\n\n- **方案状态**：DEFERRED\n\n- D1: 挂起\n'],
   ['方案状态 中文否决', '# Decisions\n\n- **方案状态**：已否决（D3 被人类驳回）\n\n- D1: 否决\n'],
   ['frontmatter 未知状态', '---\nstatus: FROZEN\n---\n\n# Decisions\n\n- D1: 未知状态不得放行\n'],
+  ['Status 值内含全角冒号的否决', '# Decisions\n\n- **Status**: 已否决（人类驳回：D3 超范围）\n\n- D1: 否决\n'],
 ];
 
 for (const [label, decisions] of NEGATIVE_DECISIONS) {
@@ -158,6 +159,9 @@ const GATE_CASES = [
   ['项目符号 DISAPPROVED', '# Decisions\n\n- **Status**: DISAPPROVED\n', false],
   ['方案状态 中文否决', '# Decisions\n\n- **Status**: APPROVED BY HUMAN (tester@2026-11-28)\n- **方案状态**：已否决\n', false],
   ['frontmatter 未知状态', '---\nstatus: FROZEN\n---\n\n# Decisions\n', false],
+  // 半角标签 + 值内含全角冒号：必须按最先出现的冒号切分，否则残值 `通过）` 落不到白名单、
+  // 合法批准会被误判为否决（#109 复审 minor）。
+  ['Status 值内含全角冒号', '# Decisions\n\n- **Status**: APPROVED（人工复核：通过）\n', true],
 ];
 
 for (const [label, decisions, expectPass] of GATE_CASES) {
