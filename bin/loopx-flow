@@ -2587,10 +2587,15 @@ fs.writeFileSync(file, JSON.stringify({
                     upd_regressions_json="$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' "${upd_regressions[@]}")"
                 fi
                 upd_marker_json="$(build_impact_marker_json "$upd_issue" "$upd_impact" "$upd_contract" "$upd_adrs_json" "$upd_regressions_json" "$upd_prev_marker" "$upd_rationale" "$upd_rollback")"
+                local upd_meta_marker=""
+                # 与 create 对齐：R0 按 ADR-0023 不建 Goal，正文不得声明一个不存在的 Goal。
+                if [[ "$upd_impact" != "R0" ]]; then
+                    upd_meta_marker="<!-- loopx-meta: {\"goal_id\":\"${upd_goal}\"} -->
+"
+                fi
                 pr_body="${pr_body}
 
-<!-- loopx-meta: {\"goal_id\":\"${upd_goal}\"} -->
-<!-- loopx-impact: ${upd_marker_json} -->"
+${upd_meta_marker}<!-- loopx-impact: ${upd_marker_json} -->"
             else
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature")"
             fi
@@ -3492,6 +3497,16 @@ cmd_merge() {
         goal_compensable="true"
     elif [[ -n "$feature" && -d "$PROJECT_ROOT/specs/features/$feature" ]]; then
         goal_compensable="true"
+    fi
+    # R0 不建 Goal：即使该 Goal 早已登记（例如 Issue 后来被降级为纯文档），也不得替它
+    # 停机/退役——那不是本次交付的 Goal。显式 --goal-id 是操作者断言，仍然执行。
+    if [[ "$goal_compensable" == "true" && -z "$goal_id_flag" && "$impact_active" == "true" ]]; then
+        local comp_level=""
+        comp_level="$(pr_impact_level "$pr_id" "$impact_issue" 2>/dev/null || true)"
+        if [[ "$comp_level" == "R0" ]]; then
+            echo -e "    ${YELLOW}[i] impact:R0 不建 Goal：跳过 Goal 停机/退役/同步。${NC}"
+            goal_compensable="false"
+        fi
     fi
     local goal_id=""
     if [[ "$goal_compensable" == "true" ]]; then

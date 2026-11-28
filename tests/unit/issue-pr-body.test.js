@@ -695,3 +695,37 @@ test('pr create --issue 的 --rollback 写进标记，未传时用可执行的 s
     sandbox.cleanup(dir);
   }
 });
+
+test('pr update --issue 在 impact:R0 时不写 loopx-meta（与 create 对齐）', () => {
+  const dir = sandbox.makeSandbox('issue-pr-r0-update-');
+  try {
+    const bodyFile = path.join(dir, 'edited-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    const marker = {
+      level: 'R0', issue: 49, contract_impact: 'none',
+      adrs: [], regression: [], rollback: ''
+    };
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  if [[ "$*" == *"headRefName"* ]]; then echo "docs/issue-49-readme"; exit 0; fi',
+      '  printf "%s" \'<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->\n<!-- loopx-impact: ' + JSON.stringify(marker) + ' -->\'',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "- **Impact**: R0"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then cat > "' + bodyFile + '"; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'docs/issue-49-readme'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    assert.match(body, /"level":"R0"/);
+    assert.doesNotMatch(body, /loopx-meta/, 'R0 不得声明 Goal，否则 merge 会替无关 Goal 做停机/退役');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});

@@ -1022,3 +1022,18 @@ test('合入前读不到 Issue 正文 → fail-closed（不静默跳过核对）
     assert.match(r.stderr, /无法读取 Issue #19 正文/);
   } finally { h.cleanup(dir); }
 });
+
+test('impact:R0 即使 Goal 已登记也不做停机/退役（R0 没有本次交付的 Goal）', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  registerGoal(dir, 'issue-19-goal');
+  setImpact(dir, {
+    level: 'R0', issue: 19, contract_impact: 'none', adrs: [], regression: [], rollback: ''
+  }, ['docs/README.md']);
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    const log = fs.existsSync(path.join(dir, 'loopx-calls.log')) ? fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8') : '';
+    assert.doesNotMatch(log, /goal-lifecycle --goal-id issue-19-goal/, 'R0 不得停机已登记的 Goal');
+    assert.doesNotMatch(log, /retire-global-goal --goal-id issue-19-goal/);
+    assert.match(r.stdout + r.stderr, /impact:R0 不建 Goal/);
+  } finally { h.cleanup(dir); }
+});
