@@ -368,6 +368,32 @@ test('impact:R0 纯文档 PR 免收据但必须仍走 Gate2；出现代码文件
   } finally { h.cleanup(agents.dir); }
 });
 
+test('PR 正文代码块/行内 code 里的示例标记不算 impact 声明', () => {
+  const dir = setup({ mode: 'independent', headRef: 'fix/issue-19' }).dir;
+  const example = '{"level":"R0","issue":77,"contract_impact":"none","adrs":[],"regression":[],"rollback":""}';
+  const body = [
+    '改动说明（示例，不要照抄）：',
+    '',
+    '```html',
+    '<!-- loopx-impact: ' + example + ' -->',
+    '```',
+    '',
+    '正文里也可以写 `<!-- loopx-impact: ' + example + ' -->` 作为说明。',
+    ''
+  ].join('\n');
+  fs.writeFileSync(path.join(dir, 'pr-body.txt'), body);
+  fs.writeFileSync(path.join(dir, 'impact.json'), JSON.stringify({ body, files: [{ path: 'tests/unit/issues/issue-19.test.js' }] }));
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    // 未声明的 R1 会继续走 Goal/收据门禁（未登记 Goal 同样阻断），
+    // 关键是它不能被误读成 Issue #77 的 R0 声明。
+    const out = r.stdout + r.stderr;
+    assert.match(out, /缺少 loopx-impact 标记/, '示例标记被剥离后应视为未声明');
+    assert.doesNotMatch(out, /属于 Issue #77/, '反引号里的示例不得被当作他人 Issue 的声明');
+    assert.doesNotMatch(out, /impact:R0/, '示例 R0 不得生效');
+  } finally { h.cleanup(dir); }
+});
+
 test('impact:R1 缺少随 PR 变更的复现测试 → merge 非 0', () => {
   const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19' });
   setImpact(dir, { level: 'R1', issue: 19, contract_impact: 'none', adrs: [], regression: ['tests/unit/issues/issue-19.test.js'], rollback: '' }, ['bin/loopx-flow']);

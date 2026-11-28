@@ -197,6 +197,46 @@ test('pr create --issue 只在 LoopX 严格收据存在时才引用本地 gate-r
   }
 });
 
+test('pr create --issue 按 goal 读取门禁证据，避免并发 check 交叉覆盖', () => {
+  const dir = sandbox.makeSandbox('issue-pr-scoped-evidence-');
+  try {
+    const bodyFile = path.join(dir, 'pr-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "create" ]]; then cat > "' + bodyFile + '"; exit 1; fi',
+      'exit 0'
+    ].join('\n'));
+    sandbox.mockLoopx(dir, 'exit 0');
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+    const gates = ['typecheck', 'lint', 'build', 'test'].map((name) => ({ name, status: 'passed', exit_code: 0 }));
+    fs.mkdirSync(path.join(dir, '.loopx/state'), { recursive: true });
+    // 无后缀文件会被同一 checkout 里另一个 Goal 的 check 覆盖；本 Goal 必须读带作用域的文件。
+    fs.writeFileSync(path.join(dir, '.loopx/state/gate-results.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: 'f'.repeat(40),
+      gates: gates.map((g) => ({ ...g, status: 'failed', exit_code: 1 }))
+    }));
+    fs.writeFileSync(path.join(dir, '.loopx/state/gate-results-issue-49-goal.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0', head, gates
+    }));
+    const res = sandbox.run(dir, ['pr', 'create', '--issue', '49']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    for (const name of ['typecheck', 'lint', 'build', 'test']) {
+      assert.match(body, new RegExp('`npm run ' + name + '` \\| PASSED'), body);
+    }
+    assert.doesNotMatch(body, /FAILED/, '被其他 Goal 覆盖的无后缀证据不得混入');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('pr create --issue --regression 覆盖默认复现测试路径', () => {
   const dir = sandbox.makeSandbox('issue-pr-regression-');
   try {

@@ -1636,13 +1636,18 @@ fs.writeFileSync(file, JSON.stringify(d, null, 2));
     # 把本次实测固化为 PR 可直接引用的证据（带 head，避免用旧结果冒充新提交）。
     local gate_state_dir="$PROJECT_ROOT/.loopx/state" # loopx-allow: run-state dir under the project, ignored by git
     mkdir -p "$gate_state_dir"
+    local gate_scope="${feature:-$resolved_goal}" gate_scope_file=""
+    if [[ -n "$gate_scope" ]]; then
+        gate_scope_file="$gate_state_dir/gate-results-${gate_scope//[^A-Za-z0-9._-]/_}.json"
+    fi
     node -e '
 const fs = require("fs");
-const [src, dst, head] = process.argv.slice(1);
+const [src, head, ...dsts] = process.argv.slice(1);
 const d = JSON.parse(fs.readFileSync(src, "utf8"));
 d.head = head;
-fs.writeFileSync(dst, JSON.stringify(d, null, 2));
-' "$gate_results_file" "$gate_state_dir/gate-results.json" "$(git -C "$PROJECT_ROOT" rev-parse HEAD 2>/dev/null || echo '')"
+for (const dst of dsts) fs.writeFileSync(dst, JSON.stringify(d, null, 2));
+' "$gate_results_file" "$(git -C "$PROJECT_ROOT" rev-parse HEAD 2>/dev/null || echo '')" \
+        "$gate_state_dir/gate-results.json" ${gate_scope_file:+"$gate_scope_file"}
     if [[ "$gate_failed" -ne 0 ]]; then
         if [[ -n "$feature" ]]; then
             echo -e "${RED}[-] [FAIL-CLOSED] 四大硬门禁未全绿；仍会写 05-evidence 的 failed/not_run 实测，但禁止进入交付。${NC}" >&2
@@ -2168,9 +2173,10 @@ HELPTXT
                     exit 1
                 fi
                 local -a body_args=(--generate-pr-body --issue-body-file "$issue_body_file" --impact "$impact" --goal-id "$goal_id")
-                local gate_evidence="$PROJECT_ROOT/.loopx/state/gate-results.json" # loopx-allow: check 固化的实测证据
+                local gate_evidence
+                gate_evidence="$(gate_evidence_path "$feature" "$goal_id")"
                 if [[ -f "$gate_evidence" ]]; then
-                    # 本地 gate-results.json 可被手工伪造：只有 LoopX 对该 Goal 存在严格收据时才写进 PR 验证矩阵。
+                    # 本地 gate-results 可被手工伪造：只有 LoopX 对该 Goal 存在严格收据时才写进 PR 验证矩阵。
                     if run_loopx change-quality verify --goal-id "$goal_id" --format json >/dev/null 2>&1; then
                         body_args+=(--gate-results "$gate_evidence")
                     else
@@ -2362,7 +2368,8 @@ fs.writeFileSync(file, JSON.stringify({
                     exit 1
                 fi
                 local -a upd_args=(--generate-pr-body --issue-body-file "$upd_body_file" --impact "$upd_impact" --goal-id "$upd_goal")
-                local upd_gate_evidence="$PROJECT_ROOT/.loopx/state/gate-results.json" # loopx-allow: check 固化的实测证据
+                local upd_gate_evidence
+                upd_gate_evidence="$(gate_evidence_path "$feature" "$upd_goal")"
                 if [[ -f "$upd_gate_evidence" ]]; then
                     # 同上：本地证据必须由 LoopX 严格收据背书，否则不写进 PR 正文。
                     if run_loopx change-quality verify --goal-id "$upd_goal" --format json >/dev/null 2>&1; then
@@ -2629,8 +2636,21 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
 '
 }
 
-# loopx-impact 标记选取的唯一实现：按本分支 Issue 编号优先，匹配不到才兜底取最后一条
-# （PR 正文可能内嵌 Issue 正文自带的标记；生成标记永远追加在末尾）。输出选中标记 JSON。
+# check 固化的门禁实测证据路径：优先按 feature/goal 区分的文件，避免同一 checkout 内
+# 不同 Goal 并发 check 交叉覆盖（head 绑定只能事后发现，不能防止改写）。
+gate_evidence_path() {
+    local feature="$1" goal_id="$2" state_dir="$PROJECT_ROOT/.loopx/state" scope # loopx-allow: run-state dir under the project, ignored by git
+    scope="${feature:-$goal_id}"
+    if [[ -n "$scope" ]]; then
+        local scoped="$state_dir/gate-results-${scope//[^A-Za-z0-9._-]/_}.json"
+        if [[ -f "$scoped" ]]; then printf '%s' "$scoped"; return 0; fi
+    fi
+    printf '%s' "$state_dir/gate-results.json"
+}
+
+# loopx-impact 标记选取的唯一实现：跳过围栏/行内代码里的示例标记，按本分支 Issue 编号匹配；
+# 多条却都不匹配时视为未声明（fail-closed），只有唯一一条无 issue 字段的旧标记才兜底。
+# 输出选中标记 JSON。
 pr_impact_marker_json() {
     local pr_id="$1" issue_id="$2" body
     body="$(gh pr view "$pr_id" --json body --jq '.body // ""' 2>/dev/null || true)"
@@ -2639,19 +2659,35 @@ pr_impact_marker_json() {
 let raw = "";
 process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
   const issueId = String(process.argv[1] || "");
+  // 只认正文里的真实声明：围栏代码块与行内 code span 里的示例标记不是声明。
+  let text = String(raw);
+  text = text.replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1[^\n]*$/gm, "");
+  const open = text.search(/^[ \t]*(```|~~~)[^\n]*$/m);
+  if (open >= 0) text = text.slice(0, open);
+  text = text.replace(/`[^`\n]*`/g, "");
   const re = /<!--\s*loopx-impact:\s*(\{[\s\S]*?\})\s*-->/g;
   const found = [];
   let m;
-  while ((m = re.exec(raw)) !== null) {
-    try { found.push(JSON.parse(m[1])); } catch (e) { found.push(null); }
+  while ((m = re.exec(text)) !== null) {
+    let parsed = null;
+    try { parsed = JSON.parse(m[1]); } catch (e) { parsed = null; }
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) found.push(parsed);
   }
   let pick = null;
   if (issueId) {
-    for (let i = found.length - 1; i >= 0; i -= 1) {
-      if (found[i] && String(found[i].issue || "") === issueId) { pick = found[i]; break; }
+    for (let i = found.length - 1; i >= 0 && !pick; i -= 1) {
+      if (String(found[i].issue || "") === issueId) pick = found[i];
     }
+    if (!pick && found.length) {
+      const last = found[found.length - 1];
+      // 显式声明了别的 Issue 时返回它，让合并侧以 ISSUE_MISMATCH 硬阻断；
+      // 未声明 issue 的旧标记只在唯一时才兜底，多条并存视为未声明。
+      if (String(last.issue || "")) pick = last;
+      else if (found.length === 1) pick = last;
+    }
+  } else if (found.length) {
+    pick = found[found.length - 1];
   }
-  if (!pick) pick = found.length ? found[found.length - 1] : null;
   if (pick) process.stdout.write(JSON.stringify(pick));
 });
 ' "$issue_id"
@@ -3833,6 +3869,13 @@ process.stdin.on("data", (chunk) => { raw += chunk; }).on("end", () => {
                 echo -e "  3. loopx-flow review <pr_id>"
                 echo -e "  4. loopx-flow release-approve <pr_id> --prepare"
                 echo -e "  5. loopx-flow merge <pr_id> --goal-id $goal_id"
+            elif [[ "$impact" == "R0" ]]; then
+                # R0 不建 Goal/分支/Receipt，提示必须与前面的 fail-closed 约束一致。
+                echo -e "  - impact:R0（纯文档/隔离配置）按 ADR-0023 不建 Goal、不建分支、不跑 check；Gate2 仍是必需项："
+                echo -e "  1. git checkout -b fix/issue-$issue_id 并完成文档改动"
+                echo -e "  2. loopx-flow pr create --issue $issue_id --impact R0"
+                echo -e "  3. loopx-flow review <pr_id>"
+                echo -e "  4. loopx-flow release-approve <pr_id> --prepare（Owner 发布 gate=2 评论后 merge）"
             else
                 echo -e "  首次接入: loopx-flow issue $issue_id --init-goal（创建 issue-$issue_id-goal）"
                 echo -e "  或指定既有 Goal: loopx-flow issue $issue_id --goal-id <gid>"

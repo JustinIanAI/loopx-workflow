@@ -173,6 +173,19 @@ test('2d. impact:R0 不允许 --init-goal / --execute（ADR-0023：R0 0 Goal、�
   }
 });
 
+test('2e. impact:R0 dry-run 的下一步提示不得引导 --init-goal（与 fail-closed 约束一致）', () => {
+  const dir = setup({ issue: { body: '- **Impact**: R0\n' } });
+  try {
+    const res = run(dir, ['issue', '123']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.doesNotMatch(res.stdout, /--init-goal/, 'R0 不允许建 Goal，提示不能与真实约束冲突');
+    assert.match(res.stdout, /pr create --issue 123 --impact R0/);
+    assert.match(res.stdout, /Gate2/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('3. invalid impact fails closed (CLI value and Issue body value)', () => {
   const cliDir = setup();
   try {
