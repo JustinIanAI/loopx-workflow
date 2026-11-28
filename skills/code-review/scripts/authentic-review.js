@@ -189,6 +189,9 @@ const STAGE_STATE_SCHEMA = 'loopx_flow_review_stage_state_v1';
 const MAX_STAGE_ATTEMPTS = 3;
 const RETRY_BACKOFF_BASE_MS = 2000;
 const RETRY_BACKOFF_CAP_MS = 30000;
+// 重试下限：剩余额度低于 min(60s, 10% 单次预算) 时不再发车——那只会换来一条必失败的
+// 「ETIMEDOUT after Nms」，白花一次 agent 进程启动。上限 60s 保证默认 600s 预算下不为几秒额度重启进程。
+const RETRY_MIN_TIMEOUT_MS = 60000;
 const HEARTBEAT_INTERVAL_MS = 15000;
 
 function reviewStateDir(repoRoot, pr) {
@@ -457,9 +460,13 @@ async function runStageWithState(options) {
   let retryBudgetExhausted = false;
   const retryBudgetMs = resolveRetryBudgetMs(budgetMs);
   const stageStartedMs = Date.now();
-  // 每轮实际可用超时：首轮为完整单次预算，重试轮按剩余总预算裁剪，
-  // 让 `retryBudgetMs` 保持硬上限（ADR-0017 D2），而不是「剩余为正就再发一整份」。
-  let attemptTimeoutMs = budgetMs;
+  // 每轮实际可用超时：首轮也受 `retryBudgetMs` 约束（REVIEW_RETRY_BUDGET_MS 小于单次预算时
+  // 上限必须真正生效），重试轮按剩余总预算裁剪，让 `retryBudgetMs` 保持硬上限（ADR-0017 D2），
+  // 而不是「剩余为正就再发一整份」。
+  let attemptTimeoutMs = Math.min(budgetMs, retryBudgetMs);
+  // 退化重试下限：剩余额度小到注定只会换来一条「ETIMEDOUT after Nms」时不再发车，
+  // 避免浪费一次 agent 进程启动并把与配置无关的数字暴露给使用者（#105 复审 P2）。
+  const minRetryTimeoutMs = Math.min(RETRY_MIN_TIMEOUT_MS, budgetMs * 0.1);
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     attemptsUsed = attempt;
     const startedMs = Date.now();
@@ -582,11 +589,11 @@ async function runStageWithState(options) {
     // 退避发生在下一轮之前，必须计入硬上限；否则真实墙钟会越过 retryBudgetMs。
     const backoff = Math.min(backoffBaseMs * Math.pow(2, attempt - 1), RETRY_BACKOFF_CAP_MS);
     const remainingBudgetMs = retryBudgetMs - elapsedTotal - backoff;
-    if (remainingBudgetMs <= 0) {
+    if (remainingBudgetMs <= minRetryTimeoutMs) {
       retryBudgetExhausted = true;
       writeStageState(repoRoot, pr, stage, { status: 'failed', error_class: errorClass, error_detail: detail, elapsed_ms: elapsed });
       appendPipelineLog(repoRoot, pr,
-        `stage=${stage} attempt=${attempt} event=retry_budget_exhausted elapsed_total_ms=${elapsedTotal} retry_budget_ms=${retryBudgetMs} backoff_ms=${backoff} next_budget_ms=0 reason=no_remaining_budget`);
+        `stage=${stage} attempt=${attempt} event=retry_budget_exhausted elapsed_total_ms=${elapsedTotal} retry_budget_ms=${retryBudgetMs} backoff_ms=${backoff} min_retry_timeout_ms=${minRetryTimeoutMs} next_budget_ms=0 reason=insufficient_remaining_budget`);
       break;
     }
     attemptTimeoutMs = Math.min(budgetMs, remainingBudgetMs);

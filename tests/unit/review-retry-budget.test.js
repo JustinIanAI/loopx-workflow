@@ -118,6 +118,37 @@ test('非法 REVIEW_RETRY_BUDGET_MS 在加载期 Fail-Closed', () => {
   assert.match(r.stderr, /REVIEW_RETRY_BUDGET_MS/);
 });
 
+test('REVIEW_RETRY_BUDGET_MS 小于单次预算时，首轮也被裁到该上限', async () => {
+  const sbx = sandbox('retry-budget-first-clamp-');
+  try {
+    // timeoutMs=1000 但总预算 300ms：首轮必须只跑 300ms —— 否则「硬上限」只对重试轮成立。
+    const r = await runWith(sbx, { delayMs: 1000, timeoutMs: 1000, env: '300' });
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.retry_budget_ms, 300);
+    const log = fs.readFileSync(pipelineLogPath(sbx.dir, 42), 'utf8');
+    const first = log.match(/attempt=1\b[^\n]*event=start[^\n]*timeout_ms=(\d+)/);
+    assert.ok(first, '首轮必须留下 start 记录');
+    assert.strictEqual(Number(first[1]), 300, '首轮超时必须等于总预算上限');
+    const exhausted = log.match(/event=retry_budget_exhausted[^\n]*min_retry_timeout_ms=(\d+)[^\n]*reason=insufficient_remaining_budget/);
+    assert.ok(exhausted, '剩余额度不足时必须按退化下限停机并记录原因');
+  } finally { sbx.restore(); }
+});
+
+test('剩余额度低于退化下限 → 不发第二轮（避免必失败的 7ms 级调用）', async () => {
+  const sbx = sandbox('retry-budget-floor-');
+  try {
+    // timeoutMs=100 → 退化下限 min(60000, 10) = 10ms；总预算 110ms：
+    // 首轮花 ~100ms + 退避 1ms 后只剩 ~9ms < 10ms，必须直接判耗尽而不是起第二轮。
+    const r = await runWith(sbx, { delayMs: 100, timeoutMs: 100, env: '110' });
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.attempts, 1, '剩余额度不足下限时不得再起一轮');
+    assert.strictEqual(r.retry_budget_exhausted, true);
+    const log = fs.readFileSync(pipelineLogPath(sbx.dir, 42), 'utf8');
+    assert.doesNotMatch(log, /attempt=2\b[^\n]*event=start/, '不得留下第二轮 start 记录');
+    assert.match(log, /event=retry_budget_exhausted[^\n]*min_retry_timeout_ms=10[^\n]*reason=insufficient_remaining_budget/);
+  } finally { sbx.restore(); }
+});
+
 test('退避计入总预算硬上限：剩余额度按 elapsed + backoff 裁剪', async () => {
   const sbx = sandbox('retry-budget-backoff-');
   try {
