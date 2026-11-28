@@ -157,7 +157,7 @@ test('2c. 非法 --reproduction / --scope / --comment-value 本地 fail-closed�
 });
 
 test('2d. impact:R0 不允许 --init-goal / --execute（ADR-0023：R0 0 Goal、不建分支）', () => {
-  const dir = setup();
+  const dir = setup({ issue: { body: '- **Impact**: R0\n' } });
   try {
     for (const args of [
       ['issue', '123', '--impact', 'R0', '--init-goal'],
@@ -270,7 +270,7 @@ test('5. --init-goal bootstraps once, enables strict change-quality, and is idem
 test('6. --execute creates the fix/issue-<id> branch through caller-repo-branch', () => {
   const dir = setup();
   try {
-    const res = run(dir, ['issue', '123', '--execute', '--goal-id', 'issue-123-goal', '--impact', 'R1']);
+    const res = run(dir, ['issue', '123', '--execute', '--goal-id', 'issue-123-goal', '--impact', 'R2']);
     assert.strictEqual(res.status, 0, res.stderr);
     const log = calls(dir);
     assert.match(log, /caller-repo-branch --repo-path .* --repo owner\/repo --issue-ref 123 --base-branch main --issue-branch fix\/issue-123 --validation-command npm run test --execute --format json/);
@@ -375,6 +375,18 @@ test('2g. Issue 正文围栏/行内 code 里的示例 impact 标记不是分级�
     const res = run(dir, ['issue', '123']);
     assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
     assert.match(res.stdout, /impact:R2/, '代码块里的示例标记不得被当成真实分级');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('2h. --impact 低于 Issue 正文声明的分级 → fail-closed（与 pr create 对齐）', () => {
+  const dir = setup();
+  try {
+    const res = run(dir, ['issue', '123', '--impact', 'R1']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /低于 Issue #123 声明的 R2/);
+    assert.strictEqual(calls(dir), '', '降级必须在调用 LoopX 之前阻断');
   } finally {
     sandbox.cleanup(dir);
   }

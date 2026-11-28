@@ -2311,10 +2311,16 @@ HELPTXT
                 fi
                 local impact_marker_json
                 impact_marker_json="$(build_impact_marker_json "$issue_id" "$impact" "$contract_impact" "$adrs_json" "$regressions_json" "{}" "$contract_rationale")"
+                local meta_marker=""
+                # R0 按 ADR-0023 不建 Goal：正文里写一个不存在的 Goal 会让 merge 的补偿
+                # 与审计误判（重复 bootstrap / 长期悬挂的 meta Goal）。
+                if [[ "$impact" != "R0" ]]; then
+                    meta_marker="<!-- loopx-meta: {\"goal_id\":\"${goal_id}\"} -->
+"
+                fi
                 pr_body="${pr_body}
 
-<!-- loopx-meta: {\"goal_id\":\"${goal_id}\"} -->
-<!-- loopx-impact: ${impact_marker_json} -->"
+${meta_marker}<!-- loopx-impact: ${impact_marker_json} -->"
             else
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature")"
             fi
@@ -2435,6 +2441,14 @@ fs.writeFileSync(file, JSON.stringify({
                 fi
                 if [[ "$current_branch" =~ ^fix/issue-([0-9]+) && "${BASH_REMATCH[1]}" != "$upd_issue" ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] 当前分支 $current_branch 与 --issue $upd_issue 不一致。${NC}" >&2
+                    exit 1
+                fi
+                # 目标 PR 也必须属于这个 Issue：否则可以站在 fix/issue-49 上把别的 Issue 的 PR
+                # 正文重写成 issue:49 标记，问题要到 merge 才以 ISSUE_MISMATCH 暴露。
+                local upd_pr_head
+                upd_pr_head="$(gh pr view "$pr_id" --json headRefName --jq '.headRefName // ""' 2>/dev/null || true)"
+                if [[ "$upd_pr_head" =~ ^fix/issue-([0-9]+) && "${BASH_REMATCH[1]}" != "$upd_issue" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] PR #$pr_id 的 head 分支 $upd_pr_head 与 --issue $upd_issue 不一致。${NC}" >&2
                     exit 1
                 fi
                 # Goal 继承：显式 --goal-id > 现有 PR 的 loopx-meta > 默认 issue-<id>-goal。
@@ -3060,7 +3074,7 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
                 local adr_rationale
                 adr_rationale="$(node -e 'try { const d = JSON.parse(process.argv[1]); process.stdout.write(String(d.contract_rationale || "")); } catch (e) {}' "$marker")"
                 if [[ -z "$(printf '%s' "$adr_rationale" | tr -d '[:space:]')" ]]; then
-                    echo -e "${RED}[-] [FAIL-CLOSED] impact:R2 且 contract_impact=changed，但 adrs[] 没有一份随本 PR 变更。${NC}" >&2
+                    echo -e "${RED}[-] [FAIL-CLOSED] [ADR_NOT_IN_DIFF] impact:R2 且 contract_impact=changed，但 adrs[] 没有一份随本 PR 变更。${NC}" >&2
                     echo -e "    💡 让该 ADR 随本 PR 更新，或用 --contract-rationale 说明既有 ADR 为何仍然适用。${NC}" >&2
                     return 1
                 fi
@@ -3223,9 +3237,17 @@ cmd_merge() {
             exit 1
         fi
         if [[ -n "$impact_probe" ]]; then
-            impact_active="true"
-            impact_issue="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && d.issue !== undefined) process.stdout.write(String(d.issue)); } catch (e) {}' "$impact_probe")"
-            if [[ ! "$impact_issue" =~ ^[0-9]+$ ]]; then impact_issue=""; fi
+            local probe_issue
+            probe_issue="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && d.issue !== undefined) process.stdout.write(String(d.issue)); } catch (e) {}' "$impact_probe")"
+            if [[ ! "$probe_issue" =~ ^[0-9]+$ ]]; then probe_issue=""; fi
+            # Feature PR 正文里引用一段示例标记（围栏外）不该被当成 Issue 交付：
+            # 这类 PR 没有 issue 声明，走 Feature 胶囊/Gate1 即可；Issue 交付的标记一定带 issue。
+            if [[ -z "$probe_issue" && "$head_ref" =~ ^feature/ ]]; then
+                echo -e "    ${YELLOW}[i] feature 分支上的 loopx-impact 标记未声明 issue，按 Feature PR 处理（不套用 Issue 交付义务）。${NC}"
+            else
+                impact_active="true"
+                impact_issue="$probe_issue"
+            fi
         fi
     fi
     # 非 fix/* 分支但 Goal 是每 Issue Goal（issue-<id>-goal）：这仍是 Issue 交付。
@@ -3804,14 +3826,17 @@ cmd_archive() {
 
 # Issue 修复管线的 Goal 是否已登记（项目 registry 或全局 registry 任一命中即可）。
 issue_goal_registered() {
-    local gid="$1"
+    local gid="$1" project_root="${2:-}"
     node -e '
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const gid = process.argv[1];
 // 与 doctor 同源：显式 registry、~/.loopx 全局 registry、CODEX_HOME 下的全局 registry 都要认。
-const files = [process.argv[2], path.join(os.homedir(), ".loopx", "registry.global.json"),
+// --project 指向的项目也要读：Goal 是 bootstrap 到那个项目的，只读调用方 checkout
+// 会让 `issue <id> --project <other> --init-goal` 每次都重复 bootstrap。
+const files = [process.argv[2], process.argv[4] ? path.join(process.argv[4], ".loopx", "registry.json") : "",
+  path.join(os.homedir(), ".loopx", "registry.global.json"),
   process.argv[3] ? path.join(process.argv[3], "loopx", "registry.global.json") : ""].filter(Boolean);
 for (const file of files) {
   let data = {};
@@ -3820,13 +3845,14 @@ for (const file of files) {
   if (hit) process.exit(0);
 }
 process.exit(1);
-' "$gid" "$LOOPX_REGISTRY_PATH" "$(wf_codex_home)"
+' "$gid" "$LOOPX_REGISTRY_PATH" "$(wf_codex_home)" \
+        "$project_root"
 }
 
 # 为 Issue 修复创建（或幂等复用）每 Issue Goal，并启用 change-quality 严格收据。
 issue_ensure_goal() {
     local gid="$1" title="$2" project_root="${3:-$PROJECT_ROOT}"
-    if issue_goal_registered "$gid"; then
+    if issue_goal_registered "$gid" "$project_root"; then
         echo -e "    ${YELLOW}[i] Goal ${gid} 已登记，跳过 bootstrap${NC}"
     else
         echo -e "${BLUE}==> 初始化每 Issue Goal: ${gid}${NC}"
@@ -3978,7 +4004,16 @@ process.stdout.write(String(d.title ?? ""));
         exit 1
     fi
     if [[ -n "$impact" && -n "$issue_impact_raw" && "$impact" != "$issue_impact_raw" ]]; then
-        echo -e "    ${YELLOW}[WARN] CLI --impact $impact 覆盖 Issue body 的 $issue_impact_raw${NC}"
+        # 与 pr create --issue 对齐：上调可以，下调会让 R2 的 rollback/ADR 义务消失。
+        local issue_declared_rank="" cli_impact_rank=""
+        case "$issue_impact_raw" in R0) issue_declared_rank=0 ;; R1) issue_declared_rank=1 ;; R2) issue_declared_rank=2 ;; esac
+        case "$impact" in R0) cli_impact_rank=0 ;; R1) cli_impact_rank=1 ;; R2) cli_impact_rank=2 ;; esac
+        if [[ -n "$issue_declared_rank" && -n "$cli_impact_rank" && "$cli_impact_rank" -lt "$issue_declared_rank" ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] --impact $impact 低于 Issue #$issue_id 声明的 ${issue_impact_raw}：不能降级。${NC}" >&2
+            echo -e "    💡 若确实需要下调，先修正 Issue 正文的分级（ADR-0023：Issue 是分级的事实来源）。${NC}" >&2
+            exit 1
+        fi
+        echo -e "    ${YELLOW}[WARN] CLI --impact $impact 上调覆盖 Issue body 的 $issue_impact_raw${NC}"
     fi
     if [[ -z "$impact" ]]; then
         impact="${issue_impact_raw:-R1}"

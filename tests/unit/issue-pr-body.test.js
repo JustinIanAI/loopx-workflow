@@ -581,3 +581,49 @@ test('pr create 在 fix/issue-<id> 分支未传 --issue 时自动按 Issue 模�
     sandbox.cleanup(dir);
   }
 });
+
+test('pr update --issue 目标 PR 的 head 分支属于别的 Issue → fail-closed', () => {
+  const dir = sandbox.makeSandbox('issue-pr-wrong-pr-');
+  try {
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  if [[ "$*" == *"headRefName"* ]]; then echo "fix/issue-77"; exit 0; fi',
+      '  printf "%s" \'<!-- loopx-impact: {"level":"R1","issue":49,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-49.test.js"],"rollback":"revert"} -->\'',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /fix\/issue-77 与 --issue 49 不一致/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr create --issue 在 impact:R0 时不写 loopx-meta（R0 没有 Goal）', () => {
+  const dir = sandbox.makeSandbox('issue-pr-r0-meta-');
+  try {
+    const bodyFile = path.join(dir, 'pr-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "create" ]]; then cat > "' + bodyFile + '"; exit 1; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    sandbox.run(dir, ['pr', 'create', '--issue', '49', '--impact', 'R0']);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    assert.match(body, /"level":"R0"/);
+    assert.doesNotMatch(body, /loopx-meta/, 'R0 不建 Goal，正文不得声明一个不存在的 Goal');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});

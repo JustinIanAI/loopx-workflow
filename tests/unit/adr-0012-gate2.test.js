@@ -974,3 +974,20 @@ test('impact:R2 + changed 但声明的 ADR 不在 diff：需 contract_rationale 
     assert.match(r.stderr, /未登记|未被本 PR 变更/, '改为在 Goal 门或其他检查 fail-closed');
   } finally { h.cleanup(reasoned.dir); }
 });
+
+test('feature 分支上未声明 issue 的 loopx-impact 标记不套用 Issue 交付义务', () => {
+  const { dir, contractSha } = setup({ mode: 'single_owner', headRef: 'feature/' + FEATURE });
+  registerGoal(dir, FEATURE + '-goal');
+  fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment(contractSha));
+  fs.writeFileSync(path.join(dir, 'pr-body.txt'), '<!-- loopx-impact: {"level":"R1"} -->');
+  fs.writeFileSync(path.join(dir, 'impact.json'), JSON.stringify({
+    body: '<!-- loopx-impact: {"level":"R1"} -->',
+    files: [{ path: 'tests/unit/issues/issue-19.test.js' }]
+  }));
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.doesNotMatch(r.stderr, /缺少 loopx-impact 标记|回归证据缺失/,
+      'Feature PR 引用示例标记不应被当成 Issue 交付');
+    assert.match(r.stdout + r.stderr, /按 Feature PR 处理/);
+  } finally { h.cleanup(dir); }
+});
