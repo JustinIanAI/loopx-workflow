@@ -12,7 +12,7 @@
 - **分支 2（否决）: 增强 5-Block 模板 + 注入门禁输出** — 仅解决 Block 3/4 静态文案，审查语义仍由 bash 拼装，无法产出逐文件 findings 与可复现反例，不满足"与上游 #7545 同构"目标。
 - **分支 3（否决）: 内嵌 LLM API 直调** — 重复造审查 agent 轮子，绕过 Codex CLI 的沙箱与工具链，且违背"不指定 LLM、使用默认"的用户约束。
 
-## 2. 关键设计决策
+## 2. 决策要点摘要
 - **D1 审查者外部化**: review 语义由外部 model agent（codex exec）产出，loopx-flow 只做编排、锚定与核验 — 与上游 loopx-project/loopx 的 model_agent 模式同构。
 - **D2 Fail-Closed 报告**: codex 不可用/超时/输出不可解析 → 5-Block 输出 `NOT_VERIFIED` 且 `loopx-flow review` 退出非 0；严禁静默降级为伪 PASSED。
 - **D3 head 锚定**: 审查包携带 `head_oid`；发布前重读 `gh pr view` 校验 head 未漂移，漂移则要求复审。
