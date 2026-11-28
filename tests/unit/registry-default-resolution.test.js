@@ -109,6 +109,52 @@ test('E. `loopx status` 报 ok:false 且退出码非 0，但输出了 registry �
   } finally { h.cleanup(dir); }
 });
 
+// H/I 是 #111 复审反对意见的回归锁：评审担心「真实 ok:false 载荷没有 projection_envelope，
+// 于是本 PR 声称修的场景仍然 fail-closed」。实测 loopx 2.3.0 的两种 ok:false（registry 内
+// 既有契约错误 / registry 文件缺失）都带 projection_envelope.schema_version 与 registry 字段，
+// 因此按输出解析成立；真正会被拒的是缺 envelope 的非本机契约载荷。
+test('H. 真实 loopx 2.3.0 `ok:false` 载荷（含 projection_envelope + registry）→ 按输出解析放行', () => {
+  const { dir, files } = sandbox();
+  try {
+    dropLocalRegistry(dir);
+    // 2026-11-29 在 loopx 2.3.0 上实测 `loopx --format json status`（registry 内含既有契约错误，
+    // ok:false 且退出码 1）后裁剪到本消费方关心的字段；未改动用例依赖的任何值。
+    fs.writeFileSync(files.status, JSON.stringify({
+      ok: false,
+      registry: files.globalRegistry,
+      runtime_root: path.join(dir, '.loopx-runtime'),
+      goal_count: 0,
+      run_count: 0,
+      contract_summary: { errors: 1, warnings: 1, checks: 3 },
+      contract_errors: ['registry file does not exist'],
+      contract_errors_total_count: 1,
+      projection_envelope: {
+        schema_version: 'loopx_projection_envelope_v0',
+        projection: 'status',
+        complete: true,
+        alert: false,
+      },
+    }));
+    fs.writeFileSync(files.statusExit1, '');
+    const r = h.run(dir, ['todo', 'list'], { LOOPX_REGISTRY: '' });
+    assert.strictEqual(r.status, 0, '真实 ok:false 载荷仍带 envelope，必须按输出解析：' + r.stdout + r.stderr);
+    assert.match(r.stderr, /改用 LoopX 运行时 registry/);
+    assert.match(calls(files), new RegExp('--registry ' + files.globalRegistry));
+  } finally { h.cleanup(dir); }
+});
+
+test('I. 载荷缺 projection_envelope（非本机契约）→ fail-closed，禁止只凭 registry 字段放行', () => {
+  const { dir, files } = sandbox();
+  try {
+    dropLocalRegistry(dir);
+    fs.writeFileSync(files.status, JSON.stringify({ ok: false, registry: files.globalRegistry }));
+    const r = h.run(dir, ['todo', 'list'], { LOOPX_REGISTRY: '' });
+    assert.notStrictEqual(r.status, 0, '缺 envelope 的载荷不得被当成功解析');
+    assert.match(r.stderr, /schema_version 不在白名单/, '必须给出 schema 诊断');
+    assert.doesNotMatch(calls(files), /todo list/, 'fail-closed 时不得执行真实 todo 调用');
+  } finally { h.cleanup(dir); }
+});
+
 test('D. 显式指定且路径不存在 → fail-closed，且不探询', () => {
   const { dir, files } = sandbox();
   try {
