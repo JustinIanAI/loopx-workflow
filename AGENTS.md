@@ -74,7 +74,7 @@
 
 ## 管线 B: GitHub Issue 修复管线 (impact 分级)
 
-针对接收到的 GitHub Issue，运行 `loopx-flow issue <id> [--goal-id issue-<id>-goal] [--impact R0|R1|R2] [--execute]`（**目标态**：方括号内选项尚未在 `bin/loopx-flow` 落地，见上列生效状态说明）。默认 dry-run：调用 `loopx issue-fix feasibility` 读取 `decision.route` 与 `decision.reason_codes[]`；`fix_pr` 的 `issue-fix workflow-plan` 输出计划属**目标态**（`cmd_issue` 尚未调用），不建分支、不写 domain state。`--execute` 必须已绑定 Goal（或 `--init-goal`），才调用 `issue-fix caller-repo-branch --issue-branch fix/issue-<id>` 建/领分支；修复仍由 Agent 执行。
+针对接收到的 GitHub Issue，运行 `loopx-flow issue <id> [--goal-id issue-<id>-goal] [--impact R0|R1|R2] [--execute]`（**目标态**：方括号内选项尚未在 `bin/loopx-flow` 落地，见上列生效状态说明）。当前实现是 dry-run：调用 `loopx issue-fix feasibility`、只读 `decision.route` 输出路由与下一步提示（`decision.rationale` 仅展示），不建 Goal、不建分支、不写 domain state。**目标态**：另读 `decision.reason_codes[]` 作判级依据，并由 `issue-fix workflow-plan` 输出计划；`--execute` 必须已绑定 Goal（或 `--init-goal`），才调用 `issue-fix caller-repo-branch --issue-branch fix/issue-<id>` 建/领分支。修复仍由 Agent 执行。
 
 ### 影响分级（impact，不是路线命名）
 - **R0 Isolated**：纯文档 / Typo / 错误日志 / 模板 / 无行为影响的隔离配置。纯文档 PR 按 ADR-0006 不建 Goal、不跑 `check`，但仍必须 Gate2；出现任何代码文件即回到 R1。

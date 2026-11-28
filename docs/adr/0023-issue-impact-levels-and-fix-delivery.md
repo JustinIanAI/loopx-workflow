@@ -1,6 +1,6 @@
 # ADR-0023：Issue 修复的影响分级与交付检查
 
-- **状态**：Proposed（文档与规程已按本 ADR 回写；置 `Accepted` 需人类 Maintainer 在本 PR 的 Gate2 签批）
+- **状态**：Proposed（文档与规程已按本 ADR 回写）。**转正条件与 owner**：本 PR 经 Gate2 由人类 Maintainer（`accepted_by`）签批后，在同一签批动作内把本行改为 `Accepted` 并注明 head；若签批时未改，由下一次触及管线 B 的 R1/R2 交付在同一 PR 内完成转正，不另立长期 Goal。
 - **日期**：2026-11-28
 - **关联**：[ADR-0006](0006-document-code-change-governance.md)、[ADR-0011](0011-evidence-traceability-and-quality.md)、[ADR-0012](0012-delivery-authorization-and-recovery.md)、`REQ-ISSUE-PIPELINE-1`（合入前质量收据核验属于在途提案 ADR-0022 / PR #113，本 ADR 不建链接以免死链）
 
