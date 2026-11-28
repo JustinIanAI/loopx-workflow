@@ -63,6 +63,40 @@ test('01-decisions 为 PROPOSED → approve 仍可通过，并在授权后落款
   } finally { h.cleanup(dir); }
 });
 
+// #109 复审 P2：前置放宽后，frontmatter 胶囊第一次能走到落款写入；
+// 把 `- **Status**:` 贴在 `---` 之前会写坏 YAML，落款必须在块内替换/新增 `status:`。
+for (const [label, decisions, expect] of [
+  [
+    '已有 status 键',
+    '---\nstatus: PROPOSED\ntitle: Decisions\n---\n\n# Decisions\n\n- D1: 沿用现有命令形状\n',
+    /^---\nstatus: APPROVED BY HUMAN \([^\n]*\)\ntitle: Decisions\n---\n/,
+  ],
+  [
+    '无 status 键',
+    '---\ntitle: Decisions\n---\n\n# Decisions\n\n- D1: 沿用现有命令形状\n',
+    /^---\nstatus: APPROVED BY HUMAN \([^\n]*\)\ntitle: Decisions\n---\n/,
+  ],
+]) {
+  test(`frontmatter 胶囊落款（${label}）→ 写入块内且 YAML 结构完整`, () => {
+    const dir = h.makeSandbox(`gate1-fm-${label.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-`);
+    try {
+      const capsule = h.writeCapsule(dir, FEATURE, { decisions });
+      h.writeConfig(dir, 'independent');
+      h.publishSpecPackage(dir, FEATURE);
+      approveLoopxMock(dir);
+      h.ghGate1Mock(dir, { feature: FEATURE, sha: h.lockedShaFile(capsule.contractPath) });
+
+      const r = h.run(dir, ['approve', 'contract', FEATURE]);
+      assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+
+      const written = fs.readFileSync(decisionsPath(dir), 'utf8');
+      assert.match(written, expect, '落款必须写在 frontmatter 块内，且不得破坏闭合 ---');
+      assert.doesNotMatch(written, /^- \*\*Status\*\*:/m, 'frontmatter 胶囊不得用项目符号前置落款');
+      assert.doesNotMatch(written, /status: PROPOSED/, '原 status 值应被落款替换');
+    } finally { h.cleanup(dir); }
+  });
+}
+
 test('PROPOSED 决策下 --prepare 能打印签名模板，且零写入', () => {
   const { dir, capsule } = proposedCapsule('gate1-decisions-prepare-');
   try {
@@ -81,10 +115,13 @@ test('PROPOSED 决策下 --prepare 能打印签名模板，且零写入', () => 
 
 // 收紧谓词（#109 评审 P1）：放行「文件存在」会把人类显式否决的 REJECTED 一起盖成 APPROVED。
 // 三种既有写法都必须被识别：frontmatter `status:`、`- **Status**:`、`- **方案状态**：`。
+// 白名单口径（#109 复审 P1）：中文否决值与未知状态同样阻断，黑名单会漏掉它们。
 const NEGATIVE_DECISIONS = [
   ['项目符号 REJECTED', '# Decisions\n\n- **Status**: REJECTED\n\n- D1: 否决\n'],
   ['frontmatter REJECTED', '---\nstatus: REJECTED\n---\n\n# Decisions\n\n- D1: 否决\n'],
   ['方案状态 DEFERRED', '# Decisions\n\n- **方案状态**：DEFERRED\n\n- D1: 挂起\n'],
+  ['方案状态 中文否决', '# Decisions\n\n- **方案状态**：已否决（D3 被人类驳回）\n\n- D1: 否决\n'],
+  ['frontmatter 未知状态', '---\nstatus: FROZEN\n---\n\n# Decisions\n\n- D1: 未知状态不得放行\n'],
 ];
 
 for (const [label, decisions] of NEGATIVE_DECISIONS) {
@@ -116,7 +153,11 @@ for (const [label, decisions] of NEGATIVE_DECISIONS) {
 const GATE_CASES = [
   ['frontmatter APPROVED', '---\nstatus: APPROVED\n---\n\n# Decisions\n', true],
   ['frontmatter APPROVED BY HUMAN', '---\nstatus: APPROVED BY HUMAN (tester@2026-11-28)\n---\n\n# Decisions\n', true],
+  // 存量胶囊 hard-guard 的真实写法：反引号包裹且内嵌 `Status:` 标签，白名单必须先剥装饰再判定。
+  ['方案状态 反引号内嵌标签', '# Decisions\n\n- **方案状态**：`Status: APPROVED BY HUMAN`\n', true],
   ['项目符号 DISAPPROVED', '# Decisions\n\n- **Status**: DISAPPROVED\n', false],
+  ['方案状态 中文否决', '# Decisions\n\n- **Status**: APPROVED BY HUMAN (tester@2026-11-28)\n- **方案状态**：已否决\n', false],
+  ['frontmatter 未知状态', '---\nstatus: FROZEN\n---\n\n# Decisions\n', false],
 ];
 
 for (const [label, decisions, expectPass] of GATE_CASES) {

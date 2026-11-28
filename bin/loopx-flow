@@ -1273,9 +1273,23 @@ decisions_status_lines() {
     grep -i -E '^[[:space:]]*(status[[:space:]]*:|[-*][[:space:]]*\*\*(Status|方案状态)\*\*[[:space:]]*[:：])' "$1" 2>/dev/null || true
 }
 
-# 显式否决/挂起：任何状态行出现即阻断，宁可误拦也不覆盖人类否决。
+# 否决/未知状态：状态值必须落在白名单内，任何一行不在白名单即阻断。
+# 黑名单会漏掉中文载体（`已否决`/`挂起`/`驳回`）与未知状态，白名单天然 Fail-Closed（#109 复审）。
+DECISIONS_STATUS_WHITELIST_RE='^(proposed|draft|approved|待评审|草案|提议|已批准|进行中)'
 decisions_is_vetoed() {
-    decisions_status_lines "$1" | grep -q -i -E 'REJECTED|DEFERRED|SUPERSEDED|DECLINED'
+    local line value
+    while IFS= read -r line; do
+        [[ -z "${line//[[:space:]]/}" ]] && continue
+        if [[ "$line" == *：* ]]; then value="${line#*：}"; else value="${line#*:}"; fi
+        # 值可能带反引号/加粗符号，旧胶囊甚至会写 `方案状态：\`Status: APPROVED BY HUMAN\``；
+        # 去掉装饰与内嵌标签后再做白名单前缀判定（硬熔断胶囊 hard-guard 即此形态）。
+        value="$(printf '%s' "$value" \
+            | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/[`*"]//g' \
+                  -e 's/^[Ss][Tt][Aa][Tt][Uu][Ss][[:space:]]*:[[:space:]]*//' \
+            | tr '[:upper:]' '[:lower:]')"
+        grep -q -E "$DECISIONS_STATUS_WHITELIST_RE" <<< "$value" || return 0
+    done < <(decisions_status_lines "$1")
+    return 1
 }
 
 # 已批准：大小写无关 + 带词界，避免 `DISAPPROVED` 之类的子串误判为 APPROVED。
@@ -1523,8 +1537,24 @@ fs.writeFileSync(dst, text);
         # gate verify decisions 会把它当未批准（见 #109 评审）。
         if ! node -e '
 const fs=require("fs");const file=process.argv[1],op=process.argv[2],ts=process.argv[3];
-let text=fs.readFileSync(file,"utf8");const line="- **Status**: APPROVED BY HUMAN ("+op+"@"+ts+")";
-if (/^- \*\*Status\*\*: .*$/m.test(text)) text=text.replace(/^- \*\*Status\*\*: .*$/m,line); else text=line+"\n"+text;
+const stamp="APPROVED BY HUMAN ("+op+"@"+ts+")";
+let text=fs.readFileSync(file,"utf8");
+const bullet=/^- \*\*Status\*\*: .*$/m;
+if (bullet.test(text)) {
+  text=text.replace(bullet,"- **Status**: "+stamp);
+} else {
+  // frontmatter 胶囊（`---` 开头）必须在块内替换/新增 status 键；贴在 `---` 之前会写坏 YAML（#109 复审）。
+  const fm=/^(---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?=\r?\n|$))/.exec(text);
+  if (fm) {
+    const nl=fm[1].endsWith("\r\n")?"\r\n":"\n";
+    const lines=fm[2].split(/\r?\n/);
+    const idx=lines.findIndex((l)=>/^status[ \t]*:/i.test(l));
+    if (idx>=0) lines[idx]="status: "+stamp; else lines.unshift("status: "+stamp);
+    text=text.slice(0,fm.index)+fm[1]+lines.join(nl)+fm[3]+text.slice(fm.index+fm[0].length);
+  } else {
+    text="- **Status**: "+stamp+"\n"+text;
+  }
+}
 fs.writeFileSync(file,text);
 ' "$decision_file" "$principal" "$timestamp"; then
             echo "[-] [FAIL-CLOSED] 契约与 user_gate 已写入，但决策落款写失败（${decision_file}）。" >&2

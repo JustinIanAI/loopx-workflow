@@ -198,7 +198,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 | 阶段 | 人要留下的文件 | 命令 |
 |---|---|---|
 | 0 体检 | 无 | `doctor`，必要时 `init`（确认 `authorization_mode`） |
-| 1 实现取舍 | `01-decisions.md`，产品级取舍另写 ADR | `gate verify decisions` 只检查 APPROVED 标记 |
+| 1 实现取舍 | `01-decisions.md`，产品级取舍另写 ADR | `gate verify decisions` 检查 APPROVED 标记（否决优先、白名单口径；见第 5 节） |
 | 2 需求切片 | `02-prd.md` 列出 `REQ-*` 或 ADR | 若行为超出 PRD，先改 PRD |
 | 3 故事 | `03-stories.md` | 按独立可验证的业务结果与边界拆分（不设 diff 行数上限，禁止为减小行数切碎代码；增量 PR 须声明剩余 gap、下一 owner 与独立可测性） |
 | 4 规格包与断点 1 | `04-contract.md`（签名/不变量 + AC 矩阵/Scope/Verification Plan/依赖顺序）；`00-INDEX.md` 规格包视图 | `approve contract`（Specification Authorization） |
@@ -228,7 +228,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 8. 读最新 `user_gate` 授权记录：`decision-scope == other:goal:<当前 SHA>`、`decision_outcome=approve`、未被 supersede。
 9. 解析其 `--evidence` 固定串：`authorization_mode` 与 `loopx-workflow.config.json` 一致；`contract_sha` == 当前 SHA；`single_owner` 要求 `principal == 配置 accepted_by` 且 `risk_acceptance == accepted_by@accepted_at`；`independent` 要求 `principal` 等于 ADR-0012 `gate=1` 评论的 approver（评论在 `approve` 时核验）。缺键/值不一致非 0。`spec_commit` 只作追溯，不参与比对。
 
-`gate verify decisions` 只做文本标记检查，不计算指纹。标记须匹配 frontmatter `status: APPROVED`，或列表项里的 `Status` / `方案状态` 含 `APPROVED`。
+`gate verify decisions` 只做文本标记检查，不计算指纹。状态行统一取 frontmatter `status:`、列表项 `- **Status**:` 或 `- **方案状态**：` 三种载体（大小写无关）；判定规则（ADR-0025）：状态值必须落在白名单 `PROPOSED`/`DRAFT`/`APPROVED`/`待评审`/`草案`/`提议`/`已批准`/`进行中` 前缀内，任一状态行不在白名单（含 `REJECTED`/`DEFERRED`/`SUPERSEDED`/`DECLINED` 与中文 `已否决`/`挂起`/`驳回`）即 `GATE FAIL`（否决优先，未知状态 Fail-Closed）；`APPROVED` 判定带词界，`DISAPPROVED` 不算批准。`approve contract` 的前置同一口径：决策文件存在、除标题/分隔线外有正文、且未被否决；`APPROVED BY HUMAN` 落款由本命令在人工授权通过后写入，不作前置。
 
 `hard-guard` 胶囊里写过的 `docs/decisions/<feature>-decisions.md` 和 `.feat/specs/<feature>/tasks.md` 不是当前路径。不要按那份历史 PRD 恢复这两处。
 
