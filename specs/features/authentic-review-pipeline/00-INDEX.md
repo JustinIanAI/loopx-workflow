@@ -4,7 +4,7 @@
 - **Feature Name**: `authentic-review-pipeline`
 - **Branch**: `feature/authentic-review-pipeline`
 - **LoopX Goal**: `authentic-review-pipeline-goal`
-- **Current Status**: `Accepted (five-state; review pipeline gaps tracked in ADR-0017 (Proposed) / issue #15, R3)`；ADR-0017 若被否决或重写，gaps 回退到已 Accepted 的 ADR-0005 追踪
+- **Current Status**: `Accepted (five-state; review pipeline gaps tracked in ADR-0017 (Proposed) / issue #15, R3)`；ADR-0017 若被否决或重写，gaps 回退到已 Accepted 的 ADR-0013 五态口径并以 issue #15 继续追踪（ADR-0005 只约束扫描范围与正文真实性，不覆盖 review pipeline 缺口）
 - **Remediation**: pending R3
 - **Contract Status**: `DRAFT (Pending Approval)`
 
