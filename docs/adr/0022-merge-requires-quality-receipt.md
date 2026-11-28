@@ -20,7 +20,7 @@
 2. 开启后，`cmd_merge` 在「就绪度核验通过、二次 HEAD 一致」之后、`gh pr merge` 之前，调用一次
    `loopx change-quality verify --goal-id <feature>-goal --repo-path <PROJECT_ROOT> --base-ref <base> --format json`，
    要求 `ok === true`；否则 fail-closed 非 0，不进入合并。
-3. **生效范围由「能否解析出 feature 身份」决定**。身份来源：`feature/<name>` 或 `feat/<name>` 分支（本仓库两种命名并用）、PR body 的 `goal_id`、或显式 `loopx-flow merge <pr> <feature>` 参数。修复分支（`fix/<slug>`）不在本开关范围内：
+3. **生效范围由「能否解析出 feature 身份」决定**。身份来源：`feature/<name>` 或 `feat/<name>` 分支（本仓库两种命名并用）、PR body 的 `goal_id`、或显式 `loopx-flow merge <pr> <feature>` 参数。`feat/*` 只在**收据门禁内部**作为身份来源；`resolve_pr_feature`（Gate2 契约绑定等路径）仍只认 `feature/*` 与 `goal_id`，确保开关关闭态与今日行为逐字节一致。修复分支（`fix/<slug>`）不在本开关范围内：
    - 身份为空时**跳过核验并写审计记录**（终端说明「按 ADR-0022 D3 不适用」+ 如何显式纳入，同时追加 `.loopx/audit/merge-quality-receipt.log`），不 fail-closed——否则一次开启会阻断整条 issue 修复车道；
    - 跳过判定**先于**远程基线解析：跳过路径不得因无 `origin` 默认基线而被非 0 阻断；
    - 跳过不是隐式降级：跳过行必须出现且可追溯；issue 修复若已绑定 Goal，应通过 `loopx-flow merge <pr> <feature>` 显式纳入核验；

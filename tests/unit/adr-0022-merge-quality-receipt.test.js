@@ -196,7 +196,8 @@ test('开关开启 + 无远程基线 → fail-closed，不回退 base-ref main',
 // #113 复审 P1：适用性不得由分支名前缀的解析结果决定——本仓库同时使用 feat/*；
 // feat/<胶囊> 分支必须真正核验，而不是静默跳过。
 test('开关开启 + feat/<胶囊> 分支（无 goal_id）→ 仍必须核验收据并 fail-closed', () => {
-  const { dir, files } = setup({ flag: true, verifyOk: false, headRef: 'feat/' + FEATURE });
+  // 无胶囊车道：Gate2 评论按 contract_sha=none 绑定，收据门禁才有机会按 feat/ 身份判定。
+  const { dir, files } = setup({ flag: true, verifyOk: false, headRef: 'feat/' + FEATURE, commentContractSha: 'none' });
   try {
     const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
     assert.strictEqual(r.status, 1, r.stdout + r.stderr);
@@ -214,5 +215,17 @@ test('开关开启 + 无 feature + 无远程基线 → 跳过而不是 fail-clos
     assert.doesNotMatch(r.stderr + r.stdout, /无法解析远程默认基线/, '跳过路径不得解析/阻断基线');
     assert.doesNotMatch(loopxCalls(dir), /change-quality verify/);
     assert.match(fs.readFileSync(files.mergeLog, 'utf8'), /merged/);
+  } finally { h.cleanup(dir); }
+});
+
+// #113 复审 P1：开关默认关闭时，feat/<slug>（无胶囊）必须与今日完全一致——
+// feat/* 只作为收据门禁内部的 identity 来源，不得改变 Gate2 契约绑定路径。
+test('开关关闭 + feat/<无胶囊> → 行为与今日一致，照常合入', () => {
+  const { dir, files } = setup({ headRef: 'feat/no-such-capsule', commentContractSha: 'none' });
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(fs.readFileSync(files.mergeLog, 'utf8'), /merged/);
+    assert.doesNotMatch(loopxCalls(dir), /change-quality verify/);
   } finally { h.cleanup(dir); }
 });

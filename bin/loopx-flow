@@ -197,20 +197,20 @@ else process.stdout.write("OK");
 merge_receipt_audit_skip() {
     local reason="$1" feature="$2" pr_id="$3" head_oid="$4" msg="$5"
     local audit_file="$PROJECT_ROOT/.loopx/audit/merge-quality-receipt.log"
-    mkdir -p "$(dirname "$audit_file")" 2>/dev/null || true
-    echo "event=skip reason=$reason feature=${feature:-none} pr=${pr_id:-unknown} head=${head_oid:-unknown} ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$audit_file" 2>/dev/null || true
-    echo -e "    ${YELLOW}[i] merge_require_quality_receipt（仅 feature 胶囊车道）: ${msg}，按 ADR-0022 D3 不适用，跳过收据核验。${NC}" >&2
+    if ! { mkdir -p "$(dirname "$audit_file")" && echo "event=skip reason=$reason feature=${feature:-none} pr=${pr_id:-unknown} head=${head_oid:-unknown} ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$audit_file"; } 2>/dev/null; then
+        echo -e "    ${YELLOW}[WARN] 跳过审计记录写入失败（$audit_file）：权限/只读目录下无法追溯本次跳过。${NC}" >&2
+    fi
+    echo -e "    ${YELLOW}[i] merge_require_quality_receipt（按 feature 身份判定）: ${msg}，按 ADR-0022 D3 不适用，跳过收据核验。${NC}" >&2
     echo -e "        （审计记录: ${audit_file#$PROJECT_ROOT/}；若该 PR 属于 issue 修复且已有 Goal，请用 \`loopx-flow merge <pr> <feature>\` 显式指定 feature 以纳入核验。）" >&2
 }
 
 merge_quality_receipt_ok() {
-    local goal_id="${1:-}" head_oid="${2:-}" pr_id="${3:-}" payload rc ok local_head="" base_ref="" feature=""
+    local goal_id="${1:-}" head_oid="${2:-}" pr_id="${3:-}" payload rc ok local_head="" base_ref=""
     if [[ -z "$goal_id" ]]; then
         # 适用性由「能否解析出 feature 身份」决定；身份缺失才跳过，且跳过必须可审计。
         merge_receipt_audit_skip no_feature_identity "" "$pr_id" "$head_oid" "未识别 feature 身份（feature/* 或 feat/* 分支 / PR body goal_id，或显式 feature 参数）"
         return 0
     fi
-    feature="${goal_id%-goal}"
     local_head="$(git -C "$PROJECT_ROOT" rev-parse HEAD 2>/dev/null || true)"
     if [[ -z "$head_oid" || -z "$local_head" || "$local_head" != "$head_oid" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] 本地检出 HEAD (${local_head:-<unknown>}) 与 PR head (${head_oid:-<unknown>}) 不一致，无法核验该 head 的收据（ADR-0022）。${NC}" >&2
@@ -270,6 +270,9 @@ usage() {
                           未传且未设置环境变量时不附加参数。详见 review --help。
   respond <pr_id>         复用 LoopX 原生五段式格式提交针对 Review findings 的逐项闭环汇报
   merge <pr_id> [feature] 【断点 2】按 authorization_mode 核验 Mode A/B 授权与 readiness，Squash 合入并原子归档
+                          可选开关 merge_require_quality_receipt=true（默认关闭）：仅对可解析 feature 身份
+                          （feature/*、feat/* 分支、PR body goal_id 或显式 feature）的 PR 核验 change-quality 收据；
+                          其余车道跳过并写 .loopx/audit/merge-quality-receipt.log
   release-approve <pr> [--prepare|--interactive]
                           【断点 2 / Mode B】默认校验 accepted_by 的 GitHub gate=2 评论；
                           --prepare 打印评论模板；--interactive 走 TTY 并写评论
@@ -1069,9 +1072,7 @@ current_branch_pr() {
 # ADR-0019：解析 PR 对应 feature。优先 feature/<name> 分支，其次 PR body 的 loopx-meta goal_id（<feature>-goal）。
 resolve_pr_feature() {
     local pr_id="$1" head_ref="$2" feature="" goal=""
-    # 本仓库同时使用 feature/* 与 feat/*（#113 复审 P1：只认 feature/* 会让 feat/* 分支静默跳过）。
     if [[ "$head_ref" =~ ^feature/(.+) ]]; then feature="${BASH_REMATCH[1]}"; fi
-    if [[ -z "$feature" && "$head_ref" =~ ^feat/(.+) ]]; then feature="${BASH_REMATCH[1]}"; fi
     if [[ -z "$feature" ]]; then
         goal="$(gh pr view "$pr_id" --json body --jq '.body' 2>/dev/null | sed -n 's/.*"goal_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
         if [[ "$goal" == *-goal ]]; then feature="${goal%-goal}"; fi
@@ -2497,7 +2498,14 @@ cmd_merge() {
             # 不能拿 gh 的短名 `main`，否则收据指纹口径不一致会出现「刚 check 完却 verify 失败」（#113 F3）。
             # 解析失败必须 fail-closed（与 check 同一步骤的口径一致），不得回退到 gh 的短名
             # `${base_ref}`——否则手工以 `--base-ref main` 记录的收据会在这条回退路径被接受（#113 复审）。
-            if ! merge_quality_receipt_ok "${merge_goal_id:-}" "${head_oid:-}" "$pr_id"; then
+            # feat/<name> 只在收据门禁内部作为 feature 身份来源：resolve_pr_feature 保持只认
+            # feature/* 与 goal_id，避免开关关闭态下 release-authorization/readiness 的 feature
+            # 解析发生变化（#113 复审 P1：default-off 必须与今日行为一致）。
+            local receipt_goal="${merge_goal_id:-}"
+            if [[ -z "$receipt_goal" && "$head_ref" =~ ^feat/(.+) ]]; then
+                receipt_goal="${BASH_REMATCH[1]}-goal"
+            fi
+            if ! merge_quality_receipt_ok "$receipt_goal" "${head_oid:-}" "$pr_id"; then
                 exit 1
             fi
         fi
