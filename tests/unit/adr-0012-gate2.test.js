@@ -58,7 +58,7 @@ function setup(opts = {}) {
     '  if [[ "$args" == *"reviews,author,reviewDecision,isDraft"* ]]; then cat "' + files.reviews + '"; exit 0; fi',
     '  if [[ "$args" == *"state,mergedAt,reviewDecision,headRefOid,headRefName,baseRefName"* ]]; then echo "' + state + '%%' + decision + '%' + head + '%' + headRef + '%main"; exit 0; fi',
     '  if [[ "$args" == *"body,files"* ]]; then cat "' + files.impact + '"; exit 0; fi',
-    '  if [[ "$args" == *"--json body"* ]]; then cat "' + files.body + '"; exit 0; fi',
+    '  if [[ "$args" == *"--json body"* ]]; then ' + (opts.bodyFail ? 'exit 1' : 'cat "' + files.body + '"; exit 0') + '; fi',
     '  if [[ "$args" == *"--json files"* ]]; then cat "' + files.paths + '"; exit 0; fi',
     '  if [[ "$args" == *"headRefOid,headRefName,isDraft"* ]]; then echo "' + head + '%' + headRef + '%' + draft + '"; exit 0; fi',
     '  if [[ "$args" == *"isDraft"* ]]; then echo "' + draft + '"; exit 0; fi',
@@ -366,6 +366,26 @@ test('impact:R0 纯文档 PR 免收据但必须仍走 Gate2；出现代码文件
     assert.strictEqual(blocked.status, 1);
     assert.match(blocked.stderr, /R0 豁免失效/);
   } finally { h.cleanup(agents.dir); }
+});
+
+test('impact:R0 的白名单包含根级 GLOSSARY.md 与 specs/ 资产，但不含 AGENTS.md', () => {
+  const docsFile = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(docsFile.dir, { level: 'R0', issue: 19, contract_impact: 'none', adrs: [], regression: [], rollback: '' }, ['GLOSSARY.md', 'specs/features/x/04-contract.md']);
+  try {
+    const r = h.run(docsFile.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /impact:R0/);
+  } finally { h.cleanup(docsFile.dir); }
+});
+
+test('PR 正文读取失败 → merge 非 0（不得把已声明分级静默降级）', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19', bodyFail: true });
+  setImpact(dir, { level: 'R2', issue: 19, contract_impact: 'none', adrs: [], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert' }, ['bin/loopx-flow']);
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout + r.stderr, /无法读取 PR #1 正文/);
+  } finally { h.cleanup(dir); }
 });
 
 test('PR 正文代码块/行内 code 里的示例标记不算 impact 声明', () => {

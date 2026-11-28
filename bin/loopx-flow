@@ -2322,7 +2322,10 @@ fs.writeFileSync(file, JSON.stringify({
                 # 继承顺序：显式参数 > 现有 PR 标记 > Issue 正文 > 默认值。
                 # 不继承会把已声明的 R2 静默重写成 R1 + contract_impact=none，并丢掉 rollback/adrs。
                 local upd_prev_marker
-                upd_prev_marker="$(pr_impact_marker_json "$pr_id" "$upd_issue" || true)"
+                upd_prev_marker="$(pr_impact_marker_json "$pr_id" "$upd_issue")" || {
+                    echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 正文，拒绝在不知道既有标记的情况下重写（会把 R2 静默降级为 R1）。${NC}" >&2
+                    exit 1
+                }
                 if [[ "$upd_impact_explicit" != "true" ]]; then
                     upd_impact="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.level === "string") process.stdout.write(d.level.toUpperCase()); } catch (e) {}' "$upd_prev_marker")"
                 fi
@@ -2501,7 +2504,10 @@ cmd_release_approve() {
     # 本 PR 自己新增/修改的 ADR：Gate2 评论里必须带 Owner 的 `adr-accepted:` 行，
     # 否则 merge 的 ADR 自证防护会阻断（作者不能给自己的 ADR 写 Accepted 就算数）。
     local adr_accept_lines=""
-    adr_accept_lines="$(release_adr_accept_lines "$pr_id" 2>/dev/null || true)"
+    adr_accept_lines="$(release_adr_accept_lines "$pr_id")" || {
+        echo "[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的正文/变更文件，无法确认 ADR 接受行，拒绝生成不完整的 Gate2 模板。" >&2
+        exit 1
+    }
 
     # ADR-0019：--prepare 只打印 GitHub 签名评论模板，零写入。
     if [[ "$prepare" == "true" ]]; then
@@ -2653,7 +2659,9 @@ gate_evidence_path() {
 # 输出选中标记 JSON。
 pr_impact_marker_json() {
     local pr_id="$1" issue_id="$2" body
-    body="$(gh pr view "$pr_id" --json body --jq '.body // ""' 2>/dev/null || true)"
+    # 读取失败返回 2，与「正文里没有标记」区分开：调用方必须 fail-closed，
+    # 否则会把已声明的 R2 静默降级成默认 R1。
+    body="$(gh pr view "$pr_id" --json body --jq '.body // ""' 2>/dev/null)" || return 2
     [[ -n "$body" ]] || return 0
     printf '%s' "$body" | node -e '
 let raw = "";
@@ -2696,7 +2704,7 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
 # 标记等级（唯一实现，Goal 门与 impact 校验共用同一份选择规则）。
 pr_impact_level() {
     local marker
-    marker="$(pr_impact_marker_json "$1" "$2")"
+    marker="$(pr_impact_marker_json "$1" "$2")" || return 2
     [[ -n "$marker" ]] || return 0
     node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.level === "string") process.stdout.write(d.level.toUpperCase()); } catch (e) {}' "$marker"
 }
@@ -2708,7 +2716,10 @@ pr_impact_level() {
 merge_enforce_issue_impact() {
     local pr_id="$1" head_oid="$2" head_ref="$3" issue_id="${4:-}"
     local marker files verdict
-    marker="$(pr_impact_marker_json "$pr_id" "$issue_id")"
+    marker="$(pr_impact_marker_json "$pr_id" "$issue_id")" || {
+        echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 正文，无法核验 impact 分级。${NC}" >&2
+        return 1
+    }
     files="$(gh pr view "$pr_id" --json files --jq '.files[].path' 2>/dev/null || true)"
     if [[ -z "$files" && -z "$marker" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 body/files，无法核验 impact 分级。${NC}" >&2
@@ -2729,8 +2740,11 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
   const level = String(marker.level || "").toUpperCase();
   if (!/^R[012]$/.test(level)) { console.log("INVALID"); return; }
   if (level === "R0") {
-    // AGENTS.md / GLOSSARY.md 是 Agent 自动加载的指令面，改动可能改变行为，不算 R0 文档。
-    const codeFiles = [...files].filter((f) => !/^(docs\/|\.github\/ISSUE_TEMPLATE\/|README|LICENSE|CHANGELOG)/.test(f));
+    // 纯文档面：docs/、specs/（特性胶囊与归档）、Issue 模板、根级 README/LICENSE/CHANGELOG/GLOSSARY。
+    // AGENTS.md 是 Agent 自动加载的指令面，改动可能改变管线行为，因此不在豁免内。
+    const codeFiles = [...files].filter(
+      (f) => !/^(docs\/|specs\/|\.github\/ISSUE_TEMPLATE\/|README|LICENSE|CHANGELOG|GLOSSARY\.md)/.test(f)
+    );
     console.log(codeFiles.length ? "R0_WITH_CODE " + codeFiles.slice(0, 5).join(",") : "OK R0");
     return;
   }
@@ -2866,7 +2880,7 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
 # 输出每行 `adr-accepted: <path>`；未声明 contract_impact=changed 时输出为空。
 release_adr_accept_lines() {
     local pr_id="$1" marker files
-    marker="$(pr_impact_marker_json "$pr_id" "")"
+    marker="$(pr_impact_marker_json "$pr_id" "")" || return 2
     [[ -n "$marker" ]] || return 0
     files="$(gh pr view "$pr_id" --json files --jq '.files[].path' 2>/dev/null || true)"
     [[ -n "$files" ]] || return 0
@@ -2951,8 +2965,12 @@ cmd_merge() {
         impact_active="true"
         impact_issue="${BASH_REMATCH[1]}"
     else
-        local impact_probe
-        impact_probe="$(pr_impact_marker_json "$pr_id" "" || true)"
+        local impact_probe impact_probe_rc=0
+        impact_probe="$(pr_impact_marker_json "$pr_id" "")" || impact_probe_rc=$?
+        if [[ "$impact_probe_rc" -eq 2 ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 正文，无法判定是否属于 Issue 交付。${NC}" >&2
+            exit 1
+        fi
         if [[ -n "$impact_probe" ]]; then
             impact_active="true"
             impact_issue="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && d.issue !== undefined) process.stdout.write(String(d.issue)); } catch (e) {}' "$impact_probe")"
@@ -2969,7 +2987,10 @@ cmd_merge() {
     if [[ -z "$goal_id_flag" && -n "$merge_goal_id" && "$impact_active" == "true" ]] \
         && ! issue_goal_registered "$merge_goal_id"; then
         local derived_level
-        derived_level="$(pr_impact_level "$pr_id" "$impact_issue" || true)"
+        derived_level="$(pr_impact_level "$pr_id" "$impact_issue")" || {
+            echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 impact 标记，无法判定是否 R0。${NC}" >&2
+            exit 1
+        }
         if [[ "$derived_level" == "R0" ]]; then
             echo -e "    ${YELLOW}[i] impact:R0 不建 Goal，跳过 Goal 补偿步骤。${NC}"
             merge_goal_id=""

@@ -197,6 +197,24 @@ test('pr create --issue 只在 LoopX 严格收据存在时才引用本地 gate-r
   }
 });
 
+test('pr update --issue 读取现有标记失败 → fail-closed（不静默降级）', () => {
+  const dir = sandbox.makeSandbox('issue-pr-update-readfail-');
+  try {
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then exit 1; fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /无法读取 PR #115 正文/, '读不到既有标记时必须阻断，不能重写成 R1');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('pr create --issue 按 goal 读取门禁证据，避免并发 check 交叉覆盖', () => {
   const dir = sandbox.makeSandbox('issue-pr-scoped-evidence-');
   try {

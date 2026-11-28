@@ -19,6 +19,7 @@
 2. **R0 Isolated**：纯文档、模板、Typo、错误日志、无行为影响的隔离配置。
    - 纯文档/模板 PR 按 ADR-0006 不建 Goal、不跑 `loopx-flow check`，但仍必须走 Gate2。
    - 只要改动包含任何代码文件，R0 豁免立即失效，回到 R1 的 Goal + Receipt + Gate2。
+   - 纯文档面按路径判定：`docs/`、`specs/`（特性胶囊与归档）、`.github/ISSUE_TEMPLATE/`、根级 `README`/`LICENSE`/`CHANGELOG`/`GLOSSARY.md`。`AGENTS.md` 是 Agent 自动加载的指令面，改动可能改变管线行为，**不在 R0 豁免内**。
 3. **R1 Behavioral**：有行为变化，但未触及 Gate、授权、状态机、持久化、并发或公共契约。
    - 必须有每 Issue 的 Goal；复现测试先 FAIL；四门禁全绿；`loopx-flow check --goal-id` 生成 LoopX Receipt；Gate2 合入。
 4. **R2 Critical**：触及 Gate、授权、状态机、持久化、并发或公共契约。
