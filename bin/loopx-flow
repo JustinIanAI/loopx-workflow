@@ -1062,6 +1062,15 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
 ' "$1" "${2:-}"
 }
 
+# PR 变更文件全集：`gh pr view --json files` 在大 PR 上会截断（默认上限），
+# 截断会让 REGRESSION_MISSING / R0_WITH_CODE / ADR 自证判定误判，改用分页 API。
+pr_changed_files() {
+    local pr_id="$1" repo
+    repo="$(github_repo 2>/dev/null || true)"
+    [[ -n "$repo" ]] || return 2
+    gh api "repos/$repo/pulls/$pr_id/files" --paginate --jq '.[].filename' 2>/dev/null
+}
+
 # 读取 PR body 并解析标记；读取失败返回 2，与「正文里没有标记」区分开（调用方要 fail-closed）。
 pr_marker_read() {
     local body
@@ -2173,8 +2182,20 @@ HELPTXT
                     fi
                 fi
                 if [[ "$impact_explicit" == "true" ]]; then
-                    if [[ "$issue_impact_parsed" =~ ^R[012]$ && "$issue_impact_parsed" != "$impact" ]]; then
-                        echo -e "    ${YELLOW}[WARN] CLI --impact $impact 覆盖 Issue #$issue_id 声明的 ${issue_impact_parsed}。${NC}" >&2
+                    # 覆盖可以，但不能降级：R2→R1 会丢掉 rollback 与 ADR 义务，
+                    # 而 merge 只按 PR 标记判定。要下调先改 Issue 正文（分级的事实来源）。
+                    if [[ "$issue_impact_parsed" =~ ^R[012]$ ]]; then
+                        local declared_rank="" impact_rank=""
+                        case "$issue_impact_parsed" in R0) declared_rank=0 ;; R1) declared_rank=1 ;; R2) declared_rank=2 ;; esac
+                        case "$impact" in R0) impact_rank=0 ;; R1) impact_rank=1 ;; R2) impact_rank=2 ;; esac
+                        if [[ -n "$declared_rank" && -n "$impact_rank" && "$impact_rank" -lt "$declared_rank" ]]; then
+                            echo -e "${RED}[-] [FAIL-CLOSED] --impact $impact 低于 Issue #$issue_id 声明的 ${issue_impact_parsed}：不能降级。${NC}" >&2
+                            echo -e "    💡 若确实需要下调，先修正 Issue 正文的分级（ADR-0023：Issue 是分级的事实来源）。" >&2
+                            exit 1
+                        fi
+                        if [[ "$issue_impact_parsed" != "$impact" ]]; then
+                            echo -e "    ${YELLOW}[WARN] CLI --impact $impact 上调覆盖 Issue #$issue_id 声明的 ${issue_impact_parsed}。${NC}" >&2
+                        fi
                     fi
                 elif [[ "$issue_impact_parsed" =~ ^R[012]$ ]]; then
                     impact="$issue_impact_parsed"
@@ -2740,6 +2761,32 @@ pr_impact_level() {
     node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.level === "string") process.stdout.write(d.level.toUpperCase()); } catch (e) {}' "$marker"
 }
 
+# Issue 修复（R1/R2）在合入前必须能核验到该 Goal 的 LoopX 严格收据（ADR-0023）：
+# check 的自校验发生在过去，合入时只有重新 verify 才能证明收据存在且与当前 scope 对齐。
+merge_require_issue_receipt() {
+    local goal_id="$1" base_ref="" json ok
+    [[ -n "$goal_id" ]] || {
+        echo -e "${RED}[-] [FAIL-CLOSED] R1/R2 交付必须绑定 Goal：请显式传 --goal-id <gid>。${NC}" >&2
+        return 1
+    }
+    command -v loopx >/dev/null 2>&1 || {
+        echo -e "${RED}[-] [FAIL-CLOSED] 未检测到 loopx CLI，无法核验 ${goal_id} 的 change-quality 严格收据。${NC}" >&2
+        return 1
+    }
+    base_ref="$(resolve_change_quality_base_ref 2>/dev/null || true)"
+    if [[ -n "$base_ref" ]]; then
+        json="$(read_loopx_json change-quality.verify change-quality verify --goal-id "$goal_id" --repo-path "$PROJECT_ROOT" --base-ref "$base_ref" --format json 2>/dev/null || echo '{}')"
+    else
+        json="$(read_loopx_json change-quality.verify change-quality verify --goal-id "$goal_id" --repo-path "$PROJECT_ROOT" --format json 2>/dev/null || echo '{}')"
+    fi
+    ok="$(node -e 'let d = {}; try { d = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch (e) {} process.stdout.write(d.ok === true ? "true" : "false");' <<< "$json")"
+    if [[ "$ok" != "true" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 未核验到 ${goal_id} 的 LoopX change-quality 严格收据 (ok=false)：R1/R2 必须先在当前 head 跑 loopx-flow check --goal-id ${goal_id}。${NC}" >&2
+        return 1
+    fi
+    echo -e "    ${GREEN}[✓] ${goal_id} 的 change-quality 严格收据已核验${NC}"
+}
+
 # Issue 修复 PR 的影响分级检查（ADR-0023）：分支 fix/issue-<id> 或 PR body 带
 # loopx-impact 标记即生效（改分支名不能绕过）。R0 免 Goal/Receipt，但出现任何代码
 # 文件即取消豁免；R1 必须有随 PR 变更的复现测试；R2 额外要求 rollback，
@@ -2751,7 +2798,10 @@ merge_enforce_issue_impact() {
         echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 正文，无法核验 impact 分级。${NC}" >&2
         return 1
     }
-    files="$(gh pr view "$pr_id" --json files --jq '.files[].path' 2>/dev/null || true)"
+    files="$(pr_changed_files "$pr_id")" || {
+        echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的变更文件，无法核验 impact 分级。${NC}" >&2
+        return 1
+    }
     if [[ -z "$files" && -z "$marker" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 body/files，无法核验 impact 分级。${NC}" >&2
         return 1
@@ -2901,12 +2951,11 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
             echo -e "${RED}[-] [FAIL-CLOSED] PR body 的 loopx-impact 标记属于 Issue #${verdict#ISSUE_MISMATCH }，与分支 issue #$issue_id 不一致。${NC}" >&2
             return 1 ;;
         MISSING)
-            echo -e "    ${YELLOW}[WARN] PR body 缺少 loopx-impact 标记；按 impact:R1 处理，并核验默认复现测试。${NC}"
-            if [[ -z "$issue_id" ]] || ! printf '%s' "$files" | grep -Fxq "tests/unit/issues/issue-$issue_id.test.js"; then
-                echo -e "${RED}[-] [FAIL-CLOSED] 缺少 loopx-impact 标记，且 PR 未包含 tests/unit/issues/issue-${issue_id:-<id>}.test.js。${NC}" >&2
-                return 1
-            fi
-            return 0 ;;
+            # 兜底按 R1 会让「标记没写对/被删掉」直接跳过大半检查：R2 的 rollback 与 ADR 都不再触发。
+            # fix/issue-<id> 的正文由 pr create --issue 生成，缺标记说明这不是管线产物。
+            echo -e "${RED}[-] [FAIL-CLOSED] PR body 缺少 loopx-impact 标记：无法确定分级，不能默认按 R1 放行。${NC}" >&2
+            echo -e "    💡 修复: loopx-flow pr update <pr_id> --issue ${issue_id:-<id>} --goal-id <gid> --impact R1|R2 --regression <path>（R2 另需 --contract-impact/--adr）" >&2
+            return 1 ;;
         *)
             echo -e "${RED}[-] [FAIL-CLOSED] impact 核验输出无法识别: ${verdict}${NC}" >&2
             return 1 ;;
@@ -2921,7 +2970,7 @@ release_adr_accept_lines() {
     [[ -n "$marker" ]] || return 0
     # 读不到变更文件就不能断言「没有需要接受的 ADR」：返回 2 让 Gate2 模板生成失败，
     # 而不是产出一份缺 adr-accepted 行的模板、把问题推迟到 merge 才暴露。
-    files="$(gh pr view "$pr_id" --json files --jq '.files[].path' 2>/dev/null)" || return 2
+    files="$(pr_changed_files "$pr_id")" || return 2
     [[ -n "$files" ]] || return 2
     printf '%s' "$files" | node -e '
 let raw = "";
@@ -3046,6 +3095,17 @@ cmd_merge() {
             echo -e "${RED}[-] [FAIL-CLOSED] Goal ${merge_goal_id} 未登记：R1/R2 必须有 Goal 与 check 收据，不得静默跳过补偿。${NC}" >&2
             echo -e "    💡 修复: loopx-flow issue <id> --init-goal，或显式传 --goal-id <gid>（操作者断言）。" >&2
             exit 1
+        fi
+    fi
+    # R1/R2 的 Issue 交付在合入前必须能核验到该 Goal 的 LoopX 严格收据（ADR-0023）。
+    if [[ "$state" != "MERGED" && -z "$merged_at" && "$impact_active" == "true" && -n "$merge_goal_id" ]]; then
+        local issue_impact_level
+        issue_impact_level="$(pr_impact_level "$pr_id" "$impact_issue")" || {
+            echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 impact 标记，无法判定收据义务。${NC}" >&2
+            exit 1
+        }
+        if [[ "$issue_impact_level" == "R1" || "$issue_impact_level" == "R2" ]]; then
+            merge_require_issue_receipt "$merge_goal_id" || exit 1
         fi
     fi
     local auth_mode_val=""

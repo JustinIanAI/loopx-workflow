@@ -194,7 +194,7 @@ test('pr update --issue 未传 --goal-id 时继承现有 loopx-meta，不重绑�
   }
 });
 
-test('pr create --issue 显式 --impact 覆盖 Issue 声明时必须告警', () => {
+test('pr create --issue 显式 --impact 低于 Issue 声明 → fail-closed（不允许静默降级）', () => {
   const dir = sandbox.makeSandbox('issue-pr-impact-warn-');
   try {
     const bodyFile = path.join(dir, 'pr-body.txt');
@@ -211,7 +211,8 @@ test('pr create --issue 显式 --impact 覆盖 Issue 声明时必须告警', () 
     execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
     const res = sandbox.run(dir, ['pr', 'create', '--issue', '49', '--impact', 'R1']);
     assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
-    assert.match(res.stderr, /覆盖 Issue #49 声明的 R2/, '降级必须显式告警，不能静默');
+    assert.match(res.stderr, /低于 Issue #49 声明的 R2/, 'R2→R1 会丢掉 rollback/ADR 义务，必须阻断');
+    assert.ok(!fs.existsSync(bodyFile), '降级被阻断时不得写出 PR 正文');
   } finally {
     sandbox.cleanup(dir);
   }

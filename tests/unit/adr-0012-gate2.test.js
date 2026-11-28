@@ -41,6 +41,8 @@ function setup(opts = {}) {
   fs.writeFileSync(files.pullReviews, pullReviews);
   fs.writeFileSync(files.readiness, readiness);
   fs.writeFileSync(files.mergeLog, '');
+  files.receipt = path.join(dir, 'receipt.json');
+  fs.writeFileSync(files.receipt, JSON.stringify({ schema_version: 'change_quality_receipt_verification_v2', ok: opts.receiptOk === false ? false : true }));
   fs.writeFileSync(files.body, 'no marker');
   // gh api contents 的原始文本（impact:R2 且 contract_impact=changed 时核验 ADR 状态）
   files.adr = path.join(dir, 'adr-content.md');
@@ -49,6 +51,18 @@ function setup(opts = {}) {
     body: '<!-- loopx-impact: {"level":"R1","issue":19,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-19.test.js"],"rollback":"revert"} -->',
     files: [{ path: 'tests/unit/issues/issue-19.test.js' }]
   }));
+
+  // fix/issue-* 分支的正文由 pr create --issue 生成，缺标记现在直接 fail-closed；
+  // 默认给一份 R1 标记，具体用例可用 setImpact 覆盖。
+  if (/^fix\/issue-[0-9]+/.test(headRef)) {
+    const issueNo = Number(headRef.match(/^fix\/issue-([0-9]+)/)[1]);
+    const defaultRegression = 'tests/unit/issues/issue-' + issueNo + '.test.js';
+    const defaultBody = '<!-- loopx-impact: ' + JSON.stringify({
+      level: 'R1', issue: issueNo, contract_impact: 'none', adrs: [], regression: [defaultRegression], rollback: 'revert'
+    }) + ' -->';
+    fs.writeFileSync(files.body, defaultBody);
+    fs.writeFileSync(files.impact, JSON.stringify({ body: defaultBody, files: [{ path: defaultRegression }] }));
+  }
 
   const gh = [
     'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
@@ -66,6 +80,7 @@ function setup(opts = {}) {
     '  exit 0',
     'fi',
     'if [[ "$1" == "pr" && "$2" == "merge" ]]; then echo "merged $*" >> "' + files.mergeLog + '"; exit 0; fi',
+    'if [[ "$1" == "api" && "$2" == *"/pulls/"* && "$2" == *"/files"* ]]; then ' + (opts.filesFail ? 'exit 1' : 'cat "' + files.paths + '"; exit 0') + '; fi',
     'if [[ "$1" == "api" && "$2" == *"/contents/"* ]]; then cat "' + files.adr + '"; exit 0; fi',
     'if [[ "$1" == "api" && "$2" == *"/issues/"* && "$2" == *"/comments"* ]]; then cat "' + files.comments + '"; exit 0; fi',
     'if [[ "$1" == "api" && "$2" == *"/pulls/"* && "$2" == *"/reviews"* ]]; then cat "' + files.pullReviews + '"; exit 0; fi',
@@ -76,6 +91,8 @@ function setup(opts = {}) {
 
   const loopx = [
     'if [[ "$*" == *"check-merge-readiness"* ]]; then cat "' + files.readiness + '"; exit 0; fi',
+    // R1/R2 合入前会重新核验 change-quality 严格收据；失败场景用 opts.receiptOk=false。
+    'if [[ "$*" == *"change-quality verify"* ]]; then cat "' + files.receipt + '"; exit 0; fi',
     'exit 0'
   ].join('\n');
   h.mockLoopx(dir, loopx);
@@ -204,6 +221,41 @@ test('release-approve principal != accepted_by → 非 0', () => {
     const r = h.run(dir, ['release-approve', '1']);
     assert.strictEqual(r.status, 1, r.stdout + r.stderr);
     assert.match(r.stderr + r.stdout, /accepted_by|principal/);
+  } finally { h.cleanup(dir); }
+});
+
+test('R1 交付在合入前必须核验到该 Goal 的严格收据 → 缺失即 fail-closed', () => {
+  const { dir } = setup({
+    mode: 'single_owner',
+    headRef: 'fix/issue-19',
+    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] }),
+    receiptOk: false
+  });
+  registerGoal(dir, 'issue-19-goal');
+  fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment('none'));
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /未核验到 issue-19-goal 的 LoopX change-quality 严格收据/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '', '收据缺失时不得合入');
+  } finally { h.cleanup(dir); }
+});
+
+test('fix/issue-* 的 PR 正文缺少 loopx-impact 标记 → fail-closed（不再默认按 R1 放行）', () => {
+  const { dir } = setup({
+    mode: 'single_owner',
+    headRef: 'fix/issue-19',
+    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+  });
+  registerGoal(dir, 'issue-19-goal');
+  fs.writeFileSync(path.join(dir, 'pr-body.txt'), 'no marker');
+  fs.writeFileSync(path.join(dir, 'impact.json'), JSON.stringify({ body: 'no marker', files: [{ path: 'tests/unit/issues/issue-19.test.js' }] }));
+  fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment('none'));
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /缺少 loopx-impact 标记/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '');
   } finally { h.cleanup(dir); }
 });
 
@@ -634,7 +686,8 @@ test('fix/issue-* 的 Goal 优先取 PR body loopx-meta，分支默认值不得�
     readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   registerGoal(dir, 'custom-issue-goal');
-  fs.writeFileSync(path.join(dir, 'pr-body.txt'), '<!-- loopx-meta: {"goal_id":"custom-issue-goal"} -->');
+  fs.writeFileSync(path.join(dir, 'pr-body.txt'), '<!-- loopx-meta: {"goal_id":"custom-issue-goal"} -->\n' +
+    '<!-- loopx-impact: {"level":"R1","issue":19,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-19.test.js"],"rollback":"revert"} -->');
   fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment('none'));
   try {
     const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
