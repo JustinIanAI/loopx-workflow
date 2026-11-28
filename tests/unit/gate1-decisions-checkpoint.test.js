@@ -76,6 +76,11 @@ for (const [label, decisions, expect] of [
     '---\ntitle: Decisions\n---\n\n# Decisions\n\n- D1: 沿用现有命令形状\n',
     /^---\nstatus: APPROVED BY HUMAN \([^\n]*\)\ntitle: Decisions\n---\n/,
   ],
+  [
+    '空 frontmatter',
+    '---\n---\n\n# Decisions\n\n- D1: 沿用现有命令形状\n',
+    /^---\nstatus: APPROVED BY HUMAN \([^\n]*\)\n---\n/,
+  ],
 ]) {
   test(`frontmatter 胶囊落款（${label}）→ 写入块内且 YAML 结构完整`, () => {
     const dir = h.makeSandbox(`gate1-fm-${label.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-`);
@@ -123,6 +128,9 @@ const NEGATIVE_DECISIONS = [
   ['方案状态 中文否决', '# Decisions\n\n- **方案状态**：已否决（D3 被人类驳回）\n\n- D1: 否决\n'],
   ['frontmatter 未知状态', '---\nstatus: FROZEN\n---\n\n# Decisions\n\n- D1: 未知状态不得放行\n'],
   ['Status 值内含全角冒号的否决', '# Decisions\n\n- **Status**: 已否决（人类驳回：D3 超范围）\n\n- D1: 否决\n'],
+  // ADR 通用载体 `- **状态**：` / `- **决策状态**：` 必须同样被识别，否则中文否决会 fail-open（#109 复审）。
+  ['状态 中文否决', '# Decisions\n\n- **状态**：已否决\n\n- D1: 否决\n'],
+  ['决策状态 未知', '# Decisions\n\n- **决策状态**：FROZEN\n\n- D1: 未知状态\n'],
 ];
 
 for (const [label, decisions] of NEGATIVE_DECISIONS) {
@@ -162,6 +170,9 @@ const GATE_CASES = [
   // 半角标签 + 值内含全角冒号：必须按最先出现的冒号切分，否则残值 `通过）` 落不到白名单、
   // 合法批准会被误判为否决（#109 复审 minor）。
   ['Status 值内含全角冒号', '# Decisions\n\n- **Status**: APPROVED（人工复核：通过）\n', true],
+  ['状态 APPROVED', '# Decisions\n\n- **状态**：APPROVED\n', true],
+  // 有保留的批准不得被前缀放行（否则落款会把「待复核」升级成 APPROVED BY HUMAN）。
+  ['approved 保留语', '---\nstatus: APPROVED FOR REVIEW\n---\n\n# Decisions\n', false],
 ];
 
 for (const [label, decisions, expectPass] of GATE_CASES) {
