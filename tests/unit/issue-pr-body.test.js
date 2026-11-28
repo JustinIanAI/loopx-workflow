@@ -627,3 +627,45 @@ test('pr create --issue 在 impact:R0 时不写 loopx-meta（R0 没有 Goal）',
     sandbox.cleanup(dir);
   }
 });
+
+test('pr update --issue 跟随 Issue 正文上调分级（旧标记 R1 + Issue 现为 R2 → 写入 R2）', () => {
+  const dir = sandbox.makeSandbox('issue-pr-impact-reconcile-');
+  try {
+    const bodyFile = path.join(dir, 'edited-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    const marker = {
+      level: 'R1', issue: 49, contract_impact: 'none',
+      adrs: [], regression: ['tests/unit/issues/issue-49.test.js'], rollback: 'revert'
+    };
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  printf "%s" \'<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->\n<!-- loopx-impact: ' + JSON.stringify(marker) + ' -->\'',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "- **Impact**: R2"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then cat > "' + bodyFile + '"; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    // 上调到 R2 后 contract_impact=none 必须补书面理由，否则 fail-closed（ADR-0023）。
+    const blocked = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49']);
+    assert.strictEqual(blocked.status, 1);
+    assert.match(blocked.stderr, /--contract-rationale/);
+
+    const res = sandbox.run(dir, [
+      'pr', 'update', '115', '--issue', '49', '--contract-rationale', '仅内部编排调整，公开契约未变'
+    ]);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /已上调为 R2/);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    const found = /<!-- loopx-impact: (\{[^]*?\}) -->/.exec(body);
+    assert.ok(found, body);
+    assert.strictEqual(JSON.parse(found[1]).level, 'R2', 'Issue 上调后 PR 标记必须跟上');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});

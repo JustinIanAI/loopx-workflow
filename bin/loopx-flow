@@ -2474,14 +2474,29 @@ fs.writeFileSync(file, JSON.stringify({
                 if [[ "$upd_impact_explicit" != "true" ]]; then
                     upd_impact="$upd_prev_level"
                 fi
-                if [[ -z "$upd_impact" ]]; then
-                    local upd_issue_probe upd_impact_parsed
-                    upd_issue_probe="$(gh issue view "$upd_issue" --json body --jq '.body // ""' 2>/dev/null || true)"
-                    if [[ -n "$upd_issue_probe" ]]; then
-                        upd_impact_parsed="$(printf '%s' "$upd_issue_probe" | issue_impact_from_body)"
-                        case "$upd_impact_parsed" in
-                            R0|R1|R2) upd_impact="$upd_impact_parsed" ;;
-                        esac
+                # Issue 是分级的事实来源：即使已有标记，也要与 Issue 正文对账。
+                # triage 事后把 R1 上调为 R2 时，刷新正文必须跟上，否则 R2 的 rollback/ADR 义务
+                # 会因为沿用旧 R1 标记而消失。
+                local upd_issue_probe upd_impact_parsed=""
+                upd_issue_probe="$(gh issue view "$upd_issue" --json body --jq '.body // ""' 2>/dev/null || true)"
+                if [[ -n "$upd_issue_probe" ]]; then
+                    upd_impact_parsed="$(printf '%s' "$upd_issue_probe" | issue_impact_from_body)"
+                    if [[ "$upd_impact_parsed" == INVALID:* ]]; then
+                        echo -e "${RED}[-] [FAIL-CLOSED] Issue #$upd_issue 的 impact 分级非法（${upd_impact_parsed#INVALID:}）。${NC}" >&2
+                        exit 1
+                    fi
+                fi
+                if [[ "$upd_impact_parsed" =~ ^R[012]$ ]]; then
+                    local issue_rank="" current_rank=""
+                    case "$upd_impact_parsed" in R0) issue_rank=0 ;; R1) issue_rank=1 ;; R2) issue_rank=2 ;; esac
+                    case "$upd_impact" in R0) current_rank=0 ;; R1) current_rank=1 ;; R2) current_rank=2 ;; esac
+                    if [[ "$issue_rank" -gt "$current_rank" ]]; then
+                        echo -e "    ${YELLOW}[WARN] Issue #$upd_issue 已上调为 ${upd_impact_parsed}，PR 标记随之上调（原 ${upd_impact:-未声明}）。${NC}" >&2
+                        upd_impact="$upd_impact_parsed"
+                    elif [[ "$issue_rank" -lt "$current_rank" && "$upd_impact_explicit" == "true" ]]; then
+                        # 显式下调到 Issue 声明以下同样不允许（只能先改 Issue 正文）。
+                        echo -e "${RED}[-] [FAIL-CLOSED] --impact ${upd_impact} 低于 Issue #$upd_issue 声明的 ${upd_impact_parsed}：不能降级。${NC}" >&2
+                        exit 1
                     fi
                 fi
                 [[ -n "$upd_impact" ]] || upd_impact="R1"
