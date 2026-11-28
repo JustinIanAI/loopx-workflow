@@ -62,7 +62,7 @@
 
 ## 安全边界（必须如实披露）
 
-- 开关只读**布尔 `true`**：字符串 `"true"`、`1`、缺失一律视为关闭，避免配置歧义被当成开启。
+- 开关只读**布尔 `true`**：字符串 `"true"`、`1`、缺失一律视为关闭，避免配置歧义被当成开启。字段存在但类型不符时向 stderr 打印 `[WARN]` 并说明按关闭处理——静默忽略会让写错类型的配置看起来「已启用」，而门禁从未生效（#113 复审 P2）。
 - `verify` 在本机 `PROJECT_ROOT` 上执行，因此它核验的是**本地检出**对应的收据。**启用路径会先断言 `git -C PROJECT_ROOT rev-parse HEAD` 等于 PR head**：不一致即 fail-closed 并给出重跑指引，绝不在「本地是旧提交」时假装核验了 PR head（#113 复审 F1）。它与 `check` 的绑定关系不变（head 变 → 收据失效，ADR-0011 决策 5）。
 - `--base-ref` 与 `check` 生产者同源（`resolve_change_quality_base_ref`：`origin/HEAD`→`origin/main`→`origin/master`），不再使用 `gh pr view` 的短名 `main`，避免同一收据出现两种 base 口径的假阴性（#113 复审 F3）；解析不出远程基线时**非 0 并给修复指令**，不回退到短名（否则手工以 `--base-ref main` 记录的收据会在回退路径被接受）。
 - 关闭时行为与今天逐字节一致：不新增任何 loopx 调用。
