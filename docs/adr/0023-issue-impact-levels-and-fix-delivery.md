@@ -6,16 +6,19 @@
 
 ## 背景
 
-管线 B 文档写了 `fix_pr` 复用 Goal/Todo/Evidence/Gate2，但实现只做了 `issue-fix feasibility` 分诊。与此同时，`AGENTS.md` 的 Fast-Path 用「改动 ≤ 20 行」作为准入，导致两个后果：
+管线 B 的文档与实现长期不一致，而且两边各自写错了不同的部分：
 
-1. 20 行被误当成整条 Issue 管线的规模边界，行为级修复被迫伪装成 `fix/*` 手工路径，绕过 `check` 收据与 Gate2。
-2. 没有影响分级，R2（Gate/授权/状态机/持久化/并发/公共契约）要么被塞进 Feature 胶囊，要么没有任何额外检查。
+1. **实现侧**：`cmd_issue` 只解析 `--reproduction` / `--scope`，调用一次 `loopx issue-fix feasibility` 后打印路由；参数循环最后的 `*) shift` 会静默吞掉 `--goal-id` / `--execute` / `--init-goal` / `--impact`，调用者看到选项被接受，实际未生效。
+2. **文档侧**：设计 §7 把 `fix_pr` 写成「复用 Goal/Todo/Evidence/Gate2」的完整流程，属于目标态却被当作现状描述；旧 `AGENTS.md` 路径 B 要求 `tests/unit/issues/issue-<id>.test.ts`，而仓库测试是 `.js`，该指引不可执行；`fix_pr` 提示又把 Issue 修复指向 Feature 胶囊管线，与决策 6 冲突。
+3. **准入侧**：旧 `AGENTS.md` Fast-Path 以「改动 ≤ 20 行」作为唯一准入判据，把 LOC 当成风险度量（违反铁律 7），并让作者按行数在 Fast-Path / Standard PR-Path 之间自行二选一。两条路径都要求收据与 Gate2，但没有任何按风险分级的交付判据。
+
+后果：Issue 修复没有影响分级，R2（Gate/授权/状态机/持久化/并发/公共契约）要么被塞进 Feature 胶囊，要么没有任何额外检查。
 
 本 ADR 只解决「Issue 修复怎么分级、每级要什么交付证据」，不新增管线，也不改变 Gate1/Gate2 的授权模型。
 
 ## 决策
 
-1. **影响分级使用 `impact:R0/R1/R2`，它是 impact 命名空间，不是路线命名。** 路线仍使用 M0~M5；不得把 `R0/R1/R2` 当作里程碑或补救批次编号（ADR-0008 已禁止复用 R1~R4 作为路线名）。同时修订 ADR-0008 决策 7 的适用边界：该禁令只约束**路线/里程碑命名**，`impact:` 前缀下的风险分级是另一个命名空间，不构成复用。
+1. **影响分级使用 `impact:R0/R1/R2`，它是 impact 命名空间，不是路线命名。** 路线仍使用 M0~M5；不得把 `R0/R1/R2` 当作里程碑或补救批次编号。ADR-0008 决策 7 禁止复用 R1~R4 作为**路线/里程碑命名**；本 ADR 在同一 PR 内修订该决策，追加「`impact:` 元数据字段的 R0/R1/R2 取值属于交付风险分级，不是路线/优先级命名」这一例外（见 ADR-0008 决策 7 与修订段），而不是只在本 ADR 里宣称已修订。
 2. **R0 Isolated**：纯文档、模板、Typo、错误日志、无行为影响的隔离配置。
    - 纯文档/模板 PR 按 ADR-0006 不建 Goal、不跑 `loopx-flow check`，但仍必须走 Gate2。
    - 只要改动包含任何代码文件，R0 豁免立即失效，回到 R1 的 Goal + Receipt + Gate2。
@@ -41,6 +44,7 @@
 
 ## 修订
 
+- **ADR-0008**：决策 7（命名）追加 `impact:` 命名空间例外，修订记录见该文件修订段。
 - **PRD**：扩展 `REQ-ISSUE-PIPELINE-1`（impact 分级、Goal 绑定、`check`/`merge --goal-id`、Issue 路径不写 05-evidence）。
 - **设计**：§7 管线 B 命令表补 impact 分级与 `--goal-id`/`--execute`/`--init-goal` 失败条件，并显式标注这些选项为**目标态**（`bin/loopx-flow` 当前只实现 dry-run，`cmd_issue` 仅解析 `--reproduction`/`--scope`）。
 - **AGENTS.md**：管线 B 删除 20 行准入，改为 R0/R1/R2；路径 B 使用 `.test.js`。

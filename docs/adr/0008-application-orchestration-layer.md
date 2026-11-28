@@ -17,7 +17,7 @@
 4. **状态边界**：Workflow 不维护与 LoopX 并行的权威执行状态。Workflow→LoopX 只有两类动作：**写入**与**只读读回投影**。写入再按语义分五类——业务绑定（feature）、授权绑定（approve contract）、执行控制（todo claim/done）、质量写入（check）、生命周期收尾（merge）；执行控制/收尾是 LoopX 原生控制操作，不是「把数据翻译成 Result Schema」。读回投影 = gate verify / check verify / merge readiness / status / doctor。禁止产生相互竞争的权威状态源。
 5. **Conductor（编排建议层）**：以 Skill + Agent 指令 + 少量确定性脚本实现（不引入 Temporal/LangGraph）。Conductor 依据 LoopX/GitHub/Capsule 读回状态计算下一步、路由领域 Skill、校验产物、在 Gate 停；**非 Gate 步骤可连续执行，Gate 步骤（Gate1 approve、Gate2 审批/merge）必须显式人工触发**；Conductor 不拥有 Goal/Todo/Lease/Gate 权威。
 6. **决策治理**：不引入 RFC 层。ADR 准入矩阵：仅「改变权威所有者/默认行为/非纯增量状态或 Schema/不可逆迁移/多能力共享契约」才立 ADR；普通 Feature/Bug/测试/文档不立 ADR，引用既有 REQ/ADR。ADR 模板可选字段（实现基线/证据引用）仅按需。
-7. **命名**：路线用 M0~M5；不复用 R1~R4（既有补救批次）与 P0~P3（缺陷严重度/Todo 优先级）。
+7. **命名**：路线用 M0~M5；不复用 R1~R4（既有补救批次）与 P0~P3（缺陷严重度/Todo 优先级）。**例外（ADR-0023 修订）**：`impact:` 元数据字段的 `R0/R1/R2` 取值是 Issue 交付风险分级，不是路线/里程碑/优先级命名，不受本禁令约束。
 8. **ACTIVE_STATE 处置（运行态与快照分名）**：LoopX canonical state file 是**运行态**，不得作为 Git 版本化交付物与运行态形成双源。修订 `REQ-GOAL-1`：
    - **运行态**：文件名仍为 `ACTIVE_STATE.md`（LoopX canonical），存放于 LoopX runtime 管理的路径（不落胶囊、不入 Git）。
    - **归档快照**：胶囊归档只允许 `ACTIVE_STATE.snapshot.md`（独立文件名），带 `historical_snapshot: true`、生成时间、Goal ID、状态摘要，**不得作为当前权威恢复依据**，可入 Git。
@@ -42,6 +42,7 @@
   - 修订 `REQ-GOAL-1`：运行态 `ACTIVE_STATE.md` 放 LoopX runtime、不入 Git；胶囊只存独立命名的 `ACTIVE_STATE.snapshot.md`（`historical_snapshot: true`，不得作为当前权威恢复依据）。
 - **设计**：§1 所有者表（Workflow 行→应用编排层/Conductor）；§2 运行结构（三类权威 + Conductor）；§4（阶段由 Conductor 依据读回状态建议推进，Gate 步骤显式）；§9（ACTIVE_STATE 处置与 Archive Snapshot 语义）。
 - **AGENTS.md**：首段定位改为「应用编排层」；管线 A/B 的「命令不会自动跑完」改为 Conductor 口径（DB2）；铁律 2 补 ADR 准入矩阵（DB3）。
+- **决策 7（命名，由 ADR-0023 追加）**：`impact:` 元数据字段的 `R0/R1/R2` 属于交付风险分级命名空间，不构成对 R1~R4 路线/补救批次命名的复用。
 - **退役**：design §4「命令不会自动跑完阶段 1 到 4」绝对句 → 「非 Gate 步骤可连续执行、Gate 步骤必须显式」；PRD §1「场景门面」措辞（保留一处历史引用说明）；PRD `REQ-GOAL-1` 旧句「新特性的 LoopX 状态文件放在该特性胶囊内」；AGENTS 管线旧口径；胶囊内以 `ACTIVE_STATE.md` 同时充当运行态与归档快照的旧做法（归档改为 `ACTIVE_STATE.snapshot.md`）。
 
 ## 不做什么
