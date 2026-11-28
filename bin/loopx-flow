@@ -261,6 +261,12 @@ try{const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.w
             echo -e "${YELLOW}[WARN] 当前附属 worktree 缺少 LoopX registry: $LOOPX_REGISTRY_PATH${NC}"
             echo -e "       🛠️ 修复: loopx bootstrap --project \"$PROJECT_ROOT\" 或显式指定 --registry \"${hint:-<主 checkout>/.loopx/registry.json}\""
             fail=1
+        elif [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 1 ]]; then
+            # 显式指定却不存在时不得再探询 LoopX 自报：否则 doctor 会打印绿色「生效 registry」，
+            # 而同一配置下 approve/check/todo 一律以「显式指定的 registry 不存在」阻断（#111 复审）。
+            echo -e "${YELLOW}[WARN] 显式指定的 LoopX registry 不存在: $LOOPX_REGISTRY_PATH${NC}"
+            echo -e "       🛠️ 修复: 检查 --registry / LOOPX_REGISTRY 指向的路径；该状态下 approve/check/todo 会 fail-closed"
+            fail=1
         else
             # ADR-0024：与非 worktree 命令路径同一解析——先看 LoopX 自报的生效 registry，
             # 解析不出才告警 bootstrap，避免 doctor 与 approve/check 给出互相矛盾的口径。

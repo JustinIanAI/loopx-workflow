@@ -195,3 +195,19 @@ test('G. doctor：本地缺失但 LoopX 自报可核验 → 显示生效 registr
     assert.doesNotMatch(r.stdout + r.stderr, /本地 LoopX registry 缺失/, '能解析出 registry 时不得再报缺失');
   } finally { h.cleanup(dir); }
 });
+
+// 显式 --registry 指错时，doctor 必须与 approve/check 同口径 fail-closed——
+// 不能凭 LoopX 自报打印绿色「生效 registry」而后续命令全部阻断（#111 复审 minor）。
+test('J. doctor：显式 registry 不存在 → 告警「显式指定」且不探询自报', () => {
+  const { dir, files } = sandbox();
+  try {
+    setStatus(files, files.globalRegistry);
+    fs.writeFileSync(path.join(dir, 'scripts/preflight-check.sh'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
+    const missing = path.join(dir, 'nowhere', 'registry.json');
+    const r = h.run(dir, ['doctor'], { LOOPX_REGISTRY: missing });
+    assert.match(r.stdout + r.stderr, /显式指定的 LoopX registry 不存在/);
+    assert.doesNotMatch(r.stdout + r.stderr, /生效 registry = LoopX 自报/, '显式路径错误时不得宣称自报生效');
+    // doctor 自身还会运行一次 status 取 runtime_root 做诊断，因此只断言「不据自报宣称生效」，
+    // 不断言零探询。
+  } finally { h.cleanup(dir); }
+});
