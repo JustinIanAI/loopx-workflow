@@ -159,9 +159,13 @@ test('开关开启 + 无 feature（issue/文档车道）→ 跳过核验并打�
   try {
     const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
-    assert.match(r.stderr + r.stdout, /无 feature 胶囊\/Goal，按 ADR-0022 D3 不适用，跳过收据核验/);
+    assert.match(r.stderr + r.stdout, /未识别 feature 身份.*按 ADR-0022 D3 不适用，跳过收据核验/);
     assert.doesNotMatch(loopxCalls(dir), /change-quality verify/, '跳过时不得调用 verify');
     assert.match(fs.readFileSync(files.mergeLog, 'utf8'), /merged/);
+    // #113 复审 P3：跳过必须落可追溯审计记录，而不只是终端提示。
+    const audit = fs.readFileSync(path.join(dir, '.loopx/audit/merge-quality-receipt.log'), 'utf8');
+    assert.match(audit, /event=skip reason=no_feature_identity/, audit);
+    assert.match(audit, new RegExp('pr=1 head=' + HEAD), audit);
   } finally { h.cleanup(dir); }
 });
 
@@ -186,5 +190,29 @@ test('开关开启 + 无远程基线 → fail-closed，不回退 base-ref main',
     assert.match(r.stderr + r.stdout, /无法解析远程默认基线/);
     assert.doesNotMatch(loopxCalls(dir), /change-quality verify/, '基线解析失败时不得拿短名 main 去核验');
     assert.strictEqual(fs.readFileSync(files.mergeLog, 'utf8'), '', '不得调用 gh pr merge');
+  } finally { h.cleanup(dir); }
+});
+
+// #113 复审 P1：适用性不得由分支名前缀的解析结果决定——本仓库同时使用 feat/*；
+// feat/<胶囊> 分支必须真正核验，而不是静默跳过。
+test('开关开启 + feat/<胶囊> 分支（无 goal_id）→ 仍必须核验收据并 fail-closed', () => {
+  const { dir, files } = setup({ flag: true, verifyOk: false, headRef: 'feat/' + FEATURE });
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(loopxCalls(dir), /change-quality verify/, 'feat/<胶囊> 不得被当成无胶囊车道');
+    assert.strictEqual(fs.readFileSync(files.mergeLog, 'utf8'), '', '核验未通过不得合入');
+  } finally { h.cleanup(dir); }
+});
+
+// #113 复审 P2：跳过判定必须先于基线解析，否则无 origin 的克隆里 issue 车道被非 0 阻断。
+test('开关开启 + 无 feature + 无远程基线 → 跳过而不是 fail-closed', () => {
+  const { dir, files } = setup({ flag: true, verifyOk: false, headRef: 'fix/issue-1', commentContractSha: 'none', noRemote: true });
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.doesNotMatch(r.stderr + r.stdout, /无法解析远程默认基线/, '跳过路径不得解析/阻断基线');
+    assert.doesNotMatch(loopxCalls(dir), /change-quality verify/);
+    assert.match(fs.readFileSync(files.mergeLog, 'utf8'), /merged/);
   } finally { h.cleanup(dir); }
 });

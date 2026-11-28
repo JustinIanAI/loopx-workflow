@@ -20,9 +20,11 @@
 2. 开启后，`cmd_merge` 在「就绪度核验通过、二次 HEAD 一致」之后、`gh pr merge` 之前，调用一次
    `loopx change-quality verify --goal-id <feature>-goal --repo-path <PROJECT_ROOT> --base-ref <base> --format json`，
    要求 `ok === true`；否则 fail-closed 非 0，不进入合并。
-3. **生效范围限定为可解析出 feature 胶囊的 PR**。修复分支（`fix/<slug>`，没有 `specs/features/<feature>/` 与对应 Goal）不在本开关范围内：
-   - `feature`/Goal 为空时**跳过核验并打印可审计说明**（「按 ADR-0022 D3 不适用」+ 如何显式纳入的指引），不 fail-closed——否则一次开启会阻断整条 issue 修复车道；
-   - 跳过不是隐式降级：跳过行必须出现；issue 修复若已绑定 Goal，应通过 `loopx-flow merge <pr> <feature>` 显式纳入核验；
+3. **生效范围由「能否解析出 feature 身份」决定**。身份来源：`feature/<name>` 或 `feat/<name>` 分支（本仓库两种命名并用）、PR body 的 `goal_id`、或显式 `loopx-flow merge <pr> <feature>` 参数。修复分支（`fix/<slug>`）不在本开关范围内：
+   - 身份为空时**跳过核验并写审计记录**（终端说明「按 ADR-0022 D3 不适用」+ 如何显式纳入，同时追加 `.loopx/audit/merge-quality-receipt.log`），不 fail-closed——否则一次开启会阻断整条 issue 修复车道；
+   - 跳过判定**先于**远程基线解析：跳过路径不得因无 `origin` 默认基线而被非 0 阻断；
+   - 跳过不是隐式降级：跳过行必须出现且可追溯；issue 修复若已绑定 Goal，应通过 `loopx-flow merge <pr> <feature>` 显式纳入核验；
+   - 身份可解析但胶囊不存在时，`merge` 更早的 release-authorization 契约校验会以缺 `specs/features/<feature>/04-contract.md` fail-closed，不会落到跳过路径；
    - 早前版本「feature 为空 → fail-closed 并提示 `--feature <name>`」的表述已废弃：`merge` 只接受位置参数 feature，`--feature` 会被当成 feature 名，指引不可执行（#113 复审 F2）。
 4. **只验收据，不重跑门禁**：`change-quality verify` 只核指纹/schema/guardrails（ADR-0011 决策 4），合入路径不得因此重跑四大门禁或二次审查。
 5. **判定单点化**：解析与判定收敛在 `merge_quality_receipt_ok`，`cmd_merge` 只读开关 + 调用；单测直接驱动 `bin/loopx-flow merge` 的沙箱路径。
