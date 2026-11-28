@@ -300,14 +300,19 @@ try{const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.w
     fi
 
     # 3. registry 中缺 state_file 的畸形 goal 记录
-    local bad_goals
+    # 扫描口径必须与「生效 registry」一致：本地路径缺失但 LoopX 自报成功时，
+    # 扫描自报文件与 runtime_root，而不是不存在的本地路径；不得硬编码 ~/.loopx
+    # （自定义 runtime_root 时会宣布 A 却扫描 B，#111 复审）。
+    local scan_registry="$LOOPX_REGISTRY_PATH" bad_goals
+    if [[ ! -f "$scan_registry" && -n "${effective_registry:-}" ]]; then scan_registry="$effective_registry"; fi
     bad_goals="$(node -e '
 const fs=require("fs"),os=require("os"),path=require("path");
-const files=[process.argv[1],path.join(os.homedir(),".loopx","registry.global.json"),path.join(process.argv[2],"loopx","registry.global.json")];
+const roots=[process.argv[2],path.join(os.homedir(),".loopx"),path.join(process.argv[3],"loopx")].filter(Boolean);
+const files=[process.argv[1],...roots.map(r=>path.join(r,"registry.global.json"))].filter(Boolean);
 const bad=[];
-for(const f of files){try{const d=JSON.parse(fs.readFileSync(f,"utf8"));for(const g of (d.goals||[])){if(g&&g.id&&!g.state_file)bad.push(f+"#"+g.id)}}catch(_){}}
+for(const f of [...new Set(files)]){try{const d=JSON.parse(fs.readFileSync(f,"utf8"));for(const g of (d.goals||[])){if(g&&g.id&&!g.state_file)bad.push(f+"#"+g.id)}}catch(_){}}
 process.stdout.write([...new Set(bad)].join(" "))
-' "$LOOPX_REGISTRY_PATH" "$(wf_codex_home)" 2>/dev/null)"
+' "$scan_registry" "$runtime_root" "$(wf_codex_home)" 2>/dev/null)"
     if [[ -n "$bad_goals" ]]; then
         echo -e "${YELLOW}[WARN] registry 存在缺 state_file 的 goal（会阻塞迁移/审批）: $bad_goals${NC}"
         echo -e "       🛠️ 修复: 补 state_file 指向 <project>/.codex/goals/<goal>/ACTIVE_GOAL_STATE.md，或 retire 该 goal"

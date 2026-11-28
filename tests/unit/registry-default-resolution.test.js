@@ -211,3 +211,23 @@ test('J. doctor：显式 registry 不存在 → 告警「显式指定」且不�
     // 不断言零探询。
   } finally { h.cleanup(dir); }
 });
+
+// #111 复审：doctor 的 registry goal 扫描必须复用「生效 registry」口径。
+// 旧实现扫不存在的本地路径 + 硬编码 ~/.loopx，自定义 runtime 下会宣布 A 却扫描 B。
+test('K. doctor：registry goal 扫描使用 LoopX 自报的生效文件，而不是不存在的本地路径', () => {
+  const { dir, files } = sandbox();
+  try {
+    dropLocalRegistry(dir);
+    setStatus(files, files.globalRegistry);
+    // 自报 registry 里放一条缺 state_file 的畸形 goal：只有扫描到它才会 WARN。
+    fs.writeFileSync(files.globalRegistry, JSON.stringify({
+      schema_version: '0.1',
+      goals: [{ id: 'broken-goal', display_name: 'broken' }],
+    }, null, 2));
+    fs.writeFileSync(path.join(dir, 'scripts/preflight-check.sh'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
+    const r = h.run(dir, ['doctor'], { LOOPX_REGISTRY: '', HOME: dir });
+    assert.match(r.stdout + r.stderr, /registry 存在缺 state_file 的 goal/);
+    assert.match(r.stdout + r.stderr, new RegExp(files.globalRegistry + '#broken-goal'));
+    assert.doesNotMatch(r.stdout + r.stderr, /registry goal 记录完整/);
+  } finally { h.cleanup(dir); }
+});

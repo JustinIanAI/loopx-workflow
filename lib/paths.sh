@@ -167,7 +167,7 @@ wf_require_registry() {
     fi
     if [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 1 ]]; then
         echo "[-] [FAIL-CLOSED] 显式指定的 LoopX registry 不存在: $LOOPX_REGISTRY_PATH" >&2
-        echo "    修复指令: 检查 --registry / LOOPX_REGISTRY 指向的路径，或运行 loopx bootstrap --project \"$REPO_ROOT\"" >&2
+        echo "    修复指令: 检查 --registry / LOOPX_REGISTRY 指向的路径是否正确（显式路径错误时不要改用 bootstrap——那会覆盖你写错的路径）" >&2
         exit 1
     fi
     echo "[-] [FAIL-CLOSED] 本地 LoopX registry 缺失: $LOOPX_REGISTRY_PATH" >&2
