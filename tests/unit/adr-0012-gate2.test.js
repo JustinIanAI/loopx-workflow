@@ -44,6 +44,9 @@ function setup(opts = {}) {
   files.receipt = path.join(dir, 'receipt.json');
   fs.writeFileSync(files.receipt, JSON.stringify({ schema_version: 'change_quality_receipt_verification_v2', ok: opts.receiptOk === false ? false : true }));
   fs.writeFileSync(files.body, 'no marker');
+  // merge 会回读 Issue 正文核对分级；默认正文不含 Impact 声明，具体用例可覆盖。
+  files.issueBody = path.join(dir, 'issue-body.txt');
+  fs.writeFileSync(files.issueBody, opts.issueBody === undefined ? 'Issue body' : opts.issueBody);
   // gh api contents 的原始文本（impact:R2 且 contract_impact=changed 时核验 ADR 状态）
   files.adr = path.join(dir, 'adr-content.md');
   fs.writeFileSync(files.adr, '');
@@ -66,6 +69,7 @@ function setup(opts = {}) {
 
   const gh = [
     'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+    'if [[ "$1" == "issue" && "$2" == "view" ]]; then cat "' + files.issueBody + '"; exit 0; fi',
     'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "' + login + '"; exit 0; fi',
     'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
     '  args="$*"',
@@ -989,5 +993,32 @@ test('feature 分支上未声明 issue 的 loopx-impact 标记不套用 Issue �
     assert.doesNotMatch(r.stderr, /缺少 loopx-impact 标记|回归证据缺失/,
       'Feature PR 引用示例标记不应被当成 Issue 交付');
     assert.match(r.stdout + r.stderr, /按 Feature PR 处理/);
+  } finally { h.cleanup(dir); }
+});
+
+test('合入前回读 Issue 正文：PR 标记低于 Issue 声明的分级 → fail-closed', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19', issueBody: '- **Impact**: R2\n' });
+  setImpact(dir, {
+    level: 'R1', issue: 19, contract_impact: 'none',
+    adrs: [], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  });
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /低于 Issue #19 声明的 R2/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '');
+  } finally { h.cleanup(dir); }
+});
+
+test('合入前读不到 Issue 正文 → fail-closed（不静默跳过核对）', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19', issueBody: '' });
+  setImpact(dir, {
+    level: 'R1', issue: 19, contract_impact: 'none',
+    adrs: [], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  });
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /无法读取 Issue #19 正文/);
   } finally { h.cleanup(dir); }
 });

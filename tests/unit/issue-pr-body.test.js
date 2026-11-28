@@ -669,3 +669,29 @@ test('pr update --issue 跟随 Issue 正文上调分级（旧标记 R1 + Issue �
     sandbox.cleanup(dir);
   }
 });
+
+test('pr create --issue 的 --rollback 写进标记，未传时用可执行的 squash revert 默认文案', () => {
+  const dir = sandbox.makeSandbox('issue-pr-rollback-');
+  try {
+    const bodyFile = path.join(dir, 'pr-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "- **Impact**: R2"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "create" ]]; then cat > "' + bodyFile + '"; exit 1; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    sandbox.run(dir, ['pr', 'create', '--issue', '49', '--impact', 'R2', '--contract-impact', 'changed',
+      '--adr', 'docs/adr/0023-x.md', '--rollback', 'revert commit abc123（仅影响 cmd_issue）']);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    const found = /<!-- loopx-impact: (\{[^]*?\}) -->/.exec(body);
+    assert.ok(found, body);
+    assert.match(JSON.parse(found[1]).rollback, /revert commit abc123/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});

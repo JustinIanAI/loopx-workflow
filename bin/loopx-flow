@@ -2114,7 +2114,7 @@ HELPTXT
         create)
             local base="main"
             local draft="false"
-            local issue_id="" goal_id="" impact="" impact_explicit="false" contract_rationale=""
+            local issue_id="" goal_id="" impact="" impact_explicit="false" contract_rationale="" rollback_note=""
             local -a regressions=()
             local contract_impact="none"
             local -a adrs=()
@@ -2165,6 +2165,11 @@ HELPTXT
                     --regression)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --regression 需要取值测试文件路径${NC}" >&2; exit 1; }
                         regressions+=("$2")
+                        shift 2
+                        ;;
+                    --rollback)
+                        [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --rollback 需要取值（R2 的回滚说明）${NC}" >&2; exit 1; }
+                        rollback_note="$2"
                         shift 2
                         ;;
                     --draft)
@@ -2310,7 +2315,7 @@ HELPTXT
                     regressions_json="[\"tests/unit/issues/issue-${issue_id}.test.js\"]"
                 fi
                 local impact_marker_json
-                impact_marker_json="$(build_impact_marker_json "$issue_id" "$impact" "$contract_impact" "$adrs_json" "$regressions_json" "{}" "$contract_rationale")"
+                impact_marker_json="$(build_impact_marker_json "$issue_id" "$impact" "$contract_impact" "$adrs_json" "$regressions_json" "{}" "$contract_rationale" "$rollback_note")"
                 local meta_marker=""
                 # R0 按 ADR-0023 不建 Goal：正文里写一个不存在的 Goal 会让 merge 的补偿
                 # 与审计误判（重复 bootstrap / 长期悬挂的 meta Goal）。
@@ -2379,7 +2384,7 @@ fs.writeFileSync(file, JSON.stringify({
             ;;
         update)
             local upd_issue="" upd_goal="" upd_impact="" upd_contract="none" upd_title=""
-            local upd_impact_explicit="false" upd_contract_explicit="false" upd_rationale=""
+            local upd_impact_explicit="false" upd_contract_explicit="false" upd_rationale="" upd_rollback=""
             local -a upd_adrs=() upd_regressions=()
             while [[ $# -gt 0 ]]; do
                 case "$1" in
@@ -2398,6 +2403,9 @@ fs.writeFileSync(file, JSON.stringify({
                     --contract-rationale)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --contract-rationale 需要取值${NC}" >&2; exit 1; }
                         upd_rationale="$2"; shift 2 ;;
+                    --rollback)
+                        [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --rollback 需要取值（R2 的回滚说明）${NC}" >&2; exit 1; }
+                        upd_rollback="$2"; shift 2 ;;
                     --adr)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --adr 需要取值 docs/adr/*.md${NC}" >&2; exit 1; }
                         upd_adrs+=("$2"); shift 2 ;;
@@ -2578,7 +2586,7 @@ fs.writeFileSync(file, JSON.stringify({
                 if [[ ${#upd_regressions[@]} -gt 0 ]]; then
                     upd_regressions_json="$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' "${upd_regressions[@]}")"
                 fi
-                upd_marker_json="$(build_impact_marker_json "$upd_issue" "$upd_impact" "$upd_contract" "$upd_adrs_json" "$upd_regressions_json" "$upd_prev_marker" "$upd_rationale")"
+                upd_marker_json="$(build_impact_marker_json "$upd_issue" "$upd_impact" "$upd_contract" "$upd_adrs_json" "$upd_regressions_json" "$upd_prev_marker" "$upd_rationale" "$upd_rollback")"
                 pr_body="${pr_body}
 
 <!-- loopx-meta: {\"goal_id\":\"${upd_goal}\"} -->
@@ -2921,6 +2929,29 @@ merge_enforce_issue_impact() {
         echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 body/files，无法核验 impact 分级。${NC}" >&2
         return 1
     fi
+    # Issue 才是分级的事实来源：手改 PR 正文把 R2 改成 R1 会让 rollback/ADR 义务直接消失，
+    # 所以合入前回读 Issue 正文，标记级别低于声明即阻断。
+    if [[ -n "$issue_id" && -n "$marker" ]]; then
+        local issue_body_text issue_declared marker_level_now
+        issue_body_text="$(gh issue view "$issue_id" --json body --jq '.body // ""' 2>/dev/null || true)"
+        if [[ -z "$issue_body_text" ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 Issue #$issue_id 正文，无法核验 impact 是否被下调。${NC}" >&2
+            return 1
+        fi
+        issue_declared="$(printf '%s' "$issue_body_text" | issue_impact_from_body)"
+        marker_level_now="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.level === "string") process.stdout.write(d.level.toUpperCase()); } catch (e) {}' "$marker")"
+        case "$issue_declared" in
+            R0|R1|R2)
+                local declared_rank="" marker_rank=""
+                case "$issue_declared" in R0) declared_rank=0 ;; R1) declared_rank=1 ;; R2) declared_rank=2 ;; esac
+                case "$marker_level_now" in R0) marker_rank=0 ;; R1) marker_rank=1 ;; R2) marker_rank=2 ;; esac
+                if [[ -n "$marker_rank" && "$marker_rank" -lt "$declared_rank" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] PR 标记的 impact:${marker_level_now} 低于 Issue #$issue_id 声明的 ${issue_declared}：不能借改正文降级。${NC}" >&2
+                    return 1
+                fi
+                ;;
+        esac
+    fi
     verdict="$(printf '%s' "$files" | node -e '
 let raw = "";
 process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
@@ -3122,7 +3153,7 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
 # 参数：<issue> <level> <contract> <adrsJson> <regressionsJson> <prevMarkerJson> <rationale>
 build_impact_marker_json() {
     node -e '
-const [issue, level, contract, adrsJson, regressionsJson, prevJson, rationale] = process.argv.slice(1);
+const [issue, level, contract, adrsJson, regressionsJson, prevJson, rationale, rollbackArg] = process.argv.slice(1);
 let prev = {};
 try { prev = JSON.parse(prevJson || "{}") || {}; } catch (e) {}
 const parseList = (raw) => {
@@ -3137,10 +3168,12 @@ const regression = explicitRegression.length
   : (Array.isArray(prev.regression) && prev.regression.length
     ? prev.regression.map(String)
     : ["tests/unit/issues/issue-" + issue + ".test.js"]);
-const rollback = String(prev.rollback || "").trim() || "revert the squash commit of this PR";
+// 默认文案是一条可执行的回滚指令（本分支按 squash 合入 ⇒ revert 该单一提交），
+// 需要更具体时用 --rollback 覆盖；已有标记的说明优先继承。
+const rollback = String(prev.rollback || "").trim() || String(rollbackArg || "").trim() || "revert the squash commit of this PR";
 const contractRationale = String(rationale || prev.contract_rationale || "");
 process.stdout.write(JSON.stringify({ level, issue: Number(issue), contract_impact: contract, adrs, regression, rollback, contract_rationale: contractRationale }));
-' "$1" "$2" "$3" "$4" "$5" "$6" "$7"
+' "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8"
 }
 
 release_adr_accept_lines() {
