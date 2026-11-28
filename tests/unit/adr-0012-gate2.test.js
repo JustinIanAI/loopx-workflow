@@ -944,3 +944,33 @@ test('非 feature/issue 分支上正文声明的 Goal 不被静默停机/退役'
     assert.match(r.stdout + r.stderr, /不属于本次交付/);
   } finally { h.cleanup(derived.dir); }
 });
+
+test('impact:R2 + changed 但声明的 ADR 不在 diff：需 contract_rationale 说明，否则阻断', () => {
+  const noReason = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(noReason.dir, {
+    level: 'R2', issue: 19, contract_impact: 'changed',
+    adrs: ['docs/adr/0001-x.md'], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  }, ['tests/unit/issues/issue-19.test.js']);
+  fs.writeFileSync(path.join(noReason.dir, 'adr-content.md'), '# ADR\n\n- **状态**：Accepted\n');
+  try {
+    const r = h.run(noReason.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /没有一份随本 PR 变更/);
+  } finally { h.cleanup(noReason.dir); }
+
+  const reasoned = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(reasoned.dir, {
+    level: 'R2', issue: 19, contract_impact: 'changed',
+    adrs: ['docs/adr/0001-x.md'], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert',
+    contract_rationale: '既有 ADR-0001 已覆盖本次契约，无需修订'
+  }, ['tests/unit/issues/issue-19.test.js']);
+  fs.writeFileSync(path.join(reasoned.dir, 'adr-content.md'), '# ADR\n\n- **状态**：Accepted\n');
+  fs.writeFileSync(path.join(reasoned.dir, 'comments.json'), JSON.stringify([
+    { body: 'adr-accepted: docs/adr/0001-x.md\nhead=' + HEAD, user: { login: 'reviewer' } }
+  ]));
+  try {
+    const r = h.run(reasoned.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.doesNotMatch(r.stderr, /没有一份随本 PR 变更/);
+    assert.match(r.stderr, /未登记|未被本 PR 变更/, '改为在 Goal 门或其他检查 fail-closed');
+  } finally { h.cleanup(reasoned.dir); }
+});

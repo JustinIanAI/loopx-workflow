@@ -2188,6 +2188,12 @@ HELPTXT
                 exit 1
             fi
 
+            # fix/issue-<id> 分支没传 --issue 时自动切 Issue 模式：否则分支名会被当成 Feature
+            # （issue-49），生成没有 loopx-impact 标记的 Feature PR，merge 必然以 MISSING 阻断。
+            if [[ -z "$issue_id" && -z "$feature" && "$current_branch" =~ ^fix/issue-([0-9]+) ]]; then
+                issue_id="${BASH_REMATCH[1]}"
+                echo -e "    ${YELLOW}[i] 检测到分支 ${current_branch}：按 Issue #${issue_id} 生成 PR 正文（等价 --issue ${issue_id}）。${NC}" >&2
+            fi
             if [[ -n "$issue_id" ]]; then
                 # Issue 修复模式：不要求 Feature 胶囊，PR body 从 Issue 正文生成并写入机器标记。
                 if [[ ! "$issue_id" =~ ^[0-9]+$ ]]; then
@@ -2934,7 +2940,12 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
       // 变更集不能只信 adrs[]：从 diff 推导出所有 docs/adr/*.md，漏报即绕过授权评论。
       const inDiff = [...files].filter((f) => /^docs\/adr\/.+\.md$/i.test(f));
       const all = [...new Set([...declared, ...inDiff])];
-      console.log("ADR_CHECK " + all.join(",") + "|" + inDiff.join(","));
+      // 声明了 ADR 却不改任何 ADR 时，机器只能证明「head 上有一份 Accepted」，
+      // 证明不了它管本次改动：要求书面说明既有 ADR 为何仍适用，否则相关性全靠人工。
+      // 声明了 ADR 却没改任何 ADR 时，机器只能证明「head 上有 Accept」，证明不了它管本次
+      // 改动：状态与授权评论照常核验，相关性由 contract_rationale 兜底（下方 shell 侧判定）。
+      const declaredInDiff = declared.filter((a) => files.has(a));
+      console.log("ADR_CHECK " + all.join(",") + "|" + inDiff.join(",") + "|" + ((declaredInDiff.length || inDiff.length) ? "0" : "1"));
       return;
     }
     if (contract !== "none") { console.log("INVALID"); return; }
@@ -2992,8 +3003,9 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
                 return 1
             fi
             list="${verdict#ADR_CHECK }"
-            local changed_adrs="${list#*|}"
-            list="${list%%|*}"
+            local declared_not_in_diff="${list##*|}" rest="${list%|*}"
+            local changed_adrs="${rest#*|}"
+            list="${rest%%|*}"
             IFS=',' read -r -a adrs <<< "$list"
             for adr in "${adrs[@]}"; do
                 content="$(gh api "repos/$repo/contents/$adr?ref=$head_oid" -H "Accept: application/vnd.github.raw" 2>/dev/null || true)"
@@ -3044,6 +3056,16 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
                     fi
                 fi
             done
+            if [[ "$declared_not_in_diff" == "1" ]]; then
+                local adr_rationale
+                adr_rationale="$(node -e 'try { const d = JSON.parse(process.argv[1]); process.stdout.write(String(d.contract_rationale || "")); } catch (e) {}' "$marker")"
+                if [[ -z "$(printf '%s' "$adr_rationale" | tr -d '[:space:]')" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] impact:R2 且 contract_impact=changed，但 adrs[] 没有一份随本 PR 变更。${NC}" >&2
+                    echo -e "    💡 让该 ADR 随本 PR 更新，或用 --contract-rationale 说明既有 ADR 为何仍然适用。${NC}" >&2
+                    return 1
+                fi
+                echo -e "    ${GREEN}[✓] 声明的 ADR 未随本 PR 变更，已记录 contract_rationale 说明相关性${NC}"
+            fi
             echo -e "    ${GREEN}[✓] impact:R2 契约变更 ADR 已在 PR head 接受${NC}"
             if [[ -n "$changed_adrs" ]]; then
                 echo -e "    ${GREEN}[✓] 本 PR 变更的 ADR 有 accepted_by 授权评论绑定 head $head_oid${NC}"

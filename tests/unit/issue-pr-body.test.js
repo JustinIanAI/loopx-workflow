@@ -553,3 +553,31 @@ test('pr update --issue 的 --adr 与既有 adrs 取并集，不静默丢弃旧 
     sandbox.cleanup(dir);
   }
 });
+
+test('pr create 在 fix/issue-<id> 分支未传 --issue 时自动按 Issue 模式生成（不再当成 Feature）', () => {
+  const dir = sandbox.makeSandbox('issue-pr-autoinfer-');
+  try {
+    const bodyFile = path.join(dir, 'pr-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "create" ]]; then cat > "' + bodyFile + '"; exit 1; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'create']);
+    assert.match(res.stderr, /按 Issue #49 生成 PR 正文/);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    const found = /<!-- loopx-impact: (\{[^]*?\}) -->/.exec(body);
+    assert.ok(found, '必须写入 loopx-impact 标记，否则 merge 会以 MISSING 阻断');
+    const marker = JSON.parse(found[1]);
+    assert.strictEqual(marker.issue, 49);
+    assert.match(body, /"goal_id":"issue-49-goal"/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
