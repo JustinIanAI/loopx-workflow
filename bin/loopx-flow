@@ -198,7 +198,7 @@ merge_quality_receipt_ok() {
     if [[ -z "$goal_id" ]]; then
         # ADR-0022 决策 3：无 feature 胶囊（issue/文档车道）不在本开关范围内。
         # 跳过必须可审计，且不得 fail-closed——否则开启开关会阻断整条 issue 修复车道。
-        echo -e "    ${YELLOW}[i] merge_require_quality_receipt: 无 feature 胶囊/Goal，按 ADR-0022 D3 不适用，跳过收据核验。${NC}" >&2
+        echo -e "    ${YELLOW}[i] merge_require_quality_receipt（仅 feature 胶囊车道）: 无 feature 胶囊/Goal，按 ADR-0022 D3 不适用，跳过收据核验。${NC}" >&2
         echo -e "        （若该 PR 属于 issue 修复且已有 Goal，请用 \`loopx-flow merge <pr> <feature>\` 显式指定 feature 以纳入核验。）" >&2
         return 0
     fi
@@ -2477,9 +2477,14 @@ cmd_merge() {
             echo -e "\n${BOLD}[2.5/4] 核验 change-quality 严格收据 (ADR-0022)...${NC}"
             # 与 check 生产者同口径：base ref 必须来自同一解析（origin/HEAD→origin/main→origin/master），
             # 不能拿 gh 的短名 `main`，否则收据指纹口径不一致会出现「刚 check 完却 verify 失败」（#113 F3）。
+            # 解析失败必须 fail-closed（与 check 同一步骤的口径一致），不得回退到 gh 的短名
+            # `${base_ref}`——否则手工以 `--base-ref main` 记录的收据会在这条回退路径被接受（#113 复审）。
             local cq_base_ref=""
-            cq_base_ref="$(resolve_change_quality_base_ref || true)"
-            [[ -n "$cq_base_ref" ]] || cq_base_ref="${base_ref:-main}"
+            if ! cq_base_ref="$(resolve_change_quality_base_ref)"; then
+                echo -e "${RED}[-] [FAIL-CLOSED] 无法解析远程默认基线：origin/HEAD / origin/main / origin/master 均不存在，无法核验收据（ADR-0022）。${NC}" >&2
+                echo -e "🛠️ 修复指令: git fetch origin && git remote set-head origin -a（check 与 merge 必须同一 base 口径）" >&2
+                exit 1
+            fi
             if ! merge_quality_receipt_ok "${merge_goal_id:-}" "$cq_base_ref" "${head_oid:-}"; then
                 exit 1
             fi

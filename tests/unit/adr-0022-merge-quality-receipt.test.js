@@ -34,6 +34,12 @@ function setup(opts = {}) {
   fs.writeFileSync(path.join(dir, 'scripts/setup-branch-protection.sh'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
   HEAD = opts.prHead || h.headSha(dir);
   const headRef = opts.headRef || ('feature/' + FEATURE);
+  // 远程基线解析是核验的前置（与 check 同口径）：默认沙箱补一个 origin/main，
+  // 只有显式 noRemote 的用例才走「解析不出 → fail-closed」路径。
+  if (!opts.noRemote) {
+    h.addRemote(dir);
+    require('node:child_process').execFileSync('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], { cwd: dir, stdio: 'ignore' });
+  }
 
   const files = {
     comments: path.join(dir, 'comments.json'),
@@ -163,12 +169,22 @@ test('开关开启 + 无 feature（issue/文档车道）→ 跳过核验并打�
 test('开关开启 + 存在远程基线 → verify 的 --base-ref 使用与 check 同源的 origin/* ', () => {
   const { dir } = setup({ flag: true, verifyOk: true });
   try {
-    h.addRemote(dir);
-    require('node:child_process').execFileSync('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], { cwd: dir, stdio: 'ignore' });
     const r = merge(dir);
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     const calls = loopxCalls(dir);
     assert.match(calls, /change-quality verify[^\n]*--base-ref origin\/main/, '必须复用 resolve_change_quality_base_ref');
     assert.doesNotMatch(calls, /change-quality verify[^\n]*--base-ref main\b/, '不得使用 gh 的短名 main');
+  } finally { h.cleanup(dir); }
+});
+
+// #113 复审 F3 补充：解析不出远程基线时必须 fail-closed，不得回退 gh 的短名 main。
+test('开关开启 + 无远程基线 → fail-closed，不回退 base-ref main', () => {
+  const { dir, files } = setup({ flag: true, verifyOk: true, noRemote: true });
+  try {
+    const r = merge(dir);
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr + r.stdout, /无法解析远程默认基线/);
+    assert.doesNotMatch(loopxCalls(dir), /change-quality verify/, '基线解析失败时不得拿短名 main 去核验');
+    assert.strictEqual(fs.readFileSync(files.mergeLog, 'utf8'), '', '不得调用 gh pr merge');
   } finally { h.cleanup(dir); }
 });
