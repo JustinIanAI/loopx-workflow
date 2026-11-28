@@ -250,6 +250,8 @@ squash 不可回滚，merge 只做前向补偿；补偿以 PR/Goal/目录的可�
 
 ## 7. 管线 B：Issue
 
+`cmd_issue` 当前**只**实现第 1、3（`gh issue view` 之外的部分）、4、5 步：调用 `loopx issue-fix feasibility` 并输出 `decision.route`。第 2 步的 `--impact`/`--goal-id`/`--init-goal`/`--execute`、第 6 步的 `workflow-plan`/`--execute` 建分支、第 8 步的 `pr create --issue`/`merge --goal-id` 均为**目标态**，落地前以 `bin/loopx-flow issue <id>` 实际输出为准。
+
 `cmd_issue`：
 
 1. 要求本机有 `loopx` 和 `gh`。
@@ -258,7 +260,7 @@ squash 不可回滚，merge 只做前向补偿；补偿以 PR/Goal/目录的可�
 4. 调用 `loopx issue-fix feasibility --format json`，读 `decision.route` 与 `decision.reason_codes[]`（不是 `decision.rationale`）。
 5. 只接受 `fix_pr`、`comment_only`、`triage_only`。空路由或其他值退出。
 6. `fix_pr`：
-   - 默认 dry-run：调 `issue-fix workflow-plan --repo-path <root> --base-branch <base> --issue-branch fix/issue-<id> --no-write-domain-state --format json`；无 Goal 时省略 `--goal-id`，只打印 `branch_plan`/`validation_plan`/`next_safe_action`/`ordered_loopx_todo_writeback_preview` 与下一步命令，不建分支、不写 domain state。
+   - 默认 dry-run（**目标态**，`cmd_issue` 尚未调用 `workflow-plan`）：调 `issue-fix workflow-plan --repo-path <root> --base-branch <base> --issue-branch fix/issue-<id> --no-write-domain-state --format json`；无 Goal 时省略 `--goal-id`，只打印 `branch_plan`/`validation_plan`/`next_safe_action`/`ordered_loopx_todo_writeback_preview` 与下一步命令，不建分支、不写 domain state。
    - `--init-goal`：`loopx bootstrap --goal-id issue-<id>-goal --project <root> --display-name ... --state-file .loopx/goals/issue-<id>-goal/ACTIVE_GOAL_STATE.md`，再 `loopx configure-goal --goal-id ... --change-quality-enabled --change-quality-strict-receipt --execute`；已存在幂等跳过。
    - `--execute`：要求 `--goal-id` 或 `--init-goal`；调 `issue-fix caller-repo-branch --repo-path <root> --issue-branch fix/issue-<id> --validation-command "npm run test" --execute --format json`，建/领分支。
    - `ordered_loopx_todo_writeback_preview` 是 preview-only（`would_write=false`），不得直接当 Todo 写入。

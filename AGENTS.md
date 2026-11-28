@@ -74,7 +74,7 @@
 
 ## 管线 B: GitHub Issue 修复管线 (impact 分级)
 
-针对接收到的 GitHub Issue，运行 `loopx-flow issue <id> [--goal-id issue-<id>-goal] [--impact R0|R1|R2] [--execute]`（**目标态**：方括号内选项尚未在 `bin/loopx-flow` 落地，见上列生效状态说明）。默认 dry-run：调用 `loopx issue-fix feasibility` 读取 `decision.route` 与 `decision.reason_codes[]`；`fix_pr` 再调用 `issue-fix workflow-plan` 输出计划，不建分支、不写 domain state。`--execute` 必须已绑定 Goal（或 `--init-goal`），才调用 `issue-fix caller-repo-branch --issue-branch fix/issue-<id>` 建/领分支；修复仍由 Agent 执行。
+针对接收到的 GitHub Issue，运行 `loopx-flow issue <id> [--goal-id issue-<id>-goal] [--impact R0|R1|R2] [--execute]`（**目标态**：方括号内选项尚未在 `bin/loopx-flow` 落地，见上列生效状态说明）。默认 dry-run：调用 `loopx issue-fix feasibility` 读取 `decision.route` 与 `decision.reason_codes[]`；`fix_pr` 的 `issue-fix workflow-plan` 输出计划属**目标态**（`cmd_issue` 尚未调用），不建分支、不写 domain state。`--execute` 必须已绑定 Goal（或 `--init-goal`），才调用 `issue-fix caller-repo-branch --issue-branch fix/issue-<id>` 建/领分支；修复仍由 Agent 执行。
 
 ### 影响分级（impact，不是路线命名）
 - **R0 Isolated**：纯文档 / Typo / 错误日志 / 模板 / 无行为影响的隔离配置。纯文档 PR 按 ADR-0006 不建 Goal、不跑 `check`，但仍必须 Gate2；出现任何代码文件即回到 R1。
@@ -82,12 +82,12 @@
 - **R2 Critical**：Gate/授权/状态机/持久化/并发/公共契约。留在 Issue 管线，不强制 Feature 胶囊；必须有回归证据、回滚说明、LoopX readiness 与 review-thread 检查；只有 `contract_impact=changed` 时才要求 Accepted ADR。R2 不额外要求第二个 GitHub 账号。
 
 ### 执行命令（R1/R2 共用）
-1. 首次 `loopx-flow issue <id> --init-goal`，或显式 `--goal-id issue-<id>-goal`；不建 program Goal。
+1. （**目标态**）首次 `loopx-flow issue <id> --init-goal`，或显式 `--goal-id issue-<id>-goal`；不建 program Goal。落地前先 `loopx bootstrap --goal-id issue-<id>-goal --project <root>` 手工建 Goal。
 2. **七层根因因果诊断 (`systematic-debugging`)**：从 L1 症状持续下探至 L7 规格缺口，定位根本所有者 (Canonical Owner)。
 3. **Failing Repro 先行**：在 `tests/unit/issues/issue-<id>.test.js` 下新增针对根本所有者的复现用例，**验证必须先 FAIL**。
 4. 实施外科手术修复与代码退役（`delete-first`），验证用例变绿；不碰邻近无关代码。
 5. 四门禁全绿 → `loopx-flow check --goal-id issue-<id>-goal` 生成 Receipt；Issue 路径不写 `05-evidence.md`。
-6. `loopx-flow pr create --issue <id> --goal-id issue-<id>-goal` 生成带 `loopx-meta` 与 `loopx-impact` 的 PR；按 `authorization_mode` 走 Gate2（Mode A 非作者 Approve / Mode B `release-approve`）后，由 `loopx-flow merge <pr_id> --goal-id issue-<id>-goal` 合并核销。
+6. （**目标态**：`pr create --issue`/`merge --goal-id` 尚未被 `cmd_pr`/`cmd_merge` 解析，落地前用 `pr create <feature>`/`merge <pr>` 并在 PR body 写明 Goal 与 impact）`loopx-flow pr create --issue <id> --goal-id issue-<id>-goal` 生成带 `loopx-meta` 与 `loopx-impact` 的 PR；按 `authorization_mode` 走 Gate2（Mode A 非作者 Approve / Mode B `release-approve`）后，由 `loopx-flow merge <pr_id> --goal-id issue-<id>-goal` 合并核销。
 7. 禁止网页合入后补账；已网页合入只做审计告警，不宣称 `loopx-flow merge` 已执行。
 
 `scripts/fast-fix-push.sh` 仅保留为受控的分支+PR 快捷方式，不得直推 `main`、不得绕过 Gate2/Receipt；Fast-Path 不再是独立管线。

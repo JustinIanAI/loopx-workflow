@@ -2,7 +2,7 @@
 
 - **状态**：Proposed（文档与规程已按本 ADR 回写；置 `Accepted` 需人类 Maintainer 在本 PR 的 Gate2 签批）
 - **日期**：2026-11-28
-- **关联**：[ADR-0006](0006-document-code-change-governance.md)、[ADR-0011](0011-evidence-traceability-and-quality.md)、[ADR-0012](0012-delivery-authorization-and-recovery.md)、[ADR-0022](0022-merge-requires-quality-receipt.md)、`REQ-ISSUE-PIPELINE-1`
+- **关联**：[ADR-0006](0006-document-code-change-governance.md)、[ADR-0011](0011-evidence-traceability-and-quality.md)、[ADR-0012](0012-delivery-authorization-and-recovery.md)、`REQ-ISSUE-PIPELINE-1`（合入前质量收据核验属于在途提案 ADR-0022 / PR #113，本 ADR 不建链接以免死链）
 
 ## 背景
 
@@ -36,7 +36,7 @@
 - **新增第三条「Remediation」管线**：Standard PR-Path 已存在，新增管线只会增加治理复杂度。
 - **继续用 20 行作为规模边界**：LOC 不是风险度量；按行数拒绝有效 PR 或切碎代码都违背 `REQ-PR-BODY-1` 的结果锚定原则。
 - **把所有 R2 强制塞进 Feature 胶囊**：Issue 修复没有 Feature 规格包；强制胶囊会制造第二份 PRD 或伪造证据。
-- **无 Goal 时静默跳过收据**：ADR-0022 要求 fail-closed；唯一例外是 R0 纯文档，且必须显式标注。
+- **无 Goal 时静默跳过收据**：在途的合入前收据核验（ADR-0022 / PR #113）要求 fail-closed；唯一例外是 R0 纯文档，且必须显式标注。
 - **建 program Goal**：使用每 Issue Goal 或复用所属 Feature Goal，避免长期 Goal 漂移。
 
 ## 修订

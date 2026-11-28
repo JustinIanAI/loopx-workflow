@@ -95,7 +95,7 @@ bin/loopx-flow review <PR_NUMBER>
 
 接收到 GitHub Issue 后，执行：
 ```bash
-bin/loopx-flow issue <ISSUE_ID>                       # dry-run：feasibility + workflow-plan（已生效）
+bin/loopx-flow issue <ISSUE_ID>                       # dry-run：feasibility（已生效）；workflow-plan（目标态）
 bin/loopx-flow issue <ISSUE_ID> --init-goal           # 目标态：尚未在 bin/loopx-flow 落地
 bin/loopx-flow issue <ISSUE_ID> --goal-id issue-<id>-goal --execute   # 目标态：同上
 ```
