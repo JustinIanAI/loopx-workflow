@@ -108,13 +108,15 @@ test('开关缺失（默认关闭）→ 不调用 change-quality verify，merge 
   } finally { h.cleanup(dir); }
 });
 
-test('开关为字符串 "true" → 视为关闭（配置歧义不得点亮交付门禁）', () => {
+test('开关为字符串 "true" → 视为关闭（配置歧义不得点亮交付门禁），且必须告警类型不符', () => {
   const { dir, files } = setup({ flag: 'true' });
   try {
     const r = merge(dir);
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.match(fs.readFileSync(files.mergeLog, 'utf8'), /merged/);
     assert.doesNotMatch(loopxCalls(dir), /change-quality verify/);
+    // 静默忽略会让写错类型的配置看起来已启用：必须显式提示仍按关闭处理。
+    assert.match(r.stderr, /merge_require_quality_receipt.*不是布尔值.*按关闭处理/);
   } finally { h.cleanup(dir); }
 });
 

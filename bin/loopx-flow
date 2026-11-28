@@ -273,6 +273,7 @@ usage() {
                           可选开关 merge_require_quality_receipt=true（默认关闭）：仅对可解析 feature 身份
                           （feature/*、feat/* 分支、PR body goal_id 或显式 feature）的 PR 核验 change-quality 收据；
                           其余车道跳过并写 .loopx/audit/merge-quality-receipt.log
+                          开关开启时要求本地检出 HEAD == PR head（先 `gh pr checkout <pr>` 或切到对应 worktree）
   release-approve <pr> [--prepare|--interactive]
                           【断点 2 / Mode B】默认校验 accepted_by 的 GitHub gate=2 评论；
                           --prepare 打印评论模板；--interactive 走 TTY 并写评论
@@ -818,13 +819,21 @@ auth_accepted_at() {
 config_flag_enabled() {
     local key="${1:-}"
     [[ -n "$key" ]] || { printf '0'; return 0; }
+    # 只认 JSON 布尔 true；字段存在但类型不符时按关闭处理，同时向 stderr 告警——
+    # 静默忽略会让 "true"/1/拼写错误看起来「已启用」，交付门禁却从未生效（#113 复审 P2）。
     node -e '
 const fs=require("fs");
 const [ file, key ] = process.argv.slice(1);
 let d={};
 try { d=JSON.parse(fs.readFileSync(file,"utf8")); } catch (_) { process.stdout.write("0"); process.exit(0); }
-process.stdout.write(d && typeof d === "object" && d[key] === true ? "1" : "0");
-' "$(auth_config_path)" "$key" 2>/dev/null || printf '0'
+if (!d || typeof d !== "object" || !(key in d)) { process.stdout.write("0"); process.exit(0); }
+const v=d[key];
+if (v === true) { process.stdout.write("1"); process.exit(0); }
+if (typeof v !== "boolean") {
+  process.stderr.write("[WARN] 配置 " + key + "=" + JSON.stringify(v) + " 不是布尔值，已按关闭处理（只接受 true）\n");
+}
+process.stdout.write("0");
+' "$(auth_config_path)" "$key" || printf '0'
 }
 
 gh_login() {
