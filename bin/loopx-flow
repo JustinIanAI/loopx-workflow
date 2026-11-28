@@ -988,7 +988,9 @@ find_gate1_independent_comment() {
 current_branch_pr() {
     local jq="${1:-.[0].number // empty}"
     local branch
-    branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
+    # 分支名必须同样在 PROJECT_ROOT 下解析：调用方 cwd 可能是另一个 worktree/子仓库，
+    # 用 cwd 取分支会与下面的 gh pr list / git rev-parse HEAD 口径不一致（#104 复审 P3）。
+    branch="$(git -C "$PROJECT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
     [[ -n "$branch" && "$branch" != "HEAD" ]] || return 1
     (cd "$PROJECT_ROOT" && gh pr list --head "$branch" --state open --json number,url,headRefOid --jq "$jq" 2>/dev/null) | head -n1
 }
@@ -2038,7 +2040,14 @@ HELPTXT
                 local branch_feature=""
                 # feat/* 与 feature/* 同为特性分支命名（本仓库两者并存），fix/* 不参与展示但同样护住不误清标记。
                 if [[ "$current_branch" =~ ^(feature|feat|fix)/(.+) ]]; then branch_feature="${BASH_REMATCH[2]}"; fi
-                if [[ -n "$feature" && -n "$branch_feature" && "$branch_feature" != "$feature" ]]; then
+                # 无法从分支名解析 feature 时不得跳过守卫：否则 chore/*、docs/*、release/* 分支上
+                # 任何同 HEAD 的 open PR 都能清掉任意请求 feature 的 pending 标记（#104 复审 P2）。
+                if [[ -z "$branch_feature" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] 无法从当前分支 ${current_branch:-<unknown>} 解析 feature（期望 feature/<name>、feat/<name> 或 fix/<name>）${NC}" >&2
+                    echo -e "    拒绝把该分支上的 PR 视为 $feature 的规格包展示，pending 标记保持不变。" >&2
+                    exit 1
+                fi
+                if [[ -n "$feature" && "$branch_feature" != "$feature" ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] 当前分支 ${current_branch} 对应 feature=${branch_feature}，与请求的 feature=${feature} 不一致${NC}" >&2
                     echo -e "    拒绝把该 PR 视为 $feature 的规格包展示。请检出 $feature 的分支，或显式指定正确的特性名。" >&2
                     exit 1

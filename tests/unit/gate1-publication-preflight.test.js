@@ -12,7 +12,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const h = require('./helpers/m0-sandbox');
 
 const FEATURE = 'gate1-publication';
@@ -289,5 +289,24 @@ test('已跟踪 + 已推送 + 可读 PR → approve 通过，spec_commit 指向�
       encoding: 'utf8'
     });
     assert.match(tracked, /Feature Contract|Contract/);
+  } finally { h.cleanup(dir); }
+});
+
+// #104 复审 P2：无法从分支名解析 feature 时不得跳过守卫。
+// 旧实现只认 feature|feat|fix 前缀，chore/* 等分支上同 HEAD 的 open PR 会静默清掉任意标记。
+test('chore/* 分支无法解析 feature → fail-closed，不清任何 marker', () => {
+  const dir = h.makeSandbox('gate1-choremismatch-');
+  try {
+    h.writeCapsule(dir, FEATURE);
+    h.writeConfig(dir, 'independent');
+    execFileSync('git', ['checkout', '-q', '-b', 'chore/unrelated'], { cwd: dir, stdio: 'ignore' });
+    replayGhMock(dir);
+    const other = 'another-feature';
+    const marker = pendingMarker(dir, other);
+
+    const r = h.run(dir, ['pr', 'create', other]);
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr + r.stdout, /无法从当前分支 chore\/unrelated 解析 feature/);
+    assert.strictEqual(fs.existsSync(marker), true, '解析不出 feature 时不得清除标记');
   } finally { h.cleanup(dir); }
 });
