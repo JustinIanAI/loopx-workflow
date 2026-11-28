@@ -17,7 +17,6 @@ const {
   materializeReviewSandbox,
   formatArtifactManifest,
   stdinByteLimit,
-  extractApproach,
 } = require('../../skills/code-review/scripts/authentic-review.js');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
@@ -550,19 +549,3 @@ test('Large Diff (>500 lines) Compatibility: PR body rendering, evidence graph, 
     }
   }
 });
-
-// #116 复审 P3：01-decisions 无「决策要点摘要」时，回退摘录不得被 `- **X**:` 元数据行占据。
-test('extractApproach 回退摘录跳过元数据行', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-approach-'));
-  try {
-    fs.mkdirSync(path.join(root, 'specs/features/f'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'specs/features/f/01-decisions.md'),
-      '# Decisions\n\n- **Status**: APPROVED\n- **关联 ADR**: [x](y)\n\n实质方案：head-oid 幂等 + comment upsert。\n');
-    const out = extractApproach('f', root);
-    assert.doesNotMatch(out, /\*\*Status\*\*|\*\*关联 ADR\*\*/);
-    assert.match(out, /实质方案/);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-

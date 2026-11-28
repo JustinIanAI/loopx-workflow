@@ -949,14 +949,7 @@ function extractApproach(feature, repoRoot) {
   }
   const sumMatch = noFrontmatter.match(/##\s+2\.\s*决策要点摘要[\s\S]*?(?=\n##|$)/i);
   if (sumMatch) return sumMatch[0].replace(/##\s+2\.\s*决策要点摘要\s*/, '').trim();
-  // 回退摘录必须跳过 `- **X**: ...` 元数据行：它们（Status/关联 ADR/Branch 等）会挤占 800 字符，
-  // 让自动生成的「改动思路」变成元数据堆叠而不是方案本身（#116 复审 P3）。
-  const prose = noFrontmatter
-    .split(/\r?\n/)
-    .filter(l => !/^\s*-\s+\*\*[^*]+\*\*\s*[:：]/.test(l))
-    .join('\n')
-    .trim();
-  return prose.slice(0, 800).trim();
+  return noFrontmatter.slice(0, 800).trim();
 }
 
 function extractRisks(feature, repoRoot) {
@@ -2609,7 +2602,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  extractApproach,
   finalizeReviewBody,
   buildNativePrompt,
   buildStage2Prompt,
