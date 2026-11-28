@@ -15,7 +15,7 @@
 
 ## 决策
 
-1. **影响分级使用 `impact:R0/R1/R2`，它是 impact 命名空间，不是路线命名。** 路线仍使用 M0~M5；不得把 `R0/R1/R2` 当作里程碑或补救批次编号（ADR-0008 已禁止复用 R1~R4 作为路线名）。
+1. **影响分级使用 `impact:R0/R1/R2`，它是 impact 命名空间，不是路线命名。** 路线仍使用 M0~M5；不得把 `R0/R1/R2` 当作里程碑或补救批次编号（ADR-0008 已禁止复用 R1~R4 作为路线名）。同时修订 ADR-0008 决策 7 的适用边界：该禁令只约束**路线/里程碑命名**，`impact:` 前缀下的风险分级是另一个命名空间，不构成复用。
 2. **R0 Isolated**：纯文档、模板、Typo、错误日志、无行为影响的隔离配置。
    - 纯文档/模板 PR 按 ADR-0006 不建 Goal、不跑 `loopx-flow check`，但仍必须走 Gate2。
    - 只要改动包含任何代码文件，R0 豁免立即失效，回到 R1 的 Goal + Receipt + Gate2。
@@ -42,7 +42,7 @@
 ## 修订
 
 - **PRD**：扩展 `REQ-ISSUE-PIPELINE-1`（impact 分级、Goal 绑定、`check`/`merge --goal-id`、Issue 路径不写 05-evidence）。
-- **设计**：§7 管线 B 重写 `cmd_issue` 为 end-to-end；补 `--goal-id`/`--execute`/`--init-goal`/impact 失败条件。
+- **设计**：§7 管线 B 命令表补 impact 分级与 `--goal-id`/`--execute`/`--init-goal` 失败条件，并显式标注这些选项为**目标态**（`bin/loopx-flow` 当前只实现 dry-run，`cmd_issue` 仅解析 `--reproduction`/`--scope`）。
 - **AGENTS.md**：管线 B 删除 20 行准入，改为 R0/R1/R2；路径 B 使用 `.test.js`。
 - **退役**：QUICKSTART 与 Issue 模板中的 Fast-Path 20 行文案；`fix_pr` 走 Feature 胶囊的旧提示。
 

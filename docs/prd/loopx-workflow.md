@@ -112,7 +112,7 @@ LoopX 提供 `change-quality`、`pr-review`、`task-lease`、`integration-branch
 
 **管线 B，处理 Issue。**
 
-`loopx-flow issue <id>` 读取 Issue，调用 `loopx issue-fix feasibility`，读取 `decision.route`，只接受 `fix_pr`、`comment_only`、`triage_only`。`fix_pr` 复用管线 A 的 Goal/Todo/Evidence/Gate2；Fast Path 不绕过 Gate2，`fast-fix-push.sh` 不直推 `main`。
+`loopx-flow issue <id>` 读取 Issue，调用 `loopx issue-fix feasibility`，读取 `decision.route`，只接受 `fix_pr`、`comment_only`、`triage_only`。`fix_pr` 按 `impact:R0/R1/R2` 分级（R0 纯文档 0 Goal、不跑 `check`；R1/R2 复用 `check --goal-id` Receipt 与 Gate2），复用管线 A 的 Goal/Todo/Evidence/Gate2；Fast Path 不绕过 Gate2，`fast-fix-push.sh` 不直推 `main`。`--impact`/`--init-goal`/`--goal-id`/`--execute` 为目标态目标（`REQ-ISSUE-PIPELINE-1`），`bin/loopx-flow` 落地前只提供 dry-run。
 
 ### 7.2 需求
 

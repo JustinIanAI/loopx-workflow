@@ -55,9 +55,10 @@
 
 > **生效状态说明（2026-11-25）**：本文件管线规程**当前生效**（由 Agent / 人工按此执行，Gate1 / Gate2 必须显式人工触发）；以下能力处于**规划中、尚未落地**，文中涉及处均按目标态描述：
 > - **Conductor 自动化调度** `skills/workflow-conductor`（W7 `#45`，未解锁）——落地前由本文件管线规程承担；
-> - **实现期五维验证** `skills/verification-harness`（W5 `#43`，未解锁）——落地前由 TDD 与 `code-review` 既有流程承担。
+> - **实现期五维验证** `skills/verification-harness`（W5 `#43`，未解锁）——落地前由 TDD 与 `code-review` 既有流程承担；
+> - **Issue 管线的 `--impact` / `--init-goal` / `--goal-id` / `--execute`、`pr create --issue`、`merge --goal-id`**（未落地）——`bin/loopx-flow` 目前只实现 `issue <id>` 的 dry-run（解析 `--reproduction` / `--scope` 后调用 `issue-fix feasibility`），上述选项尚未解析；文中按目标态描述，落地前不得据本文断言其可用，执行以 `loopx-flow issue <id>` 的实际输出为准。
 >
-> 其余引用的 `loopx-flow` 命令与 `skills/` 下 10 项技能均已存在并生效。技能 `description` 常驻于 Agent 上下文（**非 0 Token**），正文与脚本按需加载——"不调用即占 0 Token"的说法不成立。
+> 除上列未落地能力外，其余引用的 `loopx-flow` 子命令与 `skills/` 下 10 项技能均已存在并生效。技能 `description` 常驻于 Agent 上下文（**非 0 Token**），正文与脚本按需加载——"不调用即占 0 Token"的说法不成立。
 
 - **阶段 0：前置体检** ➔ 运行 `loopx-flow doctor` 确保 Git、CLI、认证、四大门禁与目录就绪；首次接入由 `loopx-flow init` 确认 `authorization_mode`（`independent`/`single_owner`）与风险接受，`doctor` 校验配置。
 - **阶段 1：方案研讨** ➔ 调用 `design-grill` 排除事实疑问。产品级取舍写入 `docs/adr/` 并修订 `docs/prd/loopx-workflow.md` 与必要时的详细设计。`specs/features/<feature>/01-decisions.md` 只记录本胶囊的实现取舍并链接该 ADR。
@@ -73,7 +74,7 @@
 
 ## 管线 B: GitHub Issue 修复管线 (impact 分级)
 
-针对接收到的 GitHub Issue，运行 `loopx-flow issue <id> [--goal-id issue-<id>-goal] [--impact R0|R1|R2] [--execute]`。默认 dry-run：调用 `loopx issue-fix feasibility` 读取 `decision.route` 与 `decision.reason_codes[]`；`fix_pr` 再调用 `issue-fix workflow-plan` 输出计划，不建分支、不写 domain state。`--execute` 必须已绑定 Goal（或 `--init-goal`），才调用 `issue-fix caller-repo-branch --issue-branch fix/issue-<id>` 建/领分支；修复仍由 Agent 执行。
+针对接收到的 GitHub Issue，运行 `loopx-flow issue <id> [--goal-id issue-<id>-goal] [--impact R0|R1|R2] [--execute]`（**目标态**：方括号内选项尚未在 `bin/loopx-flow` 落地，见上列生效状态说明）。默认 dry-run：调用 `loopx issue-fix feasibility` 读取 `decision.route` 与 `decision.reason_codes[]`；`fix_pr` 再调用 `issue-fix workflow-plan` 输出计划，不建分支、不写 domain state。`--execute` 必须已绑定 Goal（或 `--init-goal`），才调用 `issue-fix caller-repo-branch --issue-branch fix/issue-<id>` 建/领分支；修复仍由 Agent 执行。
 
 ### 影响分级（impact，不是路线命名）
 - **R0 Isolated**：纯文档 / Typo / 错误日志 / 模板 / 无行为影响的隔离配置。纯文档 PR 按 ADR-0006 不建 Goal、不跑 `check`，但仍必须 Gate2；出现任何代码文件即回到 R1。

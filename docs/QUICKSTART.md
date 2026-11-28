@@ -95,12 +95,12 @@ bin/loopx-flow review <PR_NUMBER>
 
 接收到 GitHub Issue 后，执行：
 ```bash
-bin/loopx-flow issue <ISSUE_ID>                       # dry-run：feasibility + workflow-plan
-bin/loopx-flow issue <ISSUE_ID> --init-goal           # 首次创建 issue-<id>-goal
-bin/loopx-flow issue <ISSUE_ID> --goal-id issue-<id>-goal --execute
+bin/loopx-flow issue <ISSUE_ID>                       # dry-run：feasibility + workflow-plan（已生效）
+bin/loopx-flow issue <ISSUE_ID> --init-goal           # 目标态：尚未在 bin/loopx-flow 落地
+bin/loopx-flow issue <ISSUE_ID> --goal-id issue-<id>-goal --execute   # 目标态：同上
 ```
 
-> 默认 dry-run：只调用 LoopX 做分诊与计划，不建分支、不写 domain state。`--execute` 才建/领 `fix/issue-<id>`；修复仍由 Agent 执行。
+> 默认 dry-run：只调用 LoopX 做分诊与计划，不建分支、不写 domain state。`--execute` 才建/领 `fix/issue-<id>`；修复仍由 Agent 执行。**注意**：`--init-goal`/`--goal-id`/`--execute`/`--impact` 目前尚未被 `bin/loopx-flow issue` 解析（会被当作位置参数忽略），仅按目标态记录，落地前以 `issue <id>` 的实际输出为准。
 
 - **R0 Isolated**：纯文档、Typo、错误日志、模板、无行为影响的隔离配置。纯文档 0 Goal、不跑 `check`，但仍走 Gate2；出现任何代码文件即回到 R1。
 - **R1 Behavioral**：有行为变化但未触及 Gate/授权/状态机/持久化/并发/公共契约。复现测试先 FAIL，修复后四门禁 → `loopx-flow check --goal-id issue-<id>-goal` → PR → Gate2。
