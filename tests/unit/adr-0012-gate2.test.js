@@ -378,13 +378,49 @@ test('impact:R0 的白名单包含根级 GLOSSARY.md 与 specs/ 资产，但不�
   } finally { h.cleanup(docsFile.dir); }
 });
 
+test('R0 文档面按目录+扩展名判定：docs/ 下的 js、README-generator.mjs 仍是代码', () => {
+  for (const codePath of ['docs/adr/render.js', 'README-generator.mjs']) {
+    const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+    setImpact(dir, { level: 'R0', issue: 19, contract_impact: 'none', adrs: [], regression: [], rollback: '' }, [codePath]);
+    try {
+      const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+      assert.strictEqual(r.status, 1, `${codePath} 必须非 0\n${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, /R0 豁免失效/);
+    } finally { h.cleanup(dir); }
+  }
+});
+
+test('Issue 正文里的 "goal_id" 文本不能劫持 merge 的 Goal 绑定（只认 loopx-meta 注释）', () => {
+  const { dir } = setup({
+    mode: 'single_owner',
+    headRef: 'fix/issue-19',
+    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+  });
+  fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({
+    schema_version: '0.1', goals: [{ id: 'issue-19-goal' }, { id: 'other-goal' }]
+  }, null, 2));
+  const body = '## 动机\n\nIssue 正文里引用 "goal_id": "other-goal" 只是说明文字。\n\n' +
+    '<!-- loopx-impact: {"level":"R1","issue":19,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-19.test.js"],"rollback":"revert"} -->';
+  fs.writeFileSync(path.join(dir, 'pr-body.txt'), body);
+  fs.writeFileSync(path.join(dir, 'impact.json'), JSON.stringify({ body, files: [{ path: 'tests/unit/issues/issue-19.test.js' }] }));
+  fs.writeFileSync(path.join(dir, 'impact-paths.txt'), 'tests/unit/issues/issue-19.test.js\n');
+  fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment('none'));
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    const calls = fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8');
+    assert.match(calls, /goal-lifecycle --goal-id issue-19-goal/);
+    assert.doesNotMatch(calls, /goal-lifecycle --goal-id other-goal/, '正文里的 goal_id 文本不是声明');
+  } finally { h.cleanup(dir); }
+});
+
 test('PR 正文读取失败 → merge 非 0（不得把已声明分级静默降级）', () => {
   const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19', bodyFail: true });
   setImpact(dir, { level: 'R2', issue: 19, contract_impact: 'none', adrs: [], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert' }, ['bin/loopx-flow']);
   try {
     const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
     assert.strictEqual(r.status, 1, r.stdout + r.stderr);
-    assert.match(r.stdout + r.stderr, /无法读取 PR #1 正文/);
+    assert.match(r.stdout + r.stderr, /无法读取 PR #1 (正文|的 loopx-meta)/);
   } finally { h.cleanup(dir); }
 });
 

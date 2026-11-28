@@ -1011,18 +1011,48 @@ resolve_pr_feature() {
     if [[ "$head_ref" =~ ^fix/issue-[0-9]+ ]]; then printf ''; return 0; fi
     if [[ "$head_ref" =~ ^feature/(.+) ]]; then feature="${BASH_REMATCH[1]}"; fi
     if [[ -z "$feature" ]]; then
-        goal="$(resolve_pr_goal_id "$pr_id")"
+        goal="$(resolve_pr_goal_id "$pr_id")" || return 2
         if [[ "$goal" =~ ^issue-[0-9]+-goal$ ]]; then printf ''; return 0; fi
         if [[ "$goal" == *-goal ]]; then feature="${goal%-goal}"; fi
     fi
     printf '%s' "$feature"
 }
 
+# PR body 的 loopx-meta 标记（唯一实现）：只认 HTML 注释标记，跳过围栏/行内示例，
+# 取最后一条（生成的标记永远追加在末尾）。正文里任意位置的 "goal_id": "..." 不算声明，
+# 否则内嵌的 Issue 正文可以把 Goal 生命周期补偿劫持到无关 Goal。
+pr_meta_marker_json() {
+    local pr_id="$1" body
+    body="$(gh pr view "$pr_id" --json body --jq '.body // ""' 2>/dev/null)" || return 2
+    [[ -n "$body" ]] || return 0
+    printf '%s' "$body" | node -e '
+let raw = "";
+process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
+  let text = String(raw);
+  text = text.replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1[^\n]*$/gm, "");
+  const open = text.search(/^[ \t]*(```|~~~)[^\n]*$/m);
+  if (open >= 0) text = text.slice(0, open);
+  text = text.replace(/`[^`\n]*`/g, "");
+  const re = /<!--\s*loopx-meta:\s*(\{[\s\S]*?\})\s*-->/g;
+  let pick = null;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    try {
+      const d = JSON.parse(m[1]);
+      if (d && typeof d === "object" && !Array.isArray(d)) pick = d;
+    } catch (e) { /* 非法标记忽略，调用方按缺失处理 */ }
+  }
+  if (pick) process.stdout.write(JSON.stringify(pick));
+});
+'
+}
+
 # 从 PR body 的 loopx-meta 读取 Goal id（Issue/Feature 共用同一机器标记）。
 resolve_pr_goal_id() {
-    local pr_id="$1"
-    gh pr view "$pr_id" --json body --jq '.body' 2>/dev/null \
-        | sed -n 's/.*"goal_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1
+    local pr_id="$1" marker
+    marker="$(pr_meta_marker_json "$pr_id")" || return 2
+    [[ -n "$marker" ]] || return 0
+    node -e 'try { const d = JSON.parse(process.argv[1]); if (typeof d.goal_id === "string") process.stdout.write(d.goal_id); } catch (e) {}' "$marker"
 }
 
 # ADR-0019：single_owner 的 Gate1 由 accepted_by 本人在 PR 上的 gate=1 评论签发。
@@ -2492,7 +2522,10 @@ cmd_release_approve() {
     IFS="%" read -r head_oid head_ref is_draft <<< "$pr_view"
     [[ "$is_draft" != "true" ]] || { echo "[-] [FAIL-CLOSED] PR #$pr_id 仍为 Draft：先 pr ready，再签发 release-approve。" >&2; exit 1; }
     local feature=""
-    feature="$(resolve_pr_feature "$pr_id" "$head_ref")"
+    feature="$(resolve_pr_feature "$pr_id" "$head_ref")" || {
+        echo "[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 正文，无法判定 Feature/Issue 归属。" >&2
+        exit 1
+    }
     local contract_sha="none"
     if [[ -n "$feature" ]]; then
         contract_sha="$(contract_sha_for "$feature" || true)"
@@ -2740,11 +2773,17 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
   const level = String(marker.level || "").toUpperCase();
   if (!/^R[012]$/.test(level)) { console.log("INVALID"); return; }
   if (level === "R0") {
-    // 纯文档面：docs/、specs/（特性胶囊与归档）、Issue 模板、根级 README/LICENSE/CHANGELOG/GLOSSARY。
+    // 纯文档面按「目录 + 扩展名」判定，不能只看前缀：docs/*.js、README-generator.mjs
+    // 这类代码文件必须是 R1，否则可以借 R0 免 Goal/收据合入。
     // AGENTS.md 是 Agent 自动加载的指令面，改动可能改变管线行为，因此不在豁免内。
-    const codeFiles = [...files].filter(
-      (f) => !/^(docs\/|specs\/|\.github\/ISSUE_TEMPLATE\/|README|LICENSE|CHANGELOG|GLOSSARY\.md)/.test(f)
-    );
+    const DOC_EXT = /\.(md|mdx|txt|rst|adoc|png|jpe?g|gif|svg|webp)$/i;
+    const isDoc = (f) => {
+      if (/^(docs|specs)\//.test(f)) return DOC_EXT.test(f);
+      if (/^\.github\/ISSUE_TEMPLATE\//.test(f)) return /\.(md|ya?ml)$/i.test(f);
+      if (!/^(README|LICENSE|CHANGELOG|GLOSSARY)(\.[A-Za-z0-9]+)?$/.test(f)) return false;
+      return !/\.[A-Za-z0-9]+$/.test(f) || DOC_EXT.test(f);
+    };
+    const codeFiles = [...files].filter((f) => !isDoc(f));
     console.log(codeFiles.length ? "R0_WITH_CODE " + codeFiles.slice(0, 5).join(",") : "OK R0");
     return;
   }
@@ -2942,7 +2981,10 @@ cmd_merge() {
         feature="${BASH_REMATCH[1]}"
     fi
     if [[ -z "$feature" && ! "$head_ref" =~ ^fix/issue-[0-9]+ ]]; then
-        feature="$(resolve_pr_feature "$pr_id" "$head_ref")"
+        feature="$(resolve_pr_feature "$pr_id" "$head_ref")" || {
+            echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 正文，无法判定 Feature/Issue 归属。${NC}" >&2
+            exit 1
+        }
     fi
     # Goal 解析优先级：显式 --goal-id > fix/issue-<id> 分支上的 PR body loopx-meta
     # > feature > PR body loopx-meta。create 时 --goal-id X 写进 meta，分支默认值
@@ -2950,12 +2992,18 @@ cmd_merge() {
     local merge_goal_id="$goal_id_flag"
     if [[ -z "$merge_goal_id" ]]; then
         if [[ "$head_ref" =~ ^fix/issue-([0-9]+) ]]; then
-            merge_goal_id="$(resolve_pr_goal_id "$pr_id" || true)"
+            merge_goal_id="$(resolve_pr_goal_id "$pr_id")" || {
+                echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 loopx-meta，拒绝猜测 Goal。${NC}" >&2
+                exit 1
+            }
             [[ -n "$merge_goal_id" ]] || merge_goal_id="issue-${BASH_REMATCH[1]}-goal"
         elif [[ -n "$feature" ]]; then
             merge_goal_id="${feature}-goal"
         else
-            merge_goal_id="$(resolve_pr_goal_id "$pr_id" || true)"
+            merge_goal_id="$(resolve_pr_goal_id "$pr_id")" || {
+                echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 loopx-meta，拒绝猜测 Goal。${NC}" >&2
+                exit 1
+            }
         fi
     fi
     # Issue 管线的生效范围：分支 fix/issue-<id>，或 PR body 里带 loopx-impact 标记。
