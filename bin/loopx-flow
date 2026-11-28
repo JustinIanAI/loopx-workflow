@@ -1284,6 +1284,26 @@ process.exit(ok ? 0 : 1);
 ' "$head_oid" <<< "$json"
 }
 
+# independent 模式的 ADR 接受主体：绑定当前 head 的非作者 APPROVED formal review 的 GitHub 登录名。
+# Mode A 的 Approve 只授权「合入这个 PR」，不自动包含「接受这份 ADR」，但 ADR 接受必须由
+# 一个能对 head 负责的外部主体发布，因此取同一条 review 的 approver，而不是任意评论者。
+mode_a_approver_login() {
+    local pr_id="$1" head_oid="$2" json
+    json="$(gh pr view "$pr_id" --json reviews,author,reviewDecision,isDraft --jq '[(.author.login // ""), (.reviewDecision // ""), ((.isDraft // false) | tostring), (.reviews // [])] | @json' 2>/dev/null || true)"
+    [[ -n "$json" ]] || return 1
+    node -e '
+const fs = require("fs");
+let data;
+try { data = JSON.parse(fs.readFileSync(0, "utf8")); } catch (_) { process.exit(1); }
+const prAuthor = String(data[0] || ""), reviews = Array.isArray(data[3]) ? data[3] : [];
+const head = process.argv[1];
+const hit = reviews.find((r) => String((r.author || {}).login || "") !== prAuthor
+  && String((r.commit || {}).oid || r.commit_id || "") === head
+  && String(r.state || "").toUpperCase() === "APPROVED");
+process.stdout.write(hit ? String((hit.author || {}).login || "") : "");
+' "$head_oid" <<< "$json"
+}
+
 # readiness JSON 提取（容忍前后日志噪声）
 readiness_json_field() {
     local raw="$1"
@@ -2615,8 +2635,35 @@ cmd_release_approve() {
     auth_require_config
     local mode
     mode="$(auth_mode)"
-    [[ "$mode" == "single_owner" ]] || { echo "[-] [FAIL-CLOSED] release-approve 只用于 single_owner" >&2; exit 1; }
     [[ "$yes" != "true" ]] || { echo "[-] [FAIL-CLOSED] 不支持 --yes：授权必须来自 accepted_by 的 GitHub 评论或 --interactive TTY" >&2; exit 1; }
+    if [[ "$mode" != "single_owner" ]]; then
+        # independent 模式的 Gate2 合入授权来自非作者 formal review，不产出 gate=2 评论；
+        # 但本 PR 新增/修改的 ADR 仍需 Owner 的 adr-accepted + head 授权评论（merge 会核验）。
+        [[ "$prepare" == "true" ]] || {
+            echo "[-] [FAIL-CLOSED] release-approve 只用于 single_owner；independent 模式的合入授权走 GitHub Approve。" >&2
+            exit 1
+        }
+        local ind_head ind_lines ind_accepted_by
+        ind_head="$(gh pr view "$pr_id" --json headRefOid --jq '.headRefOid // ""' 2>/dev/null || true)"
+        [[ -n "$ind_head" ]] || { echo "[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 head。" >&2; exit 1; }
+        ind_lines="$(release_adr_accept_lines "$pr_id")" || {
+            echo "[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的正文/变更文件，无法确认 ADR 接受行。" >&2
+            exit 1
+        }
+        if [[ -z "$ind_lines" ]]; then
+            echo "[i] 本 PR 未新增/修改需要 Owner 接受的 ADR：independent 模式下没有 adr-accepted 行。"
+            exit 0
+        fi
+        ind_accepted_by="$(mode_a_approver_login "$pr_id" "$ind_head" 2>/dev/null || true)"
+        echo "[i] independent 模式：Gate2 合入授权由非作者 formal review 覆盖，不产出 gate=2 评论。"
+        echo "    本 PR 新增/修改了 ADR，仍需该 approver 的授权评论："
+        echo ""
+        echo "请在 PR #${pr_id} 上以 ${ind_accepted_by:-<Mode A approver>} 身份粘贴以下评论（head 必须等于当前 head）："
+        echo ""
+        printf '%s\n' "$ind_lines"
+        echo "head=${ind_head}"
+        exit 0
+    fi
 
     local principal accepted_by
     principal="$(gh_login)"
@@ -2760,6 +2807,13 @@ issue_impact_from_body() {
     node -e '
 let raw = "";
 process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
+  // 与 pr_marker_from_body 同一套剥离规则：围栏代码块与行内 code 里的示例标记/Impact 行
+  // 是文档示例，不是声明；未闭合的围栏从这里起整段丢弃，不给示例冒充分级的机会。
+  raw = raw
+    .replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1[^\n]*$/gm, "")
+    .replace(/`[^`\n]*`/g, "");
+  const unclosed = /^[ \t]*(```|~~~)[^\n]*\n[\s\S]*$/m;
+  if (unclosed.test(raw)) raw = raw.slice(0, raw.search(unclosed));
   const tag = /<!--\s*loopx-impact:\s*(\{[\s\S]*?\})\s*-->/.exec(raw);
   if (tag) {
     try {
@@ -2973,17 +3027,24 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
                 fi
                 # 自证防护：本 PR 自己新增/修改的 ADR，head 上的 Accepted 必须另有
                 # accepted_by 在 PR 上绑定当前 head 的授权评论佐证，否则只是作者单方面声明。
+                # 两种授权模式都必须有 Owner 的 adr-accepted 评论：Mode A 的非作者 Approve
+                # 授权的是「合入这个 PR」，不包含「接受这份 ADR」，二者不能互相顶替。
                 if [[ ",$changed_adrs," != *",$adr,"* ]]; then
                     :
-                elif [[ "$(auth_mode)" != "single_owner" ]]; then
-                    # independent 模式：非作者批准本身就是外部授权，ADR 接受由 Mode A 覆盖。
-                    echo -e "    ${YELLOW}[i] independent 模式：$adr 由本 PR 新增/修改，接受证据由非作者批准覆盖。${NC}"
                 else
                     local accepted_by comments_json
-                    accepted_by="$(auth_accepted_by 2>/dev/null || true)"
-                    if [[ -z "$accepted_by" ]]; then
-                        echo -e "${RED}[-] [FAIL-CLOSED] 本 PR 变更了 ${adr}，但配置缺少 accepted_by，无法核验 ADR 接受授权。${NC}" >&2
-                        return 1
+                    if [[ "$(auth_mode)" == "single_owner" ]]; then
+                        accepted_by="$(auth_accepted_by 2>/dev/null || true)"
+                        if [[ -z "$accepted_by" ]]; then
+                            echo -e "${RED}[-] [FAIL-CLOSED] 本 PR 变更了 ${adr}，但配置缺少 accepted_by，无法核验 ADR 接受授权。${NC}" >&2
+                            return 1
+                        fi
+                    else
+                        accepted_by="$(mode_a_approver_login "$pr_id" "$head_oid" || true)"
+                        if [[ -z "$accepted_by" ]]; then
+                            echo -e "${RED}[-] [FAIL-CLOSED] 本 PR 变更了 ${adr}，但没有绑定当前 head 的非作者 APPROVED formal review，无法核验 ADR 接受授权。${NC}" >&2
+                            return 1
+                        fi
                     fi
                     comments_json="$(gh api "repos/$repo/issues/$pr_id/comments" --paginate 2>/dev/null || true)"
                     if ! printf '%s' "$comments_json" | node -e '

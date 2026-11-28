@@ -822,3 +822,49 @@ test('impact:R2 + contract_impact=none 缺 contract_rationale → fail-closed；
     assert.match(r.stderr, /未登记/, '转而由 Goal 门 fail-closed');
   } finally { h.cleanup(reasoned.dir); }
 });
+
+test('independent 模式同样要求 Owner 的 adr-accepted 评论：非作者 Approve 不覆盖 ADR 接受', () => {
+  const blocked = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(blocked.dir, {
+    level: 'R2', issue: 19, contract_impact: 'changed',
+    adrs: ['docs/adr/0023-x.md'], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  }, ['tests/unit/issues/issue-19.test.js', 'docs/adr/0023-x.md']);
+  fs.writeFileSync(path.join(blocked.dir, 'adr-content.md'), '# ADR-0023\n\n- **状态**：Accepted\n');
+  try {
+    const r = h.run(blocked.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /自证/, 'adrs[] 在 PR diff 中就必须核验 Owner 授权评论');
+    assert.strictEqual(fs.readFileSync(path.join(blocked.dir, 'gh-merge.log'), 'utf8'), '');
+  } finally { h.cleanup(blocked.dir); }
+
+  const authed = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(authed.dir, {
+    level: 'R2', issue: 19, contract_impact: 'changed',
+    adrs: ['docs/adr/0023-x.md'], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  }, ['tests/unit/issues/issue-19.test.js', 'docs/adr/0023-x.md']);
+  fs.writeFileSync(path.join(authed.dir, 'adr-content.md'), '# ADR-0023\n\n- **状态**：Accepted\n');
+  fs.writeFileSync(path.join(authed.dir, 'comments.json'), JSON.stringify([
+    { body: 'adr-accepted: docs/adr/0023-x.md\nhead=' + HEAD, user: { login: 'reviewer' } }
+  ]));
+  try {
+    const r = h.run(authed.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.doesNotMatch(r.stderr, /自证/, '有 Owner 授权评论后不应再被自证防护阻断');
+    assert.match(r.stderr, /未登记/, '改为在 Goal 门 fail-closed');
+  } finally { h.cleanup(authed.dir); }
+});
+
+test('independent 模式下 release-approve --prepare 仍打印 adr-accepted 授权模板', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(dir, {
+    level: 'R2', issue: 19, contract_impact: 'changed',
+    adrs: ['docs/adr/0023-x.md'], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  }, ['tests/unit/issues/issue-19.test.js', 'docs/adr/0023-x.md']);
+  try {
+    const r = h.run(dir, ['release-approve', '1', '--prepare']);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /adr-accepted: docs\/adr\/0023-x\.md/);
+    assert.match(r.stdout, new RegExp('head=' + HEAD));
+    assert.doesNotMatch(r.stdout, /gate=2;/, 'independent 模式不得产出 gate=2 评论');
+    assert.match(r.stdout, /reviewer/, '模板应指名绑定 head 的非作者 approver');
+  } finally { h.cleanup(dir); }
+});

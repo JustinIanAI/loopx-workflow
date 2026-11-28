@@ -975,6 +975,23 @@ function demoteHeadings(text) {
   }).join('\n');
 }
 
+// Issue 正文超长时不能停在围栏中间：未闭合的 fence 会让 pr_marker_from_body 认为
+// 其后所有内容（包括本脚本追加的 loopx-impact 标记）都在代码块里，直接丢弃标记。
+function truncateMarkdown(text, max) {
+  const src = String(text || '');
+  if (src.length <= max) return src;
+  let cut = src.slice(0, max);
+  const brk = cut.lastIndexOf('\n\n');
+  if (brk > max * 0.6) cut = cut.slice(0, brk);
+  const fenceRe = /^[ \t]*(?:```|~~~)[^\n]*$/gm;
+  let m;
+  let last = -1;
+  let count = 0;
+  while ((m = fenceRe.exec(cut))) { last = m.index; count += 1; }
+  if (count % 2 === 1 && last >= 0) cut = cut.slice(0, last);
+  return cut.replace(/\s+$/, '') + '\n\n…（Issue 正文过长，已截断；完整内容见 Issue）';
+}
+
 function buildBody(feature, diff, repoRoot, opts = {}) {
   const root = repoRoot || resolveRepoRoot(process.cwd());
   const files = [...new Set([...diff.matchAll(/^diff --git a\/(.+?) b\/(.+?)$/gm)].map(m => m[2]))];
@@ -994,7 +1011,7 @@ function buildBody(feature, diff, repoRoot, opts = {}) {
       .trim();
     issueBody = demoteHeadings(issueBody);
   }
-  const motivation = issueBody ? issueBody.slice(0, 2000) : extractMotivation(feature, root);
+  const motivation = issueBody ? truncateMarkdown(issueBody, 2000) : extractMotivation(feature, root);
   const approach = issueBody
     ? '按 Issue 的根因诊断（L1→L7）定位根本所有者，实施外科手术修复；复现测试先 FAIL，修复后四门禁全绿。详见 Issue 正文与讨论。'
     : extractApproach(feature, root);

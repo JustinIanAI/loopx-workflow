@@ -483,3 +483,35 @@ test('pr update --issue 继承现有 contract_rationale，缺说明时不阻断�
     sandbox.cleanup(dir);
   }
 });
+
+test('pr create --issue：超长正文在围栏中途截断时仍保留可解析的 loopx-impact 标记', () => {
+  const dir = sandbox.makeSandbox('issue-pr-long-body-');
+  try {
+    const bodyFile = path.join(dir, 'pr-body.txt');
+    const issueFile = path.join(dir, 'issue-long.md');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    // 截断点（第 2000 字符）正好落在代码围栏内部。
+    fs.writeFileSync(issueFile, [
+      '## 现象', '', 'x'.repeat(1500), '', '```bash', 'y'.repeat(1200), '```', '', '## 期望', '正常工作', ''
+    ].join('\n'));
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then cat "' + issueFile + '"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "create" ]]; then cat > "' + bodyFile + '"; exit 1; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    sandbox.run(dir, ['pr', 'create', '--issue', '49']);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    const fences = (body.match(/^[ \t]*(```|~~~)/gm) || []).length;
+    assert.strictEqual(fences % 2, 0, 'PR 正文的代码围栏必须闭合，否则后续标记会被当成代码丢弃');
+    const found = /<!-- loopx-impact: (\{[^]*?\}) -->/.exec(body);
+    assert.ok(found, '追加的 loopx-impact 标记必须留在正文里');
+    assert.strictEqual(JSON.parse(found[1]).issue, 49);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});

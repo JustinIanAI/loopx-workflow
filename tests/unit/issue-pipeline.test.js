@@ -357,3 +357,25 @@ test('10. issue --help documents the new Issue pipeline flags', () => {
     sandbox.cleanup(dir);
   }
 });
+
+test('2g. Issue 正文围栏/行内 code 里的示例 impact 标记不是分级声明', () => {
+  const dir = setup({ issue: { body: [
+    '示例（不要照抄）：',
+    '',
+    '```html',
+    '<!-- loopx-impact: {"level":"R0","contract_impact":"none","adrs":[],"regression":[],"rollback":""} -->',
+    '```',
+    '',
+    '行内示例：`Impact: R0`',
+    '',
+    '- **Impact**: R2',
+    ''
+  ].join('\n') } });
+  try {
+    const res = run(dir, ['issue', '123']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stdout, /impact:R2/, '代码块里的示例标记不得被当成真实分级');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
