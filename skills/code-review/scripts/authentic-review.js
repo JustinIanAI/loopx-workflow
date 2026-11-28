@@ -77,7 +77,8 @@ if (!_budgetValid) {
 const REVIEW_CACHE_SCHEMA_V1 = 'loopx_flow_review_cache_v1';
 
 // ADR-0017：阶段重试总预算上限。单次预算 × 最大重试次数会让最长等待放大到 3×（默认 30 分钟）。
-// 默认只允许「首轮 + 至多一轮完整重试」；仍可通过 REVIEW_RETRY_BUDGET_MS 显式放宽，非法值 Fail-Closed。
+// 默认总预算 = 2 × 单次预算（「首轮 + 至多一轮完整重试」）。REVIEW_RETRY_BUDGET_MS 可显式改写，
+// 它同时是**总墙钟上限与每轮上限**：小于单次预算时首轮也会被裁剪，耗尽后不再重试；非法值 Fail-Closed。
 const _retryBudgetRaw = process.env.REVIEW_RETRY_BUDGET_MS;
 if (_retryBudgetRaw !== undefined && _retryBudgetRaw !== '') {
   const parsed = Number(_retryBudgetRaw);
@@ -86,9 +87,20 @@ if (_retryBudgetRaw !== undefined && _retryBudgetRaw !== '') {
     process.exit(1);
   }
 }
+// 按「配置值:单次预算」去重：同一进程内多阶段解析同一配置时只提醒一次。
+const _retryBudgetShrinkWarned = new Set();
 function resolveRetryBudgetMs(budgetMs) {
   const override = Number(process.env.REVIEW_RETRY_BUDGET_MS);
-  if (Number.isFinite(override) && override > 0) return override;
+  if (Number.isFinite(override) && override > 0) {
+    // 显式配置小于单次预算时不是「放宽」而是「收紧」：首轮被裁剪、耗尽后不再重试，
+    // 必须显式告警，避免被误解成 ordinary 的预算放宽（#105 复审 minor）。
+    const shrinkKey = `${override}:${budgetMs}`;
+    if (override < budgetMs && !_retryBudgetShrinkWarned.has(shrinkKey)) {
+      _retryBudgetShrinkWarned.add(shrinkKey);
+      console.warn(`[WARN] REVIEW_RETRY_BUDGET_MS (${override}ms) 小于单次预算 (${budgetMs}ms)：首轮会被裁到该上限，且耗尽后不再重试（ADR-0017 D2）。`);
+    }
+    return override;
+  }
   return budgetMs * 2;
 }
 let _legacyCacheNoticePrinted = false;

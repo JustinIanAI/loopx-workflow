@@ -134,6 +134,22 @@ test('REVIEW_RETRY_BUDGET_MS 小于单次预算时，首轮也被裁到该上限
   } finally { sbx.restore(); }
 });
 
+// 显式配置小于单次预算不是「放宽」而是「收紧」：必须告警一次，不能静默重解释（#105 复审 minor）。
+test('REVIEW_RETRY_BUDGET_MS 小于单次预算 → 打印一次收紧告警', async () => {
+  const sbx = sandbox('retry-budget-warn-');
+  const seen = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => { seen.push(args.join(' ')); };
+  try {
+    await runWith(sbx, { delayMs: 1, timeoutMs: 1000, env: '77' });
+  } finally {
+    console.warn = origWarn;
+    sbx.restore();
+  }
+  const hits = seen.filter((w) => w.includes('REVIEW_RETRY_BUDGET_MS') && w.includes('(77ms)'));
+  assert.strictEqual(hits.length, 1, '同一配置只提醒一次，且必须说明首轮会被裁剪');
+});
+
 test('剩余额度低于退化下限 → 不发第二轮（避免必失败的 7ms 级调用）', async () => {
   const sbx = sandbox('retry-budget-floor-');
   try {
