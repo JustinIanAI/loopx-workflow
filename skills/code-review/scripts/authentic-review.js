@@ -692,6 +692,7 @@ function parseArgs(argv) {
     else if (a === '--repo') o.repo = argv[++i];
     else if (a === '--feature') o.feature = argv[++i];
     else if (a === '--issue-body-file') o.issueBodyFile = argv[++i];
+    else if (a === '--impact') o.impact = argv[++i];
     else if (a === '--gate-results') o.gateResultsFile = argv[++i];
     else if (a === '--agent-bin' || a.startsWith('--agent-bin=')) {
       if (!a.startsWith('--agent-bin=')) o.agentBin = argv[++i];
@@ -1015,8 +1016,16 @@ function buildBody(feature, diff, repoRoot, opts = {}) {
   const approach = issueBody
     ? '按 Issue 的根因诊断（L1→L7）定位根本所有者，实施外科手术修复；复现测试先 FAIL，修复后四门禁全绿。详见 Issue 正文与讨论。'
     : extractApproach(feature, root);
+  // Issue 模式的风险章节必须写明本次影响级别对应的合入义务（ADR-0023），
+  // 否则评审者只能看到一个固定句式，看不到 ADR 授权评论 / 收据 / 回滚这些真实门禁。
+  const impactLevel = String(opts.impact || 'R1').toUpperCase();
+  const impactObligations = impactLevel === 'R0'
+    ? 'impact:R0 为纯文档/无行为改动：不建 Goal、不跑 `loopx-flow check`，合入仍必须通过 Gate2；一旦 diff 出现代码文件即回落到 R1。'
+    : impactLevel === 'R2'
+      ? 'impact:R2 的合入义务：复现测试进入 diff、`loopx-flow check --goal-id` 严格收据、回归与回滚说明；若 `contract_impact=changed`，本 PR 新增/修改的每份 ADR 都必须在 head 上为 Accepted，并由 Owner 在 PR 上发布含 `adr-accepted: <path>` 与 `head=<oid>` 的授权评论（模板见 `release-approve --prepare`）。'
+      : 'impact:R1 的合入义务：复现测试进入 diff、`loopx-flow check --goal-id` 严格收据与 Gate2；若声明 `contract_impact=changed`，同样要求 ADR Accepted 与 Owner 授权评论。';
   const risks = issueBody
-    ? '回归与回滚说明见 PR body 的 `loopx-impact` 机器标记与 Issue 正文；本次修复不改变 Gate1/Gate2 授权模型。'
+    ? '回归与回滚说明见 PR body 的 `loopx-impact` 机器标记与 Issue 正文。' + impactObligations + '本次修复不改变 Gate1/Gate2 的授权模型本身。'
     : extractRisks(feature, root);
 
   let body = '';
@@ -2141,7 +2150,7 @@ async function main() {
         diff = (fbMain.status === 0 && fbMain.stdout) ? fbMain.stdout : (sh('git', ['-C', repoRoot, 'diff', 'master...HEAD']).stdout || '');
       }
     }
-    const body = buildBody(feature, diff, repoRoot, { issueBodyFile: o.issueBodyFile, gateResultsFile: o.gateResultsFile });
+    const body = buildBody(feature, diff, repoRoot, { issueBodyFile: o.issueBodyFile, gateResultsFile: o.gateResultsFile, impact: o.impact });
     if (o.outputFile) {
       fs.writeFileSync(o.outputFile, body, 'utf8');
       console.log(`[✓] Generated PR #7545 compliant body to ${o.outputFile}`);

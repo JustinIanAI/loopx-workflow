@@ -649,6 +649,41 @@ test('本 PR 新增/修改的 ADR 不能自证：需 accepted_by 的 adr-accepte
   } finally { h.cleanup(authed.dir); }
 });
 
+test('R1 标记声明 contract_impact=changed 同样要求 ADR 授权评论（不能借 R1 绕过）', () => {
+  const { dir } = setup({
+    mode: 'single_owner',
+    headRef: 'fix/issue-19',
+    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+  });
+  registerGoal(dir, 'issue-19-goal');
+  setImpact(dir, {
+    level: 'R1', issue: 19, contract_impact: 'changed',
+    adrs: ['docs/adr/0023-x.md'], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  }, ['tests/unit/issues/issue-19.test.js', 'docs/adr/0023-x.md']);
+  fs.writeFileSync(dir + '/adr-content.md', '# ADR-0023\n\n- **状态**：Accepted\n');
+  fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment('none'));
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /自证|adr-accepted/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '');
+  } finally { h.cleanup(dir); }
+});
+
+test('R0 声明 contract_impact=changed → INVALID（R0 是无行为影响的断言）', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(dir, {
+    level: 'R0', issue: 19, contract_impact: 'changed',
+    adrs: ['docs/adr/0023-x.md'], regression: [], rollback: ''
+  }, ['docs/adr/0023-x.md']);
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /标记非法/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '');
+  } finally { h.cleanup(dir); }
+});
+
 test('Goal 门与 impact 校验共用同一标记解析：尾部追加无 issue 的 R0 不能绕过 Goal 与收据', () => {
   const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19' });
   const generated = {

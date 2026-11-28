@@ -39,3 +39,16 @@ test('check 在无法解析 Goal 的分支上给出 fix/issue-<id> 修复指引'
     sandbox.cleanup(dir);
   }
 });
+
+test('check 在工作区不干净时 fail-closed（凭据只绑定已提交 HEAD）', () => {
+  const dir = setup('fix/issue-19');
+  try {
+    sandbox.write(dir, 'dirty.txt', 'uncommitted\n');
+    const res = sandbox.run(dir, ['check']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /工作区不干净/);
+    assert.match(res.stderr, /dirty\.txt/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});

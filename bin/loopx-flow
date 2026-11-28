@@ -1651,6 +1651,23 @@ cmd_check() {
     fi
     local resolved_goal="${goal_id:-${feature}-goal}"
 
+    # 工作区必须干净：receipt/gate-results 记录的是已提交 HEAD，未提交改动会让凭据
+    # 指向「没被四门禁测过的内容」，后续 PR 用这份证据等于伪造（Review P1）。
+    local dirty_status
+    # `.loopx/` 是工具自身运行态（真实仓库已 gitignore）：它不参与四门禁的被测内容，
+    # 且 check 之后还要往里写 gate-results；把它算进脏树会让守卫自我触发。
+    # 读不到工作区状态同样 fail-closed：把「git 失败」当成「干净」等于放行伪造凭据。
+    if ! dirty_status="$(git -C "$PROJECT_ROOT" status --porcelain -- . ':(exclude).loopx' 2>/dev/null)"; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 无法读取工作区状态（git status 失败），check 必须能证明工作区干净。${NC}" >&2
+        exit 1
+    fi
+    if [[ -n "$dirty_status" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 工作区不干净：check 会把凭据绑定到已提交 HEAD，未提交改动无法被证据覆盖。${NC}" >&2
+        printf '%s\n' "$dirty_status" | head -20 >&2
+        echo -e "🛠️ 修复指令: 先提交（git add -A && git commit）或暂存（git stash）改动，再重跑 loopx-flow check。${NC}" >&2
+        exit 1
+    fi
+
     # 前置解析真实远程默认基线（GitHub Issue #13）：失败必须早于四大门禁。
     local cq_base_ref
     if ! cq_base_ref="$(resolve_change_quality_base_ref)"; then
@@ -2245,6 +2262,10 @@ HELPTXT
                     echo -e "${RED}[-] [FAIL-CLOSED] 非法 --contract-impact ${contract_impact}（只接受 none|changed）${NC}" >&2
                     exit 1
                 fi
+                if [[ "$impact" == "R0" && "$contract_impact" != "none" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] impact:R0 断言「无行为影响」，不能声明 --contract-impact changed；请改用 R1/R2。${NC}" >&2
+                    exit 1
+                fi
                 if [[ "$contract_impact" == "changed" && ${#adrs[@]} -eq 0 ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] --contract-impact changed 必须用 --adr 指明至少一份 ADR（merge 会核验其在 PR head 上为 Accepted）。${NC}" >&2
                     exit 1
@@ -2291,7 +2312,7 @@ HELPTXT
                     echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 Issue #$issue_id 正文，拒绝生成无动机的 PR。${NC}" >&2
                     exit 1
                 fi
-                local -a body_args=(--generate-pr-body --issue-body-file "$issue_body_file")
+                local -a body_args=(--generate-pr-body --issue-body-file "$issue_body_file" --impact "$impact")
                 local gate_evidence
                 gate_evidence="$(gate_evidence_path "$feature" "$goal_id")"
                 if [[ -f "$gate_evidence" ]]; then
@@ -2455,6 +2476,11 @@ fs.writeFileSync(file, JSON.stringify({
                 # 正文重写成 issue:49 标记，问题要到 merge 才以 ISSUE_MISMATCH 暴露。
                 local upd_pr_head
                 upd_pr_head="$(gh pr view "$pr_id" --json headRefName --jq '.headRefName // ""' 2>/dev/null || true)"
+                # 读不到 head 分支就不能证明 PR 属于该 Issue：空值放行等于把跨 Issue 重写留给 merge 才发现。
+                if [[ -z "$upd_pr_head" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 head 分支，拒绝在无法核对 Issue 归属时重写正文。${NC}" >&2
+                    exit 1
+                fi
                 if [[ "$upd_pr_head" =~ ^fix/issue-([0-9]+) && "${BASH_REMATCH[1]}" != "$upd_issue" ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] PR #$pr_id 的 head 分支 $upd_pr_head 与 --issue $upd_issue 不一致。${NC}" >&2
                     exit 1
@@ -2547,6 +2573,10 @@ fs.writeFileSync(file, JSON.stringify({
                     echo -e "${RED}[-] [FAIL-CLOSED] impact:R2 且 contract_impact=none 必须用 --contract-rationale 说明为何不改契约。${NC}" >&2
                     exit 1
                 fi
+                if [[ "$upd_impact" == "R0" && "$upd_contract" != "none" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] impact:R0 断言「无行为影响」，不能声明 --contract-impact changed；请先上调分级。${NC}" >&2
+                    exit 1
+                fi
                 if [[ "$upd_contract" == "changed" && ${#upd_adrs[@]} -eq 0 ]]; then
                     local upd_prev_adrs_count
                     upd_prev_adrs_count="$(node -e 'try { const d = JSON.parse(process.argv[1]); const a = Array.isArray(d.adrs) ? d.adrs : []; process.stdout.write(String(a.length)); } catch (e) { process.stdout.write("0"); }' "$upd_prev_marker")"
@@ -2564,7 +2594,7 @@ fs.writeFileSync(file, JSON.stringify({
                     echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 Issue #$upd_issue 正文。${NC}" >&2
                     exit 1
                 fi
-                local -a upd_args=(--generate-pr-body --issue-body-file "$upd_body_file")
+                local -a upd_args=(--generate-pr-body --issue-body-file "$upd_body_file" --impact "$upd_impact")
                 local upd_gate_evidence
                 upd_gate_evidence="$(gate_evidence_path "$feature" "$upd_goal")"
                 if [[ -f "$upd_gate_evidence" ]]; then
@@ -2971,6 +3001,11 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
   }
   const level = String(marker.level || "").toUpperCase();
   if (!/^R[012]$/.test(level)) { console.log("INVALID"); return; }
+  // 契约义务与影响级别正交：任何级别都可以声明 contract_impact=changed，
+  // 只按 level === R2 检查会让 R1 PR 带着契约变更跳过 ADR 与授权评论（Review P0）。
+  const contract = String(marker.contract_impact || "none");
+  if (contract !== "none" && contract !== "changed") { console.log("INVALID"); return; }
+  if (level === "R0" && contract !== "none") { console.log("INVALID"); return; }
   if (level === "R0") {
     // 纯文档面按「目录 + 扩展名」判定，不能只看前缀：docs/*.js、README-generator.mjs
     // 这类代码文件必须是 R1，否则可以借 R0 免 Goal/收据合入。
@@ -2997,26 +3032,22 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
   if (missing.length) { console.log("REGRESSION_MISSING " + missing.join(",")); return; }
   if (level === "R2") {
     if (!String(marker.rollback || "").trim()) { console.log("ROLLBACK_MISSING"); return; }
-    const contract = String(marker.contract_impact || "none");
-    if (contract === "changed") {
-      const declared = Array.isArray(marker.adrs) ? marker.adrs.map(String) : [];
-      if (!declared.length) { console.log("ADR_MISSING"); return; }
-      // 本 PR 自己新增/修改的 ADR 不能靠作者自写「Accepted」自证，必须另有外部授权。
-      // 变更集不能只信 adrs[]：从 diff 推导出所有 docs/adr/*.md，漏报即绕过授权评论。
-      const inDiff = [...files].filter((f) => /^docs\/adr\/.+\.md$/i.test(f));
-      const all = [...new Set([...declared, ...inDiff])];
-      // 声明了 ADR 却不改任何 ADR 时，机器只能证明「head 上有一份 Accepted」，
-      // 证明不了它管本次改动：要求书面说明既有 ADR 为何仍适用，否则相关性全靠人工。
-      // 声明了 ADR 却没改任何 ADR 时，机器只能证明「head 上有 Accept」，证明不了它管本次
-      // 改动：状态与授权评论照常核验，相关性由 contract_rationale 兜底（下方 shell 侧判定）。
-      const declaredInDiff = declared.filter((a) => files.has(a));
-      console.log("ADR_CHECK " + all.join(",") + "|" + inDiff.join(",") + "|" + ((declaredInDiff.length || inDiff.length) ? "0" : "1"));
-      return;
-    }
-    if (contract !== "none") { console.log("INVALID"); return; }
-    // contract_impact=none 的 R2 允许无 ADR，但必须书面说明为何不改契约（ADR-0023 决策 4）。
-    if (!String(marker.contract_rationale || "").trim()) { console.log("CONTRACT_RATIONALE_MISSING"); return; }
   }
+  if (contract === "changed") {
+    const declared = Array.isArray(marker.adrs) ? marker.adrs.map(String) : [];
+    if (!declared.length) { console.log("ADR_MISSING"); return; }
+    // 本 PR 自己新增/修改的 ADR 不能靠作者自写「Accepted」自证，必须另有外部授权。
+    // 变更集不能只信 adrs[]：从 diff 推导出所有 docs/adr/*.md，漏报即绕过授权评论。
+    const inDiff = [...files].filter((f) => /^docs\/adr\/.+\.md$/i.test(f));
+    const all = [...new Set([...declared, ...inDiff])];
+    // 声明了 ADR 却不改任何 ADR 时，机器只能证明「head 上有一份 Accepted」，证明不了
+    // 它管本次改动：状态与授权评论照常核验，相关性由 contract_rationale 兜底（shell 侧判定）。
+    const declaredInDiff = declared.filter((a) => files.has(a));
+    console.log("ADR_CHECK " + all.join(",") + "|" + inDiff.join(",") + "|" + ((declaredInDiff.length || inDiff.length) ? "0" : "1"));
+    return;
+  }
+  // contract_impact=none 的 R2 允许无 ADR，但必须书面说明为何不改契约（ADR-0023 决策 4）。
+  if (level === "R2" && !String(marker.contract_rationale || "").trim()) { console.log("CONTRACT_RATIONALE_MISSING"); return; }
   console.log((regression.length ? "OK " : "WARN_NO_REGRESSION ") + level);
 });
 ' "$marker" "$issue_id")"
@@ -3056,10 +3087,10 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
             echo -e "${RED}[-] [FAIL-CLOSED] impact:R2 缺少 rollback 说明。${NC}" >&2
             return 1 ;;
         INVALID)
-            echo -e "${RED}[-] [FAIL-CLOSED] PR body 的 loopx-impact 标记非法（level 只接受 R0|R1|R2）。${NC}" >&2
+            echo -e "${RED}[-] [FAIL-CLOSED] PR body 的 loopx-impact 标记非法（level 只接受 R0|R1|R2；contract_impact 只接受 none|changed，R0 只能是 none）。${NC}" >&2
             return 1 ;;
         ADR_MISSING)
-            echo -e "${RED}[-] [FAIL-CLOSED] impact:R2 且 contract_impact=changed，但 adrs[] 为空。${NC}" >&2
+            echo -e "${RED}[-] [FAIL-CLOSED] contract_impact=changed，但 adrs[] 为空。${NC}" >&2
             return 1 ;;
         ADR_CHECK*)
             repo="$(github_repo || true)"
@@ -3077,7 +3108,7 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
                 # 本仓库 ADR 模板用「**状态**：Accepted」，英文 Status 只是别名；两种都要认。
                 # 只认状态字段所在行：正文里出现「Status 不能是 Accepted」之类的句子不是状态声明。
                 if ! printf '%s' "$content" | grep -Eq '^[[:space:]]*([-*][[:space:]]+)?(\*\*)?([Ss]tatus|状态)(\*\*)?[[:space:]]*(:|：)[[:space:]]*(\*\*)?[[:space:]]*Accepted'; then
-                    echo -e "${RED}[-] [FAIL-CLOSED] impact:R2 要求 $adr 在 PR head 上为 Accepted。${NC}" >&2
+                    echo -e "${RED}[-] [FAIL-CLOSED] contract_impact=changed 要求 $adr 在 PR head 上为 Accepted。${NC}" >&2
                     return 1
                 fi
                 # 自证防护：本 PR 自己新增/修改的 ADR，head 上的 Accepted 必须另有
@@ -3125,13 +3156,13 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
                 local adr_rationale
                 adr_rationale="$(node -e 'try { const d = JSON.parse(process.argv[1]); process.stdout.write(String(d.contract_rationale || "")); } catch (e) {}' "$marker")"
                 if [[ -z "$(printf '%s' "$adr_rationale" | tr -d '[:space:]')" ]]; then
-                    echo -e "${RED}[-] [FAIL-CLOSED] [ADR_NOT_IN_DIFF] impact:R2 且 contract_impact=changed，但 adrs[] 没有一份随本 PR 变更。${NC}" >&2
+                    echo -e "${RED}[-] [FAIL-CLOSED] [ADR_NOT_IN_DIFF] contract_impact=changed，但 adrs[] 没有一份随本 PR 变更。${NC}" >&2
                     echo -e "    💡 让该 ADR 随本 PR 更新，或用 --contract-rationale 说明既有 ADR 为何仍然适用。${NC}" >&2
                     return 1
                 fi
                 echo -e "    ${GREEN}[✓] 声明的 ADR 未随本 PR 变更，已记录 contract_rationale 说明相关性${NC}"
             fi
-            echo -e "    ${GREEN}[✓] impact:R2 契约变更 ADR 已在 PR head 接受${NC}"
+            echo -e "    ${GREEN}[✓] 契约变更 ADR 已在 PR head 接受${NC}"
             if [[ -n "$changed_adrs" ]]; then
                 echo -e "    ${GREEN}[✓] 本 PR 变更的 ADR 有 accepted_by 授权评论绑定 head $head_oid${NC}"
             fi

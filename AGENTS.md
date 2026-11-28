@@ -35,6 +35,7 @@
      ```bash
      npm run typecheck && npm run lint && npm run build && npm run test
      ```
+   - `loopx-flow check` 只在干净工作区上执行（`status --porcelain` 为空，`.loopx/` 运行态除外）：收据与 gate-results 绑定已提交 `HEAD`，脏树一律 fail-closed，先提交或暂存再重跑。
 6. **Code Review 深度融入 LoopX 质量门禁 (Receipt Binding & Optional OCR)**：
    - 阿里 OCR 为**选配能力**，仅在用户显式要求时在 `open-code-review` 技能内部进行自检、安装与扫描，不作为默认阻塞。
    - 默认执行基于跨边界语义契约的 `code-review` 技能。

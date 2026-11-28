@@ -28,6 +28,27 @@ test('pr create --issue: contract_impact=changed 缺 --adr 时 fail-closed', () 
   }
 });
 
+test('--issue-body-file --impact R2：风险章节披露本次分级的合入义务（ADR/收据/回滚）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'issue-pr-risk-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'issue.md'), 'Gate flaky on reruns\n');
+    fs.writeFileSync(path.join(dir, 'diff.patch'), 'diff --git a/bin/loopx-flow b/bin/loopx-flow\n--- a/bin/loopx-flow\n+++ b/bin/loopx-flow\n@@ -1 +1 @@\n-a\n+b\n');
+    const res = spawnSync(process.execPath, [
+      AUTH, '--generate-pr-body',
+      '--issue-body-file', path.join(dir, 'issue.md'),
+      '--diff-file', path.join(dir, 'diff.patch'),
+      '--impact', 'R2'
+    ], { cwd: dir, encoding: 'utf8', timeout: 180000 });
+    assert.strictEqual(res.status, 0, res.stderr);
+    assert.match(res.stdout, /impact:R2 的合入义务/);
+    assert.match(res.stdout, /adr-accepted/);
+    assert.match(res.stdout, /回滚/);
+    assert.doesNotMatch(res.stdout, /impact:R0 为纯文档/, '风险章节必须按实际分级输出，而不是固定句式');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('--issue-body-file 生成含 Issue 动机与真实 diff 的 PR 正文，不读 Feature 胶囊', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'issue-pr-body-'));
   try {
@@ -282,7 +303,11 @@ test('pr update --issue 读取现有标记失败 → fail-closed（不静默降�
   const dir = sandbox.makeSandbox('issue-pr-update-readfail-');
   try {
     sandbox.mockGh(dir, [
-      'if [[ "$1" == "pr" && "$2" == "view" ]]; then exit 1; fi',
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      // head 分支可读，正文/标记读取失败才是本用例要验证的守卫。
+      '  if [[ "$*" == *"headRefName"* ]]; then echo "fix/issue-49"; exit 0; fi',
+      '  exit 1',
+      'fi',
       'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
       'if [[ "$1" == "pr" && "$2" == "edit" ]]; then exit 0; fi',
       'exit 0'
@@ -398,6 +423,20 @@ test('pr update --issue: 非法 --issue/--contract-impact 与 changed 缺 --adr 
     const missingAdr = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49', '--impact', 'R2', '--contract-impact', 'changed']);
     assert.strictEqual(missingAdr.status, 1, `${missingAdr.stdout}${missingAdr.stderr}`);
     assert.match(missingAdr.stderr, /--adr/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr create --issue: impact:R0 + --contract-impact changed 自相矛盾 → fail-closed', () => {
+  const dir = sandbox.makeSandbox('issue-pr-r0-contract-');
+  try {
+    sandbox.mockGh(dir, 'echo "[mock gh] $*"; exit 0');
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'create', '--issue', '49', '--impact', 'R0', '--contract-impact', 'changed', '--adr', 'docs/adr/0023-x.md']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /impact:R0/);
+    assert.match(res.stderr, /FAIL-CLOSED/);
   } finally {
     sandbox.cleanup(dir);
   }
@@ -599,6 +638,28 @@ test('pr update --issue 目标 PR 的 head 分支属于别的 Issue → fail-clo
     const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49']);
     assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
     assert.match(res.stderr, /fix\/issue-77 与 --issue 49 不一致/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr update --issue 读不到目标 PR 的 head 分支 → fail-closed（不把读不到当成不冲突）', () => {
+  const dir = sandbox.makeSandbox('issue-pr-head-unreadable-');
+  try {
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  if [[ "$*" == *"headRefName"* ]]; then exit 1; fi',
+      '  printf "%s" \'<!-- loopx-impact: {"level":"R1","issue":49,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-49.test.js"],"rollback":"revert"} -->\'',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /无法读取 PR #115 的 head 分支/);
   } finally {
     sandbox.cleanup(dir);
   }
