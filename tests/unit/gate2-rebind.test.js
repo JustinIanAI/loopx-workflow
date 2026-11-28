@@ -173,6 +173,86 @@ test('base 在同一文件上方插入无关行导致改动位移：仍算同一
   }
 });
 
+test('签署后在同一文件内挪动同一行：指纹相同也必须重新签字（位置是真实语义）', () => {
+  const dir = repo();
+  try {
+    const lines = Array.from({ length: 30 }, (_, i) => `line${i + 1}`);
+    fs.writeFileSync(path.join(dir, 'app.js'), lines.join('\n') + '\n');
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'app base');
+
+    git(dir, 'checkout', '-q', '-b', 'feature');
+    const atBottom = [...lines];
+    atBottom.splice(24, 0, 'if (!authorized) return;');
+    const signedHead = commit(dir, 'app.js', atBottom.join('\n') + '\n', 'feat: guard at line 25');
+
+    // 签署后只把同一行挪到文件前部：相对 base 的增删行文本不变，-U0 让指纹也相同。
+    const atTop = [...lines];
+    atTop.splice(4, 0, 'if (!authorized) return;');
+    const moved = commit(dir, 'app.js', atTop.join('\n') + '\n', 'feat: move guard to line 5');
+
+    assert.strictEqual(
+      changePatchId(dir, 'main', signedHead),
+      changePatchId(dir, 'main', moved),
+      '前提：两个 head 的 patch-id 相同 —— 这正是单靠指纹挡不住的场景',
+    );
+    assert.strictEqual(
+      sameChange({ cwd: dir, baseRef: 'main', signedHead, currentHead: moved }),
+      false,
+      '守卫语句相对危险调用的位置是真实语义：签署后挪行必须重新签字',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('签署后追加空提交：改动文本未变也不得重绑（签署后不得新增任何非合并提交）', () => {
+  const dir = repo();
+  try {
+    git(dir, 'checkout', '-q', '-b', 'feature');
+    const signedHead = commit(dir, 'feature.js', 'export const a = 1;\n', 'feat: a');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'feat: touch（空改动）');
+    const pushed = git(dir, 'rev-parse', 'HEAD');
+    assert.strictEqual(
+      changePatchId(dir, 'main', signedHead),
+      changePatchId(dir, 'main', pushed),
+      '前提：空提交不改变 diff 文本',
+    );
+    assert.strictEqual(
+      sameChange({ cwd: dir, baseRef: 'main', signedHead, currentHead: pushed }),
+      false,
+      '签署后新增提交即离开「仅把 base 合进来」的等价类，必须重新签字',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('rebase / force-push 重写同内容 head：旧签名不得重绑（signedHead 必须仍是祖先）', () => {
+  const dir = repo();
+  try {
+    git(dir, 'checkout', '-q', '-b', 'feature');
+    const signedHead = commit(dir, 'feature.js', 'export const a = 1;\n', 'feat: a');
+    // base 前进后作者 rebase：内容与 diff 都相同，但 signedHead 被重写成新提交、不再是祖先。
+    advanceMain(dir);
+    git(dir, 'checkout', '-q', 'feature');
+    git(dir, 'rebase', '-q', 'main');
+    const rewritten = git(dir, 'rev-parse', 'HEAD');
+    assert.strictEqual(
+      changePatchId(dir, 'main', signedHead),
+      changePatchId(dir, 'main', rewritten),
+      '前提：重写后的指纹与签署时相同',
+    );
+    assert.strictEqual(
+      sameChange({ cwd: dir, baseRef: 'main', signedHead, currentHead: rewritten }),
+      false,
+      '历史被重写时 signedHead 不再是祖先，必须 fail-closed 重新签字',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('CLI：fetch 失败必须显式告警，不得与「指纹不等」在错误面上混淆', () => {
   const dir = repo();
   try {

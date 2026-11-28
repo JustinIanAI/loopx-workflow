@@ -316,6 +316,15 @@ function claimHolder(claimDir) {
   }
 }
 
+// 抢占后复核「搬走的是不是被判陈旧的那个认领」。owner 三要素全等才算同一个持有者：
+// 只看 pid 会被 pid 复用误导，只看目录 mtime 则区分不了「同一 pid 的另一次发布」。
+function sameHolder(a, b) {
+  if (!a || !b) return false;
+  return a.pid === b.pid
+    && (a.host || null) === (b.host || null)
+    && (a.startedAt || null) === (b.startedAt || null);
+}
+
 function claimIsStale(claimDir, holder) {
   let stat = null;
   try { stat = fs.statSync(claimDir); } catch (_) { return false; }
@@ -356,8 +365,22 @@ function claimPriorStateDir(dir) {
       claimTakeoverAudit().push({ dir, holder, reason });
       // 陈旧认领：搬走再抢建。rename 原子，两个进程只有一个能把目录搬走，输家下一轮照常竞争。
       const stale = `${claimDir}.stale.${process.pid}.${crypto.randomBytes(3).toString('hex')}`;
-      try { fs.renameSync(claimDir, stale); } catch (_) { /* 已被别人搬走，回到竞争 */ }
-      try { fs.rmSync(stale, { recursive: true, force: true }); } catch (_) { /* ignore */ }
+      // 测试钩子：把「判定陈旧」与「rename 搬走」之间的竞态窗口变成确定性可复现。
+      if (typeof claimPriorStateDir._beforeSteal === 'function') {
+        try { claimPriorStateDir._beforeSteal(claimDir); } catch (_) { /* 测试钩子不得影响生产路径 */ }
+      }
+      let moved = false;
+      try { fs.renameSync(claimDir, stale); moved = true; } catch (_) { moved = false; }
+      if (moved) {
+        // rename 只保证「搬走此刻在 claimDir 的那个目录」，不保证它就是被判陈旧的那一个：
+        // 我们判定之后、rename 之前，输家可能已被另一进程抢走并重新发布了新认领。
+        // 搬走后复核 owner，不是同一个持有者就原样放回并认输，绝不删别人的新认领。
+        if (!sameHolder(claimHolder(stale), holder)) {
+          try { fs.renameSync(stale, claimDir); } catch (_) { /* 目标已被占用，留给后续清理 */ }
+          return false;
+        }
+        try { fs.rmSync(stale, { recursive: true, force: true }); } catch (_) { /* ignore */ }
+      }
       continue;
     }
     // 原子发布：owner 与目录同生共死，任何读取者看到的认领目录都自带持有者信息。
@@ -2927,6 +2950,9 @@ module.exports = {
   // 并发隔离：目录所有权（活进程目录不接管、不删除）
   removableStateDir,
   claimPriorStateDir,
+  claimHolder,
+  sameHolder,
+  claimIsStale,
   skippedClaimedDirs,
   claimTakeoverAudit,
   unbalancedHtmlComment,

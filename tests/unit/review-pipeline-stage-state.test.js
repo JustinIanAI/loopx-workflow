@@ -643,6 +643,40 @@ test('原子认领：另一存活进程持有认领时，本次运行不接管�
   }
 });
 
+test('原子认领：判定陈旧后到 rename 之间被他人重新发布 → 认输并原样保留对方新认领（TOCTOU 复核）', () => {
+  const s = sandbox();
+  try {
+    const ar = require(SRC);
+    const base = path.join(s.dir, 'tmp', 'review-pr73');
+    const dir = path.join(base, '99999-deadc0de');
+    writePriorState(dir);
+    const claimDir = path.join(dir, 'owner.lock');
+    fs.mkdirSync(claimDir, { recursive: true });
+    fs.writeFileSync(path.join(claimDir, 'owner'), JSON.stringify({
+      pid: 99999, host: os.hostname(), started_at: '2026-01-01T00:00:00Z',
+    }) + '\n', 'utf8');
+
+    // 模拟竞态窗口：被判陈旧的认领在 rename 之前被另一进程抢走并重新发布。
+    const fresh = { pid: process.ppid, host: os.hostname(), started_at: new Date().toISOString() };
+    ar.claimPriorStateDir._beforeSteal = (cd) => {
+      fs.writeFileSync(path.join(cd, 'owner'), JSON.stringify(fresh) + '\n', 'utf8');
+      ar.claimPriorStateDir._beforeSteal = null; // 只模拟一次
+    };
+    try {
+      assert.strictEqual(
+        ar.claimPriorStateDir(dir), false,
+        '搬走的若不是被判陈旧的那个认领，必须认输，绝不能删掉别人刚发布的新认领',
+      );
+    } finally {
+      ar.claimPriorStateDir._beforeSteal = null;
+    }
+    const owner = JSON.parse(fs.readFileSync(path.join(claimDir, 'owner'), 'utf8'));
+    assert.deepStrictEqual(owner, fresh, '对方的新认领必须原样留在原地');
+  } finally {
+    s.restore();
+  }
+});
+
 test('原子认领：空 owner 的认领目录在宽限期内不得被抢占（发布窗口不可被利用）', () => {
   const s = sandbox();
   try {

@@ -24,17 +24,18 @@
    - 计算 `git patch-id --verbatim` of `git diff -U0 $(git merge-base <base> <sha>) <sha>`：
      `-U0` 剥掉 hunk 上下文（base 前进导致改动在文件内位移不影响指纹），
      `--verbatim` 保留空白（只改缩进/空白也算改动，必须重新签字）；
+   - **先过提交图**：`signedHead` 必须仍是 `currentHead` 的祖先（`git merge-base --is-ancestor`），且 `git rev-list --no-merges <currentHead> ^<signedHead> ^<base>` 为空 —— 即签署之后只发生过「把 base 合进来」，没有任何新增的非合并提交。这一条挡掉「签署后把同一行挪到别处」：`-U0` 看不见位置，但位置变化必须靠新提交实现。
    - 新旧 head 的改动指纹相同 → 签名继续有效，并打印 `[WARN] Gate2 重绑（ADR-0021）` 审计行；
-   - 任一环节不成立（commit 不在本地、空改动、patch-id 不同）→ 退回 fail-closed，要求重新签字。
+   - 任一环节不成立（commit 不在本地、签署后有新提交、历史被重写、空改动、patch-id 不同）→ 退回 fail-closed，要求重新签字。
 3. **判定实现单点化**：`lib/gate2-rebind.js` 承载语义与边界，`bin/loopx-flow` 只读配置 + 调用；单测直接覆盖模块。
 4. **不做任何放宽的第二档**：不接受“祖先关系即有效”“同一作者后续 PR 自动继承”等推断；只有改动指纹相等一条通道。
 
 ## 安全边界（必须如实披露）
 
 - 授权对象从「commit」变为「改动内容」。指纹相同意味着**增删行文本（忽略 hunk 行号与上下文行、保留空白）**完全相同；空白与缩进敏感，因为四空格在 Markdown 里是代码块、在 YAML/Makefile 里能改变语义。
-- **指纹对「位置」的敏感度是分层的**：`-U0` 剥掉 hunk 行号与上下文行，所以同一改动在**同一文件内**因 base 前进而下移/上移不会作废签名（这正是重绑要覆盖的主场景）；但 diff 的 `a/… b/…` 路径行参与指纹，改动搬到**另一个文件**（跨文件搬迁/拆分）必然改变指纹 → 重新签字。即“作用域搬家 = 新改动”，这是刻意的不对称，不是漏洞。
-- **不覆盖** commit message、提交作者、parent 拓扑、rebase 顺序；这是刻意选择——Gate 授权的是交付内容，不是提交流水。
-- **触发条件是「head 变了、改动指纹没变」，不校验 base 是否真的前进。** 因此同 base 上的 rebase / force-push（commit id 变、内容不变）同样可以重绑；本 ADR 的动机是 base 前进，但实现的判定面比动机更宽——这是有意为之的等价类（授权对象是内容），不是缺陷。
+- **指纹看不见「位置」，所以位置由提交图兜住**：`-U0` 剥掉 hunk 行号与上下文行，同一改动在**同一文件内**因 base 前进而下移/上移不会作废签名（这正是重绑要覆盖的主场景）；但这也意味着**签署后**把同一行挪到同文件另一处，指纹同样不变。守卫语句相对危险调用的位置是真实语义，因此判定额外要求「signedHead 仍是祖先且签署后没有新的非合并提交」：任何挪行都必须靠新提交实现，于是必然 fail-closed。diff 的 `a/… b/…` 路径行参与指纹，跨文件搬迁本身也会改变指纹。
+- **不覆盖** commit message、提交作者、parent 拓扑；这是刻意选择——Gate 授权的是交付内容，不是提交流水。
+- **触发条件是「head 变了、改动指纹没变、且只多出把 base 合进来的合并提交」，不校验 base 是否真的前进。** 同 base 上把分支 `reset` 回签署 head 再合 base 也能重绑；但 **rebase / force-push 重写 head 不再适用**（`signedHead` 不再是祖先）——被重写的历史无法证明「签署之后没动过代码」，宁可重新签字。
 - 仍然要求：评论作者 `== accepted_by`、`contract_sha` 一致、`risk_acceptance` 一致、`mode` 一致。任何一项不满足都不到达 patch-id 判定。
 - 冲突手工解决会改变 diff 文本 → 指纹改变 → 必须重新签字。仅空白/缩进调整同样改变指纹。这是设计意图，不是缺陷。
 - **边界：签名 head 必须仍能解析出该 PR 的改动。** 判定需要 signed head 在本机对象库中可从 `merge-base(base, signedHead)` 取到 diff；`gh pr update-branch` 的 merge commit 会保留旧 head 为祖先，主场景可用。若 Owner 采用 **rebase 后 force-push**，旧 head 可能已不可达且未 fetch → `isCommit` 失败 → 指纹不可得 → 静默退回「重新签字」（fail-closed，不会误放行）。这条路径上的签名雪崩未被消除。
