@@ -1643,7 +1643,11 @@ d.head = head;
 fs.writeFileSync(dst, JSON.stringify(d, null, 2));
 ' "$gate_results_file" "$gate_state_dir/gate-results.json" "$(git -C "$PROJECT_ROOT" rev-parse HEAD 2>/dev/null || echo '')"
     if [[ "$gate_failed" -ne 0 ]]; then
-        echo -e "${RED}[-] [FAIL-CLOSED] 四大硬门禁未全绿；仍会写 05-evidence 的 failed/not_run 实测，但禁止进入交付。${NC}" >&2
+        if [[ -n "$feature" ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 四大硬门禁未全绿；仍会写 05-evidence 的 failed/not_run 实测，但禁止进入交付。${NC}" >&2
+        else
+            echo -e "${RED}[-] [FAIL-CLOSED] 四大硬门禁未全绿；Issue 路径不写 05-evidence，禁止进入交付。${NC}" >&2
+        fi
         echo -e "    四门禁实测结果文件: $gate_results_file" >&2
     else
         echo -e "    ${GREEN}[✓] 四大硬门禁 100% 全绿通过！${NC}"
@@ -1658,7 +1662,11 @@ fs.writeFileSync(dst, JSON.stringify(d, null, 2));
         node "$WORKFLOW_ROOT/skills/code-review/scripts/ingest-to-loopx-quality.js" ${feature:+--feature "$feature"} --goal-id "$resolved_goal" --base-ref "$cq_base_ref" --gate-results "$gate_results_file"
     fi
     if [[ "$gate_failed" -ne 0 ]]; then
-        echo -e "${RED}[-] [FAIL-CLOSED] 四门禁未全绿；已写 05-evidence 实测状态，交付阻断。${NC}" >&2
+        if [[ -n "$feature" ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 四门禁未全绿；已写 05-evidence 实测状态，交付阻断。${NC}" >&2
+        else
+            echo -e "${RED}[-] [FAIL-CLOSED] 四门禁未全绿；Issue 路径不写 05-evidence，交付阻断。${NC}" >&2
+        fi
         exit 1
     fi
 
@@ -2117,7 +2125,8 @@ HELPTXT
                     exit 1
                 fi
                 if [[ "$current_branch" =~ ^fix/issue-([0-9]+) && "${BASH_REMATCH[1]}" != "$issue_id" ]]; then
-                    echo -e "${YELLOW}[WARN] 当前分支 $current_branch 与 --issue $issue_id 不一致。${NC}" >&2
+                    echo -e "${RED}[-] [FAIL-CLOSED] 当前分支 $current_branch 与 --issue $issue_id 不一致。${NC}" >&2
+                    exit 1
                 fi
             elif [[ -z "$feature" ]]; then
                 if [[ "$current_branch" =~ ^feature/(.+) ]]; then
@@ -2223,6 +2232,7 @@ fs.writeFileSync(file, JSON.stringify({
             ;;
         update)
             local upd_issue="" upd_goal="" upd_impact="" upd_contract="none" upd_title=""
+            local upd_impact_explicit="false" upd_contract_explicit="false"
             local -a upd_adrs=()
             while [[ $# -gt 0 ]]; do
                 case "$1" in
@@ -2234,10 +2244,10 @@ fs.writeFileSync(file, JSON.stringify({
                         upd_goal="$2"; shift 2 ;;
                     --impact)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --impact 需要取值 R0|R1|R2${NC}" >&2; exit 1; }
-                        upd_impact="$2"; shift 2 ;;
+                        upd_impact="$2"; upd_impact_explicit="true"; shift 2 ;;
                     --contract-impact)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --contract-impact 需要取值 none|changed${NC}" >&2; exit 1; }
-                        upd_contract="$2"; shift 2 ;;
+                        upd_contract="$2"; upd_contract_explicit="true"; shift 2 ;;
                     --adr)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --adr 需要取值 docs/adr/*.md${NC}" >&2; exit 1; }
                         upd_adrs+=("$2"); shift 2 ;;
@@ -2276,8 +2286,34 @@ fs.writeFileSync(file, JSON.stringify({
                     echo -e "${RED}[-] [FAIL-CLOSED] 非法 --issue ${upd_issue}（只接受数字编号）${NC}" >&2
                     exit 1
                 fi
+                if [[ "$current_branch" =~ ^fix/issue-([0-9]+) && "${BASH_REMATCH[1]}" != "$upd_issue" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] 当前分支 $current_branch 与 --issue $upd_issue 不一致。${NC}" >&2
+                    exit 1
+                fi
                 [[ -n "$upd_goal" ]] || upd_goal="issue-${upd_issue}-goal"
+                # 继承顺序：显式参数 > 现有 PR 标记 > Issue 正文 > 默认值。
+                # 不继承会把已声明的 R2 静默重写成 R1 + contract_impact=none，并丢掉 rollback/adrs。
+                local upd_prev_marker
+                upd_prev_marker="$(pr_impact_marker_json "$pr_id" "$upd_issue" || true)"
+                if [[ "$upd_impact_explicit" != "true" ]]; then
+                    upd_impact="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.level === "string") process.stdout.write(d.level.toUpperCase()); } catch (e) {}' "$upd_prev_marker")"
+                fi
+                if [[ -z "$upd_impact" ]]; then
+                    local upd_issue_probe upd_impact_parsed
+                    upd_issue_probe="$(gh issue view "$upd_issue" --json body --jq '.body // ""' 2>/dev/null || true)"
+                    if [[ -n "$upd_issue_probe" ]]; then
+                        upd_impact_parsed="$(printf '%s' "$upd_issue_probe" | issue_impact_from_body)"
+                        case "$upd_impact_parsed" in
+                            R0|R1|R2) upd_impact="$upd_impact_parsed" ;;
+                        esac
+                    fi
+                fi
                 [[ -n "$upd_impact" ]] || upd_impact="R1"
+                if [[ "$upd_contract_explicit" != "true" ]]; then
+                    local upd_prev_contract
+                    upd_prev_contract="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.contract_impact === "string") process.stdout.write(d.contract_impact); } catch (e) {}' "$upd_prev_marker")"
+                    if [[ -n "$upd_prev_contract" ]]; then upd_contract="$upd_prev_contract"; fi
+                fi
                 if [[ ! "$upd_impact" =~ ^R[012]$ ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] 非法影响分级 --impact ${upd_impact}（只接受 R0|R1|R2）${NC}" >&2
                     exit 1
@@ -2287,8 +2323,12 @@ fs.writeFileSync(file, JSON.stringify({
                     exit 1
                 fi
                 if [[ "$upd_contract" == "changed" && ${#upd_adrs[@]} -eq 0 ]]; then
-                    echo -e "${RED}[-] [FAIL-CLOSED] --contract-impact changed 必须用 --adr 指明至少一份 ADR（merge 会核验其在 PR head 上为 Accepted）。${NC}" >&2
-                    exit 1
+                    local upd_prev_adrs_count
+                    upd_prev_adrs_count="$(node -e 'try { const d = JSON.parse(process.argv[1]); const a = Array.isArray(d.adrs) ? d.adrs : []; process.stdout.write(String(a.length)); } catch (e) { process.stdout.write("0"); }' "$upd_prev_marker")"
+                    if [[ "$upd_prev_adrs_count" == "0" ]]; then
+                        echo -e "${RED}[-] [FAIL-CLOSED] --contract-impact changed 必须用 --adr 指明至少一份 ADR（merge 会核验其在 PR head 上为 Accepted）。${NC}" >&2
+                        exit 1
+                    fi
                 fi
                 wf_run_dir pr-update
                 local upd_body_file="$WF_RUN_DIR/issue-${upd_issue}-body.md"
@@ -2309,10 +2349,25 @@ fs.writeFileSync(file, JSON.stringify({
                 if [[ ${#upd_adrs[@]} -gt 0 ]]; then
                     upd_adrs_json="$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' "${upd_adrs[@]}")"
                 fi
+                local upd_marker_json
+                upd_marker_json="$(node -e '
+const [issue, level, contract, adrsJson, prevJson] = process.argv.slice(1);
+let prev = {};
+try { prev = JSON.parse(prevJson || "{}") || {}; } catch (e) {}
+let adrs = [];
+try { adrs = JSON.parse(adrsJson || "[]"); } catch (e) { adrs = []; }
+if (!Array.isArray(adrs)) adrs = [];
+if (!adrs.length && Array.isArray(prev.adrs)) adrs = prev.adrs.map(String);
+const regression = Array.isArray(prev.regression) && prev.regression.length
+  ? prev.regression.map(String)
+  : ["tests/unit/issues/issue-" + issue + ".test.js"];
+const rollback = String(prev.rollback || "").trim() || "revert the squash commit of this PR";
+process.stdout.write(JSON.stringify({ level, issue: Number(issue), contract_impact: contract, adrs, regression, rollback }));
+' "$upd_issue" "$upd_impact" "$upd_contract" "$upd_adrs_json" "$upd_prev_marker")"
                 pr_body="${pr_body}
 
 <!-- loopx-meta: {\"goal_id\":\"${upd_goal}\"} -->
-<!-- loopx-impact: {\"level\":\"${upd_impact}\",\"issue\":${upd_issue},\"contract_impact\":\"${upd_contract}\",\"adrs\":${upd_adrs_json},\"regression\":[\"tests/unit/issues/issue-${upd_issue}.test.js\"],\"rollback\":\"revert the squash commit of this PR\"} -->"
+<!-- loopx-impact: ${upd_marker_json} -->"
             else
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature")"
             fi
@@ -2527,17 +2582,19 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
   }
   const line = /(?:^|\n)[ \t]*(?:[-*][ \t]*)?\**[ \t]*impact[ \t]*\**[ \t]*[:：][ \t]*`?\**[ \t]*([A-Za-z0-9]+)/i.exec(raw);
   if (line) {
+    // 人读行只有形如 R<n> 的 token 才是分级声明：R0/R1/R2 合法，R7 之类非法值必须
+    // fail-closed；自然语言（如 "Impact: users cannot log in"）不是声明，忽略。
     const value = String(line[1] || "").toUpperCase();
-    process.stdout.write(/^R[012]$/.test(value) ? value : `INVALID:${line[1]}`);
+    if (/^R[012]$/.test(value)) process.stdout.write(value);
+    else if (/^R\d+$/.test(value)) process.stdout.write(`INVALID:${line[1]}`);
   }
 });
 '
 }
 
-# impact 标记等级解析（唯一实现）：与 merge_enforce_issue_impact 同一规则——
-# 按本分支 Issue 编号优先匹配，匹配不到才兜底取最后一条；避免两处解析各读一条
-# 标记导致「校验按 R1、Goal 门读 R0」的自相矛盾。
-pr_impact_level() {
+# loopx-impact 标记选取的唯一实现：按本分支 Issue 编号优先，匹配不到才兜底取最后一条
+# （PR 正文可能内嵌 Issue 正文自带的标记；生成标记永远追加在末尾）。输出选中标记 JSON。
+pr_impact_marker_json() {
     local pr_id="$1" issue_id="$2" body
     body="$(gh pr view "$pr_id" --json body --jq '.body // ""' 2>/dev/null || true)"
     [[ -n "$body" ]] || return 0
@@ -2552,54 +2609,49 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
     try { found.push(JSON.parse(m[1])); } catch (e) { found.push(null); }
   }
   let pick = null;
-  for (let i = found.length - 1; i >= 0; i -= 1) {
-    if (found[i] && String(found[i].issue || "") === issueId) { pick = found[i]; break; }
+  if (issueId) {
+    for (let i = found.length - 1; i >= 0; i -= 1) {
+      if (found[i] && String(found[i].issue || "") === issueId) { pick = found[i]; break; }
+    }
   }
   if (!pick) pick = found.length ? found[found.length - 1] : null;
-  if (pick && typeof pick.level === "string") process.stdout.write(pick.level.toUpperCase());
+  if (pick) process.stdout.write(JSON.stringify(pick));
 });
 ' "$issue_id"
 }
 
-# Issue 修复 PR 的影响分级检查（ADR-0023）：只对 fix/issue-<id> 分支生效。
-# R0 免 Goal/Receipt 但出现任何代码文件即取消豁免；R1 必须有随 PR 变更的复现测试；
-# R2 额外要求 rollback，contract_impact=changed 时要求 ADR 在 PR head 上为 Accepted。
-merge_enforce_issue_impact() {
-    local pr_id="$1" head_oid="$2" head_ref="$3" issue_id
-    [[ "$head_ref" =~ ^fix/issue-([0-9]+) ]] || return 0
-    issue_id="${BASH_REMATCH[1]}"
+# 标记等级（唯一实现，Goal 门与 impact 校验共用同一份选择规则）。
+pr_impact_level() {
+    local marker
+    marker="$(pr_impact_marker_json "$1" "$2")"
+    [[ -n "$marker" ]] || return 0
+    node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.level === "string") process.stdout.write(d.level.toUpperCase()); } catch (e) {}' "$marker"
+}
 
-    local payload verdict
-    payload="$(gh pr view "$pr_id" --json body,files --jq '{body: (.body // ""), files: [(.files // [])[].path]}' 2>/dev/null || true)"
-    if [[ -z "$payload" ]]; then
+# Issue 修复 PR 的影响分级检查（ADR-0023）：分支 fix/issue-<id> 或 PR body 带
+# loopx-impact 标记即生效（改分支名不能绕过）。R0 免 Goal/Receipt，但出现任何代码
+# 文件即取消豁免；R1 必须有随 PR 变更的复现测试；R2 额外要求 rollback，
+# contract_impact=changed 时要求 ADR 在 PR head 上为 Accepted 且有 Owner 授权评论。
+merge_enforce_issue_impact() {
+    local pr_id="$1" head_oid="$2" head_ref="$3" issue_id="${4:-}"
+    local marker files verdict
+    marker="$(pr_impact_marker_json "$pr_id" "$issue_id")"
+    files="$(gh pr view "$pr_id" --json files --jq '.files[].path' 2>/dev/null || true)"
+    if [[ -z "$files" && -z "$marker" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 body/files，无法核验 impact 分级。${NC}" >&2
         return 1
     fi
-    verdict="$(node -e '
+    verdict="$(printf '%s' "$files" | node -e '
 let raw = "";
 process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
-  const issueId = process.argv[1];
-  let p = {};
-  try { p = JSON.parse(raw); } catch (e) { console.log("INVALID"); return; }
-  const body = String(p.body || "");
-  const files = new Set(Array.isArray(p.files) ? p.files.map((f) => String((f && f.path) || f)) : []);
-  // PR body 里可能同时有 Issue 正文自带的标记和 pr create/update 生成的那一条。
-  // 先按本分支 Issue 编号匹配，再兜底取最后一条（生成标记永远追加在正文末尾）。
-  const re = /<!--\s*loopx-impact:\s*(\{[\s\S]*?\})\s*-->/g;
-  const found = [];
-  let hit;
-  while ((hit = re.exec(body)) !== null) {
-    try { found.push(JSON.parse(hit[1])); } catch (e) { found.push(null); }
-  }
-  if (!found.length) { console.log("MISSING"); return; }
-  let marker = null;
-  for (let i = found.length - 1; i >= 0; i -= 1) {
-    if (found[i] && String(found[i].issue || "") === issueId) { marker = found[i]; break; }
-  }
-  if (!marker) {
-    marker = found[found.length - 1];
-    if (!marker) { console.log("INVALID"); return; }
-    if (marker.issue !== undefined && String(marker.issue) !== issueId) { console.log("ISSUE_MISMATCH " + marker.issue); return; }
+  const [markerText, issueId] = process.argv.slice(1);
+  const files = new Set(raw.split("\n").map((s) => s.trim()).filter(Boolean));
+  if (!markerText) { console.log("MISSING"); return; }
+  let marker;
+  try { marker = JSON.parse(markerText); } catch (e) { console.log("INVALID"); return; }
+  if (marker.issue !== undefined && issueId && String(marker.issue) !== String(issueId)) {
+    console.log("ISSUE_MISMATCH " + marker.issue);
+    return;
   }
   const level = String(marker.level || "").toUpperCase();
   if (!/^R[012]$/.test(level)) { console.log("INVALID"); return; }
@@ -2609,7 +2661,8 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
     return;
   }
   const regression = Array.isArray(marker.regression) ? marker.regression.map(String) : [];
-  const required = regression.length ? regression : ["tests/unit/issues/issue-" + issueId + ".test.js"];
+  const required = regression.length ? regression : (issueId ? ["tests/unit/issues/issue-" + issueId + ".test.js"] : []);
+  if (!required.length) { console.log("REGRESSION_UNKNOWN"); return; }
   const missing = required.filter((f) => !files.has(f));
   if (missing.length) { console.log("REGRESSION_MISSING " + missing.join(",")); return; }
   if (level === "R2") {
@@ -2627,7 +2680,7 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
   }
   console.log((regression.length ? "OK " : "WARN_NO_REGRESSION ") + level);
 });
-' "$issue_id" <<< "$payload")"
+' "$marker" "$issue_id")"
 
     local repo adr content list
     local -a adrs
@@ -2640,12 +2693,19 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
             return 1 ;;
         "OK R1"|"OK R2")
             echo -e "    ${GREEN}[✓] impact:${verdict#OK } 回归路径已随 PR 变更${NC}"
+            # R2 的 readiness / review-thread 义务由 merge 后续的 pr-review --check-merge-readiness 覆盖。
+            if [[ "${verdict#OK }" == "R2" ]]; then
+                echo -e "    ${GREEN}[✓] impact:R2 readiness 与 review-thread 将在本命令后续步骤强制校验${NC}"
+            fi
             return 0 ;;
         WARN_NO_REGRESSION*)
             echo -e "    ${YELLOW}[WARN] loopx-impact 未声明 regression[]；已确认默认路径 tests/unit/issues/issue-$issue_id.test.js 在 PR 变更中（否则会以 REGRESSION_MISSING 阻断）。${NC}"
             return 0 ;;
         REGRESSION_MISSING*)
             echo -e "${RED}[-] [FAIL-CLOSED] impact 回归证据缺失：PR 未包含 ${verdict#REGRESSION_MISSING }。${NC}" >&2
+            return 1 ;;
+        REGRESSION_UNKNOWN)
+            echo -e "${RED}[-] [FAIL-CLOSED] 无法确定复现测试：PR body 未声明 regression[]，且无法从分支推导 Issue 编号。${NC}" >&2
             return 1 ;;
         ROLLBACK_MISSING)
             echo -e "${RED}[-] [FAIL-CLOSED] impact:R2 缺少 rollback 说明。${NC}" >&2
@@ -2717,8 +2777,8 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
             return 1 ;;
         MISSING)
             echo -e "    ${YELLOW}[WARN] PR body 缺少 loopx-impact 标记；按 impact:R1 处理，并核验默认复现测试。${NC}"
-            if ! gh pr view "$pr_id" --json files --jq '.files[].path' 2>/dev/null | grep -Fxq "tests/unit/issues/issue-$issue_id.test.js"; then
-                echo -e "${RED}[-] [FAIL-CLOSED] 缺少 loopx-impact 标记，且 PR 未包含 tests/unit/issues/issue-$issue_id.test.js。${NC}" >&2
+            if [[ -z "$issue_id" ]] || ! printf '%s' "$files" | grep -Fxq "tests/unit/issues/issue-$issue_id.test.js"; then
+                echo -e "${RED}[-] [FAIL-CLOSED] 缺少 loopx-impact 标记，且 PR 未包含 tests/unit/issues/issue-${issue_id:-<id>}.test.js。${NC}" >&2
                 return 1
             fi
             return 0 ;;
@@ -2731,25 +2791,22 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
 # Gate2 授权评论需要携带的 ADR 接受行：只针对本 PR 自己新增/修改的 ADR（自证防护）。
 # 输出每行 `adr-accepted: <path>`；未声明 contract_impact=changed 时输出为空。
 release_adr_accept_lines() {
-    local pr_id="$1" payload
-    payload="$(gh pr view "$pr_id" --json body,files --jq '{body: (.body // ""), files: [(.files // [])[].path]}' 2>/dev/null || true)"
-    [[ -n "$payload" ]] || return 0
-    node -e '
+    local pr_id="$1" marker files
+    marker="$(pr_impact_marker_json "$pr_id" "")"
+    [[ -n "$marker" ]] || return 0
+    files="$(gh pr view "$pr_id" --json files --jq '.files[].path' 2>/dev/null || true)"
+    [[ -n "$files" ]] || return 0
+    printf '%s' "$files" | node -e '
 let raw = "";
 process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
-  let p = {};
-  try { p = JSON.parse(raw); } catch (e) { return; }
-  const files = new Set(Array.isArray(p.files) ? p.files.map((f) => String((f && f.path) || f)) : []);
-  const re = /<!--\s*loopx-impact:\s*(\{[\s\S]*?\})\s*-->/g;
-  let m, marker = null;
-  while ((m = re.exec(String(p.body || ""))) !== null) {
-    try { marker = JSON.parse(m[1]); } catch (e) { /* 忽略非法标记，交给 merge 侧 fail-closed */ }
-  }
-  if (!marker || String(marker.contract_impact || "none") !== "changed") return;
+  let marker;
+  try { marker = JSON.parse(process.argv[1]); } catch (e) { return; }
+  if (String(marker.contract_impact || "none") !== "changed") return;
+  const files = new Set(raw.split("\n").map((s) => s.trim()).filter(Boolean));
   const adrs = Array.isArray(marker.adrs) ? marker.adrs.map(String) : [];
   for (const a of adrs) if (files.has(a)) console.log("adr-accepted: " + a);
 });
-' <<< "$payload"
+' "$marker"
 }
 
 cmd_merge() {
@@ -2810,18 +2867,32 @@ cmd_merge() {
             merge_goal_id="$(resolve_pr_goal_id "$pr_id" || true)"
         fi
     fi
-    if [[ "$state" != "MERGED" && -z "$merged_at" ]]; then
-        merge_enforce_issue_impact "$pr_id" "$head_oid" "$head_ref" || exit 1
+    # Issue 管线的生效范围：分支 fix/issue-<id>，或 PR body 里带 loopx-impact 标记。
+    # 只看分支名会让「换个分支名」变成绕过 impact 校验的捷径。
+    local impact_active="false" impact_issue=""
+    if [[ "$head_ref" =~ ^fix/issue-([0-9]+) ]]; then
+        impact_active="true"
+        impact_issue="${BASH_REMATCH[1]}"
+    else
+        local impact_probe
+        impact_probe="$(pr_impact_marker_json "$pr_id" "" || true)"
+        if [[ -n "$impact_probe" ]]; then
+            impact_active="true"
+            impact_issue="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && d.issue !== undefined) process.stdout.write(String(d.issue)); } catch (e) {}' "$impact_probe")"
+            if [[ ! "$impact_issue" =~ ^[0-9]+$ ]]; then impact_issue=""; fi
+        fi
+    fi
+    if [[ "$state" != "MERGED" && -z "$merged_at" && "$impact_active" == "true" ]]; then
+        merge_enforce_issue_impact "$pr_id" "$head_oid" "$head_ref" "$impact_issue" || exit 1
     fi
     # R0 纯文档 / 首次接入没有 Goal：绝不能对未登记的 Goal 做 stop/retire/sync，
     # 否则合入后必然以「已合入、未闭环」非 0 退出（Review P0）。
     # 显式 --goal-id 是操作者断言，仍按原样传递；只有从分支/PR body 推导出的
     # Goal 才要求已登记，避免为 R0 凭空补偿一个不存在的 Goal。
-    if [[ -z "$goal_id_flag" && -n "$merge_goal_id" && "$head_ref" =~ ^fix/issue-[0-9]+ ]] \
+    if [[ -z "$goal_id_flag" && -n "$merge_goal_id" && "$impact_active" == "true" ]] \
         && ! issue_goal_registered "$merge_goal_id"; then
-        local derived_level derived_issue="${head_ref#fix/issue-}"
-        derived_issue="${derived_issue%%[!0-9]*}"
-        derived_level="$(pr_impact_level "$pr_id" "$derived_issue" || true)"
+        local derived_level
+        derived_level="$(pr_impact_level "$pr_id" "$impact_issue" || true)"
         if [[ "$derived_level" == "R0" ]]; then
             echo -e "    ${YELLOW}[i] impact:R0 不建 Goal，跳过 Goal 补偿步骤。${NC}"
             merge_goal_id=""

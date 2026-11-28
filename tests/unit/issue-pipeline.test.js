@@ -194,6 +194,17 @@ test('3. invalid impact fails closed (CLI value and Issue body value)', () => {
   }
 });
 
+test('3b. 自然语言 Impact: 行不是分级声明，不得整条命令 fail-closed', () => {
+  const dir = setup({ issue: { body: 'Impact: users cannot log in after upgrade\n' } });
+  try {
+    const res = run(dir, ['issue', '123']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stdout, /impact:R1/, '未声明等级时按 R1 处理');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('4. --execute without a Goal fails closed and never creates a branch', () => {
   const dir = setup();
   try {

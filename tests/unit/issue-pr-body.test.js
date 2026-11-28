@@ -123,6 +123,62 @@ test('pr create --issue 从 Issue 正文读取 impact；失败提示指向 Issue
   }
 });
 
+test('pr update --issue 未显式传参时继承现有 R2 标记（不静默降级为 R1/none）', () => {
+  const dir = sandbox.makeSandbox('issue-pr-inherit-');
+  try {
+    const bodyFile = path.join(dir, 'edited-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    const marker = {
+      level: 'R2', issue: 49, contract_impact: 'changed',
+      adrs: ['docs/adr/0023-x.md'],
+      regression: ['tests/unit/issues/issue-49.test.js'],
+      rollback: 'revert PR #115'
+    };
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  printf "%s" \'<!-- loopx-impact: ' + JSON.stringify(marker) + ' -->\'',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then cat > "' + bodyFile + '"; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    const found = /<!-- loopx-impact: (\{[^]*?\}) -->/.exec(body);
+    assert.ok(found, body);
+    const written = JSON.parse(found[1]);
+    assert.strictEqual(written.level, 'R2');
+    assert.strictEqual(written.contract_impact, 'changed');
+    assert.deepStrictEqual(written.adrs, ['docs/adr/0023-x.md']);
+    assert.strictEqual(written.rollback, 'revert PR #115');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr create/update --issue 与 fix/issue-<n> 分支不一致 → fail-closed', () => {
+  const dir = sandbox.makeSandbox('issue-pr-branch-');
+  try {
+    sandbox.mockGh(dir, 'echo "[mock gh] $*"; exit 0');
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const created = sandbox.run(dir, ['pr', 'create', '--issue', '77']);
+    assert.strictEqual(created.status, 1, `${created.stdout}${created.stderr}`);
+    assert.match(created.stderr, /不一致/);
+    const updated = sandbox.run(dir, ['pr', 'update', '115', '--issue', '77']);
+    assert.strictEqual(updated.status, 1, `${updated.stdout}${updated.stderr}`);
+    assert.match(updated.stderr, /不一致/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('pr update --issue: 非法 --issue/--contract-impact 与 changed 缺 --adr 均 fail-closed', () => {
   const dir = sandbox.makeSandbox('issue-pr-update-');
   try {

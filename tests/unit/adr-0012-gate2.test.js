@@ -34,7 +34,8 @@ function setup(opts = {}) {
   const readiness = opts.readiness || JSON.stringify({ ready: true, blocking_reasons: [] });
   const login = opts.login || 'owner';
 
-  const files = { reviews: path.join(dir, 'reviews.json'), comments: path.join(dir, 'comments.json'), pullReviews: path.join(dir, 'pull-reviews.json'), readiness: path.join(dir, 'readiness.json'), mergeLog: path.join(dir, 'gh-merge.log'), impact: path.join(dir, 'impact.json'), body: path.join(dir, 'pr-body.txt') };
+  const files = { reviews: path.join(dir, 'reviews.json'), comments: path.join(dir, 'comments.json'), pullReviews: path.join(dir, 'pull-reviews.json'), readiness: path.join(dir, 'readiness.json'), mergeLog: path.join(dir, 'gh-merge.log'), impact: path.join(dir, 'impact.json'), body: path.join(dir, 'pr-body.txt'), paths: path.join(dir, 'impact-paths.txt') };
+  fs.writeFileSync(files.paths, 'tests/unit/issues/issue-19.test.js\n');
   fs.writeFileSync(files.reviews, reviews);
   fs.writeFileSync(files.comments, comments);
   fs.writeFileSync(files.pullReviews, pullReviews);
@@ -58,7 +59,7 @@ function setup(opts = {}) {
     '  if [[ "$args" == *"state,mergedAt,reviewDecision,headRefOid,headRefName,baseRefName"* ]]; then echo "' + state + '%%' + decision + '%' + head + '%' + headRef + '%main"; exit 0; fi',
     '  if [[ "$args" == *"body,files"* ]]; then cat "' + files.impact + '"; exit 0; fi',
     '  if [[ "$args" == *"--json body"* ]]; then cat "' + files.body + '"; exit 0; fi',
-    '  if [[ "$args" == *"--json files"* ]]; then printf "%s\\n" "tests/unit/issues/issue-19.test.js"; exit 0; fi',
+    '  if [[ "$args" == *"--json files"* ]]; then cat "' + files.paths + '"; exit 0; fi',
     '  if [[ "$args" == *"headRefOid,headRefName,isDraft"* ]]; then echo "' + head + '%' + headRef + '%' + draft + '"; exit 0; fi',
     '  if [[ "$args" == *"isDraft"* ]]; then echo "' + draft + '"; exit 0; fi',
     '  if [[ "$args" == *"headRefOid"* ]]; then echo "' + head + '"; exit 0; fi',
@@ -335,6 +336,8 @@ function setImpact(dir, marker, files = ['tests/unit/issues/issue-19.test.js']) 
     files: files.map((file) => ({ path: file }))
   }));
   fs.writeFileSync(path.join(dir, 'pr-body.txt'), body);
+  // merge 现在用 `gh pr view --json files --jq` 取变更文件；替身必须回同样的集合。
+  fs.writeFileSync(path.join(dir, 'impact-paths.txt'), files.join('\n') + '\n');
 }
 
 test('impact:R0 纯文档 PR 免收据但必须仍走 Gate2；出现代码文件即取消豁免', () => {
@@ -515,6 +518,19 @@ test('issue_goal_registered 认 CODEX_HOME 下的全局 registry（与 doctor �
     const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1', CODEX_HOME: path.join(dir, 'codexhome') });
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.match(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), /merged/);
+  } finally { h.cleanup(dir); }
+});
+
+test('非 fix/issue-* 分支带 loopx-impact 标记时同样执行 impact 校验（改分支名不能绕过）', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'chore/issue-19-cleanup' });
+  setImpact(dir, {
+    level: 'R1', issue: 19, contract_impact: 'none',
+    adrs: [], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  }, ['bin/loopx-flow']);
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /回归证据缺失/);
   } finally { h.cleanup(dir); }
 });
 
