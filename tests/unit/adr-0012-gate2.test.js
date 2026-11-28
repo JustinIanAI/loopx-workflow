@@ -868,3 +868,79 @@ test('independent 模式下 release-approve --prepare 仍打印 adr-accepted 授
     assert.match(r.stdout, /reviewer/, '模板应指名绑定 head 的非作者 approver');
   } finally { h.cleanup(dir); }
 });
+
+test('ADR 核验覆盖 PR diff 中新增/修改的 ADR：漏报 adrs[] 不能绕过授权评论', () => {
+  const blocked = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  // 标记只声明一份已 Accepted 且不在 diff 的 ADR，diff 里另新增一份自写 Accepted 的 ADR。
+  setImpact(blocked.dir, {
+    level: 'R2', issue: 19, contract_impact: 'changed',
+    adrs: ['docs/adr/0001-x.md'], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  }, ['tests/unit/issues/issue-19.test.js', 'docs/adr/0099-y.md']);
+  fs.writeFileSync(path.join(blocked.dir, 'adr-content.md'), '# ADR\n\n- **状态**：Accepted\n');
+  try {
+    const r = h.run(blocked.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /自证|没有绑定当前 head/, 'diff 中的 ADR 必须要求外部授权评论');
+    assert.strictEqual(fs.readFileSync(path.join(blocked.dir, 'gh-merge.log'), 'utf8'), '');
+  } finally { h.cleanup(blocked.dir); }
+
+  const authed = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(authed.dir, {
+    level: 'R2', issue: 19, contract_impact: 'changed',
+    adrs: ['docs/adr/0001-x.md'], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  }, ['tests/unit/issues/issue-19.test.js', 'docs/adr/0099-y.md']);
+  fs.writeFileSync(path.join(authed.dir, 'adr-content.md'), '# ADR\n\n- **状态**：Accepted\n');
+  fs.writeFileSync(path.join(authed.dir, 'comments.json'), JSON.stringify([
+    { body: 'adr-accepted: docs/adr/0099-y.md\nhead=' + HEAD, user: { login: 'reviewer' } }
+  ]));
+  try {
+    const r = h.run(authed.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.doesNotMatch(r.stderr, /自证|没有绑定当前 head/);
+    assert.match(r.stderr, /未登记/, '改为在 Goal 门 fail-closed');
+  } finally { h.cleanup(authed.dir); }
+});
+
+test('ADR 状态只认状态行：正文里出现「Status 不能是 Accepted」不算 Accepted', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(dir, {
+    level: 'R2', issue: 19, contract_impact: 'changed',
+    adrs: ['docs/adr/0023-x.md'], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  }, ['tests/unit/issues/issue-19.test.js', 'docs/adr/0023-x.md']);
+  fs.writeFileSync(path.join(dir, 'adr-content.md'),
+    '# ADR-0023\n\n- **状态**：Proposed\n\nStatus 不能是 Accepted，需 Owner 授权后才能改。\n');
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /在 PR head 上为 Accepted/);
+  } finally { h.cleanup(dir); }
+});
+
+test('非 feature/issue 分支上正文声明的 Goal 不被静默停机/退役', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'chore/telemetry' });
+  fs.writeFileSync(path.join(dir, 'pr-body.txt'),
+    '<!-- loopx-meta: {"goal_id":"program-x-goal"} -->\n<!-- loopx-impact: {"level":"R1","issue":19,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-19.test.js"],"rollback":"revert"} -->');
+  fs.writeFileSync(path.join(dir, 'impact.json'), JSON.stringify({
+    body: '<!-- loopx-meta: {"goal_id":"program-x-goal"} -->\n<!-- loopx-impact: {"level":"R1","issue":19,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-19.test.js"],"rollback":"revert"} -->',
+    files: [{ path: 'tests/unit/issues/issue-19.test.js' }]
+  }));
+  try {
+    h.run(dir, ['merge', '1', '--goal-id', 'program-x-goal'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    const log = fs.existsSync(path.join(dir, 'loopx-calls.log')) ? fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8') : '';
+    assert.match(log, /goal-lifecycle --goal-id program-x-goal/, '显式 --goal-id 仍是操作者断言，必须收尾');
+  } finally { h.cleanup(dir); }
+
+  const derived = setup({ mode: 'independent', headRef: 'chore/telemetry' });
+  // 没有 loopx-impact 标记：不是 Issue 交付，正文里的 Goal 也不属于 Feature 管线。
+  fs.writeFileSync(path.join(derived.dir, 'pr-body.txt'), '<!-- loopx-meta: {"goal_id":"unrelated-goal"} -->');
+  fs.writeFileSync(path.join(derived.dir, 'impact.json'), JSON.stringify({
+    body: '<!-- loopx-meta: {"goal_id":"unrelated-goal"} -->',
+    files: [{ path: 'tests/unit/issues/issue-19.test.js' }]
+  }));
+  try {
+    const r = h.run(derived.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    const log = fs.existsSync(path.join(derived.dir, 'loopx-calls.log')) ? fs.readFileSync(path.join(derived.dir, 'loopx-calls.log'), 'utf8') : '';
+    assert.doesNotMatch(log, /goal-lifecycle --goal-id unrelated-goal/, '正文里的无关 Goal 不得被静默停机');
+    assert.doesNotMatch(log, /retire-global-goal --goal-id unrelated-goal/);
+    assert.match(r.stdout + r.stderr, /不属于本次交付/);
+  } finally { h.cleanup(derived.dir); }
+});

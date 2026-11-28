@@ -515,3 +515,41 @@ test('pr create --issue：超长正文在围栏中途截断时仍保留可解析
     sandbox.cleanup(dir);
   }
 });
+
+test('pr update --issue 的 --adr 与既有 adrs 取并集，不静默丢弃旧 ADR 的接受义务', () => {
+  const dir = sandbox.makeSandbox('issue-pr-adr-union-');
+  try {
+    const bodyFile = path.join(dir, 'edited-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    const marker = {
+      level: 'R2', issue: 49, contract_impact: 'changed',
+      adrs: ['docs/adr/0001-a.md', 'docs/adr/0002-b.md'],
+      regression: ['tests/unit/issues/issue-49.test.js'], rollback: 'revert'
+    };
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  printf "%s" \'<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->\n<!-- loopx-impact: ' + JSON.stringify(marker) + ' -->\'',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then cat > "' + bodyFile + '"; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49', '--adr', 'docs/adr/0003-c.md']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    const found = /<!-- loopx-impact: (\{[^]*?\}) -->/.exec(body);
+    assert.ok(found, body);
+    const adrs = JSON.parse(found[1]).adrs;
+    for (const p of ['docs/adr/0001-a.md', 'docs/adr/0002-b.md', 'docs/adr/0003-c.md']) {
+      assert.ok(adrs.includes(p), `adrs 必须是并集，缺 ${p}：${JSON.stringify(adrs)}`);
+    }
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});

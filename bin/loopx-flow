@@ -2288,7 +2288,7 @@ HELPTXT
                     if run_loopx change-quality verify --goal-id "$goal_id" --format json >/dev/null 2>&1; then
                         body_args+=(--gate-results "$gate_evidence")
                     else
-                        echo -e "${YELLOW}[WARN] LoopX 未核验到 ${goal_id} 的严格收据；忽略本地 gate-results.json，PR 验证矩阵标 unverified。${NC}" >&2
+                        echo -e "${YELLOW}[WARN] LoopX 未核验到 ${goal_id} 的严格收据；不引用本地 gate-results.json，PR 验证矩阵由本次生成时的实测结果填充。${NC}" >&2
                     fi
                 fi
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" "${body_args[@]}")"
@@ -2304,14 +2304,7 @@ HELPTXT
                     regressions_json="[\"tests/unit/issues/issue-${issue_id}.test.js\"]"
                 fi
                 local impact_marker_json
-                impact_marker_json="$(node -e '
-const [issue, level, contract, adrsJson, regressionsJson, rationale] = process.argv.slice(1);
-let adrs = []; try { adrs = JSON.parse(adrsJson || "[]"); } catch (e) { adrs = []; }
-if (!Array.isArray(adrs)) adrs = [];
-let regression = []; try { regression = JSON.parse(regressionsJson || "[]"); } catch (e) { regression = []; }
-if (!Array.isArray(regression) || !regression.length) regression = ["tests/unit/issues/issue-" + issue + ".test.js"];
-process.stdout.write(JSON.stringify({ level, issue: Number(issue), contract_impact: contract, adrs, regression, rollback: "revert the squash commit of this PR", contract_rationale: String(rationale || "") }));
-' "$issue_id" "$impact" "$contract_impact" "$adrs_json" "$regressions_json" "$contract_rationale")"
+                impact_marker_json="$(build_impact_marker_json "$issue_id" "$impact" "$contract_impact" "$adrs_json" "$regressions_json" "{}" "$contract_rationale")"
                 pr_body="${pr_body}
 
 <!-- loopx-meta: {\"goal_id\":\"${goal_id}\"} -->
@@ -2536,7 +2529,7 @@ fs.writeFileSync(file, JSON.stringify({
                     if run_loopx change-quality verify --goal-id "$upd_goal" --format json >/dev/null 2>&1; then
                         upd_args+=(--gate-results "$upd_gate_evidence")
                     else
-                        echo -e "${YELLOW}[WARN] LoopX 未核验到 ${upd_goal} 的严格收据；忽略本地 gate-results.json，PR 验证矩阵标 unverified。${NC}" >&2
+                        echo -e "${YELLOW}[WARN] LoopX 未核验到 ${upd_goal} 的严格收据；不引用本地 gate-results.json，PR 验证矩阵由本次生成时的实测结果填充。${NC}" >&2
                     fi
                 fi
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" "${upd_args[@]}")"
@@ -2550,25 +2543,7 @@ fs.writeFileSync(file, JSON.stringify({
                 if [[ ${#upd_regressions[@]} -gt 0 ]]; then
                     upd_regressions_json="$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' "${upd_regressions[@]}")"
                 fi
-                upd_marker_json="$(node -e '
-const [issue, level, contract, adrsJson, regressionsJson, prevJson, rationale] = process.argv.slice(1);
-let prev = {};
-try { prev = JSON.parse(prevJson || "{}") || {}; } catch (e) {}
-let adrs = [];
-try { adrs = JSON.parse(adrsJson || "[]"); } catch (e) { adrs = []; }
-if (!Array.isArray(adrs)) adrs = [];
-if (!adrs.length && Array.isArray(prev.adrs)) adrs = prev.adrs.map(String);
-let explicit = [];
-try { explicit = JSON.parse(regressionsJson || "[]"); } catch (e) { explicit = []; }
-if (!Array.isArray(explicit)) explicit = [];
-const regression = explicit.length
-  ? explicit.map(String)
-  : (Array.isArray(prev.regression) && prev.regression.length
-    ? prev.regression.map(String)
-    : ["tests/unit/issues/issue-" + issue + ".test.js"]);
-const rollback = String(prev.rollback || "").trim() || "revert the squash commit of this PR";
-process.stdout.write(JSON.stringify({ level, issue: Number(issue), contract_impact: contract, adrs, regression, rollback, contract_rationale: String(rationale || prev.contract_rationale || "") }));
-' "$upd_issue" "$upd_impact" "$upd_contract" "$upd_adrs_json" "$upd_regressions_json" "$upd_prev_marker" "$upd_rationale")"
+                upd_marker_json="$(build_impact_marker_json "$upd_issue" "$upd_impact" "$upd_contract" "$upd_adrs_json" "$upd_regressions_json" "$upd_prev_marker" "$upd_rationale")"
                 pr_body="${pr_body}
 
 <!-- loopx-meta: {\"goal_id\":\"${upd_goal}\"} -->
@@ -2953,11 +2928,13 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
     if (!String(marker.rollback || "").trim()) { console.log("ROLLBACK_MISSING"); return; }
     const contract = String(marker.contract_impact || "none");
     if (contract === "changed") {
-      const adrs = Array.isArray(marker.adrs) ? marker.adrs.map(String) : [];
-      if (!adrs.length) { console.log("ADR_MISSING"); return; }
-      // 本 PR 自己新增/修改的 ADR 不能靠作者自写「Accepted」自证，必须另有 Owner 授权。
-      const inDiff = adrs.filter((a) => files.has(a));
-      console.log("ADR_CHECK " + adrs.join(",") + "|" + inDiff.join(","));
+      const declared = Array.isArray(marker.adrs) ? marker.adrs.map(String) : [];
+      if (!declared.length) { console.log("ADR_MISSING"); return; }
+      // 本 PR 自己新增/修改的 ADR 不能靠作者自写「Accepted」自证，必须另有外部授权。
+      // 变更集不能只信 adrs[]：从 diff 推导出所有 docs/adr/*.md，漏报即绕过授权评论。
+      const inDiff = [...files].filter((f) => /^docs\/adr\/.+\.md$/i.test(f));
+      const all = [...new Set([...declared, ...inDiff])];
+      console.log("ADR_CHECK " + all.join(",") + "|" + inDiff.join(","));
       return;
     }
     if (contract !== "none") { console.log("INVALID"); return; }
@@ -3021,7 +2998,8 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
             for adr in "${adrs[@]}"; do
                 content="$(gh api "repos/$repo/contents/$adr?ref=$head_oid" -H "Accept: application/vnd.github.raw" 2>/dev/null || true)"
                 # 本仓库 ADR 模板用「**状态**：Accepted」，英文 Status 只是别名；两种都要认。
-                if ! printf '%s' "$content" | grep -Eq '(状态|[Ss]tatus)[^A-Za-z]{0,8}Accepted'; then
+                # 只认状态字段所在行：正文里出现「Status 不能是 Accepted」之类的句子不是状态声明。
+                if ! printf '%s' "$content" | grep -Eq '^[[:space:]]*([-*][[:space:]]+)?(\*\*)?([Ss]tatus|状态)(\*\*)?[[:space:]]*(:|：)[[:space:]]*(\*\*)?[[:space:]]*Accepted'; then
                     echo -e "${RED}[-] [FAIL-CLOSED] impact:R2 要求 $adr 在 PR head 上为 Accepted。${NC}" >&2
                     return 1
                 fi
@@ -3088,6 +3066,32 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
 
 # Gate2 授权评论需要携带的 ADR 接受行：只针对本 PR 自己新增/修改的 ADR（自证防护）。
 # 输出每行 `adr-accepted: <path>`；未声明 contract_impact=changed 时输出为空。
+# loopx-impact 标记的唯一拼装实现（create 与 update 共用）：adrs 只增不减，
+# regression 缺省回落到本 Issue 的默认用例，rollback 缺省固定文案。
+# 参数：<issue> <level> <contract> <adrsJson> <regressionsJson> <prevMarkerJson> <rationale>
+build_impact_marker_json() {
+    node -e '
+const [issue, level, contract, adrsJson, regressionsJson, prevJson, rationale] = process.argv.slice(1);
+let prev = {};
+try { prev = JSON.parse(prevJson || "{}") || {}; } catch (e) {}
+const parseList = (raw) => {
+  let out = [];
+  try { out = JSON.parse(raw || "[]"); } catch (e) { out = []; }
+  return Array.isArray(out) ? out.map(String) : [];
+};
+const adrs = [...new Set([...parseList(adrsJson), ...(Array.isArray(prev.adrs) ? prev.adrs.map(String) : [])])];
+const explicitRegression = parseList(regressionsJson);
+const regression = explicitRegression.length
+  ? explicitRegression
+  : (Array.isArray(prev.regression) && prev.regression.length
+    ? prev.regression.map(String)
+    : ["tests/unit/issues/issue-" + issue + ".test.js"]);
+const rollback = String(prev.rollback || "").trim() || "revert the squash commit of this PR";
+const contractRationale = String(rationale || prev.contract_rationale || "");
+process.stdout.write(JSON.stringify({ level, issue: Number(issue), contract_impact: contract, adrs, regression, rollback, contract_rationale: contractRationale }));
+' "$1" "$2" "$3" "$4" "$5" "$6" "$7"
+}
+
 release_adr_accept_lines() {
     local pr_id="$1" marker files
     marker="$(pr_impact_marker_json "$pr_id" "")" || return 2
@@ -3103,8 +3107,12 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
   try { marker = JSON.parse(process.argv[1]); } catch (e) { return; }
   if (String(marker.contract_impact || "none") !== "changed") return;
   const files = new Set(raw.split("\n").map((s) => s.trim()).filter(Boolean));
-  const adrs = Array.isArray(marker.adrs) ? marker.adrs.map(String) : [];
-  for (const a of adrs) if (files.has(a)) console.log("adr-accepted: " + a);
+  const declared = Array.isArray(marker.adrs) ? marker.adrs.map(String) : [];
+  // 与 merge 的 ADR_CHECK 同口径：diff 里出现的 ADR 一律需要授权评论，漏报不算数。
+  const touched = [...files].filter((f) => /^docs\/adr\/.+\.md$/i.test(f));
+  for (const a of [...new Set([...declared, ...touched])]) {
+    if (files.has(a)) console.log("adr-accepted: " + a);
+  }
 });
 ' "$marker"
 }
@@ -3384,7 +3392,21 @@ cmd_merge() {
     fi
     local -a step_names=() step_states=() step_details=()
     local failed=0
-    local goal_id="$merge_goal_id"
+    # 只对「本次交付的 Goal」做停机/退役：普通 PR 正文里的 loopx-meta 可能属于无关的长期
+    # Goal，静默 stop/retire 会误伤（Review P1）。可信来源：显式 --goal-id、Issue 交付、
+    # feature/* 分支，或本地确实存在胶囊的 Feature。
+    local goal_compensable="false"
+    if [[ -n "$goal_id_flag" || "$impact_active" == "true" || "$head_ref" =~ ^feature/ ]]; then
+        goal_compensable="true"
+    elif [[ -n "$feature" && -d "$PROJECT_ROOT/specs/features/$feature" ]]; then
+        goal_compensable="true"
+    fi
+    local goal_id=""
+    if [[ "$goal_compensable" == "true" ]]; then
+        goal_id="$merge_goal_id"
+    elif [[ -n "$merge_goal_id" ]]; then
+        echo -e "    ${YELLOW}[WARN] PR 正文声明的 Goal $merge_goal_id 不属于本次交付（非 feature/issue 分支且无本地胶囊），跳过停机/退役；如需收尾请显式传 --goal-id。${NC}" >&2
+    fi
     local teardown_reason="Feature delivered and archived"
     if [[ -z "$feature" ]]; then teardown_reason="Issue fix delivered (PR #$pr_id)"; fi
 
