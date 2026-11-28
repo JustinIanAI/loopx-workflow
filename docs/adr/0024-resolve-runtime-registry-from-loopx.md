@@ -35,8 +35,11 @@ ADR-0007 规定「所有运行态目录与默认 registry 统一锚定 `REPO_ROO
 
 ## 影响与修订
 
-- `lib/paths.sh`：新增 `wf_loopx_default_registry`；`wf_require_registry` 在 worktree 分支之后插入解析分支，并新增显式路径错误文案。
-- `tests/unit/registry-default-resolution.test.js`：本地存在（不探询）/ 本地缺失可解析（放行并透传路径）/ 本地缺失不可解析（仍阻断）/ 显式路径不存在（阻断且不探询）四组用例。
+- `lib/paths.sh`：新增 `wf_loopx_default_registry`；`wf_require_registry` 在 worktree 分支之后插入解析分支，并新增显式路径错误文案。解析经 `lib/capability-probe.js assert-schema --consumer status --field registry` 单一入口：先做 `projection_envelope.schema_version` 白名单校验，再取 `registry`（REQ-CAPABILITY-1②，旧契约载荷不得按成功解析）。
+- `lib/capability-probe.js`：`assert-schema` 新增 `--field <path>`，白名单通过后输出该字符串字段，供 shell 侧复用同一条解析入口。
+- `tests/unit/registry-default-resolution.test.js`：本地存在（不探询）/ 本地缺失可解析（放行并透传路径）/ 本地缺失不可解析（仍阻断）/ 显式路径不存在（阻断且不探询）四组用例，外加白名单外 `schema_version` 必须 fail-closed 的用例。
+- `docs/prd/loopx-workflow.md` `REQ-CONTRACT-LOCK-1`：registry 求值顺序与失败条件回写为四级（ADR-0024）。
+- `bin/loopx-flow#cmd_doctor_control_plane`：非 worktree 的本地缺失分支优先显示 LoopX 自报的生效 registry，仅在解析不出时才告警 `loopx bootstrap`。
 - `docs/design/temp-artifact-remediation-plan.md` 的 `LOOPX_REGISTRY` 求值顺序补第 4 级。
 - `tests/unit/issues/issue-8.test.js` 的 worktree 用例同时是「worktree 不探询」的回归锚点（该用例断言 fail-closed 时零 `loopx` 调用）。
 - 与 ADR-0007 的关系：ADR-0007 的「不做第二套 registry 兜底」指不新建/不复制 registry 文件，本 ADR 不创建任何文件，只修正默认值在 D1 迁移后的指向。

@@ -262,8 +262,16 @@ try{const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.w
             echo -e "       🛠️ 修复: loopx bootstrap --project \"$PROJECT_ROOT\" 或显式指定 --registry \"${hint:-<主 checkout>/.loopx/registry.json}\""
             fail=1
         else
-            echo -e "${YELLOW}[WARN] 本地 LoopX registry 缺失: $LOOPX_REGISTRY_PATH${NC}"
-            fail=1
+            # ADR-0024：与非 worktree 命令路径同一解析——先看 LoopX 自报的生效 registry，
+            # 解析不出才告警 bootstrap，避免 doctor 与 approve/check 给出互相矛盾的口径。
+            local effective_registry=""
+            if effective_registry="$(wf_loopx_default_registry 2>/dev/null)" && [[ -n "$effective_registry" ]]; then
+                echo -e "${GREEN}[✓] 本地 .loopx/registry.json 缺失，生效 registry = LoopX 自报: $effective_registry${NC}"
+            else
+                echo -e "${YELLOW}[WARN] 本地 LoopX registry 缺失: $LOOPX_REGISTRY_PATH${NC}"
+                echo -e "       🛠️ 修复: loopx bootstrap --project \"$PROJECT_ROOT\"，或确认 loopx status 能解析出 registry"
+                fail=1
+            fi
         fi
     fi
     if [[ -n "$runtime_root" && -n "$declared_root" && "$runtime_root" != "$declared_root" ]]; then

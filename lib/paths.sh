@@ -122,16 +122,13 @@ wf_loopx_default_registry() {
     # 的合法 JSON，但退出码为 1——因此只看输出能否解析，不看退出码。
     json="$(loopx --format json status 2>/dev/null || true)"
     [[ -n "$json" ]] || return 1
-    resolved="$(printf '%s' "$json" | node -e '
-let buf = "";
-process.stdin.on("data", (chunk) => { buf += chunk; });
-process.stdin.on("end", () => {
-    try {
-        const registry = JSON.parse(buf).registry;
-        if (typeof registry === "string" && registry) process.stdout.write(registry);
-    } catch (_) { /* 不可解析 → 输出空，交由调用方 fail-closed */ }
-});
-' 2>/dev/null)" || return 1
+    # 唯一入口 + schema_version 白名单：先经 `assert-schema` 校验（含前后缀容忍的第一段 JSON
+    # 提取），再把 `registry` 字段作为结果。旧契约载荷不得被当成功解析后传给 check/merge
+    # （REQ-CAPABILITY-1②，#111 复审 Finding 2）。
+    if ! resolved="$(printf '%s' "$json" | node "$WORKFLOW_ROOT/lib/capability-probe.js" assert-schema --consumer status --field registry 2>/dev/null)"; then
+        echo "[-] [FAIL-CLOSED] loopx status 载荷不可解析、schema_version 不在白名单或缺 registry 字段，拒绝按成功解析（REQ-CAPABILITY-1②）。" >&2
+        return 1
+    fi
     [[ -n "$resolved" && -f "$resolved" ]] || return 1
     printf '%s' "$resolved"
 }

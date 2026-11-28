@@ -42,8 +42,11 @@ function sandbox() {
   return { dir, files };
 }
 
-function setStatus(files, registryPath) {
-  const body = registryPath ? { registry: registryPath } : { ok: false, goal_count: 0 };
+function setStatus(files, registryPath, schemaVersion = 'loopx_projection_envelope_v0') {
+  const envelope = { projection_envelope: { schema_version: schemaVersion } };
+  const body = registryPath
+    ? { ...envelope, registry: registryPath }
+    : { ...envelope, ok: false, goal_count: 0 };
   fs.writeFileSync(files.status, JSON.stringify(body));
 }
 
@@ -115,5 +118,34 @@ test('D. 显式指定且路径不存在 → fail-closed，且不探询', () => {
     assert.notStrictEqual(r.status, 0, '显式路径不存在必须阻断');
     assert.match(r.stderr, /显式指定的 LoopX registry 不存在/);
     assert.doesNotMatch(calls(files), /--format json status/, '显式路径错误不应浪费一次探询');
+  } finally { h.cleanup(dir); }
+});
+
+test('F. `loopx status` 载荷 schema_version 不在白名单 → fail-closed，禁止按旧契约使用 registry', () => {
+  const { dir, files } = sandbox();
+  try {
+    dropLocalRegistry(dir);
+    // 载荷里确实带 registry，但 envelope 是白名单外的旧契约——不得据此放行（REQ-CAPABILITY-1②）。
+    setStatus(files, files.globalRegistry, 'legacy_status_v0');
+    const r = h.run(dir, ['todo', 'list'], { LOOPX_REGISTRY: '' });
+    assert.notStrictEqual(r.status, 0, '白名单外 schema 必须阻断');
+    assert.match(r.stderr, /schema_version 不在白名单/, '必须给出 schema 诊断');
+    assert.match(r.stderr, /本地 LoopX registry 缺失/, '随后仍按本地缺失 fail-closed');
+    const log = calls(files);
+    assert.doesNotMatch(log, new RegExp(files.globalRegistry), '白名单外的 registry 不得被传给后续调用');
+    assert.doesNotMatch(log, /todo list/, 'fail-closed 时不得执行真实 todo 调用');
+  } finally { h.cleanup(dir); }
+});
+
+test('G. doctor：本地缺失但 LoopX 自报可核验 → 显示生效 registry，不再劝人 bootstrap', () => {
+  const { dir, files } = sandbox();
+  try {
+    dropLocalRegistry(dir);
+    setStatus(files, files.globalRegistry);
+    // doctor 的 [1/3] 是前置哨兵脚本；沙箱只放一个通过桩，聚焦控制面一致性这一段。
+    fs.writeFileSync(path.join(dir, 'scripts/preflight-check.sh'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
+    const r = h.run(dir, ['doctor'], { LOOPX_REGISTRY: '' });
+    assert.match(r.stdout + r.stderr, /生效 registry = LoopX 自报/, 'doctor 必须复用同一解析口径');
+    assert.doesNotMatch(r.stdout + r.stderr, /本地 LoopX registry 缺失/, '能解析出 registry 时不得再报缺失');
   } finally { h.cleanup(dir); }
 });
