@@ -316,3 +316,20 @@ test('7. Source invariants: todo claim/done never calls the low-level task-lease
   const claimDoneSection = flowCode.slice(flowCode.indexOf('cmd_todo_lease()'));
   assert.doesNotMatch(claimDoneSection, /run_loopx[^\n]*\|\| true/, 'todo claim/done must not swallow native failures');
 });
+
+// #112 复审：`fix_pr` 提示是代码改动（影响分级 R1），必须与 ADR-0023 的交付口径一致；
+// 同时锁定「尚未落地的 --goal-id/--impact 会被静默忽略」这一现状，避免文档给出相反承诺。
+test('8. Issue fix_pr hint matches R1 delivery; unlanded flags are ignored instead of promised', () => {
+  cleanupMocks();
+  setupMocks();
+  try {
+    const res = runFlow(['issue', '123', '--goal-id', 'issue-123-goal', '--impact', 'R1']);
+    assert.strictEqual(res.status, 0, res.stdout + res.stderr);
+    assert.match(res.stdout, /tests\/unit\/issues\/issue-123\.test\.js/, '提示必须指向测试发现路径下的 .js 用例');
+    assert.match(res.stdout, /check --goal-id issue-123-goal/, '提示必须给出 Receipt 命令');
+    assert.doesNotMatch(res.stdout, /issue-123\.test\.ts/, '不得再引导不会被测试发现的 .ts 路径');
+    assert.doesNotMatch(res.stdout, /feature 胶囊管线/, 'R1/R2 不再要求 feature 胶囊，提示不得倒退');
+  } finally {
+    cleanupMocks();
+  }
+});
