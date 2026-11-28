@@ -21,8 +21,9 @@
    `loopx change-quality verify --goal-id <feature>-goal --repo-path <PROJECT_ROOT> --base-ref <base> --format json`，
    要求 `ok === true`；否则 fail-closed 非 0，不进入合并。
 3. **生效范围限定为可解析出 feature 胶囊的 PR**。修复分支（`fix/<slug>`，没有 `specs/features/<feature>/` 与对应 Goal）不在本开关范围内：
-   - 若 `feature` 为空却开启了开关 → fail-closed 并提示 `--feature <name>` 或关闭开关，**不做静默放行**；
-   - 这条豁免是显式的、写进文档的，不是「解析不到就跳过」的隐式降级。
+   - `feature`/Goal 为空时**跳过核验并打印可审计说明**（「按 ADR-0022 D3 不适用」+ 如何显式纳入的指引），不 fail-closed——否则一次开启会阻断整条 issue 修复车道；
+   - 跳过不是隐式降级：跳过行必须出现；issue 修复若已绑定 Goal，应通过 `loopx-flow merge <pr> <feature>` 显式纳入核验；
+   - 早前版本「feature 为空 → fail-closed 并提示 `--feature <name>`」的表述已废弃：`merge` 只接受位置参数 feature，`--feature` 会被当成 feature 名，指引不可执行（#113 复审 F2）。
 4. **只验收据，不重跑门禁**：`change-quality verify` 只核指纹/schema/guardrails（ADR-0011 决策 4），合入路径不得因此重跑四大门禁或二次审查。
 5. **判定单点化**：解析与判定收敛在 `merge_quality_receipt_ok`，`cmd_merge` 只读开关 + 调用；单测直接驱动 `bin/loopx-flow merge` 的沙箱路径。
 
@@ -60,5 +61,6 @@
 ## 安全边界（必须如实披露）
 
 - 开关只读**布尔 `true`**：字符串 `"true"`、`1`、缺失一律视为关闭，避免配置歧义被当成开启。
-- `verify` 在本机 `PROJECT_ROOT` 上执行，因此它核验的是**本地检出**对应的收据；本地检出与 PR head 不一致时，本开关不会假装自己核验了那个 head。它与 `check` 的绑定关系不变（head 变 → 收据失效，ADR-0011 决策 5）。
+- `verify` 在本机 `PROJECT_ROOT` 上执行，因此它核验的是**本地检出**对应的收据。**启用路径会先断言 `git -C PROJECT_ROOT rev-parse HEAD` 等于 PR head**：不一致即 fail-closed 并给出重跑指引，绝不在「本地是旧提交」时假装核验了 PR head（#113 复审 F1）。它与 `check` 的绑定关系不变（head 变 → 收据失效，ADR-0011 决策 5）。
+- `--base-ref` 与 `check` 生产者同源（`resolve_change_quality_base_ref`：`origin/HEAD`→`origin/main`→`origin/master`），不再使用 `gh pr view` 的短名 `main`，避免同一收据出现两种 base 口径的假阴性（#113 复审 F3）。
 - 关闭时行为与今天逐字节一致：不新增任何 loopx 调用。

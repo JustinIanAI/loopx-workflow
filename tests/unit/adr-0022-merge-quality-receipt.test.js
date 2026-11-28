@@ -17,7 +17,8 @@ const path = require('node:path');
 const h = require('./helpers/m0-sandbox');
 
 const FEATURE = 'gate2';
-const HEAD = 'c'.repeat(40);
+// PR head 必须等于沙箱真实 HEAD：收据门禁会断言「本地检出 HEAD == PR head」（#113 F1）。
+let HEAD = '';
 const RISK = { accepted_by: 'owner', accepted_at: '2026-11-12T00:00:00Z' };
 
 function setup(opts = {}) {
@@ -31,6 +32,8 @@ function setup(opts = {}) {
     fs.writeFileSync(p, JSON.stringify(cfg, null, 2));
   }
   fs.writeFileSync(path.join(dir, 'scripts/setup-branch-protection.sh'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
+  HEAD = opts.prHead || h.headSha(dir);
+  const headRef = opts.headRef || ('feature/' + FEATURE);
 
   const files = {
     comments: path.join(dir, 'comments.json'),
@@ -38,7 +41,7 @@ function setup(opts = {}) {
     pullReviews: path.join(dir, 'pull-reviews.json'),
     mergeLog: path.join(dir, 'gh-merge.log'),
   };
-  fs.writeFileSync(files.comments, releaseComment(capsule.contractSha));
+  fs.writeFileSync(files.comments, releaseComment(opts.commentContractSha || capsule.contractSha));
   fs.writeFileSync(files.readiness, JSON.stringify({ ready: true, blocking_reasons: [] }));
   fs.writeFileSync(files.pullReviews, JSON.stringify([{ state: 'COMMENT', commit_id: HEAD }]));
   fs.writeFileSync(files.mergeLog, '');
@@ -50,8 +53,8 @@ function setup(opts = {}) {
     'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
     '  args="$*"',
     '  if [[ "$args" == *"reviews,author,reviewDecision,isDraft"* ]]; then echo \'["pr-author","APPROVED","false",[]]\'; exit 0; fi',
-    '  if [[ "$args" == *"state,mergedAt,reviewDecision,headRefOid,headRefName,baseRefName"* ]]; then echo "OPEN%%APPROVED%' + HEAD + '%feature/' + FEATURE + '%main"; exit 0; fi',
-    '  if [[ "$args" == *"headRefOid,headRefName,isDraft"* ]]; then echo "' + HEAD + '%feature/' + FEATURE + '%false"; exit 0; fi',
+    '  if [[ "$args" == *"state,mergedAt,reviewDecision,headRefOid,headRefName,baseRefName"* ]]; then echo "OPEN%%APPROVED%' + HEAD + '%' + headRef + '%main"; exit 0; fi',
+    '  if [[ "$args" == *"headRefOid,headRefName,isDraft"* ]]; then echo "' + HEAD + '%' + headRef + '%false"; exit 0; fi',
     '  if [[ "$args" == *"isDraft"* ]]; then echo "false"; exit 0; fi',
     '  if [[ "$args" == *"headRefOid"* ]]; then echo "' + HEAD + '"; exit 0; fi',
     '  exit 0',
@@ -128,5 +131,44 @@ test('开关开启 + verify ok=true → 通过闸门并继续合入', () => {
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stderr + r.stdout, /change-quality 严格收据核验通过/);
     assert.match(fs.readFileSync(files.mergeLog, 'utf8'), /merged/);
+  } finally { h.cleanup(dir); }
+});
+
+// #113 复审 F1：收据必须绑定被合入的 head——本地检出漂移时不得假装核验了 PR head。
+test('开关开启 + 本地检出 HEAD 与 PR head 不一致 → fail-closed，不调用 verify', () => {
+  const { dir, files } = setup({ flag: true, verifyOk: true, prHead: 'd'.repeat(40) });
+  try {
+    const r = merge(dir);
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr + r.stdout, /本地检出 HEAD .* 与 PR head .* 不一致/);
+    assert.doesNotMatch(loopxCalls(dir), /change-quality verify/, '头部漂移时不得拿本机收据冒充该 head 的收据');
+    assert.strictEqual(fs.readFileSync(files.mergeLog, 'utf8'), '', '不得调用 gh pr merge');
+  } finally { h.cleanup(dir); }
+});
+
+// #113 复审 F2：无 feature 胶囊的 PR 按 ADR-0022 D3 跳过，并打印可审计说明（不阻断 issue 车道）。
+test('开关开启 + 无 feature（issue/文档车道）→ 跳过核验并打印审计说明，合入继续', () => {
+  // 无 capsule 时 feature 推导为「空」：head 不是 feature/*，PR body 也没有 goal_id。
+  const { dir, files } = setup({ flag: true, verifyOk: false, headRef: 'fix/issue-1', commentContractSha: 'none' });
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stderr + r.stdout, /无 feature 胶囊\/Goal，按 ADR-0022 D3 不适用，跳过收据核验/);
+    assert.doesNotMatch(loopxCalls(dir), /change-quality verify/, '跳过时不得调用 verify');
+    assert.match(fs.readFileSync(files.mergeLog, 'utf8'), /merged/);
+  } finally { h.cleanup(dir); }
+});
+
+// #113 复审 F3：merge 与 check 必须用同一个 base ref 口径（origin/* 而非 gh 的短名 main）。
+test('开关开启 + 存在远程基线 → verify 的 --base-ref 使用与 check 同源的 origin/* ', () => {
+  const { dir } = setup({ flag: true, verifyOk: true });
+  try {
+    h.addRemote(dir);
+    require('node:child_process').execFileSync('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], { cwd: dir, stdio: 'ignore' });
+    const r = merge(dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    const calls = loopxCalls(dir);
+    assert.match(calls, /change-quality verify[^\n]*--base-ref origin\/main/, '必须复用 resolve_change_quality_base_ref');
+    assert.doesNotMatch(calls, /change-quality verify[^\n]*--base-ref main\b/, '不得使用 gh 的短名 main');
   } finally { h.cleanup(dir); }
 });
