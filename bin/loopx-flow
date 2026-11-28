@@ -245,15 +245,23 @@ cmd_doctor_control_plane() {
     # 1. runtime root 路由与项目 registry 声明是否一致
     # 统一 JSON wrapper：schema_version 白名单校验在此生效；doctor 属诊断视图，
     # 校验失败时降级为 WARN（下方 runtime_root 为空即告警），不硬阻断体检。
-    local route_json runtime_root declared_root
+    local route_json runtime_root declared_root registry_for_root effective_registry=""
     route_json="$(read_loopx_json status --format json status || echo '{}')"
     runtime_root="$(node -e '
 const firstJson=(s)=>{let depth=0,inStr=false,esc=false;for(let i=0;i<s.length;i++){const c=s[i];if(inStr){if(esc){esc=false}else if(c==="\\"){esc=true}else if(c==="\""){inStr=false}continue}if(c==="\""){inStr=true;continue}if(c==="{"){depth++}else if(c==="}"){depth--;if(depth===0)return s.slice(0,i+1)}}return null};
 let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{let out="";try{out=JSON.parse(d).runtime_root||""}catch(_){const j=firstJson(d);if(j){try{out=JSON.parse(j).runtime_root||""}catch(__){}}}process.stdout.write(out)})' <<< "$route_json")"
+    # 比对基准必须与命令路径同一解析口径：本地 registry 缺失时改用 LoopX 自报的生效文件，
+    # 否则 declared_root 恒为空，runtime_root 非空就会打印空转绿灯（#111 复审 P3）。
+    registry_for_root="$LOOPX_REGISTRY_PATH"
+    if [[ ! -f "$registry_for_root" && "$LOOPX_REGISTRY_EXPLICIT" -eq 0 ]] && ! wf_is_linked_worktree "$PROJECT_ROOT"; then
+        if effective_registry="$(wf_loopx_default_registry 2>/dev/null)" && [[ -n "$effective_registry" ]]; then
+            registry_for_root="$effective_registry"
+        fi
+    fi
     declared_root="$(node -e '
 const fs=require("fs");
 try{const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write(r.common_runtime_root||"")}catch(_){}
-' "$LOOPX_REGISTRY_PATH" 2>/dev/null)"
+' "$registry_for_root" 2>/dev/null)"
     if [[ ! -f "$LOOPX_REGISTRY_PATH" ]]; then
         if [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 0 ]] && wf_is_linked_worktree "$PROJECT_ROOT"; then
             local hint=""
@@ -270,8 +278,7 @@ try{const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.w
         else
             # ADR-0024：与非 worktree 命令路径同一解析——先看 LoopX 自报的生效 registry，
             # 解析不出才告警 bootstrap，避免 doctor 与 approve/check 给出互相矛盾的口径。
-            local effective_registry=""
-            if effective_registry="$(wf_loopx_default_registry 2>/dev/null)" && [[ -n "$effective_registry" ]]; then
+            if [[ -n "$effective_registry" && -f "$effective_registry" ]]; then
                 echo -e "${GREEN}[✓] 本地 .loopx/registry.json 缺失，生效 registry = LoopX 自报: $effective_registry${NC}"
             else
                 echo -e "${YELLOW}[WARN] 本地 LoopX registry 缺失: $LOOPX_REGISTRY_PATH${NC}"
@@ -284,8 +291,11 @@ try{const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.w
         echo -e "${YELLOW}[WARN] runtime root 不一致: 生效=$runtime_root 项目声明=$declared_root${NC}"
         echo -e "       🛠️ 修复: loopx bootstrap --project . --goal-id <goal> 重新同步，或统一 registry 的 common_runtime_root"
         fail=1
-    elif [[ -n "$runtime_root" ]]; then
+    elif [[ -n "$runtime_root" && -n "$declared_root" ]]; then
         echo -e "${GREEN}[✓] runtime root 路由一致: $runtime_root${NC}"
+    elif [[ -n "$runtime_root" ]]; then
+        # 没有可比的声明值时不得宣称「一致」：这不是绿灯，只是无法比对。
+        echo -e "${YELLOW}[i] runtime root 由 LoopX 自报: ${runtime_root}（生效 registry 未声明 common_runtime_root，无法比对）${NC}"
     fi
 
     # 2. 目标路由 ~/.loopx 是否被半迁移残留占用（会阻塞 migrate-local-state）

@@ -231,3 +231,38 @@ test('K. doctor：registry goal 扫描使用 LoopX 自报的生效文件，而�
     assert.doesNotMatch(r.stdout + r.stderr, /registry goal 记录完整/);
   } finally { h.cleanup(dir); }
 });
+
+// #111 复审 P3：runtime root 比对必须读「生效 registry」的 common_runtime_root，
+// 而不是读取可能不存在的本地文件后打印空转绿灯。
+test('L. doctor：runtime root 与生效 registry 声明不一致 → WARN；无可比声明值 → 不宣称一致', () => {
+  const { dir, files } = sandbox();
+  try {
+    dropLocalRegistry(dir);
+    const declaredRoot = path.join(dir, 'declared-runtime');
+    const actualRoot = path.join(dir, 'actual-runtime');
+    fs.writeFileSync(files.globalRegistry, JSON.stringify({
+      schema_version: '0.1',
+      common_runtime_root: declaredRoot,
+      goals: [],
+    }, null, 2));
+    // 自报 registry 存在、但 runtime_root 与它声明的 common_runtime_root 不同：
+    // 旧实现 declared_root 恒为空（读不存在的本地文件），会误报「路由一致」。
+    fs.writeFileSync(files.status, JSON.stringify({
+      projection_envelope: { schema_version: 'loopx_projection_envelope_v0' },
+      registry: files.globalRegistry,
+      runtime_root: actualRoot,
+    }));
+    fs.writeFileSync(path.join(dir, 'scripts/preflight-check.sh'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
+    const r = h.run(dir, ['doctor'], { LOOPX_REGISTRY: '', HOME: dir });
+    assert.match(r.stdout + r.stderr, /runtime root 不一致/);
+    assert.match(r.stdout + r.stderr, new RegExp('生效=.*' + actualRoot));
+    assert.match(r.stdout + r.stderr, new RegExp('项目声明=.*' + declaredRoot));
+    assert.doesNotMatch(r.stdout + r.stderr, /runtime root 路由一致/);
+
+    // 生效 registry 未声明 common_runtime_root 时没有可比值：只能说明「无法比对」。
+    fs.writeFileSync(files.globalRegistry, JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
+    const r2 = h.run(dir, ['doctor'], { LOOPX_REGISTRY: '', HOME: dir });
+    assert.doesNotMatch(r2.stdout + r2.stderr, /runtime root 路由一致/);
+    assert.match(r2.stdout + r2.stderr, /无法比对/);
+  } finally { h.cleanup(dir); }
+});
