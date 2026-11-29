@@ -1037,7 +1037,7 @@ resolve_pr_feature() {
     local pr_id="$1" head_ref="$2" feature="" goal=""
     # Issue 修复不接受 Feature 胶囊：fix/issue-<id> 与 issue-<id>-goal 一律返回空 feature，
     # 否则 issue-<id> 会被误读成特性名并去找不存在的 specs/features/issue-<id>/。
-    if [[ "$head_ref" =~ ^fix/issue-[0-9]+ ]]; then printf ''; return 0; fi
+    if issue_branch_id "$head_ref" >/dev/null; then printf ''; return 0; fi
     if [[ "$head_ref" =~ ^feature/(.+) ]]; then feature="${BASH_REMATCH[1]}"; fi
     if [[ -z "$feature" ]]; then
         goal="$(resolve_pr_goal_id "$pr_id")" || return 2
@@ -1045,6 +1045,19 @@ resolve_pr_feature() {
         if [[ "$goal" == *-goal ]]; then feature="${goal%-goal}"; fi
     fi
     printf '%s' "$feature"
+}
+
+# Issue 分支的唯一识别口径：fix/issue-<id> 与受控快捷方式 fast-fix/issue-<id>[-<epoch>]。
+# 两者都必须识别：只认 fix/issue- 会让 fast-fix 分支成为绕过 impact/收据义务的旁路
+# （Review 27 P1：脚本产出的 PR body 无标记、分支前缀不同，merge 因此跳过 Issue 交付检查）。
+# 成功时输出 Issue 编号；不是 Issue 分支时返回 1。
+issue_branch_id() {
+    local branch="$1"
+    if [[ "$branch" =~ ^(fix|fast-fix)/issue-([0-9]+) ]]; then
+        printf '%s' "${BASH_REMATCH[2]}"
+        return 0
+    fi
+    return 1
 }
 
 # PR body 机器标记的统一解析（唯一实现）：$1=meta|impact，$2=目标 Issue 编号（仅 impact 用）。
@@ -1673,13 +1686,15 @@ cmd_check() {
         feature="${BASH_REMATCH[1]}"
     fi
     # Issue 修复分支直接绑定每 Issue Goal；feature 保持为空，不写 05-evidence。
-    if [[ -z "$feature" && -z "$goal_id" && "$branch" =~ ^fix/issue-([0-9]+) ]]; then
-        goal_id="issue-${BASH_REMATCH[1]}-goal"
+    local check_issue_branch=""
+    check_issue_branch="$(issue_branch_id "$branch" || true)"
+    if [[ -z "$feature" && -z "$goal_id" && -n "$check_issue_branch" ]]; then
+        goal_id="issue-${check_issue_branch}-goal"
         echo -e "    ${BLUE}[i] 从修复分支 $branch 推断 Issue Goal: $goal_id${NC}"
     fi
 
     if [[ -z "$feature" && -z "$goal_id" ]]; then
-        echo -e "${RED}[-] [FAIL-CLOSED] check 无法解析 Goal 身份：既不在 feature/<name> 或 fix/issue-<id> 分支，也没有显式 feature 或 --goal-id。${NC}" >&2
+        echo -e "${RED}[-] [FAIL-CLOSED] check 无法解析 Goal 身份：既不在 feature/<name> 或 fix/issue-<id>（含 fast-fix/issue-<id>）分支，也没有显式 feature 或 --goal-id。${NC}" >&2
         echo -e "💡 为什么阻断？没有 Goal 就无法核验 change-quality 严格收据，不能进入交付。${NC}" >&2
         echo -e "🛠️ 修复指令: 检出 feature/<name> / fix/issue-<id> 分支，或执行: loopx-flow check --goal-id <goal-id>${NC}" >&2
         exit 1
@@ -2049,8 +2064,10 @@ HELPTXT
         # 那与本次回复无关，不应阻断（也不能因此跳过核验）。
         local respond_goal="" respond_branch
         respond_branch="$(git -C "$PROJECT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-        if [[ "$respond_branch" =~ ^fix/issue-([0-9]+) ]]; then
-            respond_goal="issue-${BASH_REMATCH[1]}-goal"
+        local respond_issue=""
+        respond_issue="$(issue_branch_id "$respond_branch" || true)"
+        if [[ -n "$respond_issue" ]]; then
+            respond_goal="issue-${respond_issue}-goal"
         fi
         local -a respond_status_args=(status)
         if [[ -n "$respond_goal" ]]; then
@@ -2251,8 +2268,10 @@ HELPTXT
 
             # fix/issue-<id> 分支没传 --issue 时自动切 Issue 模式：否则分支名会被当成 Feature
             # （issue-49），生成没有 loopx-impact 标记的 Feature PR，merge 必然以 MISSING 阻断。
-            if [[ -z "$issue_id" && -z "$feature" && "$current_branch" =~ ^fix/issue-([0-9]+) ]]; then
-                issue_id="${BASH_REMATCH[1]}"
+            local create_branch_issue=""
+            create_branch_issue="$(issue_branch_id "$current_branch" || true)"
+            if [[ -z "$issue_id" && -z "$feature" && -n "$create_branch_issue" ]]; then
+                issue_id="$create_branch_issue"
                 echo -e "    ${YELLOW}[i] 检测到分支 ${current_branch}：按 Issue #${issue_id} 生成 PR 正文（等价 --issue ${issue_id}）。${NC}" >&2
             fi
             if [[ -n "$issue_id" ]]; then
@@ -2315,7 +2334,9 @@ HELPTXT
                     echo -e "${RED}[-] [FAIL-CLOSED] impact:R2 且 contract_impact=none 必须用 --contract-rationale 说明为何不改契约。${NC}" >&2
                     exit 1
                 fi
-                if [[ "$current_branch" =~ ^fix/issue-([0-9]+) && "${BASH_REMATCH[1]}" != "$issue_id" ]]; then
+                local create_cur_issue=""
+                create_cur_issue="$(issue_branch_id "$current_branch" || true)"
+                if [[ -n "$create_cur_issue" && "$create_cur_issue" != "$issue_id" ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] 当前分支 $current_branch 与 --issue $issue_id 不一致。${NC}" >&2
                     exit 1
                 fi
@@ -2486,8 +2507,10 @@ fs.writeFileSync(file, JSON.stringify({
                 echo -e "${RED}[-] 错误: 请指定待更新的 PR 编号，例如: loopx-flow pr update 13${NC}" >&2
                 exit 1
             fi
-            if [[ -z "$upd_issue" && "$current_branch" =~ ^fix/issue-([0-9]+) ]]; then
-                upd_issue="${BASH_REMATCH[1]}"
+            local upd_cur_issue=""
+            upd_cur_issue="$(issue_branch_id "$current_branch" || true)"
+            if [[ -z "$upd_issue" && -n "$upd_cur_issue" ]]; then
+                upd_issue="$upd_cur_issue"
             fi
             if [[ -z "$feature" && -z "$upd_issue" ]]; then
                 if [[ "$current_branch" =~ ^feature/(.+) ]]; then
@@ -2507,7 +2530,7 @@ fs.writeFileSync(file, JSON.stringify({
                     echo -e "${RED}[-] [FAIL-CLOSED] 非法 --issue ${upd_issue}（只接受数字编号）${NC}" >&2
                     exit 1
                 fi
-                if [[ "$current_branch" =~ ^fix/issue-([0-9]+) && "${BASH_REMATCH[1]}" != "$upd_issue" ]]; then
+                if [[ -n "$upd_cur_issue" && "$upd_cur_issue" != "$upd_issue" ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] 当前分支 $current_branch 与 --issue $upd_issue 不一致。${NC}" >&2
                     exit 1
                 fi
@@ -2520,7 +2543,9 @@ fs.writeFileSync(file, JSON.stringify({
                     echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 head 分支，拒绝在无法核对 Issue 归属时重写正文。${NC}" >&2
                     exit 1
                 fi
-                if [[ "$upd_pr_head" =~ ^fix/issue-([0-9]+) && "${BASH_REMATCH[1]}" != "$upd_issue" ]]; then
+                local upd_head_issue=""
+                upd_head_issue="$(issue_branch_id "$upd_pr_head" || true)"
+                if [[ -n "$upd_head_issue" && "$upd_head_issue" != "$upd_issue" ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] PR #$pr_id 的 head 分支 $upd_pr_head 与 --issue $upd_issue 不一致。${NC}" >&2
                     exit 1
                 fi
@@ -2539,7 +2564,7 @@ fs.writeFileSync(file, JSON.stringify({
                 # 非 fix/issue-<id> 的 head（feature/*、docs/* 等）没有分支层面的归属证明：
                 # 只有已有 loopx-meta 绑定 issue-<id>-goal，或正文本身已声明 issue:<id>，才允许重写。
                 # 否则一次 pr update 就能把无关 PR 改成 Issue 交付（Review 24 P2）。
-                if [[ ! "$upd_pr_head" =~ ^fix/issue-${upd_issue}$ ]]; then
+                if [[ "$upd_head_issue" != "$upd_issue" ]]; then
                     if [[ "$upd_meta_goal" != "issue-${upd_issue}-goal" ]]; then
                         local upd_bind_marker upd_bind_issue
                         upd_bind_marker="$(pr_impact_marker_json "$pr_id" "$upd_issue")" || {
@@ -3358,7 +3383,9 @@ cmd_merge() {
     if [[ -z "$feature" && "$head_ref" =~ ^feature/(.+) ]]; then
         feature="${BASH_REMATCH[1]}"
     fi
-    if [[ -z "$feature" && ! "$head_ref" =~ ^fix/issue-[0-9]+ ]]; then
+    local head_issue=""
+    head_issue="$(issue_branch_id "$head_ref" || true)"
+    if [[ -z "$feature" && -z "$head_issue" ]]; then
         feature="$(resolve_pr_feature "$pr_id" "$head_ref")" || {
             echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 正文，无法判定 Feature/Issue 归属。${NC}" >&2
             exit 1
@@ -3369,12 +3396,12 @@ cmd_merge() {
     # 不能覆盖它，否则会对错误的 Goal 做 stop/retire。
     local merge_goal_id="$goal_id_flag"
     if [[ -z "$merge_goal_id" ]]; then
-        if [[ "$head_ref" =~ ^fix/issue-([0-9]+) ]]; then
+        if [[ -n "$head_issue" ]]; then
             merge_goal_id="$(resolve_pr_goal_id "$pr_id")" || {
                 echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 loopx-meta，拒绝猜测 Goal。${NC}" >&2
                 exit 1
             }
-            [[ -n "$merge_goal_id" ]] || merge_goal_id="issue-${BASH_REMATCH[1]}-goal"
+            [[ -n "$merge_goal_id" ]] || merge_goal_id="issue-${head_issue}-goal"
         elif [[ -n "$feature" ]]; then
             merge_goal_id="${feature}-goal"
         else
@@ -3387,9 +3414,9 @@ cmd_merge() {
     # Issue 管线的生效范围：分支 fix/issue-<id>，或 PR body 里带 loopx-impact 标记。
     # 只看分支名会让「换个分支名」变成绕过 impact 校验的捷径。
     local impact_active="false" impact_issue=""
-    if [[ "$head_ref" =~ ^fix/issue-([0-9]+) ]]; then
+    if [[ -n "$head_issue" ]]; then
         impact_active="true"
-        impact_issue="${BASH_REMATCH[1]}"
+        impact_issue="$head_issue"
     else
         local impact_probe impact_probe_rc=0
         impact_probe="$(pr_impact_marker_json "$pr_id" "")" || impact_probe_rc=$?
