@@ -34,8 +34,8 @@ PR #129 曾试图用一行 `AGENTS.md` 规则解决第 4 点，但它在自述�
 
 ### 决策 3：同一主题只允许一条在途 PR
 
-- 用真实文件集计算 authority roots：`agents`、`adr:<n>`、`prd`、`design`、`guide`、`capsule:<f>`、`skill:<n>`、`cli`。
-- 与任一 OPEN PR 共享 ≥2 个 root、同一 `capsule:<f>` 或同一 Issue → `pr create` 非 0，并列出冲突 PR 与共享 root。
+- 用真实文件集计算主题键：同一 `capsule:<f>` → `capsule:<f>`；否则同一 ADR → `adr:<n>`；否则同一 Issue → `issue:<n>`；否则产品根组合 → `roots:<agents/prd/design/guide>`。
+- 与任一 OPEN PR 主题键相同，或同一 Issue → `pr create` 非 0，并列出冲突 PR 与共享文件根。纯代码文件重叠（`cli`/`skill`）只作提示，不单独阻断——否则 #109（adr:0025）与 #112（adr:0023）会互相误伤。
 - 例外只有两个：`--stack-on <pr>`（要求父 PR head 是当前 HEAD 的祖先）与 `pr supersede <pr>`（仅同作者，发布 `loopx-superseded-by` 评论并关闭）。
 - PR body 写入 `loopx-topic` 标记，供后续审计与 `pr update` 复用。
 

@@ -92,7 +92,7 @@ export function buildSummary(input: {
 - 轮次 = 不同 head 的 `loopx-flow:review:<pr>@<head>` 标记数；`docs-static` 与 `review-summary` 标记不计轮。
 - 第 4 轮模型复审一律退出码 2；`--summary` 是唯一出口。
 - 复审 ≥2 轮时，`merge` 要求当前 head 的 APPROVE 报告或 summary 标记；summary 有未闭环 P0–P2 时拒绝发布。
-- 同主题冲突 = 共享 ≥2 个 authority root，或共享同一 `capsule:<f>`，或同一 Issue。
+- 同主题冲突 = 主题键相同（同一 capsule / 同一 ADR / 同一 Issue / 同一产品根组合）；纯 `cli`/`skill` 文件重叠只作提示。
 
 ## 2. AC 矩阵
 
@@ -108,7 +108,7 @@ export function buildSummary(input: {
 | AC-8 | 第 4 次 review 非 0，提示 `--summary` | Story 3 | `tests/unit/review-governance-cli.test.js` |
 | AC-9 | summary 覆盖每轮 head；未闭环 P0–P2 时拒绝发布 | Story 3 | `tests/unit/review-governance.test.js` |
 | AC-10 | ≥2 轮时 merge 要求 APPROVE 或 summary | Story 3 | `tests/unit/adr-0012-gate2.test.js` |
-| AC-11 | roots 重叠 ≥2 时 pr create 非 0 | Story 4 | `tests/unit/review-governance-cli.test.js` |
+| AC-11 | 同一 capsule/ADR 主题时 pr create 非 0；不同 ADR 不误伤 | Story 4 | `tests/unit/review-governance-cli.test.js` |
 | AC-12 | `--stack-on` 仅祖先提交放行；`supersede` 仅同作者 | Story 4 | `tests/unit/review-governance.test.js`、`tests/unit/review-governance-cli.test.js` |
 
 ## 3. Scope

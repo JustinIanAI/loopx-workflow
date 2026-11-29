@@ -101,7 +101,7 @@ exit 0
 
 test('同主题在途 PR：pr create 在创建前阻断', () => {
   const { dir, git } = makeSandbox();
-  for (const rel of ['AGENTS.md', 'docs/prd/loopx-workflow.md', 'docs/design/loopx-workflow-design.md']) {
+  for (const rel of ['docs/adr/0026-x.md', 'specs/features/review-governance/01-decisions.md']) {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     fs.writeFileSync(path.join(dir, rel), '# x\n');
   }
@@ -111,7 +111,7 @@ test('同主题在途 PR：pr create 在创建前阻断', () => {
   fs.writeFileSync(path.join(dir, 'open.json'), JSON.stringify([{
     number: 55,
     body: '',
-    files: [{ path: 'AGENTS.md' }, { path: 'docs/prd/loopx-workflow.md' }],
+    files: [{ path: 'docs/adr/0026-x.md' }, { path: 'specs/features/review-governance/01-decisions.md' }],
   }]));
   writeGh(dir, `
 if [[ "$1" == "--version" ]]; then echo "gh version 2.0.0"; exit 0; fi

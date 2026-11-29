@@ -31,18 +31,22 @@ test('authority roots cover adr/prd/design/capsule/skill/cli', () => {
   ]);
 });
 
-test('topic conflict: >=2 shared roots or same capsule; stack parent is exempt', () => {
-  const candidate = { roots: ['agents', 'prd', 'design'], stack_parent: null, issue: null };
+test('topic conflict: same capsule/ADR topic; different ADR does not conflict; stack parent exempt', () => {
+  const candidate = { key: 'capsule:x', roots: ['capsule:x', 'cli'], stack_parent: null, issue: null };
   const open = [
-    { pr: 112, marker: { roots: ['agents', 'prd'], stack_parent: null, issue: null } },
-    { pr: 109, marker: { roots: ['capsule:x', 'cli'], stack_parent: null, issue: null } },
+    { pr: 112, marker: { key: 'capsule:x', roots: ['capsule:x'], stack_parent: null, issue: null } },
+    { pr: 109, marker: { key: 'adr:0025', roots: ['adr:0025', 'agents'], stack_parent: null, issue: null } },
   ];
   assert.deepStrictEqual(rg.detectTopicConflict(candidate, open), {
-    conflict: true, with: [112], shared: ['agents', 'prd'],
+    conflict: true, with: [112], shared: ['capsule:x'],
   });
   assert.strictEqual(rg.detectTopicConflict({ ...candidate, stack_parent: 112 }, open).conflict, false);
   assert.strictEqual(
-    rg.detectTopicConflict({ roots: ['capsule:x'], stack_parent: null, issue: null }, open).conflict,
+    rg.detectTopicConflict({ key: 'adr:0026', roots: ['adr:0026', 'agents'], stack_parent: null, issue: null }, open).conflict,
+    false,
+  );
+  assert.strictEqual(
+    rg.detectTopicConflict({ key: 'adr:0025', roots: ['adr:0025', 'prd'], stack_parent: null, issue: null }, open).conflict,
     true,
   );
 });

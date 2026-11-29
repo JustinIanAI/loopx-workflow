@@ -51,7 +51,7 @@
    - **文档 PR 静态路径 (Docs-only Static Path)**：只有完整文件集全部是 `docs/**/*.md` 或 `specs/**/*.md` 的 PR 豁免模型审查，改跑 `scripts/docs-static-check.js` 的三项（ADR 元数据 / 交叉引用 / Markdown）；通过后发布 `docs-static` 标记，`merge` 接受该标记。`AGENTS.md`、`README.md`、`skills/**/*.md`、`.github/**` 是行为指令/模板面，**不属于**纯文档路径。
    - **复审继承与 P3 (Carryover & P3)**：每份审查报告必须写入 `loopx-review-findings` 结构化标记；下一轮自动继承上一条不同 head 的 P0–P2 并逐条裁决 `fixed`/`reproducible`/`obsolete`，取不到上轮证据时 fail-closed。P3 只记录一次、不跨轮继承、不改变 verdict。
    - **复审上限与终局汇总 (Review Cap = 3 & Consolidation)**：同一 PR 的模型复审最多 **3 轮**（`review.max_rounds`，默认 3），按 head 绑定的 `loopx-flow review` 报告去重计数；第 4 轮直接非 0，唯一出口是 `loopx-flow review <pr> --summary`。summary 必须逐条列出历次问题、处置（fixed / declined + 理由 / deferred + owner）、类型（缺陷 / 文档口径 / 测试缺口 / 风格）、等级（P0–P3）、对 `main` 的影响与风险；有未闭环 P0–P2 时非 0 且不发布。复审 ≥2 轮时 `merge` 要求当前 head 存在 APPROVE 报告或 summary 标记。
-   - **同主题单在途 PR (Single In-flight Topic)**：`pr create` 按真实文件集计算 authority roots（`agents`/`adr`/`prd`/`design`/`guide`/`capsule`/`skill`/`cli`）；与任一 OPEN PR 共享 ≥2 个 root、同一 capsule 或同一 Issue 时非 0。确属堆叠用 `--stack-on <pr>`（父 head 必须是当前 HEAD 祖先），确属替代先执行 `loopx-flow pr supersede <pr>`（仅同作者）。
+   - **同主题单在途 PR (Single In-flight Topic)**：`pr create` 按真实文件集计算主题键：同一 `capsule` → capsule；否则同一 ADR；否则同一 Issue；否则产品根组合（`agents`/`prd`/`design`/`guide`）。主题键相同即非 0；纯代码文件重叠（如都改 `bin/loopx-flow`）只作提示，不单独阻断。确属堆叠用 `--stack-on <pr>`（父 head 必须是当前 HEAD 祖先），确属替代先执行 `loopx-flow pr supersede <pr>`（仅同作者）。
    - PR 准入对齐 LoopX 原生「**结果锚定 + 证据核验 + 边界声明**」范式：明确可观察的 `before -> after`、逐条标注 `implemented`/`deferred`/`out_of_scope`（杜绝 `not_met`）、禁止按代码行数（LOC）拒绝有效 PR 或为减小行数切碎代码；增量 PR 必须显式声明剩余 gap、下一 owner 与独立可测性；测试文件超过 500 行仅作人工 Review Prompt，绝非自动阻断门禁。
 
 ---
