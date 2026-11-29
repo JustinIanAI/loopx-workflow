@@ -665,6 +665,41 @@ test('pr update --issue 读不到目标 PR 的 head 分支 → fail-closed（不
   }
 });
 
+test('pr update --issue 的 --rollback 能覆盖已有标记的回滚说明', () => {
+  const dir = sandbox.makeSandbox('issue-pr-rollback-update-');
+  try {
+    const bodyFile = path.join(dir, 'edited-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    const marker = {
+      level: 'R2', issue: 49, contract_impact: 'none', contract_rationale: '公开契约未变',
+      adrs: [], regression: ['tests/unit/issues/issue-49.test.js'], rollback: 'revert the old way'
+    };
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  printf "%s" \'<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->\n<!-- loopx-impact: ' + JSON.stringify(marker) + ' -->\'',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then cat > "' + bodyFile + '"; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49', '--rollback', 'git revert <squash-commit> 并重跑 check']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    const found = /<!-- loopx-impact: (\{[^]*?\}) -->/.exec(body);
+    assert.ok(found, body);
+    assert.strictEqual(JSON.parse(found[1]).rollback, 'git revert <squash-commit> 并重跑 check',
+      '显式 --rollback 必须覆盖既有说明，而不是被旧标记冻结');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('pr create --issue 在 impact:R0 时不写 loopx-meta（R0 没有 Goal）', () => {
   const dir = sandbox.makeSandbox('issue-pr-r0-meta-');
   try {

@@ -3204,9 +3204,10 @@ const regression = explicitRegression.length
   : (Array.isArray(prev.regression) && prev.regression.length
     ? prev.regression.map(String)
     : ["tests/unit/issues/issue-" + issue + ".test.js"]);
-// 默认文案是一条可执行的回滚指令（本分支按 squash 合入 ⇒ revert 该单一提交），
-// 需要更具体时用 --rollback 覆盖；已有标记的说明优先继承。
-const rollback = String(prev.rollback || "").trim() || String(rollbackArg || "").trim() || "revert the squash commit of this PR";
+// 默认文案是一条可执行的回滚指令（本分支按 squash 合入 ⇒ revert 该单一提交）。
+// 显式 --rollback 必须能覆盖已有标记：否则首次创建时的说明会被永久冻结、无法修正（Review 21）；
+// 未显式传参时才继承既有标记。
+const rollback = String(rollbackArg || "").trim() || String(prev.rollback || "").trim() || "revert the squash commit of this PR";
 const contractRationale = String(rationale || prev.contract_rationale || "");
 process.stdout.write(JSON.stringify({ level, issue: Number(issue), contract_impact: contract, adrs, regression, rollback, contract_rationale: contractRationale }));
 ' "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8"
@@ -4203,6 +4204,32 @@ process.stdout.write(codes.map((code) => String(code)).join(", "));
                 echo -e "    💡 修复: loopx-flow issue $issue_id --init-goal  或  loopx-flow issue $issue_id --goal-id issue-$issue_id-goal --execute" >&2
                 exit 1
             fi
+            # --execute 会建分支并可能写 domain state：脏树必须在任何 LoopX 写入之前阻断
+            # （放在 workflow-plan 之后会让失败发生在已落盘之后，Review 21）。
+            if [[ "$execute" == "true" ]]; then
+                local dirty
+                if ! dirty="$(git -C "$project_root" status --porcelain -- . ':(exclude).loopx' 2>/dev/null)"; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] 无法读取工作区状态（git status 失败），--execute 不能证明工作区干净。${NC}" >&2
+                    exit 1
+                fi
+                if [[ -n "$dirty" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] --execute 要求工作区干净：请先提交或暂存改动。${NC}" >&2
+                    printf '%s\n' "$dirty" >&2
+                    exit 1
+                fi
+            fi
+            # 显式 --goal-id 也必须已登记且启用 change-quality：否则问题要推迟到 check 才暴露，
+            # 而 --execute 已经建了分支、写了 domain state（Review 21）。
+            if [[ "$execute" == "true" && "$init_goal" != "true" ]]; then
+                if ! issue_goal_registered "$goal_id" "$project_root"; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] --execute 绑定的 Goal '$goal_id' 尚未登记。${NC}" >&2
+                    echo -e "    💡 修复: loopx-flow issue $issue_id --init-goal（bootstrap + configure-goal），或先 loopx bootstrap --project \"$project_root\" --goal-id $goal_id${NC}" >&2
+                    exit 1
+                fi
+                if ! preflight_change_quality_qualification "$goal_id" issue; then
+                    exit 1
+                fi
+            fi
 
             local matrix_json wp_status crb_status
             matrix_json="$(probe_loopx_capabilities --scope issue --format json 2>/dev/null || true)"
@@ -4239,7 +4266,7 @@ process.stdout.write(codes.map((code) => String(code)).join(", "));
                     echo -e "${RED}[-] [FAIL-CLOSED] LoopX issue-fix workflow-plan 失败，操作已阻断。${NC}" >&2
                     exit 1
                 fi
-                echo -e "    ${GREEN}[✓] workflow-plan 已生成（Todo 预览仅供规划，不自动写入）${NC}"
+                echo -e "    ${GREEN}[✓] workflow-plan 已生成（todo_writeback_preview 仅为规划建议，不等于已写入 Todo）${NC}"
                 node -e '
 let raw = "";
 process.stdin.on("data", (chunk) => { raw += chunk; }).on("end", () => {
@@ -4260,13 +4287,6 @@ process.stdin.on("data", (chunk) => { raw += chunk; }).on("end", () => {
             if [[ "$execute" == "true" ]]; then
                 if [[ -z "$repo_label" ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] --execute 需要可解析的 GitHub 仓库标识（gh repo view 失败）。${NC}" >&2
-                    exit 1
-                fi
-                local dirty
-                dirty="$(git -C "$project_root" status --porcelain 2>/dev/null || true)"
-                if [[ -n "$dirty" ]]; then
-                    echo -e "${RED}[-] [FAIL-CLOSED] --execute 要求工作区干净：请先提交或暂存改动。${NC}" >&2
-                    printf '%s\n' "$dirty" >&2
                     exit 1
                 fi
                 local branch_json

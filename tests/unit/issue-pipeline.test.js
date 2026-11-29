@@ -38,6 +38,8 @@ const LOOPX_BODY = [
   '  exit 0',
   'fi',
   'if [[ "$args" == *"configure-goal"* ]]; then echo \'{"ok":true}\'; exit 0; fi',
+  // --execute 前会核验 Goal 资格（Review 21）：prepare 必须返回可解析的启用态。
+  'if [[ "$args" == *"change-quality prepare"* ]]; then echo \'{"ok":true,"schema_version":"change_quality_prepare_packet_v2","policy":{"enabled":true},"status":"review_required"}\'; exit 0; fi',
   'echo "[mock loopx] $args"',
   'exit 0'
 ].join('\n');
@@ -66,6 +68,12 @@ function setup(options = {}) {
   sandbox.mockGh(dir, GH_BODY);
   execFileSync('git', ['add', '-A'], { cwd: dir });
   execFileSync('git', ['commit', '-qm', 'sandbox mocks'], { cwd: dir });
+  return dir;
+}
+
+// --execute --goal-id 现在要求 Goal 已登记：测试显式注册，避免把 bootstrap 当唯一登记途径。
+function registerGoal(dir, gid = 'issue-123-goal') {
+  sandbox.write(dir, '.loopx/registry.json', JSON.stringify({ schema_version: '0.1', goals: [{ id: gid }] }, null, 2));
   return dir;
 }
 
@@ -268,7 +276,7 @@ test('5. --init-goal bootstraps once, enables strict change-quality, and is idem
 });
 
 test('6. --execute creates the fix/issue-<id> branch through caller-repo-branch', () => {
-  const dir = setup();
+  const dir = registerGoal(setup());
   try {
     const res = run(dir, ['issue', '123', '--execute', '--goal-id', 'issue-123-goal', '--impact', 'R2']);
     assert.strictEqual(res.status, 0, res.stderr);
@@ -281,8 +289,23 @@ test('6. --execute creates the fix/issue-<id> branch through caller-repo-branch'
   }
 });
 
-test('6b. --project 同时决定 workflow-plan 与 caller-repo-branch 的 --repo-path', () => {
+test('6a. --execute 绑定未登记的 Goal → 在任何 LoopX 写入前 fail-closed', () => {
   const dir = setup();
+  try {
+    const res = run(dir, ['issue', '123', '--execute', '--goal-id', 'issue-123-goal']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /尚未登记/);
+    assert.match(res.stderr, /--init-goal/);
+    const log = calls(dir);
+    assert.doesNotMatch(log, /workflow-plan/, '未登记 Goal 必须在生成计划之前阻断');
+    assert.doesNotMatch(log, /caller-repo-branch/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('6b. --project 同时决定 workflow-plan 与 caller-repo-branch 的 --repo-path', () => {
+  const dir = registerGoal(setup());
   const other = path.join(dir, 'other-project');
   fs.mkdirSync(other, { recursive: true });
   try {
@@ -294,6 +317,8 @@ test('6b. --project 同时决定 workflow-plan 与 caller-repo-branch 的 --repo
     assert.match(log, new RegExp('caller-repo-branch --repo-path ' + escaped));
 
     // --init-goal 也必须落在 --project 指定的项目，而不是调用方仓库。
+    // 先清空 registry：Goal 已登记时 --init-goal 会幂等跳过 bootstrap，本断言就失去意义。
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({ schema_version: '0.1', goals: [] }));
     const initRes = run(dir, ['issue', '123', '--project', other, '--init-goal']);
     assert.strictEqual(initRes.status, 0, `${initRes.stdout}${initRes.stderr}`);
     assert.match(calls(dir), new RegExp('bootstrap --project ' + escaped));
@@ -309,7 +334,10 @@ test('7. --execute refuses a dirty worktree before creating the branch', () => {
     const res = run(dir, ['issue', '123', '--execute', '--goal-id', 'issue-123-goal']);
     assert.strictEqual(res.status, 1);
     assert.match(res.stderr, /工作区干净/);
-    assert.doesNotMatch(calls(dir), /caller-repo-branch/);
+    const log = calls(dir);
+    assert.doesNotMatch(log, /caller-repo-branch/);
+    // 守卫必须在 workflow-plan 之前：--execute 的 plan 不传 --no-write-domain-state，可能已落盘。
+    assert.doesNotMatch(log, /workflow-plan/);
   } finally {
     sandbox.cleanup(dir);
   }
