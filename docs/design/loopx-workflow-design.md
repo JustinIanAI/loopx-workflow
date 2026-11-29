@@ -250,7 +250,7 @@ squash 不可回滚，merge 只做前向补偿；补偿以 PR/Goal/目录的可�
 
 ## 7. 管线 B：Issue
 
-下文编号是**目标规格**。`cmd_issue` 当前实现的是：第 1 步；第 2 步的 `--reproduction`/`--scope`（其余选项被参数循环静默忽略，不报错也不生效）；第 3 步的 `gh issue view --json number,title,state` 与 `gh repo view --json nameWithOwner`；第 4 步的 `decision.route` 判据（`decision.rationale` 只拼接展示，不参与判定）；第 5 步的白名单；第 6 步的 `fix_pr` 提示打印；第 7 步的 `comment_only`/`triage_only` 提示。其余能力——`--impact`/`--goal-id`/`--init-goal`/`--execute` 解析、Issue 正文/labels 与 `Impact` 读取、`decision.reason_codes[]` 判据、`issue-fix workflow-plan`、`--execute` 建/领分支、`pr create --issue` 与 `merge --goal-id` 的标记写入/解析——均为**目标态**，落地前以 `bin/loopx-flow issue <id>` 的实际输出为准。
+下文编号是**目标规格**。`cmd_issue` 当前实现的是：第 1 步；第 2 步的 `--reproduction`/`--scope`（`--impact`/`--goal-id`/`--init-goal`/`--execute` 打 WARN 声明「尚未落地」后忽略，未知选项非 0，缺值非 0）；第 3 步的 `gh issue view --json number,title,state` 与 `gh repo view --json nameWithOwner`；第 4 步的 `decision.route` 判据（`decision.rationale` 只拼接展示，不参与判定）；第 5 步的白名单；第 6 步的 `fix_pr` 提示打印；第 7 步的 `comment_only`/`triage_only` 提示。其余能力——`--impact`/`--goal-id`/`--init-goal`/`--execute` 解析、Issue 正文/labels 与 `Impact` 读取、`decision.reason_codes[]` 判据、`issue-fix workflow-plan`、`--execute` 建/领分支、`pr create --issue` 与 `merge --goal-id` 的标记写入/解析——均为**目标态**，落地前以 `bin/loopx-flow issue <id>` 的实际输出为准。
 
 `cmd_issue`：
 

@@ -56,7 +56,7 @@
 > **生效状态说明（2026-11-25）**：本文件管线规程**当前生效**（由 Agent / 人工按此执行，Gate1 / Gate2 必须显式人工触发）；以下能力处于**规划中、尚未落地**，文中涉及处均按目标态描述：
 > - **Conductor 自动化调度** `skills/workflow-conductor`（W7 `#45`，未解锁）——落地前由本文件管线规程承担；
 > - **实现期五维验证** `skills/verification-harness`（W5 `#43`，未解锁）——落地前由 TDD 与 `code-review` 既有流程承担；
-> - **Issue 管线的 `--impact` / `--init-goal` / `--goal-id` / `--execute`、`pr create --issue`、`merge --goal-id`**（未落地）——`bin/loopx-flow` 目前只实现 `issue <id>` 的 dry-run（解析 `--reproduction` / `--scope` 后调用 `issue-fix feasibility`），上述选项尚未解析；文中按目标态描述，落地前不得据本文断言其可用，执行以 `loopx-flow issue <id>` 的实际输出为准。
+> - **Issue 管线的 `--impact` / `--init-goal` / `--goal-id` / `--execute`、`pr create --issue`、`merge --goal-id`**（未落地）——`bin/loopx-flow` 目前只实现 `issue <id>` 的 dry-run（解析 `--reproduction` / `--scope` 后调用 `issue-fix feasibility`），上述选项尚未解析：`issue` 对它们打 `WARN: … 尚未落地（目标态）` 后继续 dry-run，对未知选项与缺值非 0；文中按目标态描述，落地前不得据本文断言其可用，执行以 `loopx-flow issue <id>` 的实际输出为准。
 >
 > 除上列未落地能力外，其余引用的 `loopx-flow` 子命令与 `skills/` 下 10 项技能均已存在并生效。技能 `description` 常驻于 Agent 上下文（**非 0 Token**），正文与脚本按需加载——"不调用即占 0 Token"的说法不成立。
 
