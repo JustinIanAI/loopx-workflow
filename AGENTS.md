@@ -48,6 +48,7 @@
    - 当 loopx-flow 场景封装缺少能力时，允许**受控降级**到 LoopX 原生 `loopx` CLI，但必须在交付报告与 PR 评论中披露：(a) 实际命令与结果；(b) 能力缺口与绕过原因；且**不得绕过 Goal/Gate/Receipt/Review/Merge 权威约束**。`issue-fix.feasibility`/`integration-branch` 缺失时 `issue`/`integrate` 直接非 0，不得降级为静默成功。
    - 降级是临时手段而非终点：一旦确认能力缺口，必须在同一次交付中补上 `loopx-flow` 场景化命令或登记该缺口，逐步收敛降级路径（anti-entropy）。
    - 评审报告格式以 LoopX `pr-review` 返回的 `review_template`（动机 / 改动思路 / 具体改动 / 对主干的风险 / 我的整体评价）为唯一权威，严禁任何自造 Block 模板；代码类变更必须在「具体改动」下提供 `### 关键代码讲解`。`loopx-flow review` 与 `loopx-flow respond` 均复用该原生格式。
+   - **复审次数上限与第 3 次汇总 (Review Cap = 3 & Consolidation)**：同一次交付（同一 PR 的同一 head 序列）的自动复审不超过 **3 次**。第 3 次复审结束并完成对应修复后，**禁止再自动触发** `loopx-flow review`（即使本次复审又发现 P1/P2）；后续只能由人工评审，或由人类显式指示再发车；新发现的问题改为登记 Issue 或写入汇总结论，不得靠第 4、5 次自动复审收敛。第 3 次修复结束时必须在 PR 上发表一条**汇总评论**，逐条列出：历次复审提出的问题、对应处置（fixed / declined + 理由 / deferred + owner）、问题类型（缺陷 / 文档口径 / 测试缺口 / 风格）、问题等级（P1/P2/P3）、对 `main` 的影响与风险；禁止只写「已修复」。
    - PR 准入对齐 LoopX 原生「**结果锚定 + 证据核验 + 边界声明**」范式：明确可观察的 `before -> after`、逐条标注 `implemented`/`deferred`/`out_of_scope`（杜绝 `not_met`）、禁止按代码行数（LOC）拒绝有效 PR 或为减小行数切碎代码；增量 PR 必须显式声明剩余 gap、下一 owner 与独立可测性；测试文件超过 500 行仅作人工 Review Prompt，绝非自动阻断门禁。
 
 ---
