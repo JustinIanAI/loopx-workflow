@@ -1876,10 +1876,15 @@ pr_has_marker() {
 }
 
 pr_review_rounds() {
-    local pr="$1"
-    pr_comments_bodies_json "$pr" \
+    local pr="$1" out
+    out="$(pr_comments_bodies_json "$pr" \
         | review_governance_lib rounds --comments - --pr "$pr" \
-        | sed -n 's/.*"rounds":\([0-9][0-9]*\).*/\1/p' | head -1 || printf '0\n'
+        | sed -n 's/.*"rounds":\([0-9][0-9]*\).*/\1/p' | head -1 || true)"
+    if [[ "$out" =~ ^[0-9]+$ ]]; then
+        printf '%s\n' "$out"
+    else
+        printf 'ERR\n'
+    fi
 }
 
 pr_latest_verdict() {
@@ -1911,6 +1916,9 @@ review_gate_ok() {
     # 复用既有两条发布通道（formal review COMMENTED 或 review issue comment 标记）
     agent_comment_ok "$pr" "$head" || return 1
     rounds="$(pr_review_rounds "$pr")"
+    if [[ ! "$rounds" =~ ^[0-9]+$ ]]; then
+        return 1
+    fi
     (( rounds < 2 )) && return 0
     verdict="$(pr_latest_verdict "$pr" "$head")"
     [[ "$verdict" == "APPROVE" ]]
@@ -2142,6 +2150,14 @@ HELPTXT
             echo -e "${RED}[-] [FAIL-CLOSED] --reports-file 只允许与 --legacy 一起用于历史 PR 迁移。${NC}" >&2
             exit 1
         fi
+        if [[ -n "$reports_file" ]]; then
+            local existing_count
+            existing_count="$(pr_comments_bodies_json "$pr_id" | review_governance_lib reports --comments - --pr "$pr_id" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).reports.length' 2>/dev/null || echo ERR)"
+            if [[ "$existing_count" != "0" ]]; then
+                echo -e "${RED}[-] [FAIL-CLOSED] 该 PR 已有结构化 findings 报告，--legacy/--reports-file 不再适用；请直接运行 --summary。${NC}" >&2
+                exit 1
+            fi
+        fi
         review_emit_summary "$pr_id" "$head_oid" "$docs_only" "$evidence_file" "$reports_file"
         exit $?
     fi
@@ -2161,6 +2177,10 @@ HELPTXT
     fi
 
     rounds="$(pr_review_rounds "$pr_id")"
+    if [[ ! "$rounds" =~ ^[0-9]+$ ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的复审轮次（gh 或 review-governance.js 失败）。${NC}" >&2
+        exit 1
+    fi
     max_rounds="$(review_max_rounds)"
     if (( rounds >= max_rounds )); then
         echo -e "${RED}[-] [FAIL-CLOSED] PR #$pr_id 已达到 ${max_rounds} 轮复审上限（当前 ${rounds} 轮）。${NC}" >&2

@@ -49,6 +49,13 @@ test('topic conflict: same capsule/ADR topic; different ADR does not conflict; s
     rg.detectTopicConflict({ key: 'adr:0025', roots: ['adr:0025', 'prd'], stack_parent: null, issue: null }, open).conflict,
     true,
   );
+  // 无可识别 product root 的纯代码 PR 不能被常量键误判为同主题。
+  assert.strictEqual(
+    rg.detectTopicConflict({ roots: ['cli'], stack_parent: null, issue: null }, [
+      { pr: 1, marker: { roots: ['cli'], stack_parent: null, issue: null } },
+    ]).conflict,
+    false,
+  );
 });
 
 test('findings marker round-trips and ignores fenced examples', () => {
