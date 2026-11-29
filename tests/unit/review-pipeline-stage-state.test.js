@@ -250,6 +250,29 @@ test('真实 fake 二进制：spawnSync 超时被归类为 ETIMEDOUT 并给出�
   }
 });
 
+test('首轮即耗尽时报出的超时值必须等于配置预算（不因重试裁剪漂移）', async () => {
+  const s = sandbox();
+  const bin = path.join(s.dir, 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'codex'), '#!/bin/sh\nexec sleep 2\n', { mode: 0o755 });
+  const prevPath = process.env.PATH;
+  const prevBudget = process.env.REVIEW_RETRY_BUDGET_MS;
+  process.env.PATH = `${bin}${path.delimiter}${prevPath}`;
+  // 总预算 = 单次预算 → 首轮超时后剩余额度低于最小重试阈值，不发起第二轮。
+  process.env.REVIEW_RETRY_BUDGET_MS = '200';
+  try {
+    const r = await runStageWithState(params(s, { timeoutMs: 200 }));
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.error_class, 'ETIMEDOUT');
+    assert.match(r.error, /^ETIMEDOUT after 200ms/, '首轮失败必须报配置值，不能被下一轮的裁剪值覆盖');
+  } finally {
+    process.env.PATH = prevPath;
+    if (prevBudget === undefined) delete process.env.REVIEW_RETRY_BUDGET_MS;
+    else process.env.REVIEW_RETRY_BUDGET_MS = prevBudget;
+    s.restore();
+  }
+});
+
 test('失败归类与超时诊断', async () => {
   assert.strictEqual(classifyStageFailure({ timed_out: true }), 'ETIMEDOUT');
   assert.strictEqual(classifyStageFailure({ error_code: 'ETIMEDOUT' }), 'ETIMEDOUT');
