@@ -206,6 +206,9 @@ test('请求 feature 与当前分支不一致 → fail-closed，不清另一特�
     const r = h.run(dir, ['pr', 'create', other]);
     assert.strictEqual(r.status, 1, r.stdout + r.stderr);
     assert.match(r.stderr + r.stdout, /与请求的 feature=another-feature 不一致/);
+    // 跨名分支无法自动确认归属：必须给出人工核对后的受控恢复路径，而不是让人卡死在 Gate1。
+    assert.match(r.stderr + r.stdout, /人工确认该 open PR 就是 another-feature 的展示/);
+    assert.match(r.stderr + r.stdout, /presentation\/another-feature\.json/);
     assert.strictEqual(fs.existsSync(marker), true, '错配时不得清除其它特性标记');
   } finally { h.cleanup(dir); }
 });
@@ -225,6 +228,9 @@ test('feat/* 分支上的 feature 错配 → 同样 fail-closed，不清另一�
     const r = h.run(dir, ['pr', 'create', other]);
     assert.strictEqual(r.status, 1, r.stdout + r.stderr);
     assert.match(r.stderr + r.stdout, /与请求的 feature=another-feature 不一致/);
+    // 跨名分支无法自动确认归属：必须给出人工核对后的受控恢复路径，而不是让人卡死在 Gate1。
+    assert.match(r.stderr + r.stdout, /人工确认该 open PR 就是 another-feature 的展示/);
+    assert.match(r.stderr + r.stdout, /presentation\/another-feature\.json/);
     assert.strictEqual(fs.existsSync(marker), true, '错配时不得清除其它特性标记');
   } finally { h.cleanup(dir); }
 });

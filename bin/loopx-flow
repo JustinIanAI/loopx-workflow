@@ -2050,6 +2050,8 @@ HELPTXT
                 if [[ -n "$feature" && "$branch_feature" != "$feature" ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] 当前分支 ${current_branch} 对应 feature=${branch_feature}，与请求的 feature=${feature} 不一致${NC}" >&2
                     echo -e "    拒绝把该 PR 视为 $feature 的规格包展示。请检出 $feature 的分支，或显式指定正确的特性名。" >&2
+                    # 受控恢复：跨名分支（如 fix/issue-N 承载胶囊）无法由命令自动确认归属，只能人工核对后清标记。
+                    echo -e "    如已人工确认该 open PR 就是 $feature 的展示（例如胶囊挂在 fix/issue-N 分支），可删除 $(presentation_state_file "$feature") 后重跑；本命令不会跨 feature 自动清标记。" >&2
                     exit 1
                 fi
                 local local_head=""
