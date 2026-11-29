@@ -329,6 +329,19 @@ test('8. Issue fix_pr hint matches R1 delivery; unlanded flags are ignored inste
     assert.match(res.stdout, /check --goal-id issue-123-goal/, '提示必须给出 Receipt 命令');
     assert.doesNotMatch(res.stdout, /issue-123\.test\.ts/, '不得再引导不会被测试发现的 .ts 路径');
     assert.doesNotMatch(res.stdout, /feature 胶囊管线/, 'R1/R2 不再要求 feature 胶囊，提示不得倒退');
+    // 未落地选项必须如实告警（#112 复审 P2）：静默吞掉会让调用方以为 --impact/--goal-id 已生效。
+    assert.match(res.stderr, /WARN: --goal-id 尚未落地/, '未落地的 --goal-id 必须告警');
+    assert.match(res.stderr, /WARN: --impact 尚未落地/, '未落地的 --impact 必须告警');
+
+    // 拼错/未知选项不得被静默忽略。
+    const unknown = runFlow(['issue', '123', '--impct', 'R1']);
+    assert.notStrictEqual(unknown.status, 0, '未知选项必须非 0 退出');
+    assert.match(unknown.stderr, /未知选项 --impct/);
+
+    // 取值缺失同样必须明确报错，而不是让 set -u 抛出未绑定变量。
+    const missing = runFlow(['issue', '123', '--reproduction']);
+    assert.notStrictEqual(missing.status, 0);
+    assert.match(missing.stderr, /--reproduction 缺少取值/);
   } finally {
     cleanupMocks();
   }

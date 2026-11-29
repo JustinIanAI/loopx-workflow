@@ -2820,15 +2820,32 @@ cmd_issue() {
     }
 
     # 解析 Agent 观察量 (reproduction / scope)
+    # 未落地选项必须可见：`*) shift` 会把 --impact/--goal-id/--execute 甚至拼错的选项
+    # 一起静默吞掉，调用方以为已生效（#112 复审 P2）。
     local repro="missing" scope="uncertain"
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --reproduction)
-                repro="$2"; shift 2 ;;
-            --scope)
-                scope="$2"; shift 2 ;;
-            *)
+            --reproduction|--scope)
+                local opt="$1"
+                if [[ $# -lt 2 ]]; then
+                    echo -e "${RED}[-] 错误: ${opt} 缺少取值${NC}" >&2
+                    exit 2
+                fi
+                if [[ "$opt" == "--reproduction" ]]; then repro="$2"; else scope="$2"; fi
+                shift 2 ;;
+            --impact|--goal-id|--init-goal|--execute)
+                echo -e "${YELLOW}[!] WARN: ${1} 尚未落地（目标态），本次 dry-run 不识别该选项：不会建 Goal、不建分支、也不写 impact。${NC}" >&2
+                case "$1" in
+                    --impact|--goal-id)
+                        if [[ $# -ge 2 && "$2" != --* ]]; then shift; fi ;;
+                esac
                 shift ;;
+            -h|--help)
+                echo -e "用法: loopx-flow issue <id> [--reproduction <status>] [--scope <class>]" >&2
+                exit 0 ;;
+            *)
+                echo -e "${RED}[-] 错误: 未知选项 ${1}；当前实现仅支持 --reproduction / --scope（--impact/--goal-id/--init-goal/--execute 为目标态，未落地）${NC}" >&2
+                exit 2 ;;
         esac
     done
 
