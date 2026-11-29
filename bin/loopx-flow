@@ -1271,7 +1271,10 @@ branch_protection_ok() {
 # 本仓真实出现过三种载体：YAML frontmatter `status:`、`- **Status**:`、`- **方案状态**：`；
 # ADR 通用写法 `- **状态**：` / `- **决策状态**：` 同样被胶囊沿用，漏掉即 fail-open（#109 复审）。
 decisions_status_lines() {
-    grep -i -E '^[[:space:]]*(status[[:space:]]*:|([-*][[:space:]]*)?\*\*(Status|方案状态|状态|决策状态)\*\*[[:space:]]*[:：])' "$1" 2>/dev/null || true
+    # 行首允许 Markdown 引用块前缀 `>`（否决常被写成 `> **方案状态**：已否决`）；
+    # 表格等仍未列举的载体不在此匹配，由 decisions_is_vetoed 的「零状态行」分支 fail-closed 兜住
+    # （#109 复审 P2：窄口径不得变成否决的静默 fail-open）。
+    grep -i -E '^[[:space:]]*(>[[:space:]]*)*(status[[:space:]]*:|([-*][[:space:]]*)?\*\*(Status|方案状态|状态|决策状态)\*\*[[:space:]]*[:：])' "$1" 2>/dev/null || true
 }
 
 # 否决/未知状态：状态值必须落在白名单内，任何一行不在白名单即阻断。
@@ -1281,7 +1284,17 @@ decisions_status_lines() {
 # 后接 `(by human)` 与括注（操作者/时间）。
 DECISIONS_STATUS_WHITELIST_RE='^((proposed|draft)([[:space:]]*[（(].*)?$|approved([[:space:]]+by([[:space:]]+human)?)?[[:space:]]*([（(].*)?$|(待评审|草案|提议|已批准|进行中)[[:space:]]*$)'
 decisions_is_vetoed() {
-    local line value
+    local line value line_count=0
+    # 零个可识别状态行时：若文件仍含「状态/status」字样，说明状态写在未列举载体里（如表格
+    # `| 状态 | REJECTED |`），无法证明未否决 → Fail-Closed（#109 复审 P2）。
+    # 完全不含状态字样（如只在 frontmatter 写 title 的旧胶囊）保持原行为，不凭空阻断。
+    line_count="$(decisions_status_lines "$1" | grep -c . || true)"
+    if [[ "${line_count:-0}" -eq 0 ]]; then
+        if grep -q -i -E '状态|status' "$1" 2>/dev/null; then
+            return 0
+        fi
+        return 1
+    fi
     while IFS= read -r line; do
         [[ -z "${line//[[:space:]]/}" ]] && continue
         # 按「最先出现的冒号」切分（半角/全角都算）：值本身可能含全角冒号
@@ -1375,8 +1388,13 @@ cmd_approve() {
     fi
     # 显式否决/挂起必须阻断：放行会让本次批准覆盖人类已表达的 REJECTED。
     if decisions_is_vetoed "$decision_source"; then
-        echo "[-] [FAIL-CLOSED] 01-decisions 含否决/挂起状态，不得进入 Gate1 批准: ${decision_source}" >&2
-        decisions_status_lines "$decision_source" >&2
+        if decisions_status_lines "$decision_source" | grep -q .; then
+            echo "[-] [FAIL-CLOSED] 01-decisions 含否决/挂起状态，不得进入 Gate1 批准: ${decision_source}" >&2
+            decisions_status_lines "$decision_source" >&2
+        else
+            echo "[-] [FAIL-CLOSED] 01-decisions 的状态写在未列举载体里，无法证明未否决，不得进入 Gate1 批准: ${decision_source}" >&2
+            echo "    支持载体: status: / **Status** / **方案状态** / **状态** / **决策状态**（行首可有 > 引用前缀）；请改用其中之一并明确写 APPROVED / 否决。" >&2
+        fi
         echo "    修复指令: 先由人类改回 PROPOSED 并写明原因，再重跑 approve（ADR-0025）。" >&2
         exit 1
     fi

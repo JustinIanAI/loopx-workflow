@@ -157,6 +157,10 @@ const NEGATIVE_DECISIONS = [
   ['无项目符号 REJECTED', '# Decisions\n\n**Status**: REJECTED\n\n- D1: 否决\n'],
   // 中文白名单必须有结尾锚点：`草案（已否决）` 不能靠前缀放行（#109 复审 P3）。
   ['中文草案带否决注释', '# Decisions\n\n- **Status**: 草案（已否决）\n\n- D1: 否决\n'],
+  // 引用块是常见载体：`> **方案状态**：已否决` 必须被识别为否决（#109 复审 P2）。
+  ['引用块载体否决', '# Decisions\n\n> **方案状态**：已否决（人类驳回）\n\n- D1: 否决\n'],
+  // 未列举载体（表格）不能静默放行：零个可识别状态行必须 fail-closed，禁止落款覆盖否决。
+  ['表格载体无状态行', '# Decisions\n\n| 状态 | REJECTED |\n| --- | --- |\n\n- D1: 否决\n'],
 ];
 
 for (const [label, decisions] of NEGATIVE_DECISIONS) {
