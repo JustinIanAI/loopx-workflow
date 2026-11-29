@@ -143,7 +143,7 @@ function sourceScopeFingerprint(root) {
 
 // ADR-0011 decision 5: bind the Proof to a content-addressed `scope_fingerprint`
 // + `contract_revision`, and refuse to run on a dirty workspace.
-function readSourceBinding(root) {
+function readSourceBinding(root, outputDir) {
   const headCheck = gitText(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
   if (headCheck.status !== 0 || !headCheck.stdout.trim()) {
     return {
@@ -155,7 +155,21 @@ function readSourceBinding(root) {
   // PROOF_ARTIFACTS_REL must never make Prove reject a re-run as "dirty".
   // This keeps Prove idempotent (F3) while still failing closed on any change to
   // real source paths outside the proof directory.
-  const dirtyRes = gitText(root, ['status', '--porcelain', '--untracked-files=all', '--', ...sourceScopePaths()]);
+  //
+  // An ad-hoc `--output-dir` INSIDE the caller repo is excluded too: otherwise
+  // the second run into the same directory would treat the first run's
+  // untracked Proof as dirty input and fail closed (a re-run must be
+  // idempotent, not self-blocking). Only the dirty *check* widens: the
+  // content-addressed fingerprint still binds committed HEAD content, so
+  // untracked generated artifacts never enter the binding.
+  const dirtyPaths = sourceScopePaths();
+  if (outputDir) {
+    const relOutput = path.relative(root, outputDir);
+    if (relOutput && !relOutput.startsWith('..') && !path.isAbsolute(relOutput)) {
+      dirtyPaths.push(`:(exclude)${relOutput.split(path.sep).join('/')}`);
+    }
+  }
+  const dirtyRes = gitText(root, ['status', '--porcelain', '--untracked-files=all', '--', ...dirtyPaths]);
   if (dirtyRes.status !== 0) {
     return { error: `git status failed in source workspace ${root}: ${dirtyRes.stderr.trim()}` };
   }
@@ -517,6 +531,15 @@ function runCli(ws, args, opts = {}) {
       LOOPX_REGISTRY: ws.registryPath,
       LOOPX_USAGE_PING: '0',
       PATH: `${ws.mockBinDir}:${process.env.PATH || ''}`,
+      // The disposable sandbox is an offline, deterministic surface: every
+      // `loopx-flow` invocation inside it must resolve the stateful Contract
+      // Fake `loopx` that `setupCliWorkspace` installs, regardless of what the
+      // caller's LOOPX_BIN/PATH says about the *host's* real loopx. Without this
+      // pin, a caller with LOOPX_BIN pointing at a missing/foreign binary would
+      // silently disable steps 3/4 even though they only need the contract fake.
+      // Step 5 (the real-loopx canary) never uses this helper: it spawns the
+      // host binary directly and keeps its own real-loopx readiness gate.
+      LOOPX_BIN: path.join(ws.mockBinDir, 'loopx'),
       ...(opts.env || {}),
     },
   });
@@ -623,7 +646,7 @@ function main() {
   const mainRepoRegistry = path.join(callerRepoRoot, '.loopx', 'registry.json');
   const hostGlobalRegistry = path.join(os.homedir(), '.loopx', 'registry.global.json');
 
-  const sourceBinding = readSourceBinding(WORKFLOW_ROOT);
+  const sourceBinding = readSourceBinding(WORKFLOW_ROOT, outputDir);
   if (sourceBinding.error) {
     process.stderr.write(`[FAIL-CLOSED] ${sourceBinding.error}\n`);
     process.exit(2);
@@ -658,11 +681,17 @@ function main() {
 
   try {
     const ws = setupCliWorkspace(sandboxDir);
-    // 步骤 3/4 会驱动 `loopx-flow feature` / `approve contract`，而这两条命令在
-    // lib/capability-probe.js 判 BLOCK（loopx 缺失或不可用）时会在第一个不可逆动作
-    // 之前 fail-closed —— 这是有意的安全行为。Prove 必须把它记录成 harness gap
-    // (`verified_unreachable`)，否则"没有 loopx 就永远拿不到 Proof"，Freshness 与
-    // 三态 triage 都会失去观测对象。真实 loopx 可用性只在这里判定一次。
+    // Availability gates are per-step, not global:
+    // - steps 1/2 need only the real `bin/loopx-flow` surface;
+    // - steps 3/4 drive `feature` / `approve contract` offline and depend on the
+    //   Contract Fake `loopx` + `gh` that `setupCliWorkspace` installs (runCli
+    //   pins `LOOPX_BIN` to that fake), so a host without loopx must still
+    //   execute them — otherwise CI would never run the Gate 1 negative/tamper
+    //   assertions at all;
+    // - only step 5 needs a real `loopx 2.3.x` host binary.
+    const contractFakeReady = fs.existsSync(path.join(ws.mockBinDir, 'loopx'))
+      && fs.existsSync(path.join(ws.mockBinDir, 'gh'));
+    const contractFakeReason = `contract fake loopx/gh unavailable in the disposable sandbox (${ws.mockBinDir})`;
     const resolvedLoopx = resolveLoopxExecutable();
     const realLoopxBin = resolvedLoopx && resolvedLoopx.ok ? resolvedLoopx.bin : '';
     const verProbe = realLoopxBin
@@ -742,13 +771,13 @@ function main() {
     }
 
     // 3. cli-feature-and-gate1-negative
-    if (!loopxReadiness.ready) {
+    if (!contractFakeReady) {
       steps.push({
         id: 'cli-feature-and-gate1-negative',
         surface: 'bin/loopx-flow feature + pre-commit main guard + gate verify/approve (negative)',
         status: 'verified_unreachable',
         real_vs_mock: 'real+contract_fake',
-        observations: [loopxReadiness.reason],
+        observations: [contractFakeReason],
       });
     } else {
         // Verify pre-commit hook installed by init blocks direct commits on main
@@ -797,13 +826,13 @@ function main() {
     }
 
     // 4. cli-gate1-approve-and-tamper-detect
-    if (!loopxReadiness.ready) {
+    if (!contractFakeReady) {
       steps.push({
         id: 'cli-gate1-approve-and-tamper-detect',
         surface: 'bin/loopx-flow approve contract + gate verify contract (lock & tamper detect)',
         status: 'verified_unreachable',
         real_vs_mock: 'real+contract_fake',
-        observations: [loopxReadiness.reason],
+        observations: [contractFakeReason],
       });
     } else {
         const capsuleDir = path.join(ws.repoDir, 'specs/features/demo-slice');
