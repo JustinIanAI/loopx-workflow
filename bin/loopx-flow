@@ -1845,6 +1845,77 @@ process.stdout.write(d.ok === true ? "true" : "false");
     fi
     echo -e "${GREEN}======================================================================${NC}"
 }
+# ==============================================================================
+# ADR-0026 审查治理：文档静态分流 / 轮次 / carryover / 同主题检测
+# 纯逻辑在 lib/review-governance.js；本段只做 GitHub 读取与编排。
+# ==============================================================================
+review_governance_lib() { node "$WORKFLOW_ROOT/lib/review-governance.js" "$@"; }
+
+review_max_rounds() {
+    local cfg raw
+    cfg="$(auth_config_path)"
+    raw="$(node -e 'try{const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const v=d&&d.review&&d.review.max_rounds;if(Number.isInteger(v)&&v>=1&&v<=5)process.stdout.write(String(v));}catch(e){}' "$cfg" 2>/dev/null || true)"
+    [[ "$raw" =~ ^[1-5]$ ]] && { printf '%s\n' "$raw"; return 0; }
+    printf '3\n'
+}
+
+pr_files_text() { gh pr view "$1" --json files --jq '.files[].path' 2>/dev/null || true; }
+pr_comments_bodies_json() { gh pr view "$1" --json comments --jq '[.comments[].body]' 2>/dev/null || printf '[]\n'; }
+
+pr_is_docs_only() {
+    local pr="$1" files
+    files="$(pr_files_text "$pr")"
+    [[ -n "$files" ]] || return 1
+    # 用文本匹配解析，避免在只桩 node 的测试环境把空输出误判为 true。
+    printf '%s\n' "$files" | review_governance_lib classify --files - | grep -q '"docsOnly":true'
+}
+
+pr_has_marker() {
+    local pr="$1" marker="$2"
+    pr_comments_bodies_json "$pr" | review_governance_lib has-marker --comments - --marker "$marker" >/dev/null 2>&1
+}
+
+pr_review_rounds() {
+    local pr="$1"
+    pr_comments_bodies_json "$pr" \
+        | review_governance_lib rounds --comments - --pr "$pr" \
+        | sed -n 's/.*"rounds":\([0-9][0-9]*\).*/\1/p' | head -1 || printf '0\n'
+}
+
+pr_latest_verdict() {
+    local pr="$1" head="$2"
+    pr_comments_bodies_json "$pr" \
+        | review_governance_lib latest-verdict --comments - --pr "$pr" --head "$head" \
+        | sed -n 's/.*"verdict":"\([^"]*\)".*/\1/p' | head -1 || printf '\n'
+}
+
+pr_adr_accepted_paths() {
+    local pr="$1" head="$2"
+    pr_comments_bodies_json "$pr" \
+        | review_governance_lib adr-accepted --comments - --head "$head" \
+        | sed -n 's/.*"paths":\[\([^]]*\)\].*/\1/p' | tr -d '"' | head -1 || printf '\n'
+}
+
+# Mode B 的审查证据门（取代裸 agent_comment_ok）：
+# - 纯文档 PR：当前 head 的 docs-static 标记即可；
+# - 代码 PR：review / review-summary 标记；
+# - 复审 >=2 轮时，当前 head 还必须是 APPROVE 或已有 summary（ADR-0026 决策 4）。
+review_gate_ok() {
+    local pr="$1" head="$2" rounds verdict
+    if pr_is_docs_only "$pr" && pr_has_marker "$pr" "<!-- loopx-flow:docs-static:${pr}@${head} -->"; then
+        return 0
+    fi
+    if pr_has_marker "$pr" "<!-- loopx-flow:review-summary:${pr}@${head} -->"; then
+        return 0
+    fi
+    # 复用既有两条发布通道（formal review COMMENTED 或 review issue comment 标记）
+    agent_comment_ok "$pr" "$head" || return 1
+    rounds="$(pr_review_rounds "$pr")"
+    (( rounds < 2 )) && return 0
+    verdict="$(pr_latest_verdict "$pr" "$head")"
+    [[ "$verdict" == "APPROVE" ]]
+}
+
 # review 的本地参数校验（唯一实现，review #73 P0）：
 # 只判定不依赖外部 CLI 的非法输入（缺 PR 号；--model / --reasoning-effort / --agent-bin
 # 的缺失值、空值、换行/空白/控制字符与非法 reasoning-effort 枚举）。
@@ -1897,6 +1968,94 @@ review_parse_local_args() {
     done
 }
 
+review_run_docs_static() {
+    local pr="$1" head="$2" base_ref merge_base accepted out rc marker body
+    base_ref="$(gh pr view "$pr" --json baseRefName --jq .baseRefName 2>/dev/null || echo main)"
+    git fetch -q origin "$base_ref" >/dev/null 2>&1 || true
+    merge_base="$(git merge-base "origin/$base_ref" "$head" 2>/dev/null || git merge-base "$base_ref" "$head" 2>/dev/null || true)"
+    if [[ -z "$merge_base" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 无法计算 $base_ref 与 $head 的 merge-base${NC}" >&2
+        return 1
+    fi
+    accepted="$(pr_adr_accepted_paths "$pr" "$head")"
+    local -a extra=()
+    [[ -n "$accepted" ]] && extra=(--adr-accepted "$accepted")
+    set +e
+    out="$(node "$WORKFLOW_ROOT/scripts/docs-static-check.js" --repo "$PROJECT_ROOT" --base "$merge_base" --head "$head" ${extra[@]+"${extra[@]}"} 2>&1)"
+    rc=$?
+    set -e
+    if (( rc == 3 )); then
+        echo -e "${YELLOW}[i] 文件集已不是纯文档，改走完整审查。${NC}" >&2
+        return 3
+    fi
+    marker="<!-- loopx-flow:docs-static:${pr}@$(printf '%s' "$head" | tr 'A-Z' 'a-z') -->"
+    if (( rc == 0 )); then
+        body="$(printf '%s\n\n%s\n' "$out" "$marker")"
+        printf '%s' "$body" | gh pr comment "$pr" --body-file - >/dev/null || return 1
+        echo -e "${GREEN}[✓] 文档静态三项通过，已发布 docs-static 报告。${NC}"
+    else
+        printf '%s\n' "$out" >&2
+        echo -e "${RED}[-] 文档静态三项失败，未发布可放行标记。${NC}" >&2
+    fi
+    return "$rc"
+}
+
+review_emit_summary() {
+    local pr="$1" head="$2" docs_only="$3" evidence_file="$4" reports_file="$5"
+    local reports_json tmp_reports tmp_evidence out rc result ok body count
+    if [[ -n "$reports_file" ]]; then
+        [[ -f "$reports_file" ]] || { echo -e "${RED}[-] --reports-file 不存在: $reports_file${NC}" >&2; return 1; }
+        reports_json="$(cat "$reports_file")"
+    else
+        reports_json="$(pr_comments_bodies_json "$pr" | review_governance_lib reports --comments - --pr "$pr")"
+    fi
+    count="$(printf '%s' "$reports_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).reports.length' 2>/dev/null || echo 0)"
+    if [[ "$count" == "0" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 没有可汇总的结构化 findings（报告可能早于 ADR-0026）。请用 --reports-file 提供账本。${NC}" >&2
+        return 1
+    fi
+    mkdir -p "$LOOPX_TMP_DIR"
+    tmp_reports="$LOOPX_TMP_DIR/review-summary-reports-$$-$(date +%s).json"
+    tmp_evidence="$LOOPX_TMP_DIR/review-summary-evidence-$$-$(date +%s).txt"
+    printf '%s' "$reports_json" > "$tmp_reports"
+    if [[ -n "$evidence_file" ]]; then
+        [[ -f "$evidence_file" ]] || { echo -e "${RED}[-] --evidence 不存在: $evidence_file${NC}" >&2; return 1; }
+        cat "$evidence_file" > "$tmp_evidence"
+    elif [[ "$docs_only" == "true" ]]; then
+        local base_ref merge_base accepted
+        base_ref="$(gh pr view "$pr" --json baseRefName --jq .baseRefName 2>/dev/null || echo main)"
+        merge_base="$(git merge-base "origin/$base_ref" "$head" 2>/dev/null || git merge-base "$base_ref" "$head" 2>/dev/null || true)"
+        accepted="$(pr_adr_accepted_paths "$pr" "$head")"
+        local -a extra=()
+        [[ -n "$accepted" ]] && extra=(--adr-accepted "$accepted")
+        set +e
+        out="$(node "$WORKFLOW_ROOT/scripts/docs-static-check.js" --repo "$PROJECT_ROOT" --base "$merge_base" --head "$head" ${extra[@]+"${extra[@]}"} 2>&1)"
+        rc=$?
+        set -e
+        (( rc == 0 )) || { printf '%s\n' "$out" >&2; echo -e "${RED}[-] 文档静态检查未通过，拒绝生成 summary${NC}" >&2; return 1; }
+        printf '%s\n' "$out" > "$tmp_evidence"
+    elif [[ -f "$PROJECT_ROOT/.loopx/gate-results.json" ]]; then
+        printf 'loopx-flow check gate-results.json (head=%s)\n' "$head" > "$tmp_evidence"
+    else
+        echo -e "${RED}[-] [FAIL-CLOSED] 代码 PR 的 summary 需要证据：先运行 loopx-flow check，或传 --evidence <file>${NC}" >&2
+        return 1
+    fi
+    set +e
+    result="$(review_governance_lib summary --reports "$tmp_reports" --pr "$pr" --head "$head" --evidence "$tmp_evidence")"
+    rc=$?
+    set -e
+    ok="$(printf '%s' "$result" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).ok' 2>/dev/null || echo false)"
+    body="$(printf '%s' "$result" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const d=JSON.parse(s);process.stdout.write(d.body||"")})' 2>/dev/null || true)"
+    if [[ "$ok" != "true" ]]; then
+        printf '%s\n' "$body" >&2
+        echo -e "${RED}[-] [FAIL-CLOSED] 仍有未闭环 P0–P2，拒绝发布终局汇总。${NC}" >&2
+        return 1
+    fi
+    printf '%s' "$body" | gh pr comment "$pr" --body-file - >/dev/null || return 1
+    echo -e "${GREEN}[✓] 终局汇总已发布（review-summary）。${NC}"
+    return 0
+}
+
 cmd_review() {
     local pr_id="${1:-}"
     if [[ "$pr_id" == "--help" || "$pr_id" == "-h" ]]; then
@@ -1913,15 +2072,34 @@ cmd_review() {
   --cross-validate               用另一 runtime 交叉核验
   --rebuild-body                 用胶囊重建 PR body
   --force-recheck                跳过同 head 短路
+  --docs                         强制文档静态路径（仅 docs/** 或 specs/** 纯 Markdown）
+  --full-review                  纯文档 PR 也强制完整模型审查
+  --summary                      生成终局账本（ADR-0026 三轮上限后的唯一出口）
+  --evidence <file>              summary 的修复核验证据（代码 PR 未提供时需已有 check 收据）
+  --reports-file <json>          summary 使用人工整理的 reports 账本（历史 PR）
 
 空值、换行/空白/控制字符、非法 reasoning-effort 一律 Fail-Closed，不静默忽略。
 传给 CLI 的是原始模型 ID；declared_model 只发布产品家族名，不携带 router/gateway/endpoint。
+文档静态路径、carryover、3 轮上限与 summary 见 ADR-0026。
 HELPTXT
         exit 0
     fi
+    shift || true
+    local summary_mode="false" docs_mode="auto" evidence_file="" reports_file=""
+    local -a remaining=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --summary) summary_mode="true"; shift ;;
+            --docs) docs_mode="force"; shift ;;
+            --full-review) docs_mode="full"; shift ;;
+            --evidence) evidence_file="${2:-}"; shift 2 ;;
+            --reports-file) reports_file="${2:-}"; shift 2 ;;
+            *) remaining+=("$1"); shift ;;
+        esac
+    done
     # 与 dispatch 前的本地校验复用同一实现（review #73 P0），此处只负责填充透传参数；
     # 判定失败时以同一诊断信息退出。
-    review_parse_local_args "$@" || exit 1
+    review_parse_local_args "$pr_id" ${remaining[@]+"${remaining[@]}"} || exit 1
     local -a pass=()
     [[ ${#REVIEW_PASS_ARGS[@]} -gt 0 ]] && pass=("${REVIEW_PASS_ARGS[@]}")
 
@@ -1943,6 +2121,41 @@ HELPTXT
     if [[ "$review_draft" == "true" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] PR #$pr_id 仍是 Draft：先 loopx-flow pr ready，再发布 formal review。${NC}" >&2
         exit 1
+    fi
+
+    local head_oid docs_only="false" rounds max_rounds static_rc
+    head_oid="$(gh pr view "$pr_id" --json headRefOid --jq .headRefOid 2>/dev/null || true)"
+    if [[ -z "$head_oid" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的精确 head${NC}" >&2
+        exit 1
+    fi
+    pr_is_docs_only "$pr_id" && docs_only="true" || true
+
+    if [[ "$summary_mode" == "true" ]]; then
+        review_emit_summary "$pr_id" "$head_oid" "$docs_only" "$evidence_file" "$reports_file"
+        exit $?
+    fi
+
+    if [[ "$docs_mode" == "force" && "$docs_only" != "true" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] --docs 只适用于 docs/** 或 specs/** 的纯 Markdown PR；当前文件集含代码/指令面。${NC}" >&2
+        exit 1
+    fi
+    if [[ "$docs_only" == "true" && "$docs_mode" != "full" ]]; then
+        set +e
+        review_run_docs_static "$pr_id" "$head_oid"
+        static_rc=$?
+        set -e
+        if (( static_rc != 3 )); then
+            exit "$static_rc"
+        fi
+    fi
+
+    rounds="$(pr_review_rounds "$pr_id")"
+    max_rounds="$(review_max_rounds)"
+    if (( rounds >= max_rounds )); then
+        echo -e "${RED}[-] [FAIL-CLOSED] PR #$pr_id 已达到 ${max_rounds} 轮复审上限（当前 ${rounds} 轮）。${NC}" >&2
+        echo -e "    🛠️ 修复后运行: loopx-flow review $pr_id --summary" >&2
+        exit 2
     fi
 
     # Infer target feature from current branch (feature/<name>) for capsule evidence
@@ -2129,6 +2342,8 @@ cmd_pr() {
 用法:
   loopx-flow pr create [feature] [--title "feat(...)"] [--base "main"] [--draft]
   loopx-flow pr create --issue <id> [--goal-id <gid>] [--impact R0|R1|R2]
+  loopx-flow pr create ... [--stack-on <pr>]   声明堆叠父 PR（仅当父 head 是当前 HEAD 祖先）
+  loopx-flow pr supersede <pr> [--reason "..."] 同作者关闭旧 PR 并声明被后续交付取代
   loopx-flow pr preview [feature]
   loopx-flow pr update <pr_id> [feature]
   loopx-flow pr ready <pr_id>
@@ -2171,6 +2386,7 @@ HELPTXT
             local base="main"
             local draft="false"
             local issue_id="" goal_id="" impact="" impact_explicit="false" contract_rationale="" rollback_note=""
+            local stack_on=""
             local -a regressions=()
             local contract_impact="none"
             local -a adrs=()
@@ -2232,6 +2448,11 @@ HELPTXT
                         draft="true"; shift ;;
                     --no-draft)
                         draft="false"; shift ;;
+                    --stack-on)
+                        [[ -n "${2:-}" && "${2:-}" =~ ^[0-9]+$ ]] || { echo -e "${RED}[-] 错误: --stack-on 需要 PR 编号${NC}" >&2; exit 2; }
+                        stack_on="$2"
+                        shift 2
+                        ;;
                     *)
                         if [[ -z "$feature" && -z "$issue_id" ]]; then
                             feature="$1"
@@ -2254,6 +2475,41 @@ HELPTXT
             if [[ -z "$issue_id" && -z "$feature" && "$current_branch" =~ ^fix/issue-([0-9]+) ]]; then
                 issue_id="${BASH_REMATCH[1]}"
                 echo -e "    ${YELLOW}[i] 检测到分支 ${current_branch}：按 Issue #${issue_id} 生成 PR 正文（等价 --issue ${issue_id}）。${NC}" >&2
+            fi
+
+            # ADR-0026 决策 3：同一主题只允许一条在途 PR（authority roots 重叠）。
+            # 必须在生成正文/创建 PR 之前完成，避免冲突时产生半成品。
+            local changed_files conflict_json topic_marker stack_head
+            changed_files="$(git diff --name-only "origin/${base}...HEAD" 2>/dev/null || git diff --name-only "${base}...HEAD" 2>/dev/null || true)"
+            if [[ -z "$changed_files" ]]; then
+                # 新仓库/单提交分支没有可用的 base：退化为 HEAD 提交的文件集。
+                changed_files="$(git show --pretty=format: --name-only HEAD 2>/dev/null || true)"
+            fi
+            if [[ -z "$changed_files" ]]; then
+                echo -e "${YELLOW}[WARN] 无法计算变更文件集；本次跳过同主题检查。${NC}" >&2
+            fi
+            wf_run_dir pr-topic
+            printf '%s\n' "$changed_files" | review_governance_lib candidate --files - --stack-parent "${stack_on:-0}" --issue "${issue_id:-0}" > "$WF_RUN_DIR/candidate.json"
+            gh pr list --state open --json number,body,files --limit 100 > "$WF_RUN_DIR/open.json" 2>/dev/null || printf '[]\n' > "$WF_RUN_DIR/open.json"
+            [[ -s "$WF_RUN_DIR/open.json" ]] || printf '[]\n' > "$WF_RUN_DIR/open.json"
+            if ! grep -Eq '^[[:space:]]*\[' "$WF_RUN_DIR/open.json" 2>/dev/null; then
+                echo -e "${YELLOW}[WARN] 无法解析 open PR 列表（gh 输出非 JSON）；本次跳过同主题检查。${NC}" >&2
+                printf '[]\n' > "$WF_RUN_DIR/open.json"
+            fi
+            review_governance_lib index-open --json "$WF_RUN_DIR/open.json" > "$WF_RUN_DIR/open-index.json"
+            conflict_json="$(review_governance_lib conflict --candidate "$WF_RUN_DIR/candidate.json" --open "$WF_RUN_DIR/open-index.json")"
+            if [[ "$(printf '%s' "$conflict_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).conflict')" == "true" ]]; then
+                echo -e "${RED}[-] [FAIL-CLOSED] 同一主题已有在途 PR：$(printf '%s' "$conflict_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).with.map(n=>"#"+n).join(", ")')${NC}" >&2
+                echo -e "    共享 authority roots: $(printf '%s' "$conflict_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).shared.join(", ")')" >&2
+                echo -e "    🛠️ 如属堆叠，使用 --stack-on <pr>；如属替代，先运行 loopx-flow pr supersede <old_pr>" >&2
+                exit 2
+            fi
+            if [[ -n "$stack_on" ]]; then
+                stack_head="$(gh pr view "$stack_on" --json headRefOid --jq .headRefOid 2>/dev/null || true)"
+                if [[ -z "$stack_head" ]] || ! git merge-base --is-ancestor "$stack_head" HEAD; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] --stack-on #$stack_on 的 head 不是当前 HEAD 的祖先，拒绝伪造堆叠。${NC}" >&2
+                    exit 2
+                fi
             fi
             if [[ -n "$issue_id" ]]; then
                 # Issue 修复模式：不要求 Feature 胶囊，PR body 从 Issue 正文生成并写入机器标记。
@@ -2389,6 +2645,11 @@ ${meta_marker}<!-- loopx-impact: ${impact_marker_json} -->"
             else
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature")"
             fi
+
+            topic_marker="$(review_governance_lib topic-marker --candidate "$WF_RUN_DIR/candidate.json")"
+            pr_body="${pr_body}
+
+${topic_marker}"
 
             echo -e "${BLUE}==> [PR 提交] 正在通过 GitHub CLI 创建 PR (对齐 PR #7545 双语 4-Part 体系)...${NC}"
             local pr_url pr_err_file pr_err marker="" draft_hint=""
@@ -2704,6 +2965,34 @@ ${upd_meta_marker}<!-- loopx-impact: ${upd_marker_json} -->"
                 exit 1
             fi
             ;;
+        supersede)
+            local old_pr="${1:-}" reason="manual supersede" me author
+            shift || true
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --reason) reason="${2:-manual supersede}"; shift 2 ;;
+                    *) shift ;;
+                esac
+            done
+            if [[ ! "$old_pr" =~ ^[0-9]+$ ]]; then
+                echo -e "${RED}[-] 错误: 请指定要关闭的 PR 编号，例如: loopx-flow pr supersede 129${NC}" >&2
+                exit 2
+            fi
+            me="$(gh api user --jq .login 2>/dev/null || true)"
+            author="$(gh pr view "$old_pr" --json author --jq .author.login 2>/dev/null || true)"
+            if [[ -z "$me" || -z "$author" ]]; then
+                echo -e "${RED}[-] [FAIL-CLOSED] 无法确认当前用户或 PR 作者，拒绝关闭。${NC}" >&2
+                exit 1
+            fi
+            if [[ "$me" != "$author" ]]; then
+                echo -e "${RED}[-] [FAIL-CLOSED] 只能关闭自己创建的 PR（当前 ${me}，作者 ${author}）。${NC}" >&2
+                exit 1
+            fi
+            printf '本 PR 由后续交付取代：%s\n\n<!-- loopx-superseded -->\n' "$reason" \
+                | gh pr comment "$old_pr" --body-file - >/dev/null
+            gh pr close "$old_pr" >/dev/null
+            echo -e "${GREEN}[✓] PR #$old_pr 已标记 superseded 并关闭。${NC}"
+            ;;
         ready)
             pr_id="${1:-}"
             shift || true
@@ -2728,7 +3017,7 @@ ${upd_meta_marker}<!-- loopx-impact: ${upd_marker_json} -->"
             echo -e "${GREEN}[✓] PR #$pr_id 已转为 Ready（不代表合并授权；Gate2 仍须 Mode A/B 授权）。${NC}"
             ;;
         *)
-            echo -e "${RED}[-] 未知操作: ${sub}。可用操作: create, preview, update, ready${NC}" >&2
+            echo -e "${RED}[-] 未知操作: ${sub}。可用操作: create, preview, update, ready, supersede${NC}" >&2
             exit 1
             ;;
     esac
@@ -3519,7 +3808,7 @@ cmd_merge() {
                 echo -e "${RED}[-] [FAIL-CLOSED] Mode B 缺少 release-authorization 评论，或 head/contract_sha/principal/risk_acceptance 与当前 PR 不一致${NC}" >&2
                 exit 1
             fi
-            if ! agent_comment_ok "$pr_id" "$head_oid"; then
+            if ! review_gate_ok "$pr_id" "$head_oid"; then
                 echo -e "${RED}[-] [FAIL-CLOSED] Mode B 当前 head 上缺少 Agent 的 COMMENT review（先 loopx-flow review <pr>）。${NC}" >&2
                 exit 1
             fi
