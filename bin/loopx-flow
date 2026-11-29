@@ -1536,6 +1536,101 @@ decisions_has_content() {
     ' "$1" 2>/dev/null
 }
 
+# ADR-0012 决策 8：可选 goal-acceptance 校验
+# 配置路径：loopx-workflow.config.json → merge_goal_acceptance.enabled (默认 false)
+# CLI 覆盖：--goal-acceptance / --no-goal-acceptance
+merge_goal_acceptance_enabled_from_config() {
+    local cfg
+    cfg="$(auth_config_path)"
+    [[ -f "$cfg" ]] || { printf 'false'; return 0; }
+    node -e '
+const fs=require("fs");
+try {
+  const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
+  const m=d.merge_goal_acceptance;
+  if (m && m.enabled === true) process.stdout.write("true");
+  else process.stdout.write("false");
+} catch (_) { process.stdout.write("false"); }
+' "$cfg" 2>/dev/null || printf 'false'
+}
+
+# merge 中可选 goal-acceptance 校验（复用 W4 三层探针与 W1 noise-tolerant JSON 解析）
+# - 未启用：直接通过
+# - 启用：调用 loopx goal-acceptance verify --format json --goal-id <gid>
+#   JSON 解析复用 readiness_json_field（容忍前置噪声，ADR-0012/W1）
+#   schema_version 白名单在 read_loopx_json 入口执行
+# - 校验失败 / schema 未知 / CLI 异常：fail-closed 阻断，输出 blocking_reasons
+merge_goal_acceptance_verify() {
+    local goal_id="$1" out parsed rc=0
+    # 复用统一 JSON 读取入口：read_loopx_json 会做 schema_version 白名单校验
+    # goal-acceptance verify 是只读检查，不需要 --execute
+    out="$(read_loopx_json goal-acceptance.verify goal-acceptance verify --goal-id "$goal_id" --format json 2>&1)" || rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+        # 区分：命令本身失败（缺 Goal / 缺 checks / CLI 异常） vs schema 白名单失败
+        # 原始输出已在 stderr 打印诊断卡，这里补充 blocking_reasons
+        echo -e "${RED}[-] [FAIL-CLOSED] goal-acceptance 校验失败（CLI 异常或 schema_version 未知）: Goal $goal_id${NC}" >&2
+        echo "    raw_output: ${out:0:500}" >&2
+        return 1
+    fi
+    # 容忍前置噪声提取 JSON（复用 W1 加固的 readiness_json_field）
+    parsed="$(readiness_json_field "$out")" || {
+        echo -e "${RED}[-] [FAIL-CLOSED] goal-acceptance 校验输出 JSON 解析失败: Goal $goal_id${NC}" >&2
+        echo "    raw_output: ${out:0:500}" >&2
+        return 1
+    }
+    # 校验结果判定：ok/ready/verified 语义
+    # loopx 2.3.0 verify 返回形如 {"ok":false,"error":"..."} 或 成功时含 checks/verdict
+    # 我们按通用规则：ok===false 或 存在 error 字段即失败；否则检查 acceptance_gaps / blocking
+    node -e '
+let d={};
+try { d=JSON.parse(process.argv[1]); } catch(e) {
+  console.error("goal-acceptance JSON 解析失败");
+  process.exit(1);
+}
+// 成功路径：ok !== false 且没有致命 error，且（如有）acceptance_gaps 空或 verified
+if (d.ok === false) {
+  // No executable checks 视为：开关已启用但目标无验收项
+  // 按 gate 语义：若 error 提示无 checks，返回可配置策略 -- 现阶段按 fail-closed 阻断并给出明确提示
+  // 但允许 error message 含 "No executable checks" 时按 skip 处理（空验收项语义）需显式配置
+  // 当前实现：No executable checks 也视为阻断（fail-closed），由调用方打印 blocking_reasons
+  const msg = String(d.error || d.message || "");
+  console.error("blocking_reasons: goal-acceptance verification failed: " + msg);
+  process.exit(1);
+}
+if (d.error) {
+  console.error("blocking_reasons: goal-acceptance verification error: " + String(d.error));
+  process.exit(1);
+}
+// 若返回包含 acceptance observation：acceptance_assessed=false 或 acceptance_gaps 非空则失败
+if (typeof d.acceptance_assessed === "boolean" && d.acceptance_assessed === false && Array.isArray(d.acceptance_gaps) && d.acceptance_gaps.length > 0) {
+  console.error("blocking_reasons: goal-acceptance gaps: " + JSON.stringify(d.acceptance_gaps).slice(0,400));
+  process.exit(1);
+}
+if (Array.isArray(d.acceptance_gaps) && d.acceptance_gaps.length > 0) {
+  console.error("blocking_reasons: goal-acceptance gaps: " + JSON.stringify(d.acceptance_gaps).slice(0,400));
+  process.exit(1);
+}
+// 含 verdict/status 字段时的通用判定
+if (d.verdict && String(d.verdict).toLowerCase() !== "pass" && String(d.verdict).toLowerCase() !== "verified" && String(d.verdict).toLowerCase() !== "ok") {
+  if (d.verdict === true || d.verified === true) { process.exit(0); }
+  // 如果 verdict 明确是 fail
+  if (["fail","failed","blocked"].includes(String(d.verdict).toLowerCase())) {
+    console.error("blocking_reasons: goal-acceptance verdict=" + String(d.verdict));
+    process.exit(1);
+  }
+}
+if (d.verified === false) {
+  console.error("blocking_reasons: goal-acceptance verified=false");
+  process.exit(1);
+}
+// 默认通过
+process.exit(0);
+' "$parsed" 2>&1 || return 1
+    echo -e "    ${GREEN}[✓] goal-acceptance 校验通过: Goal $goal_id${NC}"
+    return 0
+
+}
+
 cmd_approve() {
     local target="${1:-}" feature="${2:-}" yes=false prepare=false interactive=false arg
     for arg in "$@"; do
@@ -3911,7 +4006,7 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
 }
 
 cmd_merge() {
-    local pr_id="" feature="" goal_id_flag=""
+    local pr_id="" feature="" goal_id_flag="" goal_acceptance_cli_override=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --feature)
@@ -3920,6 +4015,10 @@ cmd_merge() {
             --goal-id)
                 [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --goal-id 需要取值${NC}" >&2; exit 1; }
                 goal_id_flag="$2"; shift 2 ;;
+            --goal-acceptance)
+                goal_acceptance_cli_override="true"; shift ;;
+            --no-goal-acceptance)
+                goal_acceptance_cli_override="false"; shift ;;
             --)
                 shift; break ;;
             -*)
@@ -4170,6 +4269,41 @@ cmd_merge() {
             fi
             echo -e "    ${GREEN}[✓] 物理防偷跑核验通过${NC}"
         fi
+        # ADR-0012 决策 8：可选 goal-acceptance 校验（复用 W4 探针与 W1 noise-tolerant JSON）
+        {
+            local _ga_enabled _ga_effective="false" _ga_goal="$merge_goal_id"
+            _ga_enabled="$(merge_goal_acceptance_enabled_from_config)"
+            # CLI 覆盖优先级最高
+            if [[ -n "$goal_acceptance_cli_override" ]]; then
+                _ga_effective="$goal_acceptance_cli_override"
+            else
+                _ga_effective="$_ga_enabled"
+            fi
+            if [[ "$_ga_effective" == "true" ]]; then
+                if [[ -z "$_ga_goal" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] 已启用 goal-acceptance 校验，但无法解析目标 Goal（--goal-id 缺失且 PR 无法推导）。${NC}" >&2
+                    echo -e "    blocking_reasons: goal-acceptance enabled but goal_id unresolved" >&2
+                    exit 1
+                fi
+                # 三层探针：goal.acceptance 能力（WARN 档，启用时按契约核验）
+                # 未启用时探针本身已 WARN 披露；启用时若能力缺失则 fail-closed
+                local _ga_matrix _ga_status
+                _ga_matrix="$(probe_loopx_capabilities --scope doctor --format json 2>/dev/null || true)"
+                _ga_status="$(node -e 'let d={};try{d=JSON.parse(process.argv[1])}catch(_){}let e=(d.entries||[]).find(x=>x.id==="goal.acceptance");if(e){process.stdout.write(e.status||"PASS")}else{process.stdout.write("PASS")}' "$_ga_matrix" 2>/dev/null || echo "PASS")"
+                if [[ "$_ga_status" == "BLOCK" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] goal-acceptance 已启用但能力探针未通过: status=$_ga_status${NC}" >&2
+                    echo -e "    blocking_reasons: goal-acceptance capability unavailable (status=$_ga_status)" >&2
+                    exit 1
+                fi
+                echo -e "${BOLD}    [2.5/4] 可选 goal-acceptance 校验（ADR-0012 决策 8）${NC}"
+                if ! merge_goal_acceptance_verify "$_ga_goal"; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] goal-acceptance 校验未通过，阻断合入。${NC}" >&2
+                    exit 1
+                fi
+            else
+                echo -e "    ${YELLOW}[i] goal-acceptance 未启用，跳过可选校验。${NC}"
+            fi
+        }
         local head_oid_now
         head_oid_now="$(gh pr view "$pr_id" --json headRefOid --jq .headRefOid 2>/dev/null || echo "$head_oid")"
         if [[ "$head_oid_now" != "$head_oid" ]]; then

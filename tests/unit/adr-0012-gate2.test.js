@@ -1113,3 +1113,203 @@ test('impact:R0 即使 Goal 已登记也不做停机/退役（R0 没有本次交
     assert.match(r.stdout + r.stderr, /impact:R0 不建 Goal/);
   } finally { h.cleanup(dir); }
 });
+
+// ---------------------------------------------------------------------------
+// W11b · cmd_merge 可选 goal-acceptance 校验（ADR-0012 决策 8 / ADR-0015 决策 4.3）
+// 四场景：未启用 / 启用通过 / 启用失败阻断 / 未知 schema_version 或 CLI 异常
+// ---------------------------------------------------------------------------
+// 对外可见不可变接口：loopx-workflow.config.json 的 merge_goal_acceptance.enabled 配置项
+// 与 loopx-flow merge --goal-acceptance / --no-goal-acceptance CLI flag。
+// 缺少 binary-like 依赖（loopx 同构 gopass 二进制）的测试不得进入默认单测集，必须 mock。
+
+function writeGoalAcceptanceConfig(dir, enabled) {
+  const cfgPath = path.join(dir, 'loopx-workflow.config.json');
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); } catch (_) { cfg = { schema_version: 'loopx_workflow_config_v0' }; }
+  cfg.schema_version = 'loopx_workflow_config_v0';
+  cfg.merge_goal_acceptance = { enabled: !!enabled };
+  fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
+}
+
+function buildGoalAcceptanceMocks(opts = {}) {
+  const { acceptStatus = 0, acceptBody = JSON.stringify({ schema_version: 'goal_acceptance_verification_result_v0', ok: true, verified: true }), capabilityStatus } = opts;
+  // Returns pieces to splice into mockGh / mockLoopx
+  return { acceptStatus, acceptBody, capabilityStatus };
+}
+
+test('W11b 未启用 goal-acceptance 时正常放行（默认关闭保持兼容）', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'feature/gate2' });
+  // 默认配置不含 merge_goal_acceptance.enabled
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    // 合法场景应走到 gh pr merge（此夹具期望成功）
+    assert.strictEqual(r.status, 0, r.stdout + '\nSTDERR:\n' + r.stderr);
+    const mergeLog = fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8');
+    assert.match(mergeLog, /merged/, '未启用时应执行 gh pr merge');
+  } finally { h.cleanup(dir); }
+});
+
+test('W11b 启用 goal-acceptance 且校验通过时放行', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'feature/gate2' });
+  writeGoalAcceptanceConfig(dir, true);
+  // Mock loopx goal-acceptance verify 成功
+  // 需要覆盖沙箱中 .mockbin/loopx 的 goal-acceptance 分支
+  const mockbinLoopx = path.join(dir, '.mockbin/loopx');
+  const prev = fs.readFileSync(mockbinLoopx, 'utf8');
+  // 从 HELP_PRELUDE 分支后新增 goal-acceptance verify 的 JSON 成功返回
+  const acceptBody = JSON.stringify({ schema_version: 'goal_acceptance_verification_result_v0', ok: true, verified: true });
+  const patched = prev.replace(
+    `# ---- boundary ----`,
+    `# ---- boundary ----
+if [[ "$*" == *"goal-acceptance verify"* ]]; then echo '${acceptBody}'; exit 0; fi`
+  );
+  // 若没有边界标记，回退到直接拼接（保留原有 block 顺序，业务分支放在前面）
+  let finalScript;
+  if (patched === prev) {
+    finalScript = prev + `
+# goal-acceptance verify success stub (W11b)
+if [[ "$*" == *"goal-acceptance verify"* ]]; then echo '${acceptBody}'; exit 0; fi
+`;
+  } else {
+    finalScript = patched;
+  }
+  // 更可靠：重写 mock，使得 goal-acceptance verify 在通用匹配前命中
+  // 读取 capability-stub 的 HELP_PRELUDE + 业务分支组合的正确顺序：
+  // 我们直接用一个最小但通过 capability 探测的 shell 脚本：W11b 的启用场景先过 capability，再执行 verify
+  const capabilityFile = path.join(dir, '.mockbin/loopx');
+  // 使用 helpers/capability-stub 的完整帮助预热
+  const stub = require('./helpers/capability-stub');
+  const goalAcceptanceLogic = `if [[ "$*" == *"goal-acceptance verify"* ]]; then echo '${acceptBody}'; exit 0; fi
+`;
+  // 在 HELP_PRELUDE 之前插入 goal-acceptance 分支，保证校验逻辑优先于通配 help
+  const original = fs.readFileSync(capabilityFile, 'utf8');
+  // 重构：保留原始但在 args 判断后的第一行插入我们的分支
+  // 简化：写入完整 mock：先匹配 goal-acceptance verify / pr-review readiness / gh 相关，再落到 help
+  const readinessBody = fs.readFileSync(path.join(dir, 'readiness.json'), 'utf8');
+  const fullMock = `#!/usr/bin/env bash
+set -u
+echo "$*" >> "${path.join(dir, 'loopx-calls.log')}"
+${goalAcceptanceLogic}
+if [[ "$*" == *"check-merge-readiness"* ]]; then cat "${path.join(dir, 'readiness.json')}"; exit 0; fi
+if [[ "$*" == *"change-quality verify"* ]]; then cat "${path.join(dir, 'receipt.json')}"; exit 0; fi
+${stub.HELP_PRELUDE}
+exit 0
+`;
+  fs.writeFileSync(capabilityFile, fullMock, { mode: 0o755 });
+
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 0, r.stdout + '\nSTDERR:\n' + r.stderr + '\nCalls:\n' + (fs.existsSync(path.join(dir, 'loopx-calls.log')) ? fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8') : ''));
+    assert.match(r.stdout + r.stderr, /goal-acceptance.*通过|goal-acceptance.*校验通过/);
+  } finally { h.cleanup(dir); }
+});
+
+test('W11b 启用 goal-acceptance 且校验失败时 fail-closed 阻断合入', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'feature/gate2' });
+  writeGoalAcceptanceConfig(dir, true);
+  const failBody = JSON.stringify({ schema_version: 'goal_acceptance_verification_result_v0', ok: false, error: 'acceptance check failed: smoke failed' });
+  const stub = require('./helpers/capability-stub');
+  const goalAcceptanceLogic = `if [[ "$*" == *"goal-acceptance verify"* ]]; then echo '${failBody}'; exit 0; fi
+`;
+  const capFile = path.join(dir, '.mockbin/loopx');
+  const fullMock = `#!/usr/bin/env bash
+set -u
+echo "$*" >> "${path.join(dir, 'loopx-calls.log')}"
+${goalAcceptanceLogic}
+if [[ "$*" == *"check-merge-readiness"* ]]; then cat "${path.join(dir, 'readiness.json')}"; exit 0; fi
+if [[ "$*" == *"change-quality verify"* ]]; then cat "${path.join(dir, 'receipt.json')}"; exit 0; fi
+${stub.HELP_PRELUDE}
+exit 0
+`;
+  fs.writeFileSync(capFile, fullMock, { mode: 0o755 });
+
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + '\nSTDERR:\n' + r.stderr);
+    assert.match(r.stderr, /goal-acceptance|blocking_reasons/, '失败时应输出 blocking_reasons');
+    const mergeLog = fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8');
+    assert.strictEqual(mergeLog, '', '阻断时不得调用 gh pr merge');
+  } finally { h.cleanup(dir); }
+});
+
+test('W11b 启用 goal-acceptance 但遇未知 schema_version 或 CLI 异常时 fail-closed', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'feature/gate2' });
+  writeGoalAcceptanceConfig(dir, true);
+  const stub = require('./helpers/capability-stub');
+  // 场景 A：未知 schema_version（白名单外）
+  const unknownSchemaBody = JSON.stringify({ schema_version: 'goal_acceptance_verification_result_UNKNOWN', ok: true, verified: true });
+  const goalAcceptanceUnknown = `if [[ "$*" == *"goal-acceptance verify"* && "$GOAL_ACCEPTANCE_SCENARIO" == "unknown_schema" ]]; then echo '${unknownSchemaBody}'; exit 0; fi
+if [[ "$*" == *"goal-acceptance verify"* && "$GOAL_ACCEPTANCE_SCENARIO" == "cli_error" ]]; then echo "CLI error: goal not found" >&2; exit 1; fi
+`;
+  const capFile = path.join(dir, '.mockbin/loopx');
+  const fullMock = `#!/usr/bin/env bash
+set -u
+echo "$*" >> "${path.join(dir, 'loopx-calls.log')}"
+${goalAcceptanceUnknown}
+if [[ "$*" == *"check-merge-readiness"* ]]; then cat "${path.join(dir, 'readiness.json')}"; exit 0; fi
+if [[ "$*" == *"change-quality verify"* ]]; then cat "${path.join(dir, 'receipt.json')}"; exit 0; fi
+${stub.HELP_PRELUDE}
+exit 0
+`;
+  fs.writeFileSync(capFile, fullMock, { mode: 0o755 });
+
+  // A: 未知 schema → 阻断
+  try {
+    const r = h.run(dir, ['merge', '1'], { GOAL_ACCEPTANCE_SCENARIO: 'unknown_schema', LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + '\nSTDERR:\n' + r.stderr);
+    assert.match(r.stderr, /schema_version|FAIL-CLOSED|blocking_reasons/i);
+  } finally {
+    // B: CLI 异常 → 阻断 （同一沙箱复用，需重写 scenario）
+    const r2 = h.run(dir, ['merge', '1'], { GOAL_ACCEPTANCE_SCENARIO: 'cli_error', LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    try {
+      assert.strictEqual(r2.status, 1, r2.stdout + '\nSTDERR:\n' + r2.stderr);
+      assert.match(r2.stderr, /goal-acceptance|FAIL-CLOSED|CLI 异常/);
+      const mergeLog = fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8');
+      assert.strictEqual(mergeLog, '', '异常时不得合入');
+    } finally { h.cleanup(dir); }
+  }
+});
+
+test('W11b CLI flag --goal-acceptance 覆盖 config 关闭项（显式启用）', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'feature/gate2' });
+  writeGoalAcceptanceConfig(dir, false);
+  const stub = require('./helpers/capability-stub');
+  const failBody = JSON.stringify({ schema_version: 'goal_acceptance_verification_result_v0', ok: false, error: 'flag override check should block' });
+  const fullMock = `#!/usr/bin/env bash
+set -u
+echo "$*" >> "${path.join(dir, 'loopx-calls.log')}"
+if [[ "$*" == *"goal-acceptance verify"* ]]; then echo '${failBody}'; exit 0; fi
+if [[ "$*" == *"check-merge-readiness"* ]]; then cat "${path.join(dir, 'readiness.json')}"; exit 0; fi
+if [[ "$*" == *"change-quality verify"* ]]; then cat "${path.join(dir, 'receipt.json')}"; exit 0; fi
+${stub.HELP_PRELUDE}
+exit 0
+`;
+  fs.writeFileSync(path.join(dir, '.mockbin/loopx'), fullMock, { mode: 0o755 });
+  try {
+    // 即使 config 关闭，--goal-acceptance 显式启用应仍走校验并在失败时阻断
+    const r = h.run(dir, ['merge', '1', '--goal-acceptance'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, 'CLI --goal-acceptance 应覆盖 config 关闭并触发阻断: ' + r.stdout + '\nSTDERR:' + r.stderr);
+  } finally { h.cleanup(dir); }
+});
+
+test('W11b CLI flag --no-goal-acceptance 覆盖 config 启用项（显式关闭）', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'feature/gate2' });
+  writeGoalAcceptanceConfig(dir, true);
+  // 若被关闭，不应调用 goal-acceptance verify，正常放行
+  const stub = require('./helpers/capability-stub');
+  const fullMock = `#!/usr/bin/env bash
+set -u
+echo "$*" >> "${path.join(dir, 'loopx-calls.log')}"
+# 即使有 goal-acceptance verify 的 stub，若关闭则不应命中
+if [[ "$*" == *"goal-acceptance verify"* ]]; then echo '{"schema_version":"goal_acceptance_verification_result_v0","ok":false,"error":"should not be called"}'; exit 0; fi
+if [[ "$*" == *"check-merge-readiness"* ]]; then cat "${path.join(dir, 'readiness.json')}"; exit 0; fi
+if [[ "$*" == *"change-quality verify"* ]]; then cat "${path.join(dir, 'receipt.json')}"; exit 0; fi
+${stub.HELP_PRELUDE}
+exit 0
+`;
+  fs.writeFileSync(path.join(dir, '.mockbin/loopx'), fullMock, { mode: 0o755 });
+  try {
+    const r = h.run(dir, ['merge', '1', '--no-goal-acceptance'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 0, 'CLI --no-goal-acceptance 应覆盖 config 启用并放行: ' + r.stdout + '\nSTDERR:' + r.stderr);
+  } finally { h.cleanup(dir); }
+});
