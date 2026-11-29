@@ -1860,7 +1860,15 @@ review_max_rounds() {
 }
 
 pr_files_text() { gh pr view "$1" --json files --jq '.files[].path' 2>/dev/null || true; }
-pr_comments_bodies_json() { gh pr view "$1" --json comments --jq '[.comments[].body]' 2>/dev/null || printf '[]\n'; }
+pr_comments_bodies_json() {
+    local raw
+    raw="$(gh pr view "$1" --json comments --jq '[.comments[].body]' 2>/dev/null || true)"
+    if [[ "$raw" =~ ^[[:space:]]*\[ ]]; then
+        printf '%s\n' "$raw"
+    else
+        printf '[]\n'
+    fi
+}
 
 pr_is_docs_only() {
     local pr="$1" files
