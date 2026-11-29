@@ -1884,12 +1884,14 @@ pr_has_marker() {
 }
 
 pr_review_rounds() {
-    local pr="$1" out
-    out="$(pr_comments_bodies_json "$pr" \
-        | review_governance_lib rounds --comments - --pr "$pr" \
-        | sed -n 's/.*"rounds":\([0-9][0-9]*\).*/\1/p' | head -1 || true)"
-    if [[ "$out" =~ ^[0-9]+$ ]]; then
-        printf '%s\n' "$out"
+    local pr="$1" raw n
+    raw="$(pr_comments_bodies_json "$pr")"
+    # 纯 bash 计数：不依赖 node，避免测试桩/环境缺失把轮次误判为 0。
+    n="$(printf '%s' "$raw" \
+        | grep -o "loopx-flow:review:${pr}@[0-9a-fA-F]\\{7,40\\}" \
+        | sed 's/.*@//' | tr 'A-F' 'a-f' | sort -u | wc -l | tr -d ' ')"
+    if [[ "$n" =~ ^[0-9]+$ ]]; then
+        printf '%s\n' "$n"
     else
         printf 'ERR\n'
     fi
