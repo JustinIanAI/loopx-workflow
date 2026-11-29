@@ -24,11 +24,17 @@ const {
 } = require('../../../lib/paths');
 
 const HELP_TEXT = [
-  'Usage: node skills/verification-harness/scripts/prove-cli-surface.js --output-dir <dir>',
+  'Usage: node skills/verification-harness/scripts/prove-cli-surface.js --output-dir <dir> [--feature <name>]',
   '',
   'Options:',
   '  --output-dir <dir>   Required. Directory outside the disposable sandbox where',
   '                       cli-surface-proof.json and cli-surface-proof.md are written.',
+  '                       An empty value or a value starting with "-" (including',
+  '                       `--output-dir --help`) is rejected fail-closed.',
+  '  --feature <name>     Feature capsule that owns the Proof and the contract.',
+  '                       Defaults to verification-harness. Proof directory is',
+  '                       specs/features/<name>/proofs and the contract must exist',
+  '                       at specs/features/<name>/04-contract.md (missing = fail-closed).',
   '  -h, --help           Print this help message.',
 ].join('\n');
 
@@ -63,23 +69,61 @@ const GOLDEN_LOCKED_CONTRACT_TEXT = [
 // sha256(GOLDEN_LOCKED_CONTRACT_TEXT) — golden constant, never derived at runtime.
 const GOLDEN_LOCKED_CONTRACT_SHA256 = 'c251991ee4103d85ca130e84f2714daad31676252aa7a726612296d06b0b9110';
 
+const DEFAULT_FEATURE = 'verification-harness';
+// A feature name identifies a capsule directory under specs/features/. It must be
+// a single, safe path segment: no separators, no traversal, no leading dot.
+const FEATURE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function proofsRelForFeature(feature) {
+  return `specs/features/${feature}/proofs`;
+}
+
 function parseArgs(argv) {
   let outputDir = '';
+  let feature = DEFAULT_FEATURE;
   let help = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '-h' || arg === '--help') {
       help = true;
     } else if (arg === '--output-dir') {
-      outputDir = argv[i + 1] || '';
+      const value = argv[i + 1];
+      // `--output-dir --help` / `--output-dir -x` / `--output-dir` at end must never
+      // be swallowed as a directory name (L2): a flag-like or empty value is
+      // ambiguous, so reject it instead of creating a directory literally named
+      // "--help".
+      if (value === undefined || value.trim() === '' || value.startsWith('-')) {
+        throw new Error(`[FAIL-CLOSED] --output-dir requires a directory path (got ${value === undefined ? 'nothing' : JSON.stringify(value)})`);
+      }
+      outputDir = value;
       i += 1;
     } else if (arg.startsWith('--output-dir=')) {
-      outputDir = arg.slice('--output-dir='.length);
+      const value = arg.slice('--output-dir='.length);
+      if (value.trim() === '' || value.startsWith('-')) {
+        throw new Error(`[FAIL-CLOSED] --output-dir requires a directory path (got ${JSON.stringify(value)})`);
+      }
+      outputDir = value;
+    } else if (arg === '--feature') {
+      const value = argv[i + 1];
+      if (value === undefined || value.trim() === '' || value.startsWith('-')) {
+        throw new Error(`[FAIL-CLOSED] --feature requires a feature name (got ${value === undefined ? 'nothing' : JSON.stringify(value)})`);
+      }
+      feature = value.trim();
+      i += 1;
+    } else if (arg.startsWith('--feature=')) {
+      const value = arg.slice('--feature='.length);
+      if (value.trim() === '' || value.startsWith('-')) {
+        throw new Error(`[FAIL-CLOSED] --feature requires a feature name (got ${JSON.stringify(value)})`);
+      }
+      feature = value.trim();
     } else {
       throw new Error(`[FAIL-CLOSED] Unknown argument: ${arg}`);
     }
   }
-  return { outputDir: outputDir.trim(), help };
+  if (!FEATURE_NAME_RE.test(feature)) {
+    throw new Error(`[FAIL-CLOSED] --feature must be a single capsule directory name (got ${JSON.stringify(feature)})`);
+  }
+  return { outputDir: outputDir.trim(), feature, help };
 }
 
 function sha256Buffer(buf) {
@@ -112,10 +156,23 @@ function gitText(root, args) {
 // lands even though the source content is byte-identical). Committing a
 // regenerated Proof only touches the proof artifacts directory, so it too never
 // changes the fingerprint.
-const PROOF_ARTIFACTS_REL = 'specs/features/verification-harness/proofs';
+//
+// ADR-0011 decision 5 / REQ-EVIDENCE-FRESH-1 (H2): the fingerprint covers
+// NON-MARKDOWN SOURCE ONLY. A pure `docs/**` change or any non-contract `*.md`
+// edit cannot invalidate code evidence; the contract `04-contract.md` is bound
+// separately by `contract_revision`. The dirty guard below is intentionally
+// broader: an uncommitted edit to ANY tracked file (Markdown included) still
+// fails closed, because Prove must never certify a working tree that differs
+// from the committed tree it reports.
+const PROOF_ARTIFACTS_REL = proofsRelForFeature(DEFAULT_FEATURE);
 
-function sourceScopePaths() {
-  return ['.', `:(exclude)${PROOF_ARTIFACTS_REL}`];
+function sourceScopePaths(proofsRel) {
+  return [
+    '.',
+    `:(exclude)${proofsRel || PROOF_ARTIFACTS_REL}`,
+    ':(exclude)docs/**',
+    ':(exclude)*.md',
+  ];
 }
 
 // Content-addressed scope fingerprint: SHA-256 of
@@ -125,14 +182,14 @@ function sourceScopePaths() {
 // HEAD's commit SHA, commit history, or the moving `origin/main` ref. Identical
 // source-scope trees (the PR head and its squash/merge result) yield identical
 // fingerprints; any real source change yields a different one.
-function sourceScopeFingerprint(root) {
+function sourceScopeFingerprint(root, proofsRel) {
   const emptyTree = gitText(root, ['hash-object', '-t', 'tree', '/dev/null']);
   if (emptyTree.status !== 0 || !emptyTree.stdout.trim()) return null;
   // The empty-tree diff serializes the FULL source-scope content (every blob), so
   // its stdout routinely exceeds spawnSync's 1 MiB default maxBuffer. Raise it for
   // this one command so the fingerprint is computed from the whole tree, never a
   // truncated prefix.
-  const res = spawnSync('git', ['-C', root, 'diff', '--no-color', '--binary', emptyTree.stdout.trim(), 'HEAD', '--', ...sourceScopePaths()], {
+  const res = spawnSync('git', ['-C', root, 'diff', '--no-color', '--binary', emptyTree.stdout.trim(), 'HEAD', '--', ...sourceScopePaths(proofsRel)], {
     encoding: 'utf8',
     timeout: 30000,
     maxBuffer: 64 * 1024 * 1024,
@@ -141,32 +198,97 @@ function sourceScopeFingerprint(root) {
   return sha256Text(res.stdout);
 }
 
+// The only tracked files Prove is ever allowed to overwrite: its own two
+// artifacts inside the feature's proofs directory.
+const PROOF_ARTIFACT_FILES = ['cli-surface-proof.json', 'cli-surface-proof.md'];
+
+// Resolve symlinks for the longest existing prefix so a symlinked temp root
+// (`/var/...` -> `/private/var/...` on macOS, or a symlinked checkout) cannot
+// make an in-repo --output-dir look "outside the repository" and skip the guard.
+function realpathLoose(target) {
+  let current = path.resolve(target);
+  const tail = [];
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    tail.unshift(path.basename(current));
+    current = parent;
+  }
+  try {
+    return path.join(fs.realpathSync(current), ...tail);
+  } catch (_) {
+    return path.resolve(target);
+  }
+}
+
+function repoRelativeDir(root, dir) {
+  const rel = path.relative(realpathLoose(root), realpathLoose(dir));
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return rel;
+  return rel.split(path.sep).join('/');
+}
+
+// P1-A: `--output-dir` must never point INTO a tracked source tree. Excluding a
+// whole output directory from the dirty scan (the previous behaviour) let a
+// dirty tracked source file hide behind `--output-dir <that same directory>`,
+// producing a green Proof for uncommitted source while the sandbox copied the
+// dirty working tree. Only the two artifact file names are excluded from the
+// dirty scan; every other tracked path under the output directory is refused.
+function trackedOutputOffenders(root, outputDir) {
+  const rel = repoRelativeDir(root, outputDir);
+  if (!rel) {
+    return ['<repository root>'];
+  }
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return [];
+  const listed = gitText(root, ['ls-files', '--', rel]);
+  if (listed.status !== 0) {
+    return [`<git ls-files failed: ${listed.stderr.trim()}>`];
+  }
+  const allowed = new Set(PROOF_ARTIFACT_FILES.map((name) => `${rel}/${name}`));
+  return listed.stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .filter((tracked) => !allowed.has(tracked));
+}
+
 // ADR-0011 decision 5: bind the Proof to a content-addressed `scope_fingerprint`
 // + `contract_revision`, and refuse to run on a dirty workspace.
-function readSourceBinding(root, outputDir) {
+function readSourceBinding(root, outputDir, feature) {
+  const capsule = feature || DEFAULT_FEATURE;
+  const proofsRel = proofsRelForFeature(capsule);
   const headCheck = gitText(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
   if (headCheck.status !== 0 || !headCheck.stdout.trim()) {
     return {
       error: `source workspace ${root} is not a resolvable Git commit; Proof cannot be bound to an exact source tree.`,
     };
   }
+
+  // M1: the feature capsule owns both the Proof directory and the contract. A
+  // missing contract must fail closed (never silently degrade to `null`).
+  const contractPath = path.join(root, 'specs/features', capsule, '04-contract.md');
+  if (!fs.existsSync(contractPath)) {
+    return {
+      error: `feature contract not found for --feature ${capsule}: expected specs/features/${capsule}/04-contract.md; refusing to emit a Proof without a contract binding.`,
+    };
+  }
+
   // Dirty check must apply the SAME proof-artifact exclusion as the binding
-  // (sourceScopeFingerprint): a freshly generated Proof written under
-  // PROOF_ARTIFACTS_REL must never make Prove reject a re-run as "dirty".
+  // (sourceScopeFingerprint): a freshly generated Proof written under the
+  // feature's proofs directory must never make Prove reject a re-run as "dirty".
   // This keeps Prove idempotent (F3) while still failing closed on any change to
   // real source paths outside the proof directory.
   //
-  // An ad-hoc `--output-dir` INSIDE the caller repo is excluded too: otherwise
-  // the second run into the same directory would treat the first run's
-  // untracked Proof as dirty input and fail closed (a re-run must be
-  // idempotent, not self-blocking). Only the dirty *check* widens: the
-  // content-addressed fingerprint still binds committed HEAD content, so
-  // untracked generated artifacts never enter the binding.
-  const dirtyPaths = sourceScopePaths();
+  // An ad-hoc `--output-dir` INSIDE the caller repo excludes ONLY the two
+  // artifact files it will write, never the whole directory (P1-A): otherwise a
+  // dirty tracked file in that directory would be invisible to the guard and a
+  // green Proof could certify uncommitted source.
+  const dirtyPaths = ['.', `:(exclude)${proofsRel}`];
   if (outputDir) {
-    const relOutput = path.relative(root, outputDir);
+    const relOutput = repoRelativeDir(root, outputDir);
     if (relOutput && !relOutput.startsWith('..') && !path.isAbsolute(relOutput)) {
-      dirtyPaths.push(`:(exclude)${relOutput.split(path.sep).join('/')}`);
+      for (const name of PROOF_ARTIFACT_FILES) {
+        dirtyPaths.push(`:(exclude)${relOutput}/${name}`);
+      }
     }
   }
   const dirtyRes = gitText(root, ['status', '--porcelain', '--untracked-files=all', '--', ...dirtyPaths]);
@@ -181,12 +303,18 @@ function readSourceBinding(root, outputDir) {
     };
   }
 
-  const fingerprint = sourceScopeFingerprint(root);
+  const offenders = trackedOutputOffenders(root, outputDir);
+  if (offenders.length > 0) {
+    return {
+      error: `--output-dir must not point into a tracked source tree: ${offenders.slice(0, 5).join(', ')}${offenders.length > 5 ? ` and ${offenders.length - 5} more` : ''}. Point it at specs/features/${capsule}/proofs (only this Prover's own artifacts may live there) or outside the repository.`,
+    };
+  }
+
+  const fingerprint = sourceScopeFingerprint(root, proofsRel);
   if (!fingerprint) {
     return { error: 'git diff failed while computing the content-addressed scope_fingerprint.' };
   }
 
-  const contractPath = path.join(root, 'specs/features/verification-harness/04-contract.md');
   return {
     scope_fingerprint: fingerprint,
     source_dirty: false,
@@ -216,10 +344,8 @@ function listFilesRecursive(root, dir, out) {
 function snapshotIsolation(root, outputDir) {
   const statusRes = gitText(root, ['status', '--porcelain', '--untracked-files=all']);
   if (statusRes.status !== 0) return null;
-  const relOutput = path.relative(root, outputDir);
-  const outputRel = relOutput && !relOutput.startsWith('..') && !path.isAbsolute(relOutput)
-    ? relOutput.split(path.sep).join('/')
-    : null;
+  const rel = repoRelativeDir(root, outputDir);
+  const outputRel = rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : null;
   const statusLines = statusRes.stdout
     .split('\n')
     .map((line) => line.trimEnd())
@@ -646,7 +772,7 @@ function main() {
   const mainRepoRegistry = path.join(callerRepoRoot, '.loopx', 'registry.json');
   const hostGlobalRegistry = path.join(os.homedir(), '.loopx', 'registry.global.json');
 
-  const sourceBinding = readSourceBinding(WORKFLOW_ROOT, outputDir);
+  const sourceBinding = readSourceBinding(WORKFLOW_ROOT, outputDir, parsed.feature);
   if (sourceBinding.error) {
     process.stderr.write(`[FAIL-CLOSED] ${sourceBinding.error}\n`);
     process.exit(2);
@@ -1173,7 +1299,10 @@ module.exports = {
   DEMO_DRAFT_CONTRACT_TEXT,
   GOLDEN_LOCKED_CONTRACT_TEXT,
   GOLDEN_LOCKED_CONTRACT_SHA256,
+  DEFAULT_FEATURE,
   PROOF_ARTIFACTS_REL,
+  proofsRelForFeature,
+  sourceScopePaths,
   sourceScopeFingerprint,
   classifyLoopx23,
 };

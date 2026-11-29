@@ -82,9 +82,23 @@ Executable cold-start Prove runner shipped with this skill:
 LC_ALL=en_US.UTF-8 node skills/verification-harness/scripts/prove-cli-surface.js \
   --output-dir specs/features/<feature>/proofs
 
+# Reuse the same Prover for another Feature capsule (M1):
+#   --feature <name>  -> Proof dir specs/features/<name>/proofs
+#                        contract    specs/features/<name>/04-contract.md
+# A feature whose contract does not exist fails closed (exit 2, no Proof).
+LC_ALL=en_US.UTF-8 node skills/verification-harness/scripts/prove-cli-surface.js \
+  --feature <feature-name> --output-dir specs/features/<feature-name>/proofs
+
 # Inspect options:
 node skills/verification-harness/scripts/prove-cli-surface.js --help
 ```
+
+`--output-dir` must be either the Feature's own `proofs/` directory or a path
+outside the repository. Pointing it into a tracked source tree is refused
+(`[FAIL-CLOSED]`, exit 2) — writing artifacts over tracked source would mutate
+the workspace the Proof claims is untouched — and a dirty tracked file is never
+hidden by the output directory (the dirty scan excludes only the two Proof
+artifact file names).
 
 ## Maintenance Loop (`Doc Drift` / `Harness Gap` / `Product Bug`)
 
@@ -95,3 +109,22 @@ Whenever `bin/loopx-flow` commands/flags change (Trigger 1), cross-process CLI i
    - **`Doc Drift`**: Feature map or skill text describes outdated flags, outputs, or preconditions while product behavior is intentional ➔ update `features/*.md` or `SKILL.md` within `skills/verification-harness/` and re-prove.
    - **`Harness Gap`**: Product behavior works, but `prove-cli-surface.js` or Contract Fake CLI cannot drive/observe it ➔ update the harness script within `skills/verification-harness/scripts/` and re-prove live.
    - **`Product Bug`**: Real CLI violates its frozen contract or Fail-Closed invariant ➔ **do not paper over it in docs or harness**; record the reproducible failure and route through Pipeline A/B with a failing unit test first.
+
+### Gate 1 ordering: approve → re-prove → commit Proof → push/merge (H1)
+
+`scope_fingerprint` covers non-Markdown source only, but `contract_revision` is
+the SHA-256 of `specs/features/<feature>/04-contract.md`, and `approve contract`
+rewrites that file's `Contract-Status` line to `FROZEN & APPROVED`. The approval
+action therefore invalidates the committed Proof by construction. After any Gate
+1 approval — and also whenever the base branch advances in a way that changes
+the source scope — run this order **in the same round**:
+
+1. `loopx-flow approve contract <feature>` (human-triggered Gate 1 only);
+2. re-run `prove-cli-surface.js` for that feature;
+3. commit the regenerated `cli-surface-proof.{json,md}`;
+4. only then push / hand off for Gate 2 and merge.
+
+Skipping step 2 leaves a Proof that no longer binds the approved contract, which
+is exactly what the freshness guard (test 7) rejects. Do **not** "fix" this by
+excluding `Contract-Status` from `contract_revision`; that would weaken the Gate
+1 binding and is an ADR-level decision, not a maintenance tweak.

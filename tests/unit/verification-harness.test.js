@@ -105,13 +105,25 @@ function outsideProofDirtyCount() {
 // FIXED, content-addressed baseline, so two commits with an identical source-scope
 // tree (e.g. a PR head and its squash/merge result) yield an identical fingerprint,
 // while any real source change yields a different one (B1).
+//
+// H2 semantics are hard-coded here too (never imported from the module under
+// test): the fingerprint scope excludes the proof artifacts directory, everything
+// under `docs/**`, and every Markdown file. The contract `04-contract.md` is
+// bound separately by `contract_revision`, so a pure docs/non-contract-md change
+// must NOT invalidate code evidence.
 function independentScopeFingerprint(root) {
   const emptyTree = spawnSync('git', ['-C', root, 'hash-object', '-t', 'tree', '/dev/null'], { encoding: 'utf8' });
   assert.strictEqual(emptyTree.status, 0, `git hash-object empty tree failed: ${emptyTree.stderr}`);
   const emptyTreeSha = emptyTree.stdout.trim();
-  const diffRes = spawnSync('git', ['-C', root, 'diff', '--no-color', '--binary', emptyTreeSha, 'HEAD', '--', '.', `:(exclude)${PROOF_ARTIFACTS_DIR}`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const diffRes = spawnSync('git', ['-C', root, 'diff', '--no-color', '--binary', emptyTreeSha, 'HEAD', '--', '.', `:(exclude)${PROOF_ARTIFACTS_DIR}`, ':(exclude)docs/**', ':(exclude)*.md'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   assert.strictEqual(diffRes.status, 0, 'independent git diff must succeed');
   return crypto.createHash('sha256').update(diffRes.stdout, 'utf8').digest('hex');
+}
+
+function commitAll(root, message) {
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-qm', message]);
+  return git(root, ['rev-parse', 'HEAD']);
 }
 
 // Copy the harness source into a disposable Git repo so dirty-workspace
@@ -647,3 +659,227 @@ test('9. Freshness guard survives squash/merge (content-addressed scope_fingerpr
     'scope_fingerprint must be stable across squash/merge (content-addressed, not commit-SHA)'
   );
 });
+
+// ── Stage A-R9 regressions ──────────────────────────────────────────────────
+
+// P1-A (blocking): `--output-dir` pointing INTO a tracked source tree must never
+// hide a dirty tracked file from the guard, and must never let a Proof be
+// written over tracked source (which would mutate the repo it is proving).
+test('11. P1-A: dirty tracked source + --output-dir covering that file exits 2 with zero Proof and zero residue', () => {
+  const scratchRoot = makeScratch('vh-prove-bypass-');
+  const sourceRoot = prepareSourceCopy(scratchRoot);
+  const sourceScript = path.join(sourceRoot, 'skills/verification-harness/scripts/prove-cli-surface.js');
+  const tmpSandboxRoot = path.join(scratchRoot, 'loopx-tmp');
+  const env = { ...process.env, LOOPX_TMP_DIR: tmpSandboxRoot, LOOPX_USAGE_PING: '0' };
+
+  // Dirty a TRACKED source file that lives inside the output directory. Before the
+  // fix, the whole output directory was excluded from the dirty scan, so this
+  // exited 0 and certified uncommitted source.
+  const trackedMarkdown = path.join(sourceRoot, 'skills/verification-harness/SKILL.md');
+  fs.appendFileSync(trackedMarkdown, '\n<!-- dirty draft for P1-A regression -->\n');
+  const coveredOutDir = path.join(sourceRoot, 'skills/verification-harness');
+
+  const dirty = spawnSync(process.execPath, [sourceScript, '--output-dir', coveredOutDir], {
+    cwd: sourceRoot,
+    encoding: 'utf8',
+    timeout: 60000,
+    env,
+  });
+  assert.strictEqual(dirty.status, 2, `dirty tracked source must fail closed (status=${dirty.status}):\n${dirty.stderr}`);
+  assert.match(dirty.stderr, /\[FAIL-CLOSED\].*dirty/i, 'the rejection must name the dirty working tree, not swallow it');
+  assert.strictEqual(fs.existsSync(path.join(coveredOutDir, 'cli-surface-proof.json')), false, 'no Proof JSON may be written over tracked source');
+  assert.strictEqual(fs.existsSync(path.join(coveredOutDir, 'cli-surface-proof.md')), false, 'no Proof Markdown may be written over tracked source');
+  assert.deepStrictEqual(fs.existsSync(tmpSandboxRoot) ? fs.readdirSync(tmpSandboxRoot) : [], [], 'rejection must leave no sandbox residue');
+
+  // Even a CLEAN tracked directory is refused: writing Proof artifacts into a
+  // tracked source tree would mutate the very repo the Proof claims is untouched.
+  const cleanRoot = prepareSourceCopy(makeScratch('vh-prove-bypass-clean-'));
+  const cleanScript = path.join(cleanRoot, 'skills/verification-harness/scripts/prove-cli-surface.js');
+  const cleanOutDir = path.join(cleanRoot, 'specs/features/verification-harness');
+  const trackedDir = spawnSync(process.execPath, [cleanScript, '--output-dir', cleanOutDir], {
+    cwd: cleanRoot,
+    encoding: 'utf8',
+    timeout: 60000,
+    env: { ...process.env, LOOPX_TMP_DIR: path.join(scratchRoot, 'loopx-tmp-clean'), LOOPX_USAGE_PING: '0' },
+  });
+  assert.strictEqual(trackedDir.status, 2, `a tracked --output-dir must fail closed even on a clean tree (status=${trackedDir.status}):\n${trackedDir.stderr}`);
+  assert.match(trackedDir.stderr, /tracked source tree/, 'the rejection must explain the tracked-output-directory rule');
+  assert.strictEqual(fs.existsSync(path.join(cleanOutDir, 'cli-surface-proof.json')), false);
+});
+
+// H2: a pure docs/** change must not invalidate code evidence (ADR-0011 d5 /
+// REQ-EVIDENCE-FRESH-1). Evaluated with the independent Oracle AND the production
+// fingerprint, so both definitions must agree.
+test('12. H2: a pure docs/** commit leaves scope_fingerprint unchanged (test 7 stays green)', () => {
+  const sourceRoot = prepareSourceCopy(makeScratch('vh-docs-only-'));
+  const baseline = independentScopeFingerprint(sourceRoot);
+  assert.strictEqual(PROVE_MODULE.sourceScopeFingerprint(sourceRoot), baseline, 'production fingerprint must match the independent Oracle on the baseline');
+
+  fs.mkdirSync(path.join(sourceRoot, 'docs/guides'), { recursive: true });
+  fs.writeFileSync(path.join(sourceRoot, 'docs/guides/prose.md'), '# documentation only\n\nNo source change.\n');
+  commitAll(sourceRoot, 'docs: pure docs/** change');
+
+  assert.strictEqual(
+    independentScopeFingerprint(sourceRoot),
+    baseline,
+    'a docs/**-only commit must not change the content-addressed scope_fingerprint'
+  );
+  assert.strictEqual(PROVE_MODULE.sourceScopeFingerprint(sourceRoot), baseline, 'production fingerprint must ignore docs/** exactly like the Oracle');
+});
+
+// H2: every non-contract Markdown file (skill docs, feature maps, evidence) is
+// outside the code-evidence scope; the contract is bound by contract_revision.
+test('13. H2: a non-contract *.md commit leaves scope_fingerprint unchanged (test 7 stays green)', () => {
+  const sourceRoot = prepareSourceCopy(makeScratch('vh-md-only-'));
+  const baseline = independentScopeFingerprint(sourceRoot);
+
+  fs.writeFileSync(path.join(sourceRoot, 'skills/verification-harness/NOTES.md'), '# Maintainer notes\n\nMarkdown only.\n');
+  commitAll(sourceRoot, 'docs(verification-harness): non-contract markdown note');
+
+  assert.strictEqual(independentScopeFingerprint(sourceRoot), baseline, 'a non-contract *.md commit must not change scope_fingerprint');
+  assert.strictEqual(PROVE_MODULE.sourceScopeFingerprint(sourceRoot), baseline, 'production fingerprint must ignore non-contract *.md exactly like the Oracle');
+
+  // A real source change must still move the fingerprint — the exclusion is not a
+  // blanket "ignore everything".
+  fs.appendFileSync(path.join(sourceRoot, 'skills/verification-harness/scripts/prove-cli-surface.js'), '\n// real source change\n');
+  commitAll(sourceRoot, 'fix(verification-harness): real source change');
+  assert.notStrictEqual(independentScopeFingerprint(sourceRoot), baseline, 'a real source change must change scope_fingerprint');
+});
+
+// H1: `approve contract` rewrites 04-contract.md, which is the `contract_revision`
+// input, so the committed Proof goes stale the moment Gate 1 is recorded. The
+// required order is approve -> same-round re-prove -> commit the new Proof.
+test('14. H1: Contract-Status change stales the Proof (red) and a same-round re-prove makes it green', () => {
+  const scratchRoot = makeScratch('vh-gate1-reprove-');
+  const sourceRoot = prepareSourceCopy(scratchRoot);
+  const sourceScript = path.join(sourceRoot, 'skills/verification-harness/scripts/prove-cli-surface.js');
+  const contractPath = path.join(sourceRoot, 'specs/features/verification-harness/04-contract.md');
+  const proofsDir = path.join(sourceRoot, 'specs/features/verification-harness/proofs');
+  const proofPath = path.join(proofsDir, 'cli-surface-proof.json');
+  const env = { ...process.env, LOOPX_TMP_DIR: path.join(scratchRoot, 'loopx-tmp'), LOOPX_USAGE_PING: '0' };
+
+  const setStatus = (status) => {
+    const text = fs.readFileSync(contractPath, 'utf8').replace(/- \*\*Contract-Status\*\*: .*/u, `- **Contract-Status**: ${status}`);
+    fs.writeFileSync(contractPath, text);
+  };
+  const sha = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+  const prove = (label) => {
+    const run = spawnSync(process.execPath, [sourceScript, '--output-dir', proofsDir], {
+      cwd: sourceRoot, encoding: 'utf8', timeout: 60000, env,
+    });
+    assert.strictEqual(run.status, 0, `${label} Prove must run (status=${run.status}):\n${run.stderr}`);
+    return JSON.parse(fs.readFileSync(proofPath, 'utf8'));
+  };
+
+  // Baseline: pre-approval contract, Proof bound to it, committed.
+  setStatus('DRAFT (Pending Approval)');
+  commitAll(sourceRoot, 'docs(verification-harness): pre-approval contract');
+  const beforeApproval = prove('pre-approval');
+  assert.strictEqual(beforeApproval.contract_revision, sha(contractPath), 'Proof must bind the pre-approval contract');
+  commitAll(sourceRoot, 'chore(verification-harness): commit pre-approval Proof');
+
+  // Gate 1 approval rewrites the contract line in place (same as `approve contract`).
+  setStatus('FROZEN & APPROVED');
+  commitAll(sourceRoot, 'docs(verification-harness): Gate 1 freeze (approve contract)');
+  const committed = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
+  assert.notStrictEqual(
+    committed.contract_revision,
+    sha(contractPath),
+    'after approve contract the committed Proof must be stale (this is the H1 red state)'
+  );
+
+  // Same-round re-prove + commit of the new Proof turns the guard green again.
+  const afterReProve = prove('post-approval');
+  assert.strictEqual(afterReProve.contract_revision, sha(contractPath), 're-proved Proof must bind the approved contract');
+  assert.strictEqual(afterReProve.scope_fingerprint, independentScopeFingerprint(sourceRoot), 're-proved fingerprint must match the independent Oracle');
+  commitAll(sourceRoot, 'chore(verification-harness): re-prove after Gate 1 approval');
+  const finalProof = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
+  assert.strictEqual(finalProof.contract_revision, sha(contractPath), 'committed re-proved Proof must be fresh at the new head');
+});
+
+// M1: a second feature reuses the same command safely; its Proof binds that
+// feature's contract, and a missing contract fails closed with zero residue.
+test('15. M1: --feature <name> parameterizes proofs/contract; second feature runs twice and missing contract fails closed', () => {
+  const scratchRoot = makeScratch('vh-feature-param-');
+  const sourceRoot = prepareSourceCopy(scratchRoot);
+  const sourceScript = path.join(sourceRoot, 'skills/verification-harness/scripts/prove-cli-surface.js');
+  const secondCapsule = path.join(sourceRoot, 'specs/features/second-feature');
+  const secondContract = path.join(secondCapsule, '04-contract.md');
+  const outDir = path.join(scratchRoot, 'second-proof');
+  const env = { ...process.env, LOOPX_TMP_DIR: path.join(scratchRoot, 'loopx-tmp2'), LOOPX_USAGE_PING: '0' };
+
+  fs.mkdirSync(secondCapsule, { recursive: true });
+  fs.writeFileSync(secondContract, [
+    '# Contract: second-feature',
+    '',
+    '- **Contract-Status**: DRAFT (Pending Approval)',
+    '- **AC**: AC-1 (Story-1) second feature CLI surface verified',
+    '',
+  ].join('\n'));
+  commitAll(sourceRoot, 'feat(second-feature): add capsule contract');
+
+  for (const run of [1, 2]) {
+    const res = spawnSync(process.execPath, [sourceScript, '--feature', 'second-feature', '--output-dir', outDir], {
+      cwd: sourceRoot, encoding: 'utf8', timeout: 60000, env,
+    });
+    assert.strictEqual(res.status, 0, `second-feature run ${run} must succeed (status=${res.status}):\n${res.stderr}`);
+  }
+  const proof = JSON.parse(fs.readFileSync(path.join(outDir, 'cli-surface-proof.json'), 'utf8'));
+  const expectedContractRevision = crypto.createHash('sha256').update(fs.readFileSync(secondContract)).digest('hex');
+  assert.strictEqual(proof.contract_revision, expectedContractRevision, '--feature Proof must bind the second feature contract, not verification-harness');
+  assert.strictEqual(proof.source_dirty, false);
+
+  const missingOutDir = path.join(scratchRoot, 'missing-proof');
+  const missing = spawnSync(process.execPath, [sourceScript, '--feature', 'missing-feature', '--output-dir', missingOutDir], {
+    cwd: sourceRoot, encoding: 'utf8', timeout: 60000, env,
+  });
+  assert.strictEqual(missing.status, 2, `a missing feature contract must fail closed (status=${missing.status}):\n${missing.stderr}`);
+  assert.match(missing.stderr, /contract not found for --feature missing-feature/, 'the rejection must name the missing contract');
+  assert.strictEqual(fs.existsSync(path.join(missingOutDir, 'cli-surface-proof.json')), false, 'missing contract must not emit a Proof');
+  assert.deepStrictEqual(fs.existsSync(env.LOOPX_TMP_DIR) ? fs.readdirSync(env.LOOPX_TMP_DIR) : [], [], 'missing contract must leave no sandbox residue');
+});
+
+// L2: `--output-dir` must never swallow a flag or an empty value as a directory.
+test('16. L2: --output-dir --help / =-x / empty all fail closed without creating a directory or a Proof', () => {
+  const scratchRoot = makeScratch('vh-argneg-');
+  const env = { ...process.env, LOOPX_TMP_DIR: path.join(scratchRoot, 'loopx-tmp'), LOOPX_USAGE_PING: '0' };
+
+  for (const argv of [['--output-dir', '--help'], ['--output-dir=-x'], ['--output-dir', ''], ['--output-dir']]) {
+    const res = spawnSync(process.execPath, [PROVE_SCRIPT, ...argv], { cwd: scratchRoot, encoding: 'utf8', timeout: 60000, env });
+    assert.strictEqual(res.status, 2, `${JSON.stringify(argv)} must fail closed with exit 2 (got ${res.status})`);
+    assert.match(res.stderr, /--output-dir requires a directory path/, `${JSON.stringify(argv)} must explain the rejected output dir`);
+  }
+  for (const bogus of ['--help', '-x']) {
+    assert.strictEqual(fs.existsSync(path.join(scratchRoot, bogus)), false, `no directory may be created literally named ${bogus}`);
+  }
+  assert.strictEqual(fs.existsSync(path.join(scratchRoot, 'cli-surface-proof.json')), false, 'no Proof may be emitted at the cwd');
+});
+
+// P2-B: top-level agent instructions must not keep claiming the skill is
+// unlanded, and every skill inventory must agree on the same count.
+test('17. P2-B: AGENTS.md, skills/README.md and preflight CORE_SKILLS agree on 11 skills and verification-harness is available', () => {
+  const agentsMd = fs.readFileSync(path.join(PROJECT_ROOT, 'AGENTS.md'), 'utf8');
+  const skillsReadme = fs.readFileSync(path.join(PROJECT_ROOT, 'skills/README.md'), 'utf8');
+  const preflight = fs.readFileSync(path.join(PROJECT_ROOT, 'scripts/preflight-check.sh'), 'utf8');
+
+  const agentsCount = agentsMd.match(/skills\/`\s*下\s*(\d+)\s*项技能/u);
+  assert.ok(agentsCount, 'AGENTS.md must state the skill inventory count');
+  assert.strictEqual(agentsCount[1], '11', 'AGENTS.md must count 11 skills');
+
+  const readmeCount = skillsReadme.match(/核心\s+(\d+)\s+项/u);
+  assert.ok(readmeCount, 'skills/README.md must state the skill inventory count');
+  assert.strictEqual(readmeCount[1], '11', 'skills/README.md must count 11 skills');
+
+  const coreBlock = preflight.match(/CORE_SKILLS=\(([\s\S]*?)\n\)/u);
+  assert.ok(coreBlock, 'scripts/preflight-check.sh must declare CORE_SKILLS');
+  const coreSkills = Array.from(coreBlock[1].matchAll(/"([^"]+)"/gu)).map((m) => m[1]);
+  assert.strictEqual(coreSkills.length, 11, 'CORE_SKILLS must list exactly 11 skills');
+  assert.strictEqual(agentsCount[1], String(coreSkills.length), 'AGENTS.md count must match CORE_SKILLS');
+  assert.strictEqual(readmeCount[1], String(coreSkills.length), 'skills/README.md count must match CORE_SKILLS');
+
+  assert.ok(coreSkills.includes('verification-harness'), 'CORE_SKILLS must include verification-harness');
+  assert.match(skillsReadme, /`verification-harness`/, 'skills/README.md must list verification-harness');
+  assert.doesNotMatch(agentsMd, /verification-harness`（W5 `#43`，未解锁）/u, 'AGENTS.md must not keep describing verification-harness as unlanded');
+  assert.match(agentsMd, /verification-harness/u, 'AGENTS.md must still reference verification-harness');
+});
+
