@@ -1339,7 +1339,7 @@ decisions_is_vetoed() {
         # proposed/draft 的括注同样可能写否决：`PROPOSED (rejected)` / `DRAFT (已否决)`
         # 若只看前缀就会被当成「未否决」，approve 会覆盖人类否决（#109 复审）。
         if [[ "$value" =~ ^(proposed|draft)[[:space:]]*\((.*)\)$ ]]; then
-            if grep -q -E "$DECISIONS_APPROVED_NEGATION_RE" <<< "${BASH_REMATCH[2]}"; then
+            if grep -q -E "$DECISIONS_EXPLICIT_VETO_RE" <<< "${BASH_REMATCH[2]}"; then
                 return 0
             fi
         fi
@@ -1357,6 +1357,9 @@ DECISIONS_APPROVED_VALUE_RE='^approved([[:space:]]+by([[:space:]]+human)?)?[[:sp
 DECISIONS_STAMP_NOTE_RE='^\([^()[:space:]]+@[^()[:space:]]+\)$'
 # 非落款形态的括注才做保留/失效语义检查：`APPROVED (pending legal)`、`APPROVED (superseded)` 不放行。
 DECISIONS_APPROVED_NEGATION_RE='(pending|superseded|supersede|legal|reject|denied|deferred|hold|draft|proposed|needs|revision|否决|驳回|挂起|撤回|撤销|过期|未生效|待)'
+# 否决 ≠ 尚未批准：脚手架默认写 `DRAFT (Pending Human Approval)`，把 pending/待/needs
+# 当否决会让每个新胶囊在 approve 第一步就被拒（#109 复审第 12 轮 P1）。
+DECISIONS_EXPLICIT_VETO_RE='(reject|denied|deferred|supersed|否决|驳回|挂起|撤回|撤销|过期|未生效)'
 decisions_is_approved() {
     local value note seen=0
     while IFS= read -r value; do

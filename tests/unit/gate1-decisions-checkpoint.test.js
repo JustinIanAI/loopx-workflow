@@ -64,6 +64,33 @@ test('01-decisions 为 PROPOSED → approve 仍可通过，并在授权后落款
   } finally { h.cleanup(dir); }
 });
 
+// 「待批准」不是「否决」（#109 复审第 12 轮 P1）：脚手架与仓内真实胶囊都写
+// `DRAFT (Pending Human Approval)` / `PROPOSED (Pending Contract Approval)`，
+// 把 pending 当否决会让每个新胶囊在 approve 第一步就被拒，死锁换个文本继续存在。
+for (const [label, status] of [
+  ['脚手架默认 DRAFT (Pending Human Approval)', 'DRAFT (Pending Human Approval)'],
+  ['真实胶囊 PROPOSED (Pending Contract Approval)', 'PROPOSED (Pending Contract Approval)'],
+]) {
+  test(`01-decisions ${label} → 不算否决，approve 可推进并落款`, () => {
+    const dir = h.makeSandbox(`gate1-decisions-pending-${label.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-`);
+    try {
+      const decisions = `# Decisions\n\n- **Status**: ${status}\n\n- D1: 沿用现有命令形状\n`;
+      const capsule = h.writeCapsule(dir, FEATURE, { decisions });
+      h.writeConfig(dir, 'independent');
+      h.publishSpecPackage(dir, FEATURE);
+      approveLoopxMock(dir);
+      h.ghGate1Mock(dir, { feature: FEATURE, sha: h.lockedShaFile(capsule.contractPath) });
+
+      const r = h.run(dir, ['approve', 'contract', FEATURE]);
+      assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+      assert.doesNotMatch(r.stderr + r.stdout, /否决\/挂起/, '「待批准」不得被描述为否决');
+      const written = fs.readFileSync(decisionsPath(dir), 'utf8');
+      assert.match(written, /- \*\*Status\*\*: APPROVED BY HUMAN \(/, '授权通过后必须写入落款');
+      assert.doesNotMatch(written, /Pending/, '原待批准状态应被落款替换');
+    } finally { h.cleanup(dir); }
+  });
+}
+
 // #109 复审 P2：前置放宽后，frontmatter 胶囊第一次能走到落款写入；
 // 把 `- **Status**:` 贴在 `---` 之前会写坏 YAML，落款必须在块内替换/新增 `status:`。
 for (const [label, decisions, expect] of [
