@@ -643,6 +643,83 @@ test('原子认领：另一存活进程持有认领时，本次运行不接管�
   }
 });
 
+// --- 模型输出格式失败可重试（整轮白跑的止血）---
+
+test('模型输出残缺：同一 head 上重取一次样本，第二次有效即继续', async () => {
+  const ar = require(SRC);
+  const seen = [];
+  const r = await ar.runStageUntilAccepted({
+    runStage: async (attempt) => {
+      seen.push(attempt);
+      return { ok: true, stdout: attempt === 1 ? 'model wrote prose but no json' : JSON.stringify({ review_body: '## 动机\nbody', verdict: 'APPROVE', findings: [] }) };
+    },
+    validate: (stdout) => { try { const o = JSON.parse(stdout); return o && o.review_body ? o : null; } catch (_) { return null; } },
+  });
+  assert.deepStrictEqual(seen, [1, 2], '第一轮不可接受时必须再取一次样本');
+  assert.strictEqual(r.modelOut.verdict, 'APPROVE');
+});
+
+test('模型输出两轮都残缺：如实记 INVALID_OUTPUT 并拒绝发布，不无限重试', async () => {
+  const ar = require(SRC);
+  const invalid = [];
+  const r = await ar.runStageUntilAccepted({
+    runStage: async () => ({ ok: true, stdout: '{"review_body": "x' }), // 少收尾引号
+    validate: () => null,
+    onInvalid: (e) => invalid.push(e.attempt),
+  });
+  assert.strictEqual(r.modelOut, null);
+  assert.deepStrictEqual(invalid, [1, 2], '每次不可接受都要留痕');
+  assert.strictEqual(ar.REVIEW_OUTPUT_ATTEMPTS, 2, '重试上限必须是有界的常量');
+});
+
+test('结构性失败（CLI 缺失 / 执行失败）不触发输出重试', async () => {
+  const ar = require(SRC);
+  const seen = [];
+  const r = await ar.runStageUntilAccepted({
+    runStage: async (attempt) => { seen.push(attempt); return { ok: false, unavailable: true }; },
+    validate: () => { throw new Error('结构性失败时不应再校验输出'); },
+  });
+  assert.deepStrictEqual(seen, [1]);
+  assert.strictEqual(r.modelOut, null);
+});
+
+test('心跳刷新本进程认领目录的 mtime，他人的认领一个字节都不碰', async () => {
+  const s = sandbox();
+  try {
+    const ar = require(SRC);
+    const base = path.join(s.dir, 'tmp', 'review-pr73');
+    const mine = path.join(base, `${process.pid}-abcdef1234`);
+    const other = path.join(base, '99999-fedcba98');
+    for (const [d, pid] of [[mine, process.pid], [other, 99999]]) {
+      writePriorState(d);
+      const claimDir = path.join(d, 'owner.lock');
+      fs.mkdirSync(claimDir);
+      fs.writeFileSync(path.join(claimDir, 'owner'), JSON.stringify({ pid, host: os.hostname(), started_at: '2026-01-01T00:00:00Z' }) + '\n', 'utf8');
+      const old = new Date(Date.now() - 3600 * 1000);
+      fs.utimesSync(claimDir, old, old);
+    }
+
+    const hbMine = ar.startStageHeartbeat(s.dir, 73, 'stage1', 1, Date.now(), 60, mine);
+    const hbOther = ar.startStageHeartbeat(s.dir, 73, 'stage2', 1, Date.now(), 60, other);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    } finally {
+      for (const hb of [hbMine, hbOther]) {
+        if (!hb) continue;
+        try { fs.writeFileSync(hb.stop, ''); } catch (_) { /* ignore */ }
+        if (hb.child && hb.child.pid) { try { process.kill(hb.child.pid, 'SIGKILL'); } catch (_) { /* ignore */ } }
+      }
+    }
+
+    const mineAge = Date.now() - fs.statSync(path.join(mine, 'owner.lock')).mtimeMs;
+    const otherAge = Date.now() - fs.statSync(path.join(other, 'owner.lock')).mtimeMs;
+    assert.ok(mineAge < 5000, `本进程认领必须被心跳刷新（实际年龄 ${mineAge}ms），否则长轮次会被判陈旧抢走`);
+    assert.ok(otherAge > 3000 * 1000, '他人的认领不得被刷新');
+  } finally {
+    s.restore();
+  }
+});
+
 test('原子认领：判定陈旧后到 rename 之间被他人重新发布 → 认输并原样保留对方新认领（TOCTOU 复核）', () => {
   const s = sandbox();
   try {

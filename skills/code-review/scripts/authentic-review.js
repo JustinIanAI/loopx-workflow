@@ -191,6 +191,9 @@ const MAX_STAGE_ATTEMPTS = 3;
 const RETRY_BACKOFF_BASE_MS = 2000;
 const RETRY_BACKOFF_CAP_MS = 30000;
 const HEARTBEAT_INTERVAL_MS = 15000;
+// 模型输出格式失败（JSON 少引号、缺 review_body/verdict/declaration）不是判定结论，
+// 直接 fail 会让整轮评审白跑。同一 prompt/head 上最多再取一次样本，仍失败才拒绝发布。
+const REVIEW_OUTPUT_ATTEMPTS = 2;
 
 function reviewStateDir(repoRoot, pr) {
   // 并发隔离：同一 PR 的多进程必须落在不同子目录，避免 stage*.state.json 与 attempt 输出互相覆盖。
@@ -518,22 +521,34 @@ function writeStageState(repoRoot, pr, stage, patch) {
 
 // 心跳子进程：spawnSync 会阻塞事件循环，宿主无法在主进程里发心跳，
 // 因此用 detached 子进程按固定间隔追加 heartbeat 行；parent 结束时由 stop 文件 + kill 收尾。
-function startStageHeartbeat(repoRoot, pr, stage, attempt, startedMs, intervalMs) {
+function startStageHeartbeat(repoRoot, pr, stage, attempt, startedMs, intervalMs, claimDir) {
   if (!(Number(intervalMs) > 0)) return null;
   const log = pipelineLogPath(repoRoot, pr);
   const stop = path.join(reviewStateDir(repoRoot, pr), `.heartbeat-${stage}-${attempt}-${process.pid}.stop`);
+  // 心跳同时刷新自己认领目录的 mtime：OWNER_STALE_MS 兜底按目录年龄判陈旧，
+  // 长轮次不刷新就会被别的进程当成崩溃残留抢走，随后自己读 attempt 输出 ENOENT。
+  // 只刷新本进程持有（owner pid 等于自己）的认领，别人的目录一个字节都不碰。
+  let claim = '';
+  try {
+    if (claimDir && claimHolder(path.join(claimDir, OWNER_LOCK_DIR)).pid === process.pid) {
+      claim = path.join(claimDir, OWNER_LOCK_DIR);
+    }
+  } catch (_) {
+    claim = '';
+  }
   const script = [
     "const fs=require('fs');",
-    'const [log,stop,stage,attempt,started,interval]=process.argv.slice(1);',
+    'const [log,stop,stage,attempt,started,interval,claim]=process.argv.slice(1);',
     'const t=setInterval(()=>{',
     'if(fs.existsSync(stop)){clearInterval(t);process.exit(0);}',
+    "if(claim){try{const n=new Date();fs.utimesSync(claim,n,n);}catch(e){}}",
     "try{fs.appendFileSync(log,new Date().toISOString()+' heartbeat stage='+stage+' attempt='+attempt+' elapsed_ms='+(Date.now()-Number(started))+'\\n');}catch(e){process.exit(0);}",
     '},Number(interval));',
     // 注意：绝不能 unref 定时器，否则子进程会立刻退出，心跳形同虚设；生命周期由 stop 文件/kill 收尾。
   ].join('');
   let child = null;
   try {
-    child = spawn(process.execPath, ['-e', script, log, stop, stage, String(attempt), String(startedMs), String(intervalMs)], {
+    child = spawn(process.execPath, ['-e', script, log, stop, stage, String(attempt), String(startedMs), String(intervalMs), claim], {
       detached: true,
       stdio: 'ignore',
     });
@@ -599,6 +614,26 @@ function readPartialStageOutput(run) {
  * 返回：{ ok:true, stdout, resumed|salvaged, attempt, elapsed_ms }
  *   或 { ok:false, error_class, error, unavailable|stdinRejected|truncated?, attempts }
  */
+/**
+ * 跑一个阶段直到模型输出可被接受，或结构性失败（CLI 缺失 / 执行失败）。
+ *
+ * 只对「模型跑完了、但输出无法解析成评审包」这一类重试：它是采样问题，换一次样本就有机会过；
+ * 而 CLI 缺失、超时、截断等失败由 runStageWithState 自己按预算与错误类决定，不在这里重复重试。
+ * 返回 { run, modelOut }：modelOut 非空即成功。
+ */
+async function runStageUntilAccepted({ runStage, validate, attempts = REVIEW_OUTPUT_ATTEMPTS, onInvalid }) {
+  let last = null;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const run = await runStage(attempt);
+    last = run;
+    if (!run || !run.ok) return { run, modelOut: null };
+    const modelOut = validate(run.stdout);
+    if (modelOut) return { run, modelOut };
+    if (typeof onInvalid === 'function') onInvalid({ attempt, attempts, run });
+  }
+  return { run: last, modelOut: null };
+}
+
 async function runStageWithState(options) {
   const {
     repoRoot,
@@ -723,7 +758,7 @@ async function runStageWithState(options) {
     appendPipelineLog(repoRoot, pr,
       `stage=${stage} attempt=${attempt} event=start head=${headOid} prompt_sha256=${promptSha} timeout_ms=${budgetMs} deadline_at=${new Date(startedMs + budgetMs).toISOString()}`);
 
-    const hb = startStageHeartbeat(repoRoot, pr, stage, attempt, startedMs, heartbeatIntervalMs);
+    const hb = startStageHeartbeat(repoRoot, pr, stage, attempt, startedMs, heartbeatIntervalMs, stateDir);
     let run;
     try {
       const maybePromise = execStage(agentBin, prompt, timeoutMs, runDir, diffText, selection);
@@ -2564,18 +2599,28 @@ async function main() {
   const primaryAgent = o.agentBin || process.env.REVIEW_AGENT_BIN || 'codex';
   const stage1PromptFile = writePromptArtifact(runDir, o.pr, headOid, prompt, 'stage1');
   console.log(`[i] 阶段 1 评审提示词已写入沙箱文件: ${stage1PromptFile} (通过 stdin 流式传入 ${primaryAgent})`);
-  const stage1Run = await runStageWithState({
-    repoRoot,
-    pr: o.pr,
-    stage: 'stage1',
-    prompt,
-    agentBin: primaryAgent,
-    runDir,
-    diffText: diff,
-    selection: runtimeSelection,
-    headOid,
-    force: Boolean(o.forceRecheck),
+  const stageRun = await runStageUntilAccepted({
+    runStage: (attempt) => runStageWithState({
+      repoRoot,
+      pr: o.pr,
+      stage: 'stage1',
+      prompt,
+      agentBin: primaryAgent,
+      runDir,
+      diffText: diff,
+      selection: runtimeSelection,
+      headOid,
+      // 重试必须 force：否则 runStageWithState 会把同一份坏输出按「同 head 同 prompt 已完成」复用回来。
+      force: Boolean(o.forceRecheck) || attempt > 1,
+    }),
+    validate: (stdout) => acceptModelOutput(extractJson(stdout)),
+    onInvalid: ({ attempt, attempts, run }) => {
+      appendPipelineLog(repoRoot, o.pr,
+        `stage=stage1 attempt=${run.attempt || attempt} event=failed error_class=INVALID_OUTPUT detail="model output missing review_body/verdict/declaration" retryable=${attempt < attempts}`);
+      console.error(`[i] 模型输出缺少 review_body/verdict/declaration（第 ${attempt}/${attempts} 次）${attempt < attempts ? '，重跑一轮取新样本' : ''}。`);
+    },
   });
+  const stage1Run = stageRun.run || {};
   const agentRun = { stdout: stage1Run.stdout };
   if (stage1Run.unavailable) {
     console.error(`[NOT_VERIFIED] ${primaryAgent} CLI unavailable; refusing to publish an unreviewed report.`);
@@ -2589,7 +2634,7 @@ async function main() {
   if (stage1Run.resumed) console.log('[i] 阶段 1 命中同 head/同 prompt 状态，复用已完成输出（未重跑模型）。');
   if (stage1Run.salvaged) console.log('[i] 阶段 1 从部分输出中恢复出完整 JSON，按成功继续（详见 pipeline.log）。');
 
-  const modelOut = acceptModelOutput(extractJson(agentRun.stdout));
+  const modelOut = stageRun.modelOut;
   if (!modelOut) {
     appendPipelineLog(repoRoot, o.pr, 'stage=stage1 event=failed error_class=OTHER detail="model output missing review_body/verdict/declaration" retryable=false');
     console.error('[NOT_VERIFIED] model output missing review_body/verdict/declaration; refusing to publish.');
@@ -2977,6 +3022,9 @@ module.exports = {
   claimHolder,
   sameHolder,
   claimIsStale,
+  runStageUntilAccepted,
+  startStageHeartbeat,
+  REVIEW_OUTPUT_ATTEMPTS,
   skippedClaimedDirs,
   claimTakeoverAudit,
   unbalancedHtmlComment,
