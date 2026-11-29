@@ -28,6 +28,18 @@ test('check 在 fix/issue-<id> 分支上推断每 Issue Goal，并拒绝 --with-
   }
 });
 
+test('check 在 fast-fix/issue-<id>-<epoch> 分支上同样推断每 Issue Goal', () => {
+  const dir = setup('fast-fix/issue-19-1700000000');
+  try {
+    const res = sandbox.run(dir, ['check', '--with-ocr']);
+    assert.strictEqual(res.status, 1);
+    assert.match(res.stdout, /推断 Issue Goal: issue-19-goal/);
+    assert.match(res.stderr, /--with-ocr 只适用于 Feature 胶囊/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('check 在无法解析 Goal 的分支上给出 fix/issue-<id> 修复指引', () => {
   const dir = setup('chore/scratch');
   try {
