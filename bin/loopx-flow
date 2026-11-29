@@ -257,15 +257,23 @@ cmd_doctor_control_plane() {
     # 1. runtime root 路由与项目 registry 声明是否一致
     # 统一 JSON wrapper：schema_version 白名单校验在此生效；doctor 属诊断视图，
     # 校验失败时降级为 WARN（下方 runtime_root 为空即告警），不硬阻断体检。
-    local route_json runtime_root declared_root
+    local route_json runtime_root declared_root registry_for_root effective_registry=""
     route_json="$(read_loopx_json status --format json status || echo '{}')"
     runtime_root="$(node -e '
 const firstJson=(s)=>{let depth=0,inStr=false,esc=false;for(let i=0;i<s.length;i++){const c=s[i];if(inStr){if(esc){esc=false}else if(c==="\\"){esc=true}else if(c==="\""){inStr=false}continue}if(c==="\""){inStr=true;continue}if(c==="{"){depth++}else if(c==="}"){depth--;if(depth===0)return s.slice(0,i+1)}}return null};
 let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{let out="";try{out=JSON.parse(d).runtime_root||""}catch(_){const j=firstJson(d);if(j){try{out=JSON.parse(j).runtime_root||""}catch(__){}}}process.stdout.write(out)})' <<< "$route_json")"
+    # 比对基准必须与命令路径同一解析口径：本地 registry 缺失时改用 LoopX 自报的生效文件，
+    # 否则 declared_root 恒为空，runtime_root 非空就会打印空转绿灯（#111 复审 P3）。
+    registry_for_root="$LOOPX_REGISTRY_PATH"
+    if [[ ! -f "$registry_for_root" && "$LOOPX_REGISTRY_EXPLICIT" -eq 0 ]] && ! wf_is_linked_worktree "$PROJECT_ROOT"; then
+        if effective_registry="$(wf_loopx_default_registry 2>/dev/null)" && [[ -n "$effective_registry" ]]; then
+            registry_for_root="$effective_registry"
+        fi
+    fi
     declared_root="$(node -e '
 const fs=require("fs");
 try{const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write(r.common_runtime_root||"")}catch(_){}
-' "$LOOPX_REGISTRY_PATH" 2>/dev/null)"
+' "$registry_for_root" 2>/dev/null)"
     if [[ ! -f "$LOOPX_REGISTRY_PATH" ]]; then
         if [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 0 ]] && wf_is_linked_worktree "$PROJECT_ROOT"; then
             local hint=""
@@ -273,17 +281,33 @@ try{const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.w
             echo -e "${YELLOW}[WARN] 当前附属 worktree 缺少 LoopX registry: $LOOPX_REGISTRY_PATH${NC}"
             echo -e "       🛠️ 修复: loopx bootstrap --project \"$PROJECT_ROOT\" 或显式指定 --registry \"${hint:-<主 checkout>/.loopx/registry.json}\""
             fail=1
-        else
-            echo -e "${YELLOW}[WARN] 本地 LoopX registry 缺失: $LOOPX_REGISTRY_PATH${NC}"
+        elif [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 1 ]]; then
+            # 显式指定却不存在时不得再探询 LoopX 自报：否则 doctor 会打印绿色「生效 registry」，
+            # 而同一配置下 approve/check/todo 一律以「显式指定的 registry 不存在」阻断（#111 复审）。
+            echo -e "${YELLOW}[WARN] 显式指定的 LoopX registry 不存在: $LOOPX_REGISTRY_PATH${NC}"
+            echo -e "       🛠️ 修复: 检查 --registry / LOOPX_REGISTRY 指向的路径；该状态下 approve/check/todo 会 fail-closed"
             fail=1
+        else
+            # ADR-0024：与非 worktree 命令路径同一解析——先看 LoopX 自报的生效 registry，
+            # 解析不出才告警 bootstrap，避免 doctor 与 approve/check 给出互相矛盾的口径。
+            if [[ -n "$effective_registry" && -f "$effective_registry" ]]; then
+                echo -e "${GREEN}[✓] 本地 .loopx/registry.json 缺失，生效 registry = LoopX 自报: $effective_registry${NC}"
+            else
+                echo -e "${YELLOW}[WARN] 本地 LoopX registry 缺失: $LOOPX_REGISTRY_PATH${NC}"
+                echo -e "       🛠️ 修复: loopx bootstrap --project \"$PROJECT_ROOT\"，或确认 loopx status 能解析出 registry"
+                fail=1
+            fi
         fi
     fi
     if [[ -n "$runtime_root" && -n "$declared_root" && "$runtime_root" != "$declared_root" ]]; then
         echo -e "${YELLOW}[WARN] runtime root 不一致: 生效=$runtime_root 项目声明=$declared_root${NC}"
         echo -e "       🛠️ 修复: loopx bootstrap --project . --goal-id <goal> 重新同步，或统一 registry 的 common_runtime_root"
         fail=1
-    elif [[ -n "$runtime_root" ]]; then
+    elif [[ -n "$runtime_root" && -n "$declared_root" ]]; then
         echo -e "${GREEN}[✓] runtime root 路由一致: $runtime_root${NC}"
+    elif [[ -n "$runtime_root" ]]; then
+        # 没有可比的声明值时不得宣称「一致」：这不是绿灯，只是无法比对。
+        echo -e "${YELLOW}[i] runtime root 由 LoopX 自报: ${runtime_root}（生效 registry 未声明 common_runtime_root，无法比对）${NC}"
     fi
 
     # 2. 目标路由 ~/.loopx 是否被半迁移残留占用（会阻塞 migrate-local-state）
@@ -298,14 +322,19 @@ try{const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.w
     fi
 
     # 3. registry 中缺 state_file 的畸形 goal 记录
-    local bad_goals
+    # 扫描口径必须与「生效 registry」一致：本地路径缺失但 LoopX 自报成功时，
+    # 扫描自报文件与 runtime_root，而不是不存在的本地路径；不得硬编码 ~/.loopx
+    # （自定义 runtime_root 时会宣布 A 却扫描 B，#111 复审）。
+    local scan_registry="$LOOPX_REGISTRY_PATH" bad_goals
+    if [[ ! -f "$scan_registry" && -n "${effective_registry:-}" ]]; then scan_registry="$effective_registry"; fi
     bad_goals="$(node -e '
 const fs=require("fs"),os=require("os"),path=require("path");
-const files=[process.argv[1],path.join(os.homedir(),".loopx","registry.global.json"),path.join(process.argv[2],"loopx","registry.global.json")];
+const roots=[process.argv[2],path.join(os.homedir(),".loopx"),path.join(process.argv[3],"loopx")].filter(Boolean);
+const files=[process.argv[1],...roots.map(r=>path.join(r,"registry.global.json"))].filter(Boolean);
 const bad=[];
-for(const f of files){try{const d=JSON.parse(fs.readFileSync(f,"utf8"));for(const g of (d.goals||[])){if(g&&g.id&&!g.state_file)bad.push(f+"#"+g.id)}}catch(_){}}
+for(const f of [...new Set(files)]){try{const d=JSON.parse(fs.readFileSync(f,"utf8"));for(const g of (d.goals||[])){if(g&&g.id&&!g.state_file)bad.push(f+"#"+g.id)}}catch(_){}}
 process.stdout.write([...new Set(bad)].join(" "))
-' "$LOOPX_REGISTRY_PATH" "$(wf_codex_home)" 2>/dev/null)"
+' "$scan_registry" "$runtime_root" "$(wf_codex_home)" 2>/dev/null)"
     if [[ -n "$bad_goals" ]]; then
         echo -e "${YELLOW}[WARN] registry 存在缺 state_file 的 goal（会阻塞迁移/审批）: $bad_goals${NC}"
         echo -e "       🛠️ 修复: 补 state_file 指向 <project>/.codex/goals/<goal>/ACTIVE_GOAL_STATE.md，或 retire 该 goal"
