@@ -2455,7 +2455,13 @@ async function main() {
   // ADR-0026 决策 2：P3 只记录一次，不阻塞、不跨轮继承。
   const blockingFindings = findings.filter(f => ['P0', 'P1', 'P2'].includes(f.severity));
   const p3Findings = findings.filter(f => f.severity === 'P3');
-  if (verdict === 'REQUEST_CHANGES' && blockingFindings.length === 0 && !carryover.some(c => c.status === 'reproducible')) {
+  // 只有“模型确实给出了非空 finding，且全部是 P3”时才允许改判；
+  // findings 为空但模型因证据不完整给 REQUEST_CHANGES 时必须保留原裁决。
+  if (verdict === 'REQUEST_CHANGES'
+      && p3Findings.length > 0
+      && findings.length === p3Findings.length
+      && blockingFindings.length === 0
+      && !carryover.some(c => c.status === 'reproducible')) {
     verdict = 'APPROVE';
     console.log('[P3] 仅剩非阻塞建议 -> verdict APPROVE（ADR-0026）。');
   }

@@ -2021,6 +2021,10 @@ review_emit_summary() {
     printf '%s' "$reports_json" > "$tmp_reports"
     if [[ -n "$evidence_file" ]]; then
         [[ -f "$evidence_file" ]] || { echo -e "${RED}[-] --evidence 不存在: $evidence_file${NC}" >&2; return 1; }
+        if ! grep -qi -- "$head" "$evidence_file"; then
+            echo -e "${RED}[-] [FAIL-CLOSED] --evidence 未包含当前 head ${head}；拒绝用陈旧/无锚证据生成 summary。${NC}" >&2
+            return 1
+        fi
         cat "$evidence_file" > "$tmp_evidence"
     elif [[ "$docs_only" == "true" ]]; then
         local base_ref merge_base accepted
@@ -2035,7 +2039,7 @@ review_emit_summary() {
         rc=$?
         set -e
         (( rc == 0 )) || { printf '%s\n' "$out" >&2; echo -e "${RED}[-] 文档静态检查未通过，拒绝生成 summary${NC}" >&2; return 1; }
-        printf '%s\n' "$out" > "$tmp_evidence"
+        printf 'head=%s\n%s\n' "$head" "$out" > "$tmp_evidence"
     else
         echo -e "${RED}[-] [FAIL-CLOSED] 代码 PR 的 summary 必须用 --evidence <file> 提供绑定当前 head 的收据摘要；不接受未绑定 head 的本地 gate-results。${NC}" >&2
         return 1
@@ -2960,6 +2964,16 @@ ${upd_meta_marker}<!-- loopx-impact: ${upd_marker_json} -->"
             else
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature")"
             fi
+
+            # ADR-0026：pr update 必须刷新 loopx-topic，否则文件集变化后冲突判定使用过期 roots。
+            local upd_base upd_changed upd_topic
+            upd_base="$(gh pr view "$pr_id" --json baseRefName --jq .baseRefName 2>/dev/null || echo main)"
+            upd_changed="$(git diff --name-only "origin/${upd_base}...HEAD" 2>/dev/null || git show --pretty=format: --name-only HEAD 2>/dev/null || true)"
+            printf '%s\n' "$upd_changed" | review_governance_lib candidate --files - > "$WF_RUN_DIR/candidate.json"
+            upd_topic="$(review_governance_lib topic-marker --candidate "$WF_RUN_DIR/candidate.json")"
+            pr_body="${pr_body}
+
+${upd_topic}"
 
             echo -e "${BLUE}==> [PR 更新] 正在更新 PR #${pr_id} 描述 (对齐 PR #7545 双语 4-Part 体系)...${NC}"
             local -a edit_args=(--body-file -)
