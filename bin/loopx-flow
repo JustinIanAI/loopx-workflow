@@ -193,7 +193,8 @@ else process.stdout.write("OK");
 # （决策 8）。本函数只验收据，绝不重跑四大门禁或二次审查。
 # 收据必须绑定被合入的 head：本地检出与 PR head 不一致时无法核验该 head 的收据（#113 复审 F1）。
 # 返回 0 = 通过（或按 ADR-0022 D3 不适用而跳过，已打印审计说明）；非 0 = fail-closed。
-# ADR-0022 D3：跳过事件的审计记录——终端输出只是即时视图，仓库内追加日志才是可追溯凭据。
+# ADR-0022 D3：跳过事件的审计记录——终端输出只是即时视图，`.loopx/audit/` 追加日志是
+# 本机审计投影（按 .gitignore 不入 Git、随 worktree 清理失效）；长期留痕需操作者在 PR/Issue 记录。
 merge_receipt_audit_skip() {
     local reason="$1" feature="$2" pr_id="$3" head_oid="$4" msg="$5"
     local audit_file="$PROJECT_ROOT/.loopx/audit/merge-quality-receipt.log"
@@ -201,11 +202,12 @@ merge_receipt_audit_skip() {
         echo -e "    ${YELLOW}[WARN] 跳过审计记录写入失败（$audit_file）：权限/只读目录下无法追溯本次跳过。${NC}" >&2
     fi
     echo -e "    ${YELLOW}[i] merge_require_quality_receipt（按 feature 身份判定）: ${msg}，按 ADR-0022 D3 不适用，跳过收据核验。${NC}" >&2
-    echo -e "        （审计记录: ${audit_file#$PROJECT_ROOT/}；若该 PR 属于 issue 修复且已有 Goal，请用 \`loopx-flow merge <pr> <feature>\` 显式指定 feature 以纳入核验。）" >&2
+    echo -e "        （本机审计记录: ${audit_file#$PROJECT_ROOT/}，不入 Git、随 worktree 清理失效；需长期留痕请在 PR/Issue 记录。）" >&2
+    echo -e "        （若该 PR 属于 issue 修复且已有 Goal，请用 \`loopx-flow merge <pr> <feature>\` 显式指定 feature 以纳入核验。）" >&2
 }
 
 merge_quality_receipt_ok() {
-    local goal_id="${1:-}" head_oid="${2:-}" pr_id="${3:-}" payload rc ok local_head="" base_ref=""
+    local goal_id="${1:-}" head_oid="${2:-}" pr_id="${3:-}" derived="${4:-}" payload rc ok local_head="" base_ref=""
     if [[ -z "$goal_id" ]]; then
         # 适用性由「能否解析出 feature 身份」决定；身份缺失才跳过，且跳过必须可审计。
         merge_receipt_audit_skip no_feature_identity "" "$pr_id" "$head_oid" "未识别 feature 身份（feature/* 或 feat/* 分支 / PR body goal_id，或显式 feature 参数）"
@@ -242,6 +244,10 @@ process.stdout.write(p.ok===true?"1":"0");
         echo -e "    verify 退出码: ${rc}；输出: ${payload:0:400}" >&2
         echo -e "🛠️ 修复指令: 先在目标 head 上跑 loopx-flow check 生成收据；若 Goal 未启用资格: loopx configure-goal --goal-id $goal_id --change-quality-enabled --execute" >&2
         echo -e "🛠️ 诊断指令: loopx change-quality verify --goal-id $goal_id --repo-path $PROJECT_ROOT --base-ref $base_ref --format json" >&2
+        if [[ "$derived" == "1" ]]; then
+            # 分支名派生 goal 是无校验的命名猜测（#113 复审 P3）：不存在时不要把操作者引向为虚构 Goal 开资格。
+            echo -e "    ${YELLOW}⚠️ 该 goal（${goal_id}）由 feat/<name> 分支名派生，可能不对应真实 Goal；如不对应，请用 \`loopx-flow merge <pr> <feature>\` 显式指定 feature。${NC}" >&2
+        fi
         return 1
     fi
     echo -e "    ${GREEN}[✓] change-quality 严格收据核验通过 (goal=${goal_id}, base=${base_ref})${NC}"
@@ -2510,11 +2516,12 @@ cmd_merge() {
             # feat/<name> 只在收据门禁内部作为 feature 身份来源：resolve_pr_feature 保持只认
             # feature/* 与 goal_id，避免开关关闭态下 release-authorization/readiness 的 feature
             # 解析发生变化（#113 复审 P1：default-off 必须与今日行为一致）。
-            local receipt_goal="${merge_goal_id:-}"
+            local receipt_goal="${merge_goal_id:-}" receipt_derived=""
             if [[ -z "$receipt_goal" && "$head_ref" =~ ^feat/(.+) ]]; then
                 receipt_goal="${BASH_REMATCH[1]}-goal"
+                receipt_derived="1"
             fi
-            if ! merge_quality_receipt_ok "$receipt_goal" "${head_oid:-}" "$pr_id"; then
+            if ! merge_quality_receipt_ok "$receipt_goal" "${head_oid:-}" "$pr_id" "$receipt_derived"; then
                 exit 1
             fi
         fi

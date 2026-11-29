@@ -205,6 +205,10 @@ test('开关开启 + feat/<胶囊> 分支（无 goal_id）→ 仍必须核验收
     assert.strictEqual(r.status, 1, r.stdout + r.stderr);
     assert.match(loopxCalls(dir), /change-quality verify/, 'feat/<胶囊> 不得被当成无胶囊车道');
     assert.strictEqual(fs.readFileSync(files.mergeLog, 'utf8'), '', '核验未通过不得合入');
+    // 分支名派生的 goal 是命名猜测：失败诊断必须说明来源并给出显式指定路径，
+    // 不能只让操作者为可能不存在的 Goal 开资格（#113 复审 P3）。
+    assert.match(r.stderr, /由 feat\/<name> 分支名派生/);
+    assert.match(r.stderr, /merge <pr> <feature>.*显式指定/);
   } finally { h.cleanup(dir); }
 });
 
