@@ -1106,7 +1106,9 @@ function gates(opts = {}) {
   const out = {};
   const gateEnv = isolatedGateEnv(opts.env || process.env);
   for (const g of names) {
-    const r = sh(bin, ['run', g], 300000, gateEnv);
+    // `npm test` 在本仓库已稳定超过 5 分钟；test 门禁单独放宽到 10 分钟，
+    // 其余门禁维持 5 分钟。超时会被记录为 exit null（假失败），不能作为证据。
+    const r = sh(bin, ['run', g], g === 'test' ? 600000 : 300000, gateEnv);
     out[g] = r.status === 0 ? 'PASSED' : `FAILED (exit ${r.status})`;
   }
   if (!opts.noCache) GATES_CACHE = out;
