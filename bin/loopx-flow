@@ -276,7 +276,7 @@ usage() {
                           未传且未设置环境变量时不附加参数。详见 review --help。
   respond <pr_id>         复用 LoopX 原生五段式格式提交针对 Review findings 的逐项闭环汇报
   merge <pr_id> [feature] 【断点 2】按 authorization_mode 核验 Mode A/B 授权与 readiness，Squash 合入并原子归档
-                          可选开关 merge_require_quality_receipt=true（默认关闭）：仅对可解析 feature 身份
+                          可选开关 merge_require_quality_receipt（配置值必须是 JSON 布尔 true，默认关闭）：仅对可解析 feature 身份
                           （feature/*、feat/* 分支、PR body goal_id 或显式 feature）的 PR 核验 change-quality 收据；
                           其余车道跳过并写 .loopx/audit/merge-quality-receipt.log
                           开关开启时要求本地检出 HEAD == PR head（先 `gh pr checkout <pr>` 或切到对应 worktree）
