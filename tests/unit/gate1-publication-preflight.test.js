@@ -138,15 +138,17 @@ exit 0
 
 // 读回口径是 `gh pr list --json ...,headRefOid` + jq `"url\theadRefOid"`；
 // mock 用真实 HEAD 模拟「PR 头 == 本地 HEAD」，与生产同形。
-function replayGhMock(dir, headExpr = '"$(git rev-parse HEAD)"') {
+function replayGhMock(dir, headExpr = '"$(git rev-parse HEAD)"', opts = {}) {
+  const base = opts.base || 'main';
+  const createFails = opts.createFails !== false;
   h.mockGh(dir, `if [[ "$1" == "api" && "$2" == "user" ]]; then echo "executor"; exit 0; fi
 if [[ "$1" == "pr" && "$2" == "list" ]]; then
-  # 收紧 mock：生产读回必须取 headRefOid 并带 jq 过滤器；换成只认 url 的口径要让用例变红。
-  [[ "$*" == *headRefOid* && "$*" == *"--jq"* ]] || { echo "mock: pr list 缺少 headRefOid/--jq: $*" >&2; exit 64; }
-  printf 'https://github.com/o/r/pull/12\\t%s\\n' ${headExpr}
+  # 收紧 mock：生产读回必须取 headRefOid/baseRefName 并带 jq 过滤器；换成只认 url 的口径要让用例变红。
+  [[ "$*" == *headRefOid* && "$*" == *baseRefName* && "$*" == *"--jq"* ]] || { echo "mock: pr list 缺少 headRefOid/baseRefName/--jq: $*" >&2; exit 64; }
+  printf 'https://github.com/o/r/pull/12\\t%s\\t${base}\\n' ${headExpr}
   exit 0
 fi
-if [[ "$1" == "pr" && "$2" == "create" ]]; then echo "a pull request for branch already exists" >&2; exit 1; fi
+if [[ "$1" == "pr" && "$2" == "create" ]]; then ${createFails ? 'echo "a pull request for branch already exists" >&2; exit 1;' : 'echo "https://github.com/o/r/pull/34"; exit 0;'} fi
 exit 0
 `);
 }
@@ -164,7 +166,7 @@ test('pr create 读回既有 PR → 清除 pending 标记并成功（重跑不�
     h.writeCapsule(dir, FEATURE);
     h.writeConfig(dir, 'independent');
     execFileSync('git', ['checkout', '-q', '-b', `feature/${FEATURE}`], { cwd: dir, stdio: 'ignore' });
-    replayGhMock(dir);
+    replayGhMock(dir, undefined, { base: 'develop' });
 
     // 模拟上一次 create 在服务端已成功、本地却判定失败留下的标记。
     const marker = pendingMarker(dir);
@@ -172,8 +174,30 @@ test('pr create 读回既有 PR → 清除 pending 标记并成功（重跑不�
     const r = h.run(dir, ['pr', 'create', FEATURE, '--draft', '--base', 'develop']);
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /presentation=published/);
-    assert.match(r.stderr, /既有 PR 未应用参数: .*--base develop/, '被忽略的参数必须披露，避免退出码 0 误导');
+    // base 已由读回匹配确认；--base 不再属于「未应用参数」，--draft 仍必须披露。
+    assert.match(r.stderr, /既有 PR 未应用参数: .*--draft/, '被忽略的参数必须披露，避免退出码 0 误导');
+    assert.doesNotMatch(r.stderr, /--base develop/, 'base 匹配成功时不得把 --base 列为未应用');
     assert.strictEqual(fs.existsSync(marker), false, '读回成功后必须清除 pending 标记');
+  } finally { h.cleanup(dir); }
+});
+
+// #104 复审 P3：同一 head 的 open PR 指向别的 base 时，读回不能当成「已发布」退出 0。
+test('既有 PR 的 base 与请求 base 不同 → 不视为已发布，继续创建', () => {
+  const dir = h.makeSandbox('gate1-basemismatch-');
+  try {
+    h.writeCapsule(dir, FEATURE);
+    h.writeConfig(dir, 'independent');
+    execFileSync('git', ['checkout', '-q', '-b', `feature/${FEATURE}`], { cwd: dir, stdio: 'ignore' });
+    h.write(dir, 'skills/code-review/scripts/authentic-review.js', 'process.stdout.write("PR body for test\\n");\n');
+    replayGhMock(dir, undefined, { base: 'main', createFails: false });
+    const marker = pendingMarker(dir);
+
+    const r = h.run(dir, ['pr', 'create', FEATURE, '--base', 'develop']);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /PR 创建成功/, 'base 不匹配时必须走创建路径');
+    assert.match(r.stderr, /与请求的 base=develop 不同/);
+    assert.doesNotMatch(r.stderr, /既有 PR 未应用参数/, '不得以退出码 0 加「未应用参数」掩盖什么都没建');
+    assert.strictEqual(fs.existsSync(marker), false, '创建成功后清除 pending 标记');
   } finally { h.cleanup(dir); }
 });
 
@@ -209,6 +233,7 @@ test('请求 feature 与当前分支不一致 → fail-closed，不清另一特�
     // 跨名分支无法自动确认归属：必须给出人工核对后的受控恢复路径，而不是让人卡死在 Gate1。
     assert.match(r.stderr + r.stdout, /人工确认该 open PR 就是 another-feature 的展示/);
     assert.match(r.stderr + r.stdout, /presentation\/another-feature\.json/);
+    assert.match(r.stderr + r.stdout, /重跑 loopx-flow approve contract another-feature/, '恢复提示必须指向真正能解锁的 Gate1 命令');
     assert.strictEqual(fs.existsSync(marker), true, '错配时不得清除其它特性标记');
   } finally { h.cleanup(dir); }
 });
@@ -231,6 +256,7 @@ test('feat/* 分支上的 feature 错配 → 同样 fail-closed，不清另一�
     // 跨名分支无法自动确认归属：必须给出人工核对后的受控恢复路径，而不是让人卡死在 Gate1。
     assert.match(r.stderr + r.stdout, /人工确认该 open PR 就是 another-feature 的展示/);
     assert.match(r.stderr + r.stdout, /presentation\/another-feature\.json/);
+    assert.match(r.stderr + r.stdout, /重跑 loopx-flow approve contract another-feature/, '恢复提示必须指向真正能解锁的 Gate1 命令');
     assert.strictEqual(fs.existsSync(marker), true, '错配时不得清除其它特性标记');
   } finally { h.cleanup(dir); }
 });

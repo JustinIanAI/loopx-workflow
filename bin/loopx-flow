@@ -992,7 +992,7 @@ current_branch_pr() {
     # 用 cwd 取分支会与下面的 gh pr list / git rev-parse HEAD 口径不一致（#104 复审 P3）。
     branch="$(git -C "$PROJECT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
     [[ -n "$branch" && "$branch" != "HEAD" ]] || return 1
-    (cd "$PROJECT_ROOT" && gh pr list --head "$branch" --state open --json number,url,headRefOid --jq "$jq" 2>/dev/null) | head -n1
+    (cd "$PROJECT_ROOT" && gh pr list --head "$branch" --state open --json number,url,headRefOid,baseRefName --jq "$jq" 2>/dev/null) | head -n1
 }
 
 # ADR-0019：解析 PR 对应 feature。优先 feature/<name> 分支，其次 PR body 的 loopx-meta goal_id（<feature>-goal）。
@@ -2030,10 +2030,20 @@ HELPTXT
             local existing_pr_url="" existing_pr_head=""
             if [[ -n "$current_branch" ]]; then
                 local existing_pr_row=""
-                existing_pr_row="$(current_branch_pr '.[0] // {} | "\(.url // "")\t\(.headRefOid // "")"' || true)"
+                local existing_pr_row="" existing_pr_rest="" existing_pr_base=""
+                existing_pr_row="$(current_branch_pr '.[0] // {} | "\(.url // "")\t\(.headRefOid // "")\t\(.baseRefName // "")"' || true)"
                 existing_pr_url="${existing_pr_row%%$'\t'*}"
-                existing_pr_head="${existing_pr_row#*$'\t'}"
-                [[ "$existing_pr_head" == "$existing_pr_row" ]] && existing_pr_head=""
+                existing_pr_rest="${existing_pr_row#*$'\t'}"
+                existing_pr_head="${existing_pr_rest%%$'\t'*}"
+                existing_pr_base="${existing_pr_rest#*$'\t'}"
+                [[ "$existing_pr_base" == "$existing_pr_rest" ]] && existing_pr_base=""
+                # 同一 head 可以同时有指向不同 base 的 open PR（`--base develop` 与既有 main PR 并存）。
+                # 读回必须按 base 匹配，否则会退出 0 却什么都没建、还把 --base 列成「未应用参数」（#104 复审 P3）。
+                if [[ -n "$existing_pr_url" && -n "$existing_pr_base" && "$existing_pr_base" != "$base" ]]; then
+                    echo -e "${YELLOW}[i] 分支 $current_branch 已有指向 base=$existing_pr_base 的 open PR，与请求的 base=$base 不同；不视为已发布，继续创建。${NC}" >&2
+                    existing_pr_url=""
+                    existing_pr_head=""
+                fi
             fi
             if [[ -n "$existing_pr_url" ]]; then
                 # 错配防护：分支 feature/foo 上的 PR 不能被当作 feature=bar 的展示（会清错标记）。
@@ -2051,7 +2061,7 @@ HELPTXT
                     echo -e "${RED}[-] [FAIL-CLOSED] 当前分支 ${current_branch} 对应 feature=${branch_feature}，与请求的 feature=${feature} 不一致${NC}" >&2
                     echo -e "    拒绝把该 PR 视为 $feature 的规格包展示。请检出 $feature 的分支，或显式指定正确的特性名。" >&2
                     # 受控恢复：跨名分支（如 fix/issue-N 承载胶囊）无法由命令自动确认归属，只能人工核对后清标记。
-                    echo -e "    如已人工确认该 open PR 就是 $feature 的展示（例如胶囊挂在 fix/issue-N 分支），可删除 $(presentation_state_file "$feature") 后重跑；本命令不会跨 feature 自动清标记。" >&2
+                    echo -e "    如已人工确认该 open PR 就是 $feature 的展示（例如胶囊挂在 fix/issue-N 分支），可删除 $(presentation_state_file "$feature") 后直接重跑 loopx-flow approve contract ${feature}；本命令的错配守卫不会因删标记而放行，也不会跨 feature 自动清标记。" >&2
                     exit 1
                 fi
                 local local_head=""
@@ -2067,7 +2077,8 @@ HELPTXT
                 echo -e "${GREEN}[✓] PR 已存在: ${existing_pr_url}${NC}"
                 # 重入不重建 PR：明确列出被忽略的参数，避免调用方以退出码 0 推断参数已生效。
                 local -a ignored_args=()
-                [[ "$base" != "main" ]] && ignored_args+=("--base $base")
+                # base 只有「未能确认与既有 PR 一致」时才算未应用；已按 baseRefName 匹配则不得误报。
+                [[ "$base" != "main" && "$existing_pr_base" != "$base" ]] && ignored_args+=("--base $base")
                 [[ "$draft" == "true" ]] && ignored_args+=("--draft")
                 # 既有 PR 已存在时 --no-draft 同样不生效（Draft PR 需在页面手动标记 ready），必须披露。
                 [[ "${no_draft_explicit:-0}" == "1" ]] && ignored_args+=("--no-draft")
