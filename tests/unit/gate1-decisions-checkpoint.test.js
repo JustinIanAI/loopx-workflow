@@ -1,13 +1,14 @@
 'use strict';
 /**
- * Gate1 决策落款不再是「自己的输出」前置条件（Issue #75/#85 卡死根因）。
+ * Gate1 决策落款不再是「自己的输出」前置条件。
  *
- * 事故形态：`grep` 全仓只有一个写入者——`cmd_approve` 在人工授权通过后写
- * `- **Status**: APPROVED BY HUMAN (...)`；而同一命令开头又要求该标记**已存在**。
+ * 事故形态（可直接从旧实现读出）：`grep` 全仓只有一个写入者——`cmd_approve` 在人工授权
+ * 通过后写 `- **Status**: APPROVED BY HUMAN (...)`；而同一命令开头又要求该标记**已存在**。
  * 新胶囊默认 `status: PROPOSED`，于是：
  *   ① approve 永远进不去（要求自己的输出）；
  *   ② 连 `--prepare`（零写入、只打印签名模板）也被这道前置挡住，
- *      异步场景下人类拿不到模板 → 特征分支主线被 Gate1 卡住。
+ *      异步场景下人类拿不到模板。
+ * 注：Issue #75/#85 与本缺陷的因果关系未经核实，本注释不作因果断言。
  *
  * 修复后：Gate1 只要求决策文件存在；APPROVED 落款仍由**人工授权通过后**写入，
  * 授权渠道（gate=1 评论 / TTY）与 `--yes` 拒绝规则一字未改。
@@ -124,6 +125,53 @@ test('frontmatter 与项目符号双载体 → 两处落款一致', () => {
   } finally { h.cleanup(dir); }
 });
 
+// #109 复审 P0：落款器只替换字面 `- **Status**:` 时，其他载体各自留下旧 PROPOSED，
+// 与新落款并存（同一文件两种状态）。落款必须覆盖解析器认识的整个载体集合。
+for (const [label, decisions, stale] of [
+  ['无项目符号 **Status**', '# Decisions\n\n**Status**: PROPOSED\n\n- D1: 无项目符号载体\n', /\*\*Status\*\*: PROPOSED/],
+  ['星号项目符号', '# Decisions\n\n* **Status**: PROPOSED\n\n- D1: 星号载体\n', /\*\*Status\*\*: PROPOSED/],
+  ['方案状态全角冒号', '# Decisions\n\n- **方案状态**：PROPOSED\n\n- D1: 中文载体\n', /方案状态.*PROPOSED/],
+  ['引用块状态载体', '# Decisions\n\n> **状态**：PROPOSED\n\n- D1: 引用块载体\n', /\*\*状态\*\*：PROPOSED/],
+]) {
+  test(`落款覆盖全部载体（${label}）→ 不残留旧状态`, () => {
+    const dir = h.makeSandbox(`gate1-carrier-${label.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-`);
+    try {
+      const capsule = h.writeCapsule(dir, FEATURE, { decisions });
+      h.writeConfig(dir, 'independent');
+      h.publishSpecPackage(dir, FEATURE);
+      approveLoopxMock(dir);
+      h.ghGate1Mock(dir, { feature: FEATURE, sha: h.lockedShaFile(capsule.contractPath) });
+
+      const r = h.run(dir, ['approve', 'contract', FEATURE]);
+      assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+      const written = fs.readFileSync(decisionsPath(dir), 'utf8');
+      assert.doesNotMatch(written, stale, '旧载体的 PROPOSED 必须被新落款覆盖');
+      assert.match(written, /- \*\*Status\*\*: APPROVED BY HUMAN \(/);
+    } finally { h.cleanup(dir); }
+  });
+}
+
+// #109 复审 P2：frontmatter 判定必须锚定首行；正文里的成对 `---` 分隔线不是 YAML 块，
+// 否则落款会被塞进正文中间、甚至吞掉一段内容。
+test('正文中的 --- 分隔线不被当成 frontmatter → 落款仍写在文件首行', () => {
+  const dir = h.makeSandbox('gate1-body-rule-');
+  try {
+    const decisions = '# Decisions\n\n---\n\n- D1: 正文分隔线上方\n\n---\n\n- D2: 正文分隔线下方\n';
+    const capsule = h.writeCapsule(dir, FEATURE, { decisions });
+    h.writeConfig(dir, 'independent');
+    h.publishSpecPackage(dir, FEATURE);
+    approveLoopxMock(dir);
+    h.ghGate1Mock(dir, { feature: FEATURE, sha: h.lockedShaFile(capsule.contractPath) });
+
+    const r = h.run(dir, ['approve', 'contract', FEATURE]);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    const written = fs.readFileSync(decisionsPath(dir), 'utf8');
+    assert.match(written, /^- \*\*Status\*\*: APPROVED BY HUMAN \(/, '落款必须在首行');
+    assert.match(written, /- D1: 正文分隔线上方/, '正文内容不得被 frontmatter 解析吞掉');
+    assert.match(written, /- D2: 正文分隔线下方/);
+  } finally { h.cleanup(dir); }
+});
+
 test('PROPOSED 决策下 --prepare 能打印签名模板，且零写入', () => {
   const { dir, capsule } = proposedCapsule('gate1-decisions-prepare-');
   try {
@@ -203,6 +251,13 @@ const GATE_CASES = [
   ['状态 APPROVED', '# Decisions\n\n- **状态**：APPROVED\n', true],
   // 有保留的批准不得被前缀放行（否则落款会把「待复核」升级成 APPROVED BY HUMAN）。
   ['approved 保留语', '---\nstatus: APPROVED FOR REVIEW\n---\n\n# Decisions\n', false],
+  // 值级判定（#109 复审 P0）：整行 grep APPROVED 子串会把下列非批准值判成批准。
+  ['proposed 含 APPROVED 括注', '---\nstatus: PROPOSED (previously APPROVED)\n---\n\n# Decisions\n', false],
+  ['approved 括注待法律复核', '---\nstatus: APPROVED (pending legal)\n---\n\n# Decisions\n', false],
+  ['approved 已被取代', '- **Status**: APPROVED (superseded)\n', false],
+  // 保留语检查只作用于非落款形态的括注：`(operator@timestamp)` 是命令自己的落款，
+  // 操作者账号里含 pending 之类的词不得被误杀（#109 复审）。
+  ['落款形态操作者含保留词', '- **Status**: APPROVED BY HUMAN (pending@2026-11-28)\n', true],
 ];
 
 for (const [label, decisions, expectPass] of GATE_CASES) {
@@ -264,6 +319,8 @@ test('gate verify decisions: 小写 status: approved 仍判通过（大小写无
 for (const [label, decisions] of [
   ['0 字节', ''],
   ['只有标题', '# Decisions\n\n## 1. 背景\n'],
+  // frontmatter 是元数据，不是正文：只有 status/title 的文件同样不可审阅（#109 复审）。
+  ['只有 frontmatter', '---\nstatus: PROPOSED\ntitle: Decisions\n---\n'],
 ]) {
   test(`01-decisions ${label} → approve fail-closed，不冻结契约`, () => {
     const dir = h.makeSandbox(`gate1-empty-${label.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-`);

@@ -1283,24 +1283,17 @@ decisions_status_lines() {
 # 放行（否则落款会把「有保留的批准」升级成 APPROVED BY HUMAN，#109 复审）。允许 `APPROVED`
 # 后接 `(by human)` 与括注（操作者/时间）。
 DECISIONS_STATUS_WHITELIST_RE='^((proposed|draft)([[:space:]]*[（(].*)?$|approved([[:space:]]+by([[:space:]]+human)?)?[[:space:]]*([（(].*)?$|(待评审|草案|提议|已批准|进行中)[[:space:]]*$)'
-decisions_is_vetoed() {
-    local line value line_count=0
-    # 零个可识别状态行时：若文件仍含「状态/status」字样，说明状态写在未列举载体里（如表格
-    # `| 状态 | REJECTED |`），无法证明未否决 → Fail-Closed（#109 复审 P2）。
-    # 完全不含状态字样（如只在 frontmatter 写 title 的旧胶囊）保持原行为，不凭空阻断。
-    line_count="$(decisions_status_lines "$1" | grep -c . || true)"
-    if [[ "${line_count:-0}" -eq 0 ]]; then
-        if grep -q -i -E '状态|status' "$1" 2>/dev/null; then
-            return 0
-        fi
-        return 1
-    fi
+# 状态值归一化：载体解析、白名单判定、批准判定共用这一份切分与去装饰逻辑。
+# 每行输出一个「值」（已去首尾空白/反引号/加粗、剥掉内嵌 `Status:` 标签、转小写）。
+decisions_status_values() {
+    local line value head_half head_full
     while IFS= read -r line; do
         [[ -z "${line//[[:space:]]/}" ]] && continue
         # 按「最先出现的冒号」切分（半角/全角都算）：值本身可能含全角冒号
         # （`APPROVED（人工复核：通过）`），若整行含全角冒号就一律按全角切，会把值从内部
         # 切断成残值、落不到白名单而被误判为否决（#109 复审 minor）。
-        local head_half="${line%%:*}" head_full="${line%%：*}"
+        head_half="${line%%:*}"
+        head_full="${line%%：*}"
         if [[ "$line" != *:* ]]; then
             value="${line#*：}"
         elif [[ "$line" != *：* ]]; then
@@ -1311,24 +1304,68 @@ decisions_is_vetoed() {
             value="${line#*：}"
         fi
         # 值可能带反引号/加粗符号，旧胶囊甚至会写 `方案状态：\`Status: APPROVED BY HUMAN\``；
-        # 去掉装饰与内嵌标签后再做白名单前缀判定（硬熔断胶囊 hard-guard 即此形态）。
-        value="$(printf '%s' "$value" \
+        # 去掉装饰与内嵌标签后再做判定（硬熔断胶囊 hard-guard 即此形态）。
+        printf '%s\n' "$(printf '%s' "$value" \
             | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/[`*"]//g' \
                   -e 's/^[Ss][Tt][Aa][Tt][Uu][Ss][[:space:]]*:[[:space:]]*//' \
+                  -e 's/（/(/g' -e 's/）/)/g' \
             | tr '[:upper:]' '[:lower:]')"
-        grep -q -E "$DECISIONS_STATUS_WHITELIST_RE" <<< "$value" || return 0
     done < <(decisions_status_lines "$1")
+}
+
+decisions_is_vetoed() {
+    local value line_count=0
+    # 零个可识别状态行时：若文件仍含「状态/status」字样，说明状态写在未列举载体里（如表格
+    # `| 状态 | REJECTED |`），无法证明未否决 → Fail-Closed（#109 复审 P2）。
+    # 完全不含状态字样（如只在 frontmatter 写 title 的旧胶囊）保持原行为，不凭空阻断。
+    line_count="$(decisions_status_lines "$1" | grep -c . || true)"
+    if [[ "${line_count:-0}" -eq 0 ]]; then
+        if grep -q -i -E '状态|status' "$1" 2>/dev/null; then
+            return 0
+        fi
+        return 1
+    fi
+    while IFS= read -r value; do
+        grep -q -E "$DECISIONS_STATUS_WHITELIST_RE" <<< "$value" || return 0
+    done < <(decisions_status_values "$1")
     return 1
 }
 
-# 已批准：大小写无关 + 带词界，避免 `DISAPPROVED` 之类的子串误判为 APPROVED。
+# 已批准：对「值」做完整匹配，而不是对整行 grep APPROVED 子串（#109 复审 P0）。
+# 整行子串匹配会把 `PROPOSED (previously APPROVED)` / `APPROVED (superseded)` 判成批准——
+# 值必须以 approved( by human)? 开头，括注里不允许出现「未生效」语义。
+# 全角括号已在 decisions_status_values 里归一成半角（BSD grep 的括号表达式不按字符匹配全角）。
+DECISIONS_APPROVED_VALUE_RE='^approved([[:space:]]+by([[:space:]]+human)?)?[[:space:]]*(\([^)]*\))?[[:space:]]*$'
+# 本命令自己写的落款形态：`(operator@timestamp)`。操作者/时间可能包含任意词（如 legal@…），
+# 必须先认出这一形态，不能再拿保留语去误杀（#109 复审）。
+DECISIONS_STAMP_NOTE_RE='^\([^()[:space:]]+@[^()[:space:]]+\)$'
+# 非落款形态的括注才做保留/失效语义检查：`APPROVED (pending legal)`、`APPROVED (superseded)` 不放行。
+DECISIONS_APPROVED_NEGATION_RE='(pending|superseded|supersede|legal|reject|denied|deferred|hold|draft|proposed|否决|驳回|挂起|撤回|撤销|过期|未生效|待)'
 decisions_is_approved() {
-    decisions_status_lines "$1" | grep -q -i -E '(^|[^[:alnum:]_])APPROVED([^[:alnum:]_]|$)'
+    local value note
+    while IFS= read -r value; do
+        grep -q -E "$DECISIONS_APPROVED_VALUE_RE" <<< "$value" || continue
+        if [[ "$value" == *"("*")"* ]]; then
+            note="${value#*(}"
+            note="${note%)*}"
+            if ! printf '(%s)' "$note" | grep -q -E "$DECISIONS_STAMP_NOTE_RE"; then
+                if grep -q -E "$DECISIONS_APPROVED_NEGATION_RE" <<< "$note"; then
+                    continue
+                fi
+            fi
+        fi
+        return 0
+    done < <(decisions_status_values "$1")
+    return 1
 }
 
 # 「可审阅」= 除标题/分隔线外至少有一行正文；0 字节或只有标题的文件不得进入 Gate1 批准。
 decisions_has_content() {
+    # frontmatter 是元数据，不是「正文」：只有 `---` 块（如只写 status/title）而正文为空的
+    # 决策文件仍不得进入 Gate1 批准（#109 复审）。
     awk '
+        NR==1 && $0 ~ /^---[[:space:]\r]*$/ { fm=1; next }
+        fm==1 { if ($0 ~ /^---[[:space:]\r]*$/) fm=0; next }
         $0 !~ /^[[:space:]]*#/ && $0 !~ /^[[:space:]]*(---|===)[[:space:]]*$/ && NF { found=1; exit 0 }
         END { if (!found) exit 1 }
     ' "$1" 2>/dev/null
@@ -1573,13 +1610,17 @@ fs.writeFileSync(dst, text);
 const fs=require("fs");const file=process.argv[1],op=process.argv[2],ts=process.argv[3];
 const stamp="APPROVED BY HUMAN ("+op+"@"+ts+")";
 let text=fs.readFileSync(file,"utf8");
-const bullet=/^- \*\*Status\*\*: .*$/m;
-const hasBullet=bullet.test(text);
-if (hasBullet) text=text.replace(bullet,"- **Status**: "+stamp);
+// 落款必须覆盖解析器认识的**全部载体**（与 decisions_status_lines 同一集合），否则
+// `**Status**: PROPOSED` / `- **方案状态**：PROPOSED` / `> **状态**：PROPOSED` 会各自
+// 留下旧 PROPOSED，与新落款并存（#109 复审 P0：同一文件两种状态）。
+// 裸 `status:` 也算载体（解析器认它），与加粗载体同一遍替换，避免只改加粗行。
+const carrier=/^([ \t]*(?:>[ \t]*)*)(?:[-*][ \t]*)?(?:\*\*(Status|方案状态|状态|决策状态)\*\*[ \t]*[:：]|status[ \t]*:)[^\r\n]*/gim;
+let hitCount=0;
+text=text.replace(carrier,(m,prefix,label)=>{hitCount++;return prefix+(label?"- **Status**: ":"status: ")+stamp;});
 // frontmatter 胶囊（`---` 开头）必须在块内替换/新增 status 键；贴在 `---` 之前会写坏 YAML（#109 复审）。
-// 空 frontmatter（`---` 紧跟 `---`）同样必须在块内写 status；否则会落在首行 `---` 之前，
-// 恰好破坏 YAML（#109 复审 minor）。
-const fm=/^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?=\r?\n|$)/m.exec(text);
+// 首行必须是 `---` 才算 frontmatter：正文里的成对 `---` 分隔线不是 YAML 块（#109 复审 P2）。
+const hasFrontmatter=/^---[ \t]*\r?\n/.test(text);
+const fm=hasFrontmatter?/^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?=\r?\n|$)/m.exec(text):null;
 if (fm) {
   const nl=fm[0].includes("\r\n")?"\r\n":"\n";
   const body=fm[1].replace(/\r?\n$/,"");
@@ -1590,11 +1631,11 @@ if (fm) {
     // 否则会留一个陈旧值、形成同一文件两种状态（#109 复审 P3）。
     lines[idx]="status: "+stamp;
     text="---"+nl+lines.join(nl)+nl+"---"+text.slice(fm[0].length);
-  } else if (!hasBullet) {
+  } else if (hitCount===0) {
     lines.unshift("status: "+stamp);
     text="---"+nl+lines.join(nl)+nl+"---"+text.slice(fm[0].length);
   }
-} else if (!hasBullet) {
+} else if (hitCount===0) {
   text="- **Status**: "+stamp+"\n"+text;
 }
 fs.writeFileSync(file,text);
