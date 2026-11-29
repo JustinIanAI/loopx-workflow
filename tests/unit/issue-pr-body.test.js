@@ -406,7 +406,12 @@ test('pr create/update --issue 与 fix/issue-<n> 分支不一致 → fail-closed
 test('pr update --issue: 非法 --issue/--contract-impact 与 changed 缺 --adr 均 fail-closed', () => {
   const dir = sandbox.makeSandbox('issue-pr-update-');
   try {
-    sandbox.mockGh(dir, 'echo "[mock gh] $*"; exit 0');
+    // head 分支必须可读且指向同一 Issue：本用例验证的是参数校验，不是归属守卫。
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" && "$*" == *"headRefName"* ]]; then echo "fix/issue-49"; exit 0; fi',
+      'echo "[mock gh] $*"',
+      'exit 0'
+    ].join('\n'));
     execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
     const badIssue = sandbox.run(dir, ['pr', 'update', '115', '--issue', 'abc']);
     assert.strictEqual(badIssue.status, 1, `${badIssue.stdout}${badIssue.stderr}`);
@@ -761,6 +766,91 @@ test('pr update --issue 跟随 Issue 正文上调分级（旧标记 R1 + Issue �
     const found = /<!-- loopx-impact: (\{[^]*?\}) -->/.exec(body);
     assert.ok(found, body);
     assert.strictEqual(JSON.parse(found[1]).level, 'R2', 'Issue 上调后 PR 标记必须跟上');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr update --issue 显式 --impact 高于 Issue 声明是合法上调（不误判为降级）', () => {
+  const dir = sandbox.makeSandbox('issue-pr-impact-explicit-upgrade-');
+  try {
+    const bodyFile = path.join(dir, 'edited-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    const marker = {
+      level: 'R1', issue: 49, contract_impact: 'none',
+      adrs: [], regression: ['tests/unit/issues/issue-49.test.js'], rollback: 'revert'
+    };
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  if [[ "$*" == *"headRefName"* ]]; then echo "fix/issue-49"; exit 0; fi',
+      '  printf "%s" \'<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->\n<!-- loopx-impact: ' + JSON.stringify(marker) + ' -->\'',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "- **Impact**: R1"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then cat > "' + bodyFile + '"; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    // Issue 声明是下限：显式 R2 属于上调，必须允许，而不是报「低于 Issue 声明的 R1」。
+    const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49', '--impact', 'R2',
+      '--contract-rationale', '仅内部编排调整，公开契约未变']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    const found = /<!-- loopx-impact: (\{[^]*?\}) -->/.exec(body);
+    assert.ok(found, body);
+    assert.strictEqual(JSON.parse(found[1]).level, 'R2');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr update --issue 显式 --impact 低于 Issue 声明仍 fail-closed（即使标记原本更低）', () => {
+  const dir = sandbox.makeSandbox('issue-pr-impact-explicit-below-');
+  try {
+    const marker = {
+      level: 'R1', issue: 49, contract_impact: 'none',
+      adrs: [], regression: ['tests/unit/issues/issue-49.test.js'], rollback: 'revert'
+    };
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  if [[ "$*" == *"headRefName"* ]]; then echo "fix/issue-49"; exit 0; fi',
+      '  printf "%s" \'<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->\n<!-- loopx-impact: ' + JSON.stringify(marker) + ' -->\'',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "- **Impact**: R2"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49', '--impact', 'R1']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /低于 Issue #49 声明的 R2/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr update --issue 目标 PR 的 head 不是 fix/issue-<id> 且无绑定 → fail-closed', () => {
+  const dir = sandbox.makeSandbox('issue-pr-unbound-head-');
+  try {
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  if [[ "$*" == *"headRefName"* ]]; then echo "feature/other"; exit 0; fi',
+      '  printf "%s" "plain body without markers"',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "- **Impact**: R1"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /不属于 Issue #49/, '非 fix/issue-<id> 且未绑定 Goal 的 PR 不能被改写成 Issue 交付');
   } finally {
     sandbox.cleanup(dir);
   }

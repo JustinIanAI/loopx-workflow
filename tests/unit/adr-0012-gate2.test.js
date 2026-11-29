@@ -1045,6 +1045,22 @@ test('合入前回读 Issue 正文：PR 标记低于 Issue 声明的分级 → f
   } finally { h.cleanup(dir); }
 });
 
+test('Issue 声明的 impact 不可解析（R7 / R2x）→ 合入前 fail-closed，不能按较低标记放行', () => {
+  for (const declared of ['- **Impact**: R7\n', '- **Impact**: R2x\n']) {
+    const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19', issueBody: declared });
+    setImpact(dir, {
+      level: 'R1', issue: 19, contract_impact: 'none',
+      adrs: [], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+    });
+    try {
+      const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+      assert.strictEqual(r.status, 1, `${declared}${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, /impact 分级非法/, `Issue 声明 ${declared.trim()} 必须阻断而不是静默跳过`);
+      assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '', '非法分级必须在合入前阻断');
+    } finally { h.cleanup(dir); }
+  }
+});
+
 test('合入前读不到 Issue 正文 → fail-closed（不静默跳过核对）', () => {
   const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19', issueBody: '' });
   setImpact(dir, {

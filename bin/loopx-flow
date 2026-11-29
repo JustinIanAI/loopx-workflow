@@ -2487,14 +2487,32 @@ fs.writeFileSync(file, JSON.stringify({
                 fi
                 # Goal 继承：显式 --goal-id > 现有 PR 的 loopx-meta > 默认 issue-<id>-goal。
                 # 不继承会让一次仅改标题的 pr update 把权威 Goal 重绑到默认值（merge 优先采信 meta）。
+                local upd_prev_meta upd_meta_goal
+                upd_prev_meta="$(pr_meta_marker_json "$pr_id")" || {
+                    echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 loopx-meta，拒绝重绑 Goal。${NC}" >&2
+                    exit 1
+                }
+                upd_meta_goal="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (typeof d.goal_id === "string") process.stdout.write(d.goal_id); } catch (e) {}' "$upd_prev_meta")"
                 if [[ -z "$upd_goal" ]]; then
-                    local upd_prev_meta
-                    upd_prev_meta="$(pr_meta_marker_json "$pr_id")" || {
-                        echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 loopx-meta，拒绝重绑 Goal。${NC}" >&2
-                        exit 1
-                    }
-                    upd_goal="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (typeof d.goal_id === "string") process.stdout.write(d.goal_id); } catch (e) {}' "$upd_prev_meta")"
+                    upd_goal="$upd_meta_goal"
                     [[ -n "$upd_goal" ]] || upd_goal="issue-${upd_issue}-goal"
+                fi
+                # 非 fix/issue-<id> 的 head（feature/*、docs/* 等）没有分支层面的归属证明：
+                # 只有已有 loopx-meta 绑定 issue-<id>-goal，或正文本身已声明 issue:<id>，才允许重写。
+                # 否则一次 pr update 就能把无关 PR 改成 Issue 交付（Review 24 P2）。
+                if [[ ! "$upd_pr_head" =~ ^fix/issue-${upd_issue}$ ]]; then
+                    if [[ "$upd_meta_goal" != "issue-${upd_issue}-goal" ]]; then
+                        local upd_bind_marker upd_bind_issue
+                        upd_bind_marker="$(pr_impact_marker_json "$pr_id" "$upd_issue")" || {
+                            echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 正文，拒绝在无法核对 Issue 归属时重写。${NC}" >&2
+                            exit 1
+                        }
+                        upd_bind_issue="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && d.issue !== undefined) process.stdout.write(String(d.issue)); } catch (e) {}' "$upd_bind_marker")"
+                        if [[ "$upd_bind_issue" != "$upd_issue" ]]; then
+                            echo -e "${RED}[-] [FAIL-CLOSED] PR #$pr_id 的 head 分支 $upd_pr_head 不属于 Issue #${upd_issue}：既不是 fix/issue-${upd_issue}，也没有绑定 issue-$upd_issue-goal。${NC}" >&2
+                            exit 1
+                        fi
+                    fi
                 fi
                 # 继承顺序：显式参数 > 现有 PR 标记 > Issue 正文 > 默认值。
                 # 不继承会把已声明的 R2 静默重写成 R1 + contract_impact=none，并丢掉 rollback/adrs。
@@ -2524,13 +2542,16 @@ fs.writeFileSync(file, JSON.stringify({
                     local issue_rank="" current_rank=""
                     case "$upd_impact_parsed" in R0) issue_rank=0 ;; R1) issue_rank=1 ;; R2) issue_rank=2 ;; esac
                     case "$upd_impact" in R0) current_rank=0 ;; R1) current_rank=1 ;; R2) current_rank=2 ;; esac
+                    # Issue 声明是标记的下限，不是上限：显式 --impact 高于声明是合法上调，
+                    # 不能反过来被误判成「低于 Issue 声明」的降级（Review 24 P1）。
                     if [[ "$issue_rank" -gt "$current_rank" ]]; then
+                        if [[ "$upd_impact_explicit" == "true" ]]; then
+                            echo -e "${RED}[-] [FAIL-CLOSED] --impact ${upd_impact} 低于 Issue #$upd_issue 声明的 ${upd_impact_parsed}：不能降级。${NC}" >&2
+                            echo -e "    💡 显式分级只能等于或高于 Issue 声明的下行边界；要下调必须先修正 Issue 正文（ADR-0023）。" >&2
+                            exit 1
+                        fi
                         echo -e "    ${YELLOW}[WARN] Issue #$upd_issue 已上调为 ${upd_impact_parsed}，PR 标记随之上调（原 ${upd_impact:-未声明}）。${NC}" >&2
                         upd_impact="$upd_impact_parsed"
-                    elif [[ "$issue_rank" -lt "$current_rank" && "$upd_impact_explicit" == "true" ]]; then
-                        # 显式下调到 Issue 声明以下同样不允许（只能先改 Issue 正文）。
-                        echo -e "${RED}[-] [FAIL-CLOSED] --impact ${upd_impact} 低于 Issue #$upd_issue 声明的 ${upd_impact_parsed}：不能降级。${NC}" >&2
-                        exit 1
                     fi
                 fi
                 [[ -n "$upd_impact" ]] || upd_impact="R1"
@@ -2884,7 +2905,9 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
     // fail-closed；自然语言（如 "Impact: users cannot log in"）不是声明，忽略。
     const value = String(line[1] || "").toUpperCase();
     if (/^R[012]$/.test(value)) process.stdout.write(value);
-    else if (/^R\d+$/.test(value)) process.stdout.write(`INVALID:${line[1]}`);
+    // 形如 R7、R2x 这类「以 R+数字开头但不可解析」的 token 也是非法声明，
+    // 不能被当成自然语言静默忽略（Review 24 P1）。
+    else if (/^R\d/.test(value)) process.stdout.write(`INVALID:${line[1]}`);
   }
 });
 '
@@ -2984,6 +3007,12 @@ merge_enforce_issue_impact() {
                     echo -e "${RED}[-] [FAIL-CLOSED] PR 标记的 impact:${marker_level_now} 低于 Issue #$issue_id 声明的 ${issue_declared}：不能借改正文降级。${NC}" >&2
                     return 1
                 fi
+                ;;
+            INVALID:*)
+                # Issue 声明的分级不可解析（R7、R2x 等）时不能静默跳过对账，
+                # 否则 PR 可以用较低的 R1 标记绕过 R2 的 ADR/rollback 义务（Review 24 P1）。
+                echo -e "${RED}[-] [FAIL-CLOSED] Issue #$issue_id 的 impact 分级非法（${issue_declared#INVALID:}），无法核对 PR 标记是否被降级。${NC}" >&2
+                return 1
                 ;;
         esac
     fi
