@@ -1972,6 +1972,7 @@ review_run_docs_static() {
     local pr="$1" head="$2" base_ref merge_base accepted out rc marker body
     base_ref="$(gh pr view "$pr" --json baseRefName --jq .baseRefName 2>/dev/null || echo main)"
     git fetch -q origin "$base_ref" >/dev/null 2>&1 || true
+    git fetch -q origin "pull/$pr/head" >/dev/null 2>&1 || true
     merge_base="$(git merge-base "origin/$base_ref" "$head" 2>/dev/null || git merge-base "$base_ref" "$head" 2>/dev/null || true)"
     if [[ -z "$merge_base" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] 无法计算 $base_ref 与 $head 的 merge-base${NC}" >&2
@@ -2024,6 +2025,7 @@ review_emit_summary() {
     elif [[ "$docs_only" == "true" ]]; then
         local base_ref merge_base accepted
         base_ref="$(gh pr view "$pr" --json baseRefName --jq .baseRefName 2>/dev/null || echo main)"
+        git fetch -q origin "pull/$pr/head" >/dev/null 2>&1 || true
         merge_base="$(git merge-base "origin/$base_ref" "$head" 2>/dev/null || git merge-base "$base_ref" "$head" 2>/dev/null || true)"
         accepted="$(pr_adr_accepted_paths "$pr" "$head")"
         local -a extra=()
@@ -2034,10 +2036,8 @@ review_emit_summary() {
         set -e
         (( rc == 0 )) || { printf '%s\n' "$out" >&2; echo -e "${RED}[-] 文档静态检查未通过，拒绝生成 summary${NC}" >&2; return 1; }
         printf '%s\n' "$out" > "$tmp_evidence"
-    elif [[ -f "$PROJECT_ROOT/.loopx/gate-results.json" ]]; then
-        printf 'loopx-flow check gate-results.json (head=%s)\n' "$head" > "$tmp_evidence"
     else
-        echo -e "${RED}[-] [FAIL-CLOSED] 代码 PR 的 summary 需要证据：先运行 loopx-flow check，或传 --evidence <file>${NC}" >&2
+        echo -e "${RED}[-] [FAIL-CLOSED] 代码 PR 的 summary 必须用 --evidence <file> 提供绑定当前 head 的收据摘要；不接受未绑定 head 的本地 gate-results。${NC}" >&2
         return 1
     fi
     set +e
@@ -2077,6 +2077,7 @@ cmd_review() {
   --summary                      生成终局账本（ADR-0026 三轮上限后的唯一出口）
   --evidence <file>              summary 的修复核验证据（代码 PR 未提供时需已有 check 收据）
   --reports-file <json>          summary 使用人工整理的 reports 账本（历史 PR）
+  --legacy                       只与 --reports-file 一起用于 ADR-0026 之前的历史 PR
 
 空值、换行/空白/控制字符、非法 reasoning-effort 一律 Fail-Closed，不静默忽略。
 传给 CLI 的是原始模型 ID；declared_model 只发布产品家族名，不携带 router/gateway/endpoint。
@@ -2085,7 +2086,7 @@ HELPTXT
         exit 0
     fi
     shift || true
-    local summary_mode="false" docs_mode="auto" evidence_file="" reports_file=""
+    local summary_mode="false" docs_mode="auto" evidence_file="" reports_file="" legacy="false"
     local -a remaining=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -2094,6 +2095,7 @@ HELPTXT
             --full-review) docs_mode="full"; shift ;;
             --evidence) evidence_file="${2:-}"; shift 2 ;;
             --reports-file) reports_file="${2:-}"; shift 2 ;;
+            --legacy) legacy="true"; shift ;;
             *) remaining+=("$1"); shift ;;
         esac
     done
@@ -2132,6 +2134,10 @@ HELPTXT
     pr_is_docs_only "$pr_id" && docs_only="true" || true
 
     if [[ "$summary_mode" == "true" ]]; then
+        if [[ -n "$reports_file" && "$legacy" != "true" ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] --reports-file 只允许与 --legacy 一起用于历史 PR 迁移。${NC}" >&2
+            exit 1
+        fi
         review_emit_summary "$pr_id" "$head_oid" "$docs_only" "$evidence_file" "$reports_file"
         exit $?
     fi
@@ -2988,7 +2994,7 @@ ${upd_meta_marker}<!-- loopx-impact: ${upd_marker_json} -->"
                 echo -e "${RED}[-] [FAIL-CLOSED] 只能关闭自己创建的 PR（当前 ${me}，作者 ${author}）。${NC}" >&2
                 exit 1
             fi
-            printf '本 PR 由后续交付取代：%s\n\n<!-- loopx-superseded -->\n' "$reason" \
+            printf '本 PR 由后续交付取代：%s\n\n<!-- loopx-superseded-by -->\n' "$reason" \
                 | gh pr comment "$old_pr" --body-file - >/dev/null
             gh pr close "$old_pr" >/dev/null
             echo -e "${GREEN}[✓] PR #$old_pr 已标记 superseded 并关闭。${NC}"

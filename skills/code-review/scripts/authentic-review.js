@@ -1233,7 +1233,8 @@ function configuredMaxRounds(repoRoot) {
 function findingsFromPriorComments(comments, pr, headOid) {
   const reports = reviewGovernance.extractReports(comments, pr)
     .filter((r) => r.head && r.head !== String(headOid).toLowerCase());
-  if (!reports.length) return [];
+  // null = 找不到上轮报告（fail-closed）；[] = 上轮报告存在但没有 P0–P2（合法，继续审）。
+  if (!reports.length) return null;
   const latest = reports[reports.length - 1];
   return (latest.findings || [])
     .filter((f) => ['P0', 'P1', 'P2'].includes(String(f.severity)))
@@ -2361,12 +2362,13 @@ async function main() {
   const carryPath = o.carryoverFile || path.join(repoRoot, 'specs', 'features', feature, 'review-carryover.json');
   let priorFindings = loadPriorFindings(carryPath);
   if (!o.carryoverFile && !priorFindings.length && roundsBefore >= 1) {
-    priorFindings = findingsFromPriorComments(commentBodies, o.pr, headOid);
-    if (!priorFindings.length) {
+    const recovered = findingsFromPriorComments(commentBodies, o.pr, headOid);
+    if (recovered === null) {
       console.error('[NOT_VERIFIED] 已有上轮 review 报告，但取不到结构化 findings；禁止失忆重审。请用 --carryover-file 提供账本。');
       process.exit(1);
     }
-    console.log(`[i] 已从 GitHub 上轮报告恢复 ${priorFindings.length} 条 P0–P2 findings（ADR-0026 carryover）。`);
+    priorFindings = recovered;
+    console.log(`[i] 已从 GitHub 上轮报告恢复 ${priorFindings.length} 条未闭环 P0–P2 findings（ADR-0026 carryover）。`);
   }
   if (priorFindings.length && carryoverModifiedInDiff(carryPath, repoRoot)) {
     console.error('[NOT_VERIFIED] carryover 文件在本 PR 被修改，历史 findings 完整性不可信；请从私有 review artifact 提供。');
@@ -2583,7 +2585,8 @@ async function main() {
   // 机器可读 findings 标记：下一轮 carryover 与终局 summary 的唯一结构化来源（ADR-0026）。
   const carriedFindings = (carryover || [])
     .map((c, i) => {
-      const p = priorFindings[i];
+      const idx = Number.isInteger(c.finding_index) ? c.finding_index - 1 : i;
+      const p = priorFindings[idx];
       if (!p) return null;
       return {
         ...p,

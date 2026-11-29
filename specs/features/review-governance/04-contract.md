@@ -101,15 +101,20 @@ export function buildSummary(input: {
 | AC-1 | 纯 docs/specs PR 不调用模型，发布 `docs-static` 标记 | Story 1 | `tests/unit/docs-static-check.test.js` |
 | AC-2 | `AGENTS.md` 变更不被判 docs-only | Story 1 | `tests/unit/review-governance.test.js`、`tests/unit/review-governance-cli.test.js` |
 | AC-3 | 静态三项失败时非 0 且不发布标记 | Story 1 | `tests/unit/docs-static-check.test.js` |
-| AC-4 | `merge` 接受 docs-static 标记，拒绝“静态标记 + 代码文件” | Story 1 | `tests/unit/adr-0012-gate2.test.js` |
-| AC-5 | 第 2 轮自动继承上轮 P0–P2；P3 不继承 | Story 2 | `tests/unit/review-governance.test.js` |
-| AC-6 | 有上轮报告但无 findings 证据时非 0 | Story 2 | `tests/unit/review-governance.test.js` |
-| AC-7 | P3-only verdict 为 APPROVE 且不产生新轮 | Story 2 | `tests/unit/review-governance.test.js` |
+| AC-4 | `merge` 接受 docs-static 标记，拒绝“静态标记 + 代码文件” | Story 1 | partial：现有 merge 套件覆盖 review 标记通道；docs-static 分支待补专用用例 |
+| AC-5 | 第 2 轮自动继承上轮 P0–P2；P3 不继承 | Story 2 | `tests/unit/review-governance.test.js`（纯逻辑）；`authentic-review` 集成待补 |
+| AC-6 | 有上轮报告但无 findings 证据时非 0 | Story 2 | partial：逻辑已实现；空 findings 继续的集成用例待补 |
+| AC-7 | P3-only verdict 为 APPROVE 且不产生新轮 | Story 2 | `tests/unit/review-governance.test.js`（P3 分离/汇总）；`authentic-review` 集成待补 |
 | AC-8 | 第 4 次 review 非 0，提示 `--summary` | Story 3 | `tests/unit/review-governance-cli.test.js` |
 | AC-9 | summary 覆盖每轮 head；未闭环 P0–P2 时拒绝发布 | Story 3 | `tests/unit/review-governance.test.js` |
-| AC-10 | ≥2 轮时 merge 要求 APPROVE 或 summary | Story 3 | `tests/unit/adr-0012-gate2.test.js` |
+| AC-10 | ≥2 轮时 merge 要求 APPROVE 或 summary | Story 3 | partial：`review_gate_ok` 已实现；summary 分支待补专用 merge 用例 |
 | AC-11 | 同一 capsule/ADR 主题时 pr create 非 0；不同 ADR 不误伤 | Story 4 | `tests/unit/review-governance-cli.test.js` |
-| AC-12 | `--stack-on` 仅祖先提交放行；`supersede` 仅同作者 | Story 4 | `tests/unit/review-governance.test.js`、`tests/unit/review-governance-cli.test.js` |
+| AC-12 | `--stack-on` 仅祖先提交放行；`supersede` 仅同作者 | Story 4 | partial：主题键与祖先校验有 CLI 用例；`supersede` 同作者校验待补 |
+
+### Deferred verification（本 PR 明确保留）
+- AC-4/AC-10 的 docs-static 与 summary 分支：需要 mock `gh pr view --json comments/files` + merge 的最小夹具，下一增量补 `tests/unit/merge-review-gate.test.js`。
+- AC-5/AC-6/AC-7 的 `authentic-review.js` 集成：需要真实模型输出夹具；当前只覆盖纯逻辑与标记编解码。
+- AC-12 的 `pr supersede` 同作者校验：需要 mock `gh api user` 与 `gh pr view --json author`。
 
 ## 3. Scope
 - **in scope**：`bin/loopx-flow` 的 review/pr/merge/doctor 编排；`lib/review-governance.js`；`scripts/docs-static-check.js`；`skills/code-review/scripts/authentic-review.js` 的 findings 标记、carryover、P3、轮次硬门禁；ADR-0026、PRD、design、AGENTS.md；配置 `review.max_rounds`。

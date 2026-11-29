@@ -96,6 +96,29 @@ test('fails malformed table and unclosed fence', () => {
   assert.match(r.json.errors.join(';'), /围栏未闭合/);
 });
 
+test('reads the reviewed head tree, not the current working tree', () => {
+  const { dir, base } = makeRepo({ 'docs/a.md': '# A\n' });
+  fs.writeFileSync(path.join(dir, 'docs/a.md'), '# A\n\n[bad](missing.md)\n');
+  sh(dir, ['add', '-A']);
+  sh(dir, ['commit', '-qm', 'bad head']);
+  const head = sh(dir, ['rev-parse', 'HEAD']);
+  // 评审者在工作树里“修好”该文件，但被审 head 仍然有死链：必须失败。
+  fs.writeFileSync(path.join(dir, 'docs/a.md'), '# A\n\n[ok](a.md)\n');
+  const r = run(dir, base, head);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.json.errors.join(';'), /死链/);
+});
+
+test('accepts ADR status followed by a parenthetical note', () => {
+  const { dir, base } = makeRepo({ 'docs/adr/0098-x.md': '- **状态**：Proposed（待 Gate2）\n- **日期**：2026-11-29\n' });
+  fs.appendFileSync(path.join(dir, 'docs/adr/0098-x.md'), '\n');
+  sh(dir, ['add', '-A']);
+  sh(dir, ['commit', '-qm', 'adr']);
+  const head = sh(dir, ['rev-parse', 'HEAD']);
+  const r = run(dir, base, head);
+  assert.strictEqual(r.code, 0, JSON.stringify(r.json));
+});
+
 test('returns 3 when the diff contains code', () => {
   const { dir, base } = makeRepo({ 'docs/a.md': '# A\n' });
   fs.writeFileSync(path.join(dir, 'bin.js'), 'console.log(1)\n');

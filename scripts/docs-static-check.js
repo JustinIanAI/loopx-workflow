@@ -36,8 +36,23 @@ function isDocs(p) {
   return /^(docs|specs)\/.+\.md$/.test(p);
 }
 
-function read(repo, rel) {
-  return fs.readFileSync(path.join(repo, rel), 'utf8');
+function read(repo, head, rel) {
+  // 必须读被审 head 的内容，不能读当前工作树：评审者可能在 main 检出上审他人 PR。
+  return execFileSync('git', ['-C', repo, 'show', `${head}:${rel}`], { encoding: 'utf8' });
+}
+
+function existsAt(repo, head, rel) {
+  try {
+    execFileSync('git', ['-C', repo, 'cat-file', '-e', `${head}:${rel}`], { stdio: 'ignore' });
+    return true;
+  } catch (_) { return false; }
+}
+
+function listAt(repo, head, dir) {
+  try {
+    return execFileSync('git', ['-C', repo, 'ls-tree', '--name-only', `${head}:${dir}`], { encoding: 'utf8' })
+      .split(/\r?\n/).filter(Boolean);
+  } catch (_) { return []; }
 }
 
 function relTargets(text) {
@@ -53,11 +68,11 @@ function splitLink(target) {
   return hash >= 0 ? target.slice(0, hash) : target;
 }
 
-function checkAdr(repo, files, accepted) {
+function checkAdr(repo, head, files, accepted) {
   const errors = [];
   for (const f of files.filter((p) => p.startsWith('docs/adr/') && p.endsWith('.md'))) {
-    const text = read(repo, f);
-    const statusM = text.match(/^\s*-\s*\*\*状态\*\*\s*[:：]\s*(\S+)/m);
+    const text = read(repo, head, f);
+    const statusM = text.match(/^\s*-\s*\*\*状态\*\*\s*[:：]\s*([^\s（(，,]+)/m);
     if (!statusM) {
       errors.push(`${f}: 缺少 "- **状态**：" 行`);
       continue;
@@ -75,23 +90,21 @@ function checkAdr(repo, files, accepted) {
   return errors;
 }
 
-function checkRefs(repo, files) {
+function checkRefs(repo, head, files) {
   const errors = [];
-  const prdPath = path.join(repo, 'docs/prd/loopx-workflow.md');
-  const prd = fs.existsSync(prdPath) ? fs.readFileSync(prdPath, 'utf8') : '';
-  const adrDir = path.join(repo, 'docs/adr');
-  const adrFiles = fs.existsSync(adrDir) ? fs.readdirSync(adrDir) : [];
+  const prd = existsAt(repo, head, 'docs/prd/loopx-workflow.md') ? read(repo, head, 'docs/prd/loopx-workflow.md') : '';
+  const adrFiles = listAt(repo, head, 'docs/adr');
   for (const f of files) {
-    const text = read(repo, f);
+    const text = read(repo, head, f);
     for (const raw of relTargets(text)) {
       const target = splitLink(raw);
       if (!target || /^(https?:|mailto:|#)/i.test(target)) continue;
-      const resolved = path.resolve(repo, path.dirname(f), target);
-      if (!resolved.startsWith(repo)) {
+      const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(f), target));
+      if (resolved.startsWith('..')) {
         errors.push(`${f}: 链接越出仓库 "${raw}"`);
         continue;
       }
-      if (!fs.existsSync(resolved)) errors.push(`${f}: 死链 "${raw}"`);
+      if (!existsAt(repo, head, resolved)) errors.push(`${f}: 死链 "${raw}"`);
     }
     for (const m of text.matchAll(/\bADR-(\d{4})\b/g)) {
       if (!adrFiles.some((name) => name.startsWith(`${m[1]}-`))) {
@@ -106,10 +119,10 @@ function checkRefs(repo, files) {
   return errors;
 }
 
-function checkMarkdown(repo, files) {
+function checkMarkdown(repo, head, files) {
   const errors = [];
   for (const f of files) {
-    const text = read(repo, f);
+    const text = read(repo, head, f);
     const lines = text.split(/\r?\n/);
     const fences = lines.filter((l) => /^\s*(```|~~~)/.test(l));
     if (fences.length % 2 !== 0) errors.push(`${f}: 代码围栏未闭合（${fences.length} 个）`);
@@ -165,9 +178,9 @@ function main() {
     return 3;
   }
 
-  const adrErrors = checkAdr(repo, changed, accepted);
-  const refErrors = checkRefs(repo, changed);
-  const mdErrors = checkMarkdown(repo, changed);
+  const adrErrors = checkAdr(repo, head, changed, accepted);
+  const refErrors = checkRefs(repo, head, changed);
+  const mdErrors = checkMarkdown(repo, head, changed);
   const checks = [
     { id: 'adr_metadata', status: adrErrors.length ? 'fail' : 'pass', detail: adrErrors.join('; ') || `${changed.filter((p) => p.startsWith('docs/adr/')).length} 个 ADR` },
     { id: 'cross_refs', status: refErrors.length ? 'fail' : 'pass', detail: refErrors.join('; ') || '所有相对链接与编号引用可解析' },
