@@ -4195,6 +4195,21 @@ process.stdout.write(codes.map((code) => String(code)).join(", "));
     echo -e "    ${GREEN}[✓] LoopX 因果路由裁决: ${BOLD}$route${NC}${GREEN}${reason_codes:+ ($reason_codes)}${NC}"
     case "$route" in
         fix_pr)
+            # 工作区守卫必须覆盖所有写路径，并排在首次写入之前：--init-goal 会 bootstrap +
+            # configure-goal 写 Goal 状态，--execute 还会建分支并写 domain state。任何写入之前
+            # 先证明工作区干净（Review 23：此前 --init-goal 先写、脏树守卫后跑）。
+            if [[ "$execute" == "true" || "$init_goal" == "true" ]]; then
+                local dirty
+                if ! dirty="$(git -C "$project_root" status --porcelain -- . ':(exclude).loopx' 2>/dev/null)"; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] 无法读取工作区状态（git status 失败），不能证明工作区干净，任何 LoopX 写入已阻断。${NC}" >&2
+                    exit 1
+                fi
+                if [[ -n "$dirty" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] --init-goal/--execute 要求工作区干净：请先提交或暂存改动。${NC}" >&2
+                    printf '%s\n' "$dirty" >&2
+                    exit 1
+                fi
+            fi
             if [[ "$init_goal" == "true" ]]; then
                 [[ -n "$goal_id" ]] || goal_id="issue-$issue_id-goal"
                 issue_ensure_goal "$goal_id" "$issue_title" "$project_root" || exit 1
@@ -4203,20 +4218,6 @@ process.stdout.write(codes.map((code) => String(code)).join(", "));
                 echo -e "${RED}[-] [FAIL-CLOSED] --execute 需要 --goal-id <gid> 或 --init-goal：Issue 修复必须绑定每 Issue Goal。${NC}" >&2
                 echo -e "    💡 修复: loopx-flow issue $issue_id --init-goal  或  loopx-flow issue $issue_id --goal-id issue-$issue_id-goal --execute" >&2
                 exit 1
-            fi
-            # --execute 会建分支并可能写 domain state：脏树必须在任何 LoopX 写入之前阻断
-            # （放在 workflow-plan 之后会让失败发生在已落盘之后，Review 21）。
-            if [[ "$execute" == "true" ]]; then
-                local dirty
-                if ! dirty="$(git -C "$project_root" status --porcelain -- . ':(exclude).loopx' 2>/dev/null)"; then
-                    echo -e "${RED}[-] [FAIL-CLOSED] 无法读取工作区状态（git status 失败），--execute 不能证明工作区干净。${NC}" >&2
-                    exit 1
-                fi
-                if [[ -n "$dirty" ]]; then
-                    echo -e "${RED}[-] [FAIL-CLOSED] --execute 要求工作区干净：请先提交或暂存改动。${NC}" >&2
-                    printf '%s\n' "$dirty" >&2
-                    exit 1
-                fi
             fi
             # 显式 --goal-id 也必须已登记且启用 change-quality：否则问题要推迟到 check 才暴露，
             # 而 --execute 已经建了分支、写了 domain state（Review 21）。

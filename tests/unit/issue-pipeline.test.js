@@ -343,6 +343,42 @@ test('7. --execute refuses a dirty worktree before creating the branch', () => {
   }
 });
 
+test('7b. --init-goal --execute on a dirty worktree writes nothing (guard precedes bootstrap)', () => {
+  const dir = setup();
+  try {
+    sandbox.write(dir, 'dirty.txt', 'uncommitted\n');
+    const res = run(dir, ['issue', '123', '--init-goal', '--execute']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /工作区干净/);
+    const log = calls(dir);
+    // 守卫必须早于 --init-goal 的 bootstrap/configure-goal：否则脏树也会留下已登记的 Goal。
+    assert.doesNotMatch(log, /bootstrap/);
+    assert.doesNotMatch(log, /configure-goal/);
+    assert.doesNotMatch(log, /workflow-plan/);
+    assert.doesNotMatch(log, /caller-repo-branch/);
+    // sandbox 预置了空 registry，但脏树守卫之前不得登记任何 Goal。
+    const registry = JSON.parse(fs.readFileSync(path.join(dir, '.loopx/registry.json'), 'utf8'));
+    assert.deepStrictEqual(registry.goals, [], '脏树不得写出 Goal 登记');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('7c. --init-goal alone also requires a clean worktree', () => {
+  const dir = setup();
+  try {
+    sandbox.write(dir, 'dirty.txt', 'uncommitted\n');
+    const res = run(dir, ['issue', '123', '--init-goal']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /工作区干净/);
+    const log = calls(dir);
+    assert.doesNotMatch(log, /bootstrap/);
+    assert.doesNotMatch(log, /configure-goal/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('8. comment_only and triage_only never plan or create a branch', () => {
   for (const route of ['comment_only', 'triage_only']) {
     const dir = setup();
