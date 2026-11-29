@@ -428,6 +428,15 @@ test('5. Missing loopx 2.3.x can never report overall_status=passed (harness gap
   assert.ok(proof.triage.harness_gap.length >= 1, 'verified_unreachable must be recorded as a harness_gap');
   assert.ok(proof.triage.harness_gap.some((gap) => gap.includes('cli-todo-managed-canary')));
   assert.strictEqual(proof.triage.outcome, 'changed', 'A harness gap must not be triaged as clean');
+
+  // Coverage regression (PR #75 review risk 1): the Gate 1 steps run against the
+  // Contract Fake installed in the sandbox, so a host WITHOUT real loopx must
+  // still execute (and pass) them. Only the real-loopx canary may degrade.
+  for (const id of ['cli-help-surface', 'cli-init-and-subdir-anchor', 'cli-feature-and-gate1-negative', 'cli-gate1-approve-and-tamper-detect']) {
+    const step = proof.steps.find((s) => s.id === id);
+    assert.strictEqual(step.status, 'passed', `${id} must stay passed without a real loopx (it only needs the Contract Fake)`);
+  }
+  assert.strictEqual(proof.triage.harness_gap.length, 1, 'only the real-loopx canary may be a harness gap');
 });
 
 test('6. Dirty source workspace fails closed; source binding matches the exact committed head', () => {
@@ -536,6 +545,57 @@ test('8. Installed-but-unsupported loopx version reports verified_unreachable (n
   assert.match(obs, /unsupported/i, 'unsupported version must be reported as unsupported');
   assert.match(obs, /2\.4\.0/, 'unsupported version must name the detected version');
   assert.doesNotMatch(obs, /not installed/i, 'unsupported version must not be misreported as not installed');
+
+  // Same coverage regression as test 5: an unsupported host loopx must not
+  // disable the Contract Fake driven Gate 1 steps.
+  for (const id of ['cli-feature-and-gate1-negative', 'cli-gate1-approve-and-tamper-detect']) {
+    const step = proof.steps.find((s) => s.id === id);
+    assert.strictEqual(step.status, 'passed', `${id} must stay passed with an unsupported host loopx`);
+  }
+  assert.strictEqual(proof.triage.harness_gap.length, 1, 'only the real-loopx canary may be a harness gap');
+});
+
+// PR #75 review risk 4: an ad-hoc `--output-dir` INSIDE the caller repo must be
+// idempotent on a second run. Without the output-dir exclusion in the dirty
+// check, run 1's untracked Proof is seen as dirty input and run 2 fails closed.
+test('10. Ad-hoc in-repo --output-dir re-run is idempotent (untracked Proof never blocks the next run)', (t) => {
+  const outsideDirty = outsideProofDirtyCount();
+  if (outsideDirty > 0) {
+    t.skip(`ad-hoc output-dir Prove skipped: ${outsideDirty} dirty file(s) OUTSIDE the proof dir (local drafts); run on a clean tree (CI)`);
+    return;
+  }
+
+  const scratchRoot = makeScratch('vh-prove-adhoc-');
+  const adHocOutDir = path.join(PROJECT_ROOT, 'specs/features/verification-harness', `.adhoc-proof-${process.pid}-${Date.now()}`);
+  const env = {
+    ...process.env,
+    LOOPX_TMP_DIR: path.join(scratchRoot, 'loopx-tmp'),
+    LOOPX_USAGE_PING: '0',
+  };
+  try {
+    for (const run of [1, 2]) {
+      const res = spawnSync(process.execPath, [PROVE_SCRIPT, '--output-dir', adHocOutDir], {
+        cwd: PROJECT_ROOT,
+        encoding: 'utf8',
+        timeout: 60000,
+        env,
+      });
+      assert.strictEqual(
+        res.status,
+        0,
+        `Run ${run} into an ad-hoc in-repo dir must succeed (status=${res.status}):\n${res.stderr}`
+      );
+      assert.strictEqual(fs.existsSync(path.join(adHocOutDir, 'cli-surface-proof.json')), true);
+    }
+    // The ad-hoc dir is untracked by design; the guarantee under test is that
+    // it never enters the source binding or blocks a re-run, not that it is
+    // invisible to `git status`.
+    const proof = JSON.parse(fs.readFileSync(path.join(adHocOutDir, 'cli-surface-proof.json'), 'utf8'));
+    assert.ok(isHex64(proof.scope_fingerprint), 'ad-hoc Proof must still bind the committed content-addressed source scope');
+  } finally {
+    fs.rmSync(adHocOutDir, { recursive: true, force: true });
+  }
+  assert.strictEqual(fs.existsSync(adHocOutDir), false, 'ad-hoc output dir must be cleaned up by the test');
 });
 
 test('9. Freshness guard survives squash/merge (content-addressed scope_fingerprint, no false positive)', () => {
