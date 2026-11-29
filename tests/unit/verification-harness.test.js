@@ -22,6 +22,10 @@
  *      `contract_revision` are present (content-addressed, stable across
  *      squash/merge), and `overall_status` is derived from steps (missing
  *      `loopx 2.3.x` can never report `passed`).
+ *   6. Coverage split (PR #75 R8): the Gate 1 steps (3/4) run on the Contract
+ *      Fake and must stay `passed` even when the host has no real loopx; only
+ *      the real-loopx canary may degrade. An ad-hoc in-repo `--output-dir` is
+ *      idempotent across re-runs.
  */
 const { test, after } = require('node:test');
 const assert = require('node:assert');
