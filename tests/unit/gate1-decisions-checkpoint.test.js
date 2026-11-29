@@ -209,6 +209,10 @@ const NEGATIVE_DECISIONS = [
   ['引用块载体否决', '# Decisions\n\n> **方案状态**：已否决（人类驳回）\n\n- D1: 否决\n'],
   // 未列举载体（表格）不能静默放行：零个可识别状态行必须 fail-closed，禁止落款覆盖否决。
   ['表格载体无状态行', '# Decisions\n\n| 状态 | REJECTED |\n| --- | --- |\n\n- D1: 否决\n'],
+  // 混合载体（#109 复审 P1）：一行可识别 PROPOSED 不能掩护另一行未识别的 REJECTED。
+  ['表格 REJECTED 与 PROPOSED 并存', '# Decisions\n\n- **Status**: PROPOSED\n\n| 状态 | REJECTED |\n| --- | --- |\n\n- D1: 混合载体\n'],
+  ['标题载体否决与 PROPOSED 并存', '# Decisions\n\n- **Status**: PROPOSED\n\n### 状态：已否决\n\n- D1: 混合载体\n'],
+  ['加号载体 REJECTED 与 PROPOSED 并存', '# Decisions\n\n- **Status**: PROPOSED\n\n+ **Status**: REJECTED\n\n- D1: 混合载体\n'],
 ];
 
 for (const [label, decisions] of NEGATIVE_DECISIONS) {
@@ -255,6 +259,8 @@ const GATE_CASES = [
   ['proposed 含 APPROVED 括注', '---\nstatus: PROPOSED (previously APPROVED)\n---\n\n# Decisions\n', false],
   ['approved 括注待法律复核', '---\nstatus: APPROVED (pending legal)\n---\n\n# Decisions\n', false],
   ['approved 已被取代', '- **Status**: APPROVED (superseded)\n', false],
+  // 带修订要求的括注不得被当作批准（#109 复审 P1）。
+  ['approved 待修订', '- **Status**: APPROVED (needs revision)\n', false],
   // 保留语检查只作用于非落款形态的括注：`(operator@timestamp)` 是命令自己的落款，
   // 操作者账号里含 pending 之类的词不得被误杀（#109 复审）。
   ['落款形态操作者含保留词', '- **Status**: APPROVED BY HUMAN (pending@2026-11-28)\n', true],
