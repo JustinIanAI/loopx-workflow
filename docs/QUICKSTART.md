@@ -68,6 +68,7 @@ bin/loopx-flow approve contract order-checkout
    # 若为高危并发/持久化场景，选配唤起阿里 OCR 深度审计
    bin/loopx-flow check --with-ocr
    ```
+   > `check` 只在干净工作区上执行（收据绑定已提交 `HEAD`），并且每次运行都会写回 `05-evidence.md` 与 `.loopx/state/gate-results-*.json`。因此「先 `check` → 再改 → 再 `check`」的循环必须先提交（或 `git stash`）上一次的改动，否则第二次会以 `[-] [FAIL-CLOSED] 工作区不干净` 阻断。
 
 ### 第 4 步：发起 PR 与交付审查
 ```bash
