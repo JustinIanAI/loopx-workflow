@@ -129,6 +129,10 @@ test('REVIEW_RETRY_BUDGET_MS 小于单次预算时，首轮也被裁到该上限
     const first = log.match(/attempt=1\b[^\n]*event=start[^\n]*timeout_ms=(\d+)/);
     assert.ok(first, '首轮必须留下 start 记录');
     assert.strictEqual(Number(first[1]), 300, '首轮超时必须等于总预算上限');
+    // 生效值被裁剪时，配置值仍必须可从同一条 start 行读回（#105 复审：设计文档指向核对配置值）。
+    const configured = log.match(/attempt=1\b[^\n]*event=start[^\n]*configured_timeout_ms=(\d+)/);
+    assert.ok(configured, 'start 行必须记录 configured_timeout_ms');
+    assert.strictEqual(Number(configured[1]), 1000, 'configured_timeout_ms 必须是配置值，不是裁剪后的生效值');
     const exhausted = log.match(/event=retry_budget_exhausted[^\n]*min_retry_timeout_ms=(\d+)[^\n]*reason=insufficient_remaining_budget/);
     assert.ok(exhausted, '剩余额度不足时必须按退化下限停机并记录原因');
   } finally { sbx.restore(); }

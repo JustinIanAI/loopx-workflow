@@ -507,7 +507,7 @@ async function runStageWithState(options) {
       resumed: sameIdentity,
     });
     appendPipelineLog(repoRoot, pr,
-      `stage=${stage} attempt=${attempt} event=start head=${headOid} prompt_sha256=${promptSha} timeout_ms=${attemptTimeoutMs} deadline_at=${new Date(startedMs + attemptTimeoutMs).toISOString()}`);
+      `stage=${stage} attempt=${attempt} event=start head=${headOid} prompt_sha256=${promptSha} configured_timeout_ms=${budgetMs} timeout_ms=${attemptTimeoutMs} deadline_at=${new Date(startedMs + attemptTimeoutMs).toISOString()}`);
 
     const hb = startStageHeartbeat(repoRoot, pr, stage, attempt, startedMs, heartbeatIntervalMs);
     let run;
