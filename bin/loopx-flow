@@ -984,11 +984,15 @@ find_gate1_independent_comment() {
 
 # ADR-0019：当前分支对应的 open PR（Gate1/Gate2 GitHub 签名路径使用）。
 # 兼容 feat/* 与 feature/* 分支名，不要求 Draft——授权事实来自评论本身，而不是 PR 展示状态。
+# 第二个参数是 jq 过滤器（默认取 PR 编号），调用方可按需取 url / headRefOid，避免另建读回口径。
 current_branch_pr() {
+    local jq="${1:-.[0].number // empty}"
     local branch
-    branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
+    # 分支名必须同样在 PROJECT_ROOT 下解析：调用方 cwd 可能是另一个 worktree/子仓库，
+    # 用 cwd 取分支会与下面的 gh pr list / git rev-parse HEAD 口径不一致（#104 复审 P3）。
+    branch="$(git -C "$PROJECT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
     [[ -n "$branch" && "$branch" != "HEAD" ]] || return 1
-    gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty' 2>/dev/null | head -n1
+    (cd "$PROJECT_ROOT" && gh pr list --head "$branch" --state open --json number,url,headRefOid,baseRefName --jq "$jq" 2>/dev/null) | head -n1
 }
 
 # ADR-0019：解析 PR 对应 feature。优先 feature/<name> 分支，其次 PR body 的 loopx-meta goal_id（<feature>-goal）。
@@ -1984,7 +1988,7 @@ HELPTXT
                     --draft)
                         draft="true"; shift ;;
                     --no-draft)
-                        draft="false"; shift ;;
+                        draft="false"; no_draft_explicit=1; shift ;;
                     *)
                         if [[ -z "$feature" ]]; then
                             feature="$1"
@@ -2016,6 +2020,75 @@ HELPTXT
 
             if [[ -z "$title" ]]; then
                 title="feat(${feature}): implement ${feature} aligned with PR #7545 protocol"
+            fi
+
+            # 幂等读回：上一次 create 可能已在服务端成功、本地却判定失败（超时/连接中断），
+            # 此时已写入 presentation=pending；而重跑 gh pr create 会因分支已有 PR 必然失败，
+            # 标记永远清不掉 → Gate1 被永久阻断。所以先读回既有 PR，有则视为已发布。
+            # 读回必须绑定**本地 HEAD**：否则分支上任何无关的 open PR 都能静默清掉标记，
+            # 把「人工发现的停点」换成「自动放行」（#104 评审）。
+            local existing_pr_url="" existing_pr_head=""
+            if [[ -n "$current_branch" ]]; then
+                local existing_pr_row=""
+                local existing_pr_row="" existing_pr_rest="" existing_pr_base=""
+                existing_pr_row="$(current_branch_pr '.[0] // {} | "\(.url // "")\t\(.headRefOid // "")\t\(.baseRefName // "")"' || true)"
+                existing_pr_url="${existing_pr_row%%$'\t'*}"
+                existing_pr_rest="${existing_pr_row#*$'\t'}"
+                existing_pr_head="${existing_pr_rest%%$'\t'*}"
+                existing_pr_base="${existing_pr_rest#*$'\t'}"
+                [[ "$existing_pr_base" == "$existing_pr_rest" ]] && existing_pr_base=""
+                # 同一 head 可以同时有指向不同 base 的 open PR（`--base develop` 与既有 main PR 并存）。
+                # 读回必须按 base 匹配，否则会退出 0 却什么都没建、还把 --base 列成「未应用参数」（#104 复审 P3）。
+                if [[ -n "$existing_pr_url" && -n "$existing_pr_base" && "$existing_pr_base" != "$base" ]]; then
+                    echo -e "${YELLOW}[i] 分支 $current_branch 已有指向 base=$existing_pr_base 的 open PR，与请求的 base=$base 不同；不视为已发布，继续创建。${NC}" >&2
+                    existing_pr_url=""
+                    existing_pr_head=""
+                fi
+            fi
+            if [[ -n "$existing_pr_url" ]]; then
+                # 错配防护：分支 feature/foo 上的 PR 不能被当作 feature=bar 的展示（会清错标记）。
+                local branch_feature=""
+                # feat/* 与 feature/* 同为特性分支命名（本仓库两者并存），fix/* 不参与展示但同样护住不误清标记。
+                if [[ "$current_branch" =~ ^(feature|feat|fix)/(.+) ]]; then branch_feature="${BASH_REMATCH[2]}"; fi
+                # 无法从分支名解析 feature 时不得跳过守卫：否则 chore/*、docs/*、release/* 分支上
+                # 任何同 HEAD 的 open PR 都能清掉任意请求 feature 的 pending 标记（#104 复审 P2）。
+                if [[ -z "$branch_feature" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] 无法从当前分支 ${current_branch:-<unknown>} 解析 feature（期望 feature/<name>、feat/<name> 或 fix/<name>）${NC}" >&2
+                    echo -e "    拒绝把该分支上的 PR 视为 $feature 的规格包展示，pending 标记保持不变。" >&2
+                    exit 1
+                fi
+                if [[ -n "$feature" && "$branch_feature" != "$feature" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] 当前分支 ${current_branch} 对应 feature=${branch_feature}，与请求的 feature=${feature} 不一致${NC}" >&2
+                    echo -e "    拒绝把该 PR 视为 $feature 的规格包展示。请检出 $feature 的分支，或显式指定正确的特性名。" >&2
+                    # 受控恢复：跨名分支（如 fix/issue-N 承载胶囊）无法由命令自动确认归属，只能人工核对后清标记。
+                    echo -e "    如已人工确认该 open PR 就是 $feature 的展示（例如胶囊挂在 fix/issue-N 分支），可删除 $(presentation_state_file "$feature") 后直接重跑 loopx-flow approve contract ${feature}；本命令的错配守卫不会因删标记而放行，也不会跨 feature 自动清标记。" >&2
+                    exit 1
+                fi
+                local local_head=""
+                local_head="$(cd "$PROJECT_ROOT" && git rev-parse HEAD 2>/dev/null || echo '')"
+                if [[ -z "$existing_pr_head" || "$existing_pr_head" != "$local_head" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] 分支 $current_branch 的 open PR 头 ${existing_pr_head:-<unknown>} 与本地 HEAD ${local_head:-<unknown>} 不一致${NC}" >&2
+                    echo -e "    先推送本地提交（git push）再重跑；若该 PR 不属于本特性，请在对应分支上操作。" >&2
+                    exit 1
+                fi
+                # feature 在入口已强制非空（下面的空 feature 分支不可达，已按反熵增删除）。
+                rm -f "$(presentation_state_file "$feature")"
+                echo -e "${YELLOW}[i] 分支 $current_branch 已有可读 PR（head=${local_head:0:12}），视为 presentation 已完成；已清除 pending 标记。${NC}" >&2
+                echo -e "${GREEN}[✓] PR 已存在: ${existing_pr_url}${NC}"
+                # 重入不重建 PR：明确列出被忽略的参数，避免调用方以退出码 0 推断参数已生效。
+                local -a ignored_args=()
+                # base 只有「未能确认与既有 PR 一致」时才算未应用；已按 baseRefName 匹配则不得误报。
+                [[ "$base" != "main" && "$existing_pr_base" != "$base" ]] && ignored_args+=("--base $base")
+                [[ "$draft" == "true" ]] && ignored_args+=("--draft")
+                # 既有 PR 已存在时 --no-draft 同样不生效（Draft PR 需在页面手动标记 ready），必须披露。
+                [[ "${no_draft_explicit:-0}" == "1" ]] && ignored_args+=("--no-draft")
+                [[ "$title" != "feat(${feature}): implement ${feature} aligned with PR #7545 protocol" ]] && ignored_args+=("--title")
+                [[ ${#passthru_args[@]} -gt 0 ]] && ignored_args+=("${passthru_args[*]}")
+                if [[ ${#ignored_args[@]} -gt 0 ]]; then
+                    echo -e "${YELLOW}[!] 既有 PR 未应用参数: ${ignored_args[*]}；如需变更请直接编辑该 PR。${NC}" >&2
+                fi
+                echo "presentation=published"
+                return 0
             fi
 
             local pr_body

@@ -136,6 +136,146 @@ exit 0
   } finally { h.cleanup(dir); }
 });
 
+// 读回口径是 `gh pr list --json ...,headRefOid` + jq `"url\theadRefOid"`；
+// mock 用真实 HEAD 模拟「PR 头 == 本地 HEAD」，与生产同形。
+function replayGhMock(dir, headExpr = '"$(git rev-parse HEAD)"', opts = {}) {
+  const base = opts.base || 'main';
+  const createFails = opts.createFails !== false;
+  h.mockGh(dir, `if [[ "$1" == "api" && "$2" == "user" ]]; then echo "executor"; exit 0; fi
+if [[ "$1" == "pr" && "$2" == "list" ]]; then
+  # 收紧 mock：生产读回必须取 headRefOid/baseRefName 并带 jq 过滤器；换成只认 url 的口径要让用例变红。
+  [[ "$*" == *headRefOid* && "$*" == *baseRefName* && "$*" == *"--jq"* ]] || { echo "mock: pr list 缺少 headRefOid/baseRefName/--jq: $*" >&2; exit 64; }
+  printf 'https://github.com/o/r/pull/12\\t%s\\t${base}\\n' ${headExpr}
+  exit 0
+fi
+if [[ "$1" == "pr" && "$2" == "create" ]]; then ${createFails ? 'echo "a pull request for branch already exists" >&2; exit 1;' : 'echo "https://github.com/o/r/pull/34"; exit 0;'} fi
+exit 0
+`);
+}
+
+function pendingMarker(dir, feature = FEATURE) {
+  const marker = path.join(dir, '.loopx/presentation', feature + '.json');
+  fs.mkdirSync(path.dirname(marker), { recursive: true });
+  fs.writeFileSync(marker, JSON.stringify({ schema_version: 'loopx_flow_presentation_v0', feature, presentation: 'pending' }, null, 2));
+  return marker;
+}
+
+test('pr create 读回既有 PR → 清除 pending 标记并成功（重跑不再永久阻断 Gate1）', () => {
+  const dir = h.makeSandbox('gate1-draftreplay-');
+  try {
+    h.writeCapsule(dir, FEATURE);
+    h.writeConfig(dir, 'independent');
+    execFileSync('git', ['checkout', '-q', '-b', `feature/${FEATURE}`], { cwd: dir, stdio: 'ignore' });
+    replayGhMock(dir, undefined, { base: 'develop' });
+
+    // 模拟上一次 create 在服务端已成功、本地却判定失败留下的标记。
+    const marker = pendingMarker(dir);
+
+    const r = h.run(dir, ['pr', 'create', FEATURE, '--draft', '--base', 'develop']);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /presentation=published/);
+    // base 已由读回匹配确认；--base 不再属于「未应用参数」，--draft 仍必须披露。
+    assert.match(r.stderr, /既有 PR 未应用参数: .*--draft/, '被忽略的参数必须披露，避免退出码 0 误导');
+    assert.doesNotMatch(r.stderr, /--base develop/, 'base 匹配成功时不得把 --base 列为未应用');
+    assert.strictEqual(fs.existsSync(marker), false, '读回成功后必须清除 pending 标记');
+  } finally { h.cleanup(dir); }
+});
+
+// #104 复审 P3：同一 head 的 open PR 指向别的 base 时，读回不能当成「已发布」退出 0。
+test('既有 PR 的 base 与请求 base 不同 → 不视为已发布，继续创建', () => {
+  const dir = h.makeSandbox('gate1-basemismatch-');
+  try {
+    h.writeCapsule(dir, FEATURE);
+    h.writeConfig(dir, 'independent');
+    execFileSync('git', ['checkout', '-q', '-b', `feature/${FEATURE}`], { cwd: dir, stdio: 'ignore' });
+    h.write(dir, 'skills/code-review/scripts/authentic-review.js', 'process.stdout.write("PR body for test\\n");\n');
+    replayGhMock(dir, undefined, { base: 'main', createFails: false });
+    const marker = pendingMarker(dir);
+
+    const r = h.run(dir, ['pr', 'create', FEATURE, '--base', 'develop']);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /PR 创建成功/, 'base 不匹配时必须走创建路径');
+    assert.match(r.stderr, /与请求的 base=develop 不同/);
+    assert.doesNotMatch(r.stderr, /既有 PR 未应用参数/, '不得以退出码 0 加「未应用参数」掩盖什么都没建');
+    assert.strictEqual(fs.existsSync(marker), false, '创建成功后清除 pending 标记');
+  } finally { h.cleanup(dir); }
+});
+
+test('读回 PR 头与本地 HEAD 不一致 → fail-closed，保留 pending 标记', () => {
+  const dir = h.makeSandbox('gate1-headmismatch-');
+  try {
+    h.writeCapsule(dir, FEATURE);
+    h.writeConfig(dir, 'independent');
+    execFileSync('git', ['checkout', '-q', '-b', `feature/${FEATURE}`], { cwd: dir, stdio: 'ignore' });
+    replayGhMock(dir, '"$(printf %040d 1)"');
+    const marker = pendingMarker(dir);
+
+    const r = h.run(dir, ['pr', 'create', FEATURE]);
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr + r.stdout, /与本地 HEAD .* 不一致/);
+    assert.strictEqual(fs.existsSync(marker), true, '头部漂移时不得清除标记');
+  } finally { h.cleanup(dir); }
+});
+
+test('请求 feature 与当前分支不一致 → fail-closed，不清另一特性的标记', () => {
+  const dir = h.makeSandbox('gate1-featuremismatch-');
+  try {
+    h.writeCapsule(dir, FEATURE);
+    h.writeConfig(dir, 'independent');
+    execFileSync('git', ['checkout', '-q', '-b', `feature/${FEATURE}`], { cwd: dir, stdio: 'ignore' });
+    replayGhMock(dir);
+    const other = 'another-feature';
+    const marker = pendingMarker(dir, other);
+
+    const r = h.run(dir, ['pr', 'create', other]);
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr + r.stdout, /与请求的 feature=another-feature 不一致/);
+    // 跨名分支无法自动确认归属：必须给出人工核对后的受控恢复路径，而不是让人卡死在 Gate1。
+    assert.match(r.stderr + r.stdout, /人工确认该 open PR 就是 another-feature 的展示/);
+    assert.match(r.stderr + r.stdout, /presentation\/another-feature\.json/);
+    assert.match(r.stderr + r.stdout, /重跑 loopx-flow approve contract another-feature/, '恢复提示必须指向真正能解锁的 Gate1 命令');
+    assert.strictEqual(fs.existsSync(marker), true, '错配时不得清除其它特性标记');
+  } finally { h.cleanup(dir); }
+});
+
+// feat/* 与 feature/* 并存（本仓库 #113/#110 等即 feat/ 前缀）：错配守卫必须同样生效，
+// 否则同名 HEAD 的无关 PR 可清掉任意请求 feature 的 pending 标记（#104 复审 minor）。
+test('feat/* 分支上的 feature 错配 → 同样 fail-closed，不清另一特性的标记', () => {
+  const dir = h.makeSandbox('gate1-featmismatch-');
+  try {
+    h.writeCapsule(dir, FEATURE);
+    h.writeConfig(dir, 'independent');
+    execFileSync('git', ['checkout', '-q', '-b', `feat/${FEATURE}`], { cwd: dir, stdio: 'ignore' });
+    replayGhMock(dir);
+    const other = 'another-feature';
+    const marker = pendingMarker(dir, other);
+
+    const r = h.run(dir, ['pr', 'create', other]);
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr + r.stdout, /与请求的 feature=another-feature 不一致/);
+    // 跨名分支无法自动确认归属：必须给出人工核对后的受控恢复路径，而不是让人卡死在 Gate1。
+    assert.match(r.stderr + r.stdout, /人工确认该 open PR 就是 another-feature 的展示/);
+    assert.match(r.stderr + r.stdout, /presentation\/another-feature\.json/);
+    assert.match(r.stderr + r.stdout, /重跑 loopx-flow approve contract another-feature/, '恢复提示必须指向真正能解锁的 Gate1 命令');
+    assert.strictEqual(fs.existsSync(marker), true, '错配时不得清除其它特性标记');
+  } finally { h.cleanup(dir); }
+});
+
+// 读回既有 PR 时 --no-draft 同样不生效（Draft PR 只能在页面上标记 ready），必须与 --draft 一样披露。
+test('pr create --no-draft 命中既有 PR → 披露未生效参数，不静默返回 0', () => {
+  const dir = h.makeSandbox('gate1-nodraft-');
+  try {
+    h.writeCapsule(dir, FEATURE);
+    h.writeConfig(dir, 'independent');
+    execFileSync('git', ['checkout', '-q', '-b', `feature/${FEATURE}`], { cwd: dir, stdio: 'ignore' });
+    replayGhMock(dir);
+
+    const r = h.run(dir, ['pr', 'create', FEATURE, '--no-draft']);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stderr, /既有 PR 未应用参数: .*--no-draft/, '被忽略的 --no-draft 必须披露');
+  } finally { h.cleanup(dir); }
+});
+
 test('远端领先（本地未拉取）→ Gate1 非 0，禁止签落后于远端的 HEAD', () => {
   const { dir, capsule, published } = publishedCapsule('gate1-ahead-');
   const clone = fs.mkdtempSync(path.join(os.tmpdir(), 'gate1-ahead-clone-'));
@@ -181,5 +321,24 @@ test('已跟踪 + 已推送 + 可读 PR → approve 通过，spec_commit 指向�
       encoding: 'utf8'
     });
     assert.match(tracked, /Feature Contract|Contract/);
+  } finally { h.cleanup(dir); }
+});
+
+// #104 复审 P2：无法从分支名解析 feature 时不得跳过守卫。
+// 旧实现只认 feature|feat|fix 前缀，chore/* 等分支上同 HEAD 的 open PR 会静默清掉任意标记。
+test('chore/* 分支无法解析 feature → fail-closed，不清任何 marker', () => {
+  const dir = h.makeSandbox('gate1-choremismatch-');
+  try {
+    h.writeCapsule(dir, FEATURE);
+    h.writeConfig(dir, 'independent');
+    execFileSync('git', ['checkout', '-q', '-b', 'chore/unrelated'], { cwd: dir, stdio: 'ignore' });
+    replayGhMock(dir);
+    const other = 'another-feature';
+    const marker = pendingMarker(dir, other);
+
+    const r = h.run(dir, ['pr', 'create', other]);
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr + r.stdout, /无法从当前分支 chore\/unrelated 解析 feature/);
+    assert.strictEqual(fs.existsSync(marker), true, '解析不出 feature 时不得清除标记');
   } finally { h.cleanup(dir); }
 });
