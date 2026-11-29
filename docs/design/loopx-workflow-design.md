@@ -315,7 +315,7 @@ Stage 2 的超时、非 0、截断标记、JSON 不可解析一律 `[NOT_VERIFIE
 
 **阶段状态**：`loopx_flow_review_stage_state_v1` 是本地运行状态，不是证据。身份组（`pr`/`stage`/`head_oid`/`prompt_sha256`/`agent_bin`/`selection_hash`）任一变化即作废旧状态；`attempts_total` 跨进程累计；产物只落本进程运行目录；`pipeline.log` 写失败只告警，不阻断审查。
 
-**预算**：单次 `REVIEW_TIMEOUT_MS` 默认 600000、硬上限 `REVIEW_TIMEOUT_MS_MAX` 默认 7200000，非法值 fail-closed；单 head 总尝试 `REVIEW_MAX_TOTAL_ATTEMPTS` 默认 3、硬上限 6，总时间 `REVIEW_MAX_TOTAL_MS` 默认 `REVIEW_TIMEOUT_MS × 总尝试上限`，两者必须跨进程累计，达上限即停止重试；只有 `ETIMEDOUT` 可重试，CLI 缺失、stdin 超限、截断一次即终。
+**预算**：单次 `REVIEW_TIMEOUT_MS` 默认 600000、硬上限 `REVIEW_TIMEOUT_MS_MAX` 默认 7200000，非法值 fail-closed；单 head 总尝试 `REVIEW_MAX_TOTAL_ATTEMPTS` 默认 3、硬上限 6，总时间 `REVIEW_MAX_TOTAL_MS` 默认 `REVIEW_TIMEOUT_MS × 总尝试上限`（**目标态**：两者须跨进程累计、达上限即停止重试——这两个开关当前仍是提案项，现行墙钟约束见下条「墙钟上界（现行实现）」）；只有 `ETIMEDOUT` 可重试，CLI 缺失、stdin 超限、截断一次即终。
 
 **墙钟上界（现行实现，非 D2 总预算）**：`retryBudgetMs = REVIEW_RETRY_BUDGET_MS || 2 × REVIEW_TIMEOUT_MS`（`2 ×` 为默认倍数），且它同时是单次尝试上限与单阶段累计上限——首轮也裁到该值，重试轮按剩余裁剪。重试另有退化下限 `minRetryTimeoutMs = min(60s, budgetMs × 10%)`：剩余额度 ≤ 该下限时不再发车（避免为极短窗口再起一次进程），记 `event=retry_budget_exhausted` 且 `reason=insufficient_remaining_budget`，`attempts` 停在当前值。三个阶段（阶段 1 评审、阶段 2 校验、交叉验证）各自重新起算，所以单次 `review` 的最坏墙钟约为 `阶段数 × retryBudgetMs`（默认 3 × 20min = 60min，不含 `--check-result` 与发布）。这是披露口径，不是实现新的总预算：`REVIEW_MAX_TOTAL_ATTEMPTS` / `REVIEW_MAX_TOTAL_MS` 仍为提案项，跨阶段、跨进程累计由 ADR-0017 D2 的 successor 接管，落地前不得据此声称已有全局上限。
 

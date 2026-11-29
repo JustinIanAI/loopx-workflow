@@ -87,6 +87,16 @@ test('慢轮次耗尽总预算：停止重试并标记 retry_budget_exhausted', 
       Number(exhausted[1]) <= Number(exhausted[2]) + 50,
       `总耗时不得越过 retry_budget_ms 硬上限（容差 50ms 覆盖调度开销）：${exhausted[1]}ms > ${exhausted[2]}ms`,
     );
+    // 诊断值必须是真实剩余量（#105 复审 P3）：写死 0 会掩盖「还剩几秒但低于下限」，
+    // 也无法与同一行的 elapsed/backoff 对账。四个字段必须自洽。
+    const detail = log.match(/event=retry_budget_exhausted[^\n]*elapsed_total_ms=(\d+)[^\n]*retry_budget_ms=(\d+)[^\n]*backoff_ms=(\d+)[^\n]*min_retry_timeout_ms=(\d+)[^\n]*next_budget_ms=(-?\d+)/);
+    assert.ok(detail, '预算耗尽事件必须记录 elapsed/backoff/min/next 四个诊断值');
+    const [, elapsedMs, budgetMs, backoffMs, minMs, nextMs] = detail.map(Number);
+    assert.strictEqual(
+      nextMs, budgetMs - elapsedMs - backoffMs,
+      `next_budget_ms 必须是真实剩余量：${budgetMs} - ${elapsedMs} - ${backoffMs} ≠ ${nextMs}`,
+    );
+    assert.ok(nextMs <= minMs, `耗尽判定要求剩余不高于下限：${nextMs}ms > ${minMs}ms`);
   } finally { sbx.restore(); }
 });
 

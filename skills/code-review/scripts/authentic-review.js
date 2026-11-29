@@ -605,7 +605,7 @@ async function runStageWithState(options) {
       retryBudgetExhausted = true;
       writeStageState(repoRoot, pr, stage, { status: 'failed', error_class: errorClass, error_detail: detail, elapsed_ms: elapsed });
       appendPipelineLog(repoRoot, pr,
-        `stage=${stage} attempt=${attempt} event=retry_budget_exhausted elapsed_total_ms=${elapsedTotal} retry_budget_ms=${retryBudgetMs} backoff_ms=${backoff} min_retry_timeout_ms=${minRetryTimeoutMs} next_budget_ms=0 reason=insufficient_remaining_budget`);
+        `stage=${stage} attempt=${attempt} event=retry_budget_exhausted elapsed_total_ms=${elapsedTotal} retry_budget_ms=${retryBudgetMs} backoff_ms=${backoff} min_retry_timeout_ms=${minRetryTimeoutMs} next_budget_ms=${remainingBudgetMs} reason=insufficient_remaining_budget`);
       break;
     }
     attemptTimeoutMs = Math.min(budgetMs, remainingBudgetMs);
