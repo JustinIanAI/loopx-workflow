@@ -213,6 +213,10 @@ const NEGATIVE_DECISIONS = [
   ['表格 REJECTED 与 PROPOSED 并存', '# Decisions\n\n- **Status**: PROPOSED\n\n| 状态 | REJECTED |\n| --- | --- |\n\n- D1: 混合载体\n'],
   ['标题载体否决与 PROPOSED 并存', '# Decisions\n\n- **Status**: PROPOSED\n\n### 状态：已否决\n\n- D1: 混合载体\n'],
   ['加号载体 REJECTED 与 PROPOSED 并存', '# Decisions\n\n- **Status**: PROPOSED\n\n+ **Status**: REJECTED\n\n- D1: 混合载体\n'],
+  // 白名单分支的括注同样可能是否决：只看前缀会把 `PROPOSED (rejected)` 判成未否决，
+  // approve 随即覆盖人类否决（#109 复审第 11 轮）。
+  ['proposed 括注否决', '# Decisions\n\n- **Status**: PROPOSED (rejected)\n\n- D1: 否决\n'],
+  ['draft 括注中文否决', '# Decisions\n\n- **Status**: DRAFT (已否决)\n\n- D1: 否决\n'],
 ];
 
 for (const [label, decisions] of NEGATIVE_DECISIONS) {
@@ -264,6 +268,12 @@ const GATE_CASES = [
   // 保留语检查只作用于非落款形态的括注：`(operator@timestamp)` 是命令自己的落款，
   // 操作者账号里含 pending 之类的词不得被误杀（#109 复审）。
   ['落款形态操作者含保留词', '- **Status**: APPROVED BY HUMAN (pending@2026-11-28)\n', true],
+  // 一致性（#109 复审第 11 轮）：同一文件多个状态值必须**全部**是批准，
+  // 否则一个 approved 就能掩护另一个 proposed/保留值。
+  ['APPROVED 与 PROPOSED 并存', '# Decisions\n\n- **Status**: APPROVED\n- **方案状态**: PROPOSED\n', false],
+  ['保留括注与 approved 并存', '# Decisions\n\n- **Status**: APPROVED (pending legal)\n- **状态**：APPROVED\n', false],
+  // 相反方向：多载体都为批准时仍须放行，不能把一致性检查做成全面拒绝。
+  ['双载体均 APPROVED', '- **Status**: APPROVED BY HUMAN (tester@2026-11-28)\n- **方案状态**: APPROVED\n', true],
 ];
 
 for (const [label, decisions, expectPass] of GATE_CASES) {

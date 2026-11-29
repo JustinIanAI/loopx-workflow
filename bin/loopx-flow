@@ -1336,6 +1336,13 @@ decisions_is_vetoed() {
     fi
     while IFS= read -r value; do
         grep -q -E "$DECISIONS_STATUS_WHITELIST_RE" <<< "$value" || return 0
+        # proposed/draft 的括注同样可能写否决：`PROPOSED (rejected)` / `DRAFT (已否决)`
+        # 若只看前缀就会被当成「未否决」，approve 会覆盖人类否决（#109 复审）。
+        if [[ "$value" =~ ^(proposed|draft)[[:space:]]*\((.*)\)$ ]]; then
+            if grep -q -E "$DECISIONS_APPROVED_NEGATION_RE" <<< "${BASH_REMATCH[2]}"; then
+                return 0
+            fi
+        fi
     done < <(decisions_status_values "$1")
     return 1
 }
@@ -1351,21 +1358,23 @@ DECISIONS_STAMP_NOTE_RE='^\([^()[:space:]]+@[^()[:space:]]+\)$'
 # 非落款形态的括注才做保留/失效语义检查：`APPROVED (pending legal)`、`APPROVED (superseded)` 不放行。
 DECISIONS_APPROVED_NEGATION_RE='(pending|superseded|supersede|legal|reject|denied|deferred|hold|draft|proposed|needs|revision|否决|驳回|挂起|撤回|撤销|过期|未生效|待)'
 decisions_is_approved() {
-    local value note
+    local value note seen=0
     while IFS= read -r value; do
-        grep -q -E "$DECISIONS_APPROVED_VALUE_RE" <<< "$value" || continue
+        seen=1
+        # 任何一个状态值不是批准，整体就不是批准：同一文件 `APPROVED` + `PROPOSED`
+        # 并存时，只要有一个 approved 就 PASS 是错的（#109 复审：所有状态必须一致）。
+        grep -q -E "$DECISIONS_APPROVED_VALUE_RE" <<< "$value" || return 1
         if [[ "$value" == *"("*")"* ]]; then
             note="${value#*(}"
             note="${note%)*}"
             if ! printf '(%s)' "$note" | grep -q -E "$DECISIONS_STAMP_NOTE_RE"; then
                 if grep -q -E "$DECISIONS_APPROVED_NEGATION_RE" <<< "$note"; then
-                    continue
+                    return 1
                 fi
             fi
         fi
-        return 0
     done < <(decisions_status_values "$1")
-    return 1
+    [[ "$seen" -eq 1 ]]
 }
 
 # 「可审阅」= 除标题/分隔线外至少有一行正文；0 字节或只有标题的文件不得进入 Gate1 批准。
