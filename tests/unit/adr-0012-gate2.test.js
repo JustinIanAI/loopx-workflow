@@ -1061,6 +1061,31 @@ test('Issue 声明的 impact 不可解析（R7 / R2x）→ 合入前 fail-closed
   }
 });
 
+test('PR 正文含两条同 Issue 的 loopx-impact → 合入前 fail-closed（不能靠追加标记绕过 ADR）', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19', issueBody: '- **Impact**: R2\n' });
+  const strict = {
+    level: 'R2', issue: 19, contract_impact: 'changed',
+    adrs: ['docs/adr/0023-x.md'], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  };
+  const weak = {
+    level: 'R2', issue: 19, contract_impact: 'none', contract_rationale: 'no contract change',
+    adrs: [], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  };
+  const body = '<!-- loopx-impact: ' + JSON.stringify(strict) + ' -->\n'
+    + '<!-- loopx-impact: ' + JSON.stringify(weak) + ' -->';
+  fs.writeFileSync(path.join(dir, 'impact.json'), JSON.stringify({
+    body, files: [{ path: 'tests/unit/issues/issue-19.test.js' }]
+  }));
+  fs.writeFileSync(path.join(dir, 'pr-body.txt'), body);
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /多条针对同一 Issue 的 loopx-impact/,
+      '同 issue 的重复标记必须阻断，last-wins 会让追加的弱标记跳过 ADR 授权');
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '');
+  } finally { h.cleanup(dir); }
+});
+
 test('合入前读不到 Issue 正文 → fail-closed（不静默跳过核对）', () => {
   const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19', issueBody: '' });
   setImpact(dir, {

@@ -834,6 +834,36 @@ test('pr update --issue 显式 --impact 低于 Issue 声明仍 fail-closed（即
   }
 });
 
+test('pr update --issue 正文含多条同 Issue 的 loopx-impact → fail-closed（无法确定权威声明）', () => {
+  const dir = sandbox.makeSandbox('issue-pr-duplicate-marker-');
+  try {
+    const strict = {
+      level: 'R2', issue: 49, contract_impact: 'changed', adrs: ['docs/adr/0023-x.md'],
+      regression: ['tests/unit/issues/issue-49.test.js'], rollback: 'revert'
+    };
+    const weak = {
+      level: 'R2', issue: 49, contract_impact: 'none', contract_rationale: 'no contract change',
+      adrs: [], regression: ['tests/unit/issues/issue-49.test.js'], rollback: 'revert'
+    };
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  if [[ "$*" == *"headRefName"* ]]; then echo "fix/issue-49"; exit 0; fi',
+      '  printf "%s" \'<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->\n<!-- loopx-impact: ' + JSON.stringify(strict) + ' -->\n<!-- loopx-impact: ' + JSON.stringify(weak) + ' -->\'',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "- **Impact**: R2"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /多条针对 Issue #49 的 loopx-impact|无法确定权威声明/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('pr update --issue 目标 PR 的 head 不是 fix/issue-<id> 且无绑定 → fail-closed', () => {
   const dir = sandbox.makeSandbox('issue-pr-unbound-head-');
   try {

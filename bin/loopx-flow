@@ -1040,6 +1040,16 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
       if (d && typeof d === "object" && !Array.isArray(d)) found.push(d);
     } catch (e) { /* 非法标记忽略，调用方按缺失处理 */ }
   }
+  // 同一 Issue 的 loopx-impact 必须唯一：追加第二条同 issue 的标记（例如把
+  // contract_impact 改成 none）会让「最后一条生效」变成绕过 ADR 授权的口子。
+  // 重复即返回哨兵，调用方 fail-closed（Review 25 P0）。
+  if (kind === "impact" && issueId) {
+    const sameIssue = found.filter((d) => String(d.issue || "") === issueId);
+    if (sameIssue.length > 1) {
+      process.stdout.write(JSON.stringify({ __duplicate__: "impact", issue: issueId }));
+      return;
+    }
+  }
   let pick = null;
   if (kind !== "impact") {
     pick = found.length ? found[found.length - 1] : null;
@@ -2521,6 +2531,10 @@ fs.writeFileSync(file, JSON.stringify({
                     echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 正文，拒绝在不知道既有标记的情况下重写（会把 R2 静默降级为 R1）。${NC}" >&2
                     exit 1
                 }
+                if [[ "$upd_prev_marker" == *'"__duplicate__"'* ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] PR #$pr_id 正文含多条针对 Issue #${upd_issue} 的 loopx-impact 标记，无法确定权威声明；请先清理为唯一标记。${NC}" >&2
+                    exit 1
+                fi
                 local upd_prev_level
                 upd_prev_level="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.level === "string") process.stdout.write(d.level.toUpperCase()); } catch (e) {}' "$upd_prev_marker")"
                 if [[ "$upd_impact_explicit" != "true" ]]; then
@@ -3024,6 +3038,7 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
   if (!markerText) { console.log("MISSING"); return; }
   let marker;
   try { marker = JSON.parse(markerText); } catch (e) { console.log("INVALID"); return; }
+  if (marker.__duplicate__) { console.log("DUPLICATE_IMPACT_MARKER"); return; }
   if (marker.issue !== undefined && issueId && String(marker.issue) !== String(issueId)) {
     console.log("ISSUE_MISMATCH " + marker.issue);
     return;
@@ -3114,6 +3129,9 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
             return 1 ;;
         ROLLBACK_MISSING)
             echo -e "${RED}[-] [FAIL-CLOSED] impact:R2 缺少 rollback 说明。${NC}" >&2
+            return 1 ;;
+        DUPLICATE_IMPACT_MARKER)
+            echo -e "${RED}[-] [FAIL-CLOSED] PR body 含多条针对同一 Issue 的 loopx-impact 标记：机器声明必须唯一，只允许 pr create/update 生成的那一条。${NC}" >&2
             return 1 ;;
         INVALID)
             echo -e "${RED}[-] [FAIL-CLOSED] PR body 的 loopx-impact 标记非法（level 只接受 R0|R1|R2；contract_impact 只接受 none|changed，R0 只能是 none）。${NC}" >&2
