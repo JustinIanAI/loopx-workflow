@@ -2885,7 +2885,7 @@ process.stdout.write(String(decision.rationale ?? ""));
     echo -e "    ${GREEN}[✓] LoopX 因果路由裁决: ${BOLD}$route${NC}${GREEN}${rationale:+ ($rationale)}${NC}"
     case "$route" in
         fix_pr)
-            echo -e "  - 裁决为 ${BOLD}标准 PR 修复管线${NC}: 在 tests/unit/issues/issue-$issue_id.test.js 写先 FAIL 的复现用例 → 建/绑定 issue-$issue_id-goal（loopx bootstrap --goal-id issue-$issue_id-goal 并 configure-goal 启用 change-quality；已有 Goal 则复用）→ 修复后四门禁全绿 → loopx-flow check --goal-id issue-$issue_id-goal 生成收据 → Gate2 合入（R2 不强制 feature 胶囊，Issue 路径不写 05-evidence.md）。"
+            echo -e "  - 裁决为 ${BOLD}Issue 修复（按 impact 分级）${NC}: R0 纯文档/模板不建 Goal、不跑 check（仍走 Gate2）；R1/R2 在 tests/unit/issues/issue-$issue_id.test.js 写先 FAIL 的复现用例 → 建/绑定 issue-$issue_id-goal（loopx bootstrap --goal-id issue-$issue_id-goal 并 configure-goal 启用 change-quality；已有 Goal 则复用）→ 修复后四门禁全绿 → loopx-flow check --goal-id issue-$issue_id-goal 生成收据 → Gate2 合入（R2 不强制 feature 胶囊，Issue 路径不写 05-evidence.md）。"
             ;;
         comment_only)
             echo -e "  - 裁决为 ${BOLD}仅评论响应${NC}: 在 GitHub Issue #$issue_id 补充澄清/诊断评论，不启动代码修复。"

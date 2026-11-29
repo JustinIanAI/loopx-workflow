@@ -97,7 +97,7 @@ bin/loopx-flow review <PR_NUMBER>
 ```bash
 bin/loopx-flow issue <ISSUE_ID>                       # dry-run：feasibility（已生效）；workflow-plan（目标态）
 bin/loopx-flow issue <ISSUE_ID> --init-goal           # 目标态：尚未在 bin/loopx-flow 落地
-bin/loopx-flow issue <ISSUE_ID> --goal-id issue-<id>-goal --execute   # 目标态：同上
+bin/loopx-flow issue <ISSUE_ID> --goal-id issue-<ISSUE_ID>-goal --execute   # 目标态：同上
 ```
 
 > 默认 dry-run：只调用 LoopX 做分诊与计划，不建分支、不写 domain state。`--execute` 才建/领 `fix/issue-<id>`；修复仍由 Agent 执行。**注意**：`--init-goal`/`--goal-id`/`--execute`/`--impact` 目前尚未被 `bin/loopx-flow issue` 解析：传入会被参数循环静默忽略（不报错、不生效），仅按目标态记录，落地前以 `issue <id>` 的实际输出为准。

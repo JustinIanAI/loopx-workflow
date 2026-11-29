@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# fast-fix-push.sh: Fast-Path 分支 + PR 创建器
+# fast-fix-push.sh: 受控分支 + PR 创建器（非独立管线；不得直推 main、不得绕过 Gate2/Receipt）
 #
 # 用法:
 #   fast-fix-push.sh <ISSUE_ID> [COMMIT_MSG]
@@ -28,7 +28,7 @@ EOF
 }
 
 fail() {
-    echo "[-] [Fast-Path] $*" >&2
+    echo "[-] [fix-push] $*" >&2
     exit 1
 }
 
@@ -36,7 +36,7 @@ ISSUE_ID="${1:-}"
 COMMIT_MSG="${2:-}"
 
 if [[ -z "$ISSUE_ID" ]]; then
-    echo "[-] [Fast-Path] 缺少 ISSUE_ID" >&2
+    echo "[-] [fix-push] 缺少 ISSUE_ID" >&2
     usage
     exit 1
 fi
@@ -64,7 +64,7 @@ if [[ "$COMMIT_MSG" != *"#${ISSUE_ID}"* ]]; then
     COMMIT_MSG="${COMMIT_MSG} (Fixes #${ISSUE_ID})"
 fi
 
-echo "==> [Fast-Path] Issue #${ISSUE_ID}"
+echo "==> [fix-push] Issue #${ISSUE_ID}"
 echo "    - 提交信息: ${COMMIT_MSG}"
 
 # ---------------------------------------------------------------------------
@@ -74,14 +74,14 @@ BRANCH_NAME="fast-fix/issue-${ISSUE_ID}-$(date +%s)"
 if git show-ref --verify --quiet "refs/heads/${BRANCH_NAME}"; then
     fail "本地已存在同名分支: ${BRANCH_NAME}"
 fi
-echo "==> [Fast-Path] 从当前 HEAD 创建分支: ${BRANCH_NAME}"
+echo "==> [fix-push] 从当前 HEAD 创建分支: ${BRANCH_NAME}"
 git checkout -b "$BRANCH_NAME" || fail "创建分支失败: ${BRANCH_NAME}"
 
 # ---------------------------------------------------------------------------
 # 2. 在新分支上提交本地改动（无改动时沿用当前 HEAD，不算失败）
 # ---------------------------------------------------------------------------
 if [[ -n "$(git status --porcelain)" ]]; then
-    echo "==> [Fast-Path] 提交本地改动..."
+    echo "==> [fix-push] 提交本地改动..."
     git add -A -- . ':!.loopx' ':!.codex' ':!qa-acceptance' || fail "git add 失败"
     if [[ -n "$(git diff --cached --name-only -- .loopx .codex qa-acceptance)" ]]; then
         git reset -q -- .loopx .codex qa-acceptance || true
@@ -89,7 +89,7 @@ if [[ -n "$(git status --porcelain)" ]]; then
     fi
     git commit -m "$COMMIT_MSG" || fail "git commit 失败"
 else
-    echo "[i] [Fast-Path] 工作区无改动，使用当前 HEAD"
+    echo "[i] [fix-push] 工作区无改动，使用当前 HEAD"
 fi
 
 HEAD_SHA="$(git rev-parse HEAD)"
@@ -97,19 +97,19 @@ HEAD_SHA="$(git rev-parse HEAD)"
 # ---------------------------------------------------------------------------
 # 3. 推送分支（永不推送主干）
 # ---------------------------------------------------------------------------
-echo "==> [Fast-Path] 推送分支到 origin..."
+echo "==> [fix-push] 推送分支到 origin..."
 git push -u origin "$BRANCH_NAME" || fail "推送分支失败: ${BRANCH_NAME}"
 
 # ---------------------------------------------------------------------------
 # 4. 创建 PR（正文含 Fixes #<id> + 门禁证据段）
 # ---------------------------------------------------------------------------
 PR_BODY="$(cat <<EOF
-## Fast-Path 修复 (Issue #${ISSUE_ID})
+## Issue 修复 (Issue #${ISSUE_ID})
 
 Fixes #${ISSUE_ID}
 
 ### 变更说明
-- 本次改动由 Fast-Path 分支进入 PR，未直推主干。
+- 本次改动由 fix-push 分支进入 PR，未直推主干。
 - 分支: ${BRANCH_NAME}
 - HEAD: ${HEAD_SHA}
 
@@ -123,13 +123,13 @@ Fixes #${ISSUE_ID}
 EOF
 )"
 
-echo "==> [Fast-Path] 创建 GitHub PR..."
+echo "==> [fix-push] 创建 GitHub PR..."
 if ! PR_URL="$(gh pr create --title "$COMMIT_MSG" --body "$PR_BODY" --head "$BRANCH_NAME")"; then
     fail "创建 PR 失败 (分支 ${BRANCH_NAME} 已推送)"
 fi
 
 PR_NUMBER="${PR_URL##*/}"
-echo "==> [Fast-Path] PR 已创建: ${PR_URL}"
+echo "==> [fix-push] PR 已创建: ${PR_URL}"
 echo "    分支: ${BRANCH_NAME}"
 echo "    HEAD: ${HEAD_SHA}"
 
@@ -157,14 +157,14 @@ process.stdout.write(mode);
 }
 
 if ! MODE="$(resolve_mode)"; then
-    echo "[!] [Fast-Path] 无法从配置解析 authorization_mode: ${CONFIG_PATH}" >&2
+    echo "[!] [fix-push] 无法从配置解析 authorization_mode: ${CONFIG_PATH}" >&2
     echo "    Gate2 模式未知，fail closed；请先执行 loopx-flow init 修复配置。" >&2
     echo "    PR 已创建但未审批、未合并: ${PR_URL}" >&2
     exit 1
 fi
 
 echo ""
-echo "==> [Fast-Path] Gate2 必须由人工完成（本脚本不自动 approve / merge）"
+echo "==> [fix-push] Gate2 必须由人工完成（本脚本不自动 approve / merge）"
 case "$MODE" in
     independent)
         cat <<EOF
