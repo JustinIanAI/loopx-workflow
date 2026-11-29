@@ -29,7 +29,8 @@
    - 只有 `contract_impact=changed` 时才要求 Accepted ADR；`contract_impact=none` 允许无 ADR，但必须在 PR 中书面说明为何不改契约。
    - R2 不额外要求第二个 GitHub 账号；`independent` 模式的 Gate2 审批要求仍由 `authorization_mode` 决定。
 5. **机器可读标记**：Issue 与 PR body 使用
-   `<!-- loopx-impact: {"level":"R1","issue":123,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-123.test.js"],"rollback":"revert the fix commit"} -->`。
+   `<!-- loopx-impact: {"level":"R1","issue":123,"goal_id":"issue-123-goal","contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-123.test.js"],"rollback":"revert the fix commit"} -->`。
+   `goal_id` 与 `level`、`issue` 同为核心字段：R1/R2 的 Receipt 必须能由标记直接定位到对应 Goal；R0 无 Goal 时取 `null`。
    **目标态**：`loopx-flow pr create --issue` 负责写入该标记，`loopx-flow merge` 在 PR head 上解析并检查，标记缺失按 R1 处理并告警、非法值 fail-closed。三者均尚未在 `bin/loopx-flow` 落地；落地前由作者按本模板在 PR body 手写标记，`merge` 不解析标记（既不告警也不 fail-closed）。
 6. **Issue 修复不创建 Feature 胶囊、不写 `05-evidence.md`。** 证据以 Issue、PR、LoopX Receipt、CI 与四门禁为准；禁止为修复伪造空胶囊或空收据。
 7. **Fast-Path 不再是一条独立管线。** 删除「≤20 行」准入；`scripts/fast-fix-push.sh` 只保留为受控的分支+PR 快捷方式，不得直推 `main`、不得绕过 Gate2/Receipt。
