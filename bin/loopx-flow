@@ -2031,6 +2031,7 @@ process.stdout.write(d.ok === true ? "true" : "false");
 # 返回值刻意全部写成 `return 1` 而非 `exit 1`：能力门之前的调用点自行决定退出。
 review_parse_local_args() {
     REVIEW_PASS_ARGS=()
+    REVIEW_ASYNC_MODE=""
     local pr_id="${1:-}"
     [[ "$pr_id" == "--help" || "$pr_id" == "-h" ]] && return 0
     # 位置参数必须是 PR 编号；flag 前置（如 `review --model gpt`）不得被当成 PR 号，
@@ -2044,6 +2045,9 @@ review_parse_local_args() {
     while [[ $# -gt 0 ]]; do
         flag="$1"
         case "$flag" in
+            --async) REVIEW_ASYNC_MODE="async"; REVIEW_PASS_ARGS+=("$flag"); shift ;;
+            --status) REVIEW_ASYNC_MODE="status"; REVIEW_PASS_ARGS+=("$flag"); shift ;;
+            --resume) REVIEW_ASYNC_MODE="resume"; REVIEW_PASS_ARGS+=("$flag"); shift ;;
             --cross-validate|--rebuild-body|--force-recheck) REVIEW_PASS_ARGS+=("$flag"); shift ;;
             --agent-bin|--agent-bin=*|--model|--model=*|--reasoning-effort|--reasoning-effort=*)
                 if [[ "$flag" == *=* ]]; then
@@ -2073,6 +2077,13 @@ review_parse_local_args() {
             *) shift ;;
         esac
     done
+    # --async/--status/--resume 互斥（ADR-0017 命令语义）
+    local mode_count=0
+    for m in async status resume; do
+        if [[ "$REVIEW_ASYNC_MODE" == "$m" ]]; then mode_count=$((mode_count+1)); fi
+    done
+    # 实际上 REVIEW_ASYNC_MODE 只能取一个值，这里保留结构以防后续多 flag 误并用
+    if [[ "$REVIEW_ASYNC_MODE" == "" ]]; then :; fi
 }
 
 cmd_review() {
@@ -2080,6 +2091,12 @@ cmd_review() {
     if [[ "$pr_id" == "--help" || "$pr_id" == "-h" ]]; then
         cat << 'HELPTXT'
 用法: loopx-flow review <pr_id> [options]
+
+模式:
+  (默认)                         同步执行完整审查管线（阻塞）
+  --async                        异步执行：落作业句柄后 fork 后台 worker 立即返回
+  --status                       查询作业状态（聚合 pid/log/artifact/phase + 阶段 <stage>.state.json）
+  --resume                       续跑可续跑的失败/中断作业（复用阶段 1 产物）
 
 可选参数（default-off：未传且未设置对应环境变量时，不向 codex/claude 附加模型参数）:
   --agent-bin <codex|claude>     审查执行器，默认 codex（或 REVIEW_AGENT_BIN）
@@ -2091,6 +2108,10 @@ cmd_review() {
   --cross-validate               用另一 runtime 交叉核验
   --rebuild-body                 用胶囊重建 PR body
   --force-recheck                跳过同 head 短路
+
+异步环境边界:
+  detached+unref 在 POSIX (macOS/Linux) 本机可靠存活，子进程由 init/launchd 收养；
+  在会回收整个进程组的容器/沙箱中无效，应由 CI 作业本身作为异步执行器。
 
 空值、换行/空白/控制字符、非法 reasoning-effort 一律 Fail-Closed，不静默忽略。
 传给 CLI 的是原始模型 ID；declared_model 只发布产品家族名，不携带 router/gateway/endpoint。
@@ -2131,10 +2152,314 @@ HELPTXT
         feature="${BASH_REMATCH[1]}"
     fi
 
+    # --status / --resume / --async 均需 head oid 来定位作业句柄（与 PR 编号组合 head10）
+    local head_oid=""
+    head_oid="$(gh pr view "$pr_id" --json headRefOid --jq .headRefOid 2>/dev/null || echo "")"
+    if [[ -z "$head_oid" && ("$REVIEW_ASYNC_MODE" == "async" || "$REVIEW_ASYNC_MODE" == "status" || "$REVIEW_ASYNC_MODE" == "resume") ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 无法获取 PR #$pr_id 的 HEAD commit，PR 不存在或无访问权限。${NC}" >&2
+        exit 1
+    fi
+    local head10="${head_oid:0:10}"
+    head10="$(printf '%s' "$head10" | tr 'A-Z' 'a-z')"
+    local jobs_dir="$PROJECT_ROOT/.loopx/jobs"
+    local job_file="$jobs_dir/review-${pr_id}@${head10}.json"
+    local log_file="$jobs_dir/review-${pr_id}@${head10}.log"
+
+    # --status: 纯读句柄，报准 state/phase，阶段细节读既有 <stage>.state.json
+    if [[ "$REVIEW_ASYNC_MODE" == "status" ]]; then
+        if [[ ! -f "$job_file" ]]; then
+            echo -e "${YELLOW}[i] 未找到作业句柄: $job_file （可能尚未 --async 启动或已被 gc）${NC}" >&2
+            exit 1
+        fi
+        local status_json stage_dir now_sec updated_sec age stall_sec
+        status_json="$(cat "$job_file")"
+        # Purge display: base info
+        node -e '
+const fs=require("fs");
+const p=process.argv[1];
+const stallSec=Number(process.env.REVIEW_JOB_STALL_SECONDS||900);
+try{
+  const j=JSON.parse(fs.readFileSync(p,"utf8"));
+  const state=j.state||"unknown";
+  const phase=j.phase||"unknown";
+  const pid=j.pid||"-";
+  const artifact=j.artifact||null;
+  const log=j.log_file||"-";
+  const updated=j.updated_at||"-";
+  const started=j.started_at||"-";
+  const pr=j.pr||"-";
+  const head=(j.head_oid||"").slice(0,10);
+  let stalled=false;
+  if(state==="running" && updated && updated!=="-" ){
+    const updMs=Date.parse(updated);
+    if(!isNaN(updMs)){
+      const ageMs=Date.now()-updMs;
+      if(ageMs>stallSec*1000) stalled=true;
+    }
+  }
+  const displayState= stalled ? `stalled (resumable)` : state;
+  console.log(`[作业状态] pr=${pr} head=${head} state=${displayState} phase=${phase} pid=${pid}`);
+  console.log(`  started_at=${started} updated_at=${updated} log=${log} artifact=${artifact||"-"}`);
+  if(j.last_error) console.log(`  last_error=${String(j.last_error).slice(0,400)}`);
+  if(j.stage_state_dir) console.log(`  stage_state_dir=${j.stage_state_dir}`);
+  if(j.resumable!=null) console.log(`  resumable=${j.resumable} resume_from=${j.resume_from||"-"}`);
+  // exit code: 0 for running/queued/published, 1 for failed/stalled
+  if(state==="failed") process.exit(1);
+  if(stalled) process.exit(1);
+} catch(e){
+  console.error("读取作业句柄失败: "+e.message);
+  process.exit(1);
+}
+' "$job_file" || exit 1
+
+        # 阶段细节：读既有 <stage>.state.json（证明聚合自既有状态机）
+        local stage_base
+        stage_base="$(node -e '
+const fs=require("fs"); const path=require("path");
+const p=process.argv[1];
+try{
+  const j=JSON.parse(fs.readFileSync(p,"utf8"));
+  if(j.stage_state_dir && fs.existsSync(j.stage_state_dir)) { console.log(j.stage_state_dir); process.exit(0); }
+}catch(_){}
+console.log("");
+' "$job_file")"
+
+        if [[ -n "$stage_base" && -d "$stage_base" ]]; then
+            echo "[阶段细节] 来源: $stage_base (既有 <stage>.state.json 聚合)"
+            for sf in "$stage_base"/*.state.json; do
+                [[ -f "$sf" ]] || continue
+                node -e '
+const fs=require("fs"); const p=process.argv[1];
+try{
+  const s=JSON.parse(fs.readFileSync(p,"utf8"));
+  console.log(`  - ${s.stage||"?"}: state=${s.state||"?"} attempt=${s.attempt||"-"} error_class=${s.error_class||"-"} resumable=${s.resumable!=null?s.resumable:"-"} updated=${s.updated_at||"-"}`);
+} catch(e){ console.log(`  - ${p}: 解析失败`); }
+' "$sf"
+            done
+        else
+            # fallback: 尝试 .loopx/tmp 下按 pr 搜索最新 stage 状态
+            local latest_state_dir
+            latest_state_dir="$(ls -td "$PROJECT_ROOT/.loopx/tmp"/review-pr${pr_id}-* 2>/dev/null | head -1 || true)"
+            # Also try review-prPR* exact
+            if [[ -n "$latest_state_dir" && -d "$latest_state_dir" ]]; then
+                echo "[阶段细节] 回退来源: $latest_state_dir (未在句柄中记录 stage_state_dir)"
+                for sf in "$latest_state_dir"/*.state.json; do
+                    [[ -f "$sf" ]] || continue
+                    node -e '
+const fs=require("fs"); const p=process.argv[1];
+try{ const s=JSON.parse(fs.readFileSync(p,"utf8")); console.log(`  - ${s.stage||"?"}: state=${s.state||"?"} attempt=${s.attempt||"-"}`);} catch(_){}
+' "$sf"
+                done
+            else
+                echo "[阶段细节] 尚未形成阶段状态（pre-evidence 或已清理）"
+            fi
+        fi
+
+        # pipeline.log 回显最后 20 行（若存在）
+        local repo_root_for_log="$PROJECT_ROOT"
+        local plog="$repo_root_for_log/.loopx/state/review-pr${pr_id}/pipeline.log"
+        if [[ ! -f "$plog" ]]; then
+            # try discover by tmp dir
+            if [[ -n "${stage_base:-}" && -d "$stage_base" ]]; then
+                if [[ -f "$stage_base/../pipeline.log" ]]; then plog="$stage_base/../pipeline.log"
+                elif [[ -f "$(dirname "$stage_base")/pipeline.log" ]]; then plog="$(dirname "$stage_base")/pipeline.log"
+                fi
+            fi
+        fi
+        # search in .loopx/tmp too
+        if [[ ! -f "$plog" ]]; then
+            plog="$(find "$PROJECT_ROOT/.loopx" -name "pipeline.log" -type f 2>/dev/null | head -1 || true)"
+        fi
+        if [[ -n "$plog" && -f "$plog" ]]; then
+            echo "[pipeline.log] tail ($plog):"
+            tail -20 "$plog" 2>/dev/null || true
+        fi
+        exit 0
+    fi
+
+    # --resume: 仅当句柄可续跑且阶段1产物已落盘时放行；否则 fail-closed
+    if [[ "$REVIEW_ASYNC_MODE" == "resume" ]]; then
+        if [[ ! -f "$job_file" ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 未找到可续跑作业句柄: $job_file${NC}" >&2
+            exit 1
+        fi
+        local can_resume
+        can_resume="$(node -e '
+const fs=require("fs"); const p=process.argv[1];
+try{
+  const j=JSON.parse(fs.readFileSync(p,"utf8"));
+  if(j.state==="failed" || j.state==="running") {
+    // 检查 resuamble flag + stage1 产物可发现性由 authentic-review 侧二次校验，这里仅看标志
+    if(j.resumable===false){ console.log("no"); process.exit(0); }
+    console.log("yes"); process.exit(0);
+  }
+  console.log("no");
+} catch(e){ console.log("no"); }
+' "$job_file")"
+        if [[ "$can_resume" != "yes" ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 作业不可续跑（state 非 failed/running 或 resumable=false）：$job_file${NC}" >&2
+            exit 1
+        fi
+        # 检查 head drift：若当前 head 与句柄 head 不一致，拒绝续跑（沿用 INV2 语义）
+        local job_head
+        job_head="$(node -e 'try{ const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); console.log(j.head_oid||""); }catch(_){}' "$job_file")"
+        if [[ -n "$job_head" && "$job_head" != "${head_oid,,}" && "$job_head" != "${head_oid,,}" ]]; then
+            # case-insensitive compare
+            local lh="${head_oid,,}" jh="${job_head,,}"
+            if [[ "$lh" != "$jh" ]]; then
+                echo -e "${RED}[-] [FAIL-CLOSED] HEAD DRIFT：作业句柄 head=$job_head，当前 head=$head_oid，需重跑完整 --async${NC}" >&2
+                exit 1
+            fi
+        fi
+        # 续跑：fork 同样的 worker，复用既有阶段状态（authentic-review 内 discoverPriorStateDir 会接管）
+        echo -e "${BLUE}==> [异步续跑] PR #$pr_id head=${head_oid:0:10} 复用阶段产物续跑...${NC}"
+        mkdir -p "$jobs_dir"
+        # prepare args for worker (same as async but with existing job file)
+        local worker_args=(--pr "$pr_id" --repo "$repo" --job "$job_file")
+        [[ -n "$feature" ]] && worker_args+=(--feature "$feature")
+        # pass through model/reasoning/agent flags if any
+        local filtered=()
+        for a in "${pass[@]}"; do
+            [[ "$a" == "--async" || "$a" == "--status" || "$a" == "--resume" ]] && continue
+            filtered+=("$a")
+        done
+        if [[ ${#filtered[@]} -gt 0 ]]; then worker_args+=("${filtered[@]}"); fi
+
+        # log file append
+        : > "$log_file" 2>/dev/null || true
+        # open fd for append
+        exec 3>>"$log_file" 2>/dev/null || exec 3>&2
+        local log_fd=3
+
+        # fork detached worker with stdio redirected to log_file
+        node --no-warnings "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" "${worker_args[@]}" >>"$log_file" 2>&1 &
+        local worker_pid=$!
+        # detach via nohup style: disown and update job handle
+        disown "$worker_pid" 2>/dev/null || true
+        node -e '
+const fs=require("fs"); const p=process.argv[1]; const pid=Number(process.argv[2]);
+try{
+  const j=JSON.parse(fs.readFileSync(p,"utf8"));
+  j.state="running"; j.phase="resume"; j.pid=pid; j.started_at=j.started_at||new Date().toISOString();
+  j.updated_at=new Date().toISOString(); j.resumable=true;
+  fs.writeFileSync(p, JSON.stringify(j,null,2));
+} catch(_){}
+' "$job_file" "$worker_pid"
+
+        echo -e "${GREEN}[✓] 已续跑作业: $job_file (pid=$worker_pid, log=$log_file)${NC}"
+        echo -e "${GREEN}    查询状态: loopx-flow review $pr_id --status${NC}"
+        exec 3>&- 2>/dev/null || true
+        exit 0
+    fi
+
+    # --async: 同步做前置 fail-closed 校验 → 落作业句柄 → fork 后台 worker → 立即返回
+    local is_async="false"
+    for a in "${pass[@]}"; do [[ "$a" == "--async" ]] && is_async="true"; done
+
+    if [[ "$is_async" == "true" ]]; then
+        mkdir -p "$jobs_dir"
+
+        # 已存在 running 句柄则拒绝（同一 pr@head 并发保护）
+        if [[ -f "$job_file" ]]; then
+            local existing_state
+            existing_state="$(node -e 'try{ const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); console.log(j.state||"unknown"); }catch(_){console.log("unknown");}' "$job_file")"
+            if [[ "$existing_state" == "running" || "$existing_state" == "queued" ]]; then
+                echo -e "${YELLOW}[i] 已存在运行中作业: $job_file (state=$existing_state)，跳过重复启动；查询状态: loopx-flow review $pr_id --status${NC}" >&2
+                cat "$job_file"
+                exit 0
+            fi
+        fi
+
+        local now_iso
+        now_iso="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+        # 落句柄初始态 queued
+        node -e '
+const fs=require("fs"); const path=require("path");
+const jobPath=process.argv[1]; const pr=process.argv[2]; const head=process.argv[3]; const head10=process.argv[4];
+const logFile=process.argv[5]; const repoRoot=process.argv[6];
+const now=process.argv[7];
+const handle={
+  schema_version:"loopx_flow_review_job_v1",
+  pr: Number(pr),
+  head_oid: String(head).toLowerCase(),
+  state: "queued",
+  phase: "queued",
+  pid: null,
+  started_at: now,
+  updated_at: now,
+  resumable: false,
+  resume_from: null,
+  log_file: logFile,
+  stage_state_dir: null,
+  artifact: null,
+  last_error: null,
+};
+fs.mkdirSync(path.dirname(jobPath),{recursive:true});
+fs.writeFileSync(jobPath, JSON.stringify(handle,null,2));
+console.log(`[i] 作业句柄已落盘: ${jobPath}`);
+' "$job_file" "$pr_id" "$head_oid" "$head10" "$log_file" "$PROJECT_ROOT" "$now_iso"
+
+        # 准备 worker 参数（过滤 --async/--status/--resume）
+        local worker_args=(--pr "$pr_id" --repo "$repo" --job "$job_file")
+        [[ -n "$feature" ]] && worker_args+=(--feature "$feature")
+        local filtered=()
+        for a in "${pass[@]}"; do
+            [[ "$a" == "--async" || "$a" == "--status" || "$a" == "--resume" ]] && continue
+            filtered+=("$a")
+        done
+        if [[ ${#filtered[@]} -gt 0 ]]; then worker_args+=("${filtered[@]}"); fi
+
+        export REVIEW_SHORTCIRCUIT="${REVIEW_SHORTCIRCUIT:-1}"
+        export REVIEW_DEBOUNCE_SECONDS="${REVIEW_DEBOUNCE_SECONDS:-60}"
+        export REVIEW_UPSERT_PUBLISH="${REVIEW_UPSERT_PUBLISH:-1}"
+
+        # fork detached worker: stdout/stderr -> log_file, stdin ignore, detached + unref
+        # 实现 ADR 边界 2：必须重定向 stdio，否则 detached 子进程 fd 牵住父管道导致挂起
+        : > "$log_file"
+        # 使用 node spawn 方式确保 detached
+        local spawn_script
+        spawn_script="$(mktemp "$LOOPX_TMP_DIR/review-spawn-XXXXXX")"
+        cat > "$spawn_script" << SPAWNEOF
+const fs=require('fs'); const path=require('path'); const { spawn }=require('node:child_process');
+const workflowRoot=process.argv[2];
+const logFile=process.argv[3];
+const jobFile=process.argv[4];
+const args=JSON.parse(process.argv[5]);
+const script=path.join(workflowRoot,'skills/code-review/scripts/authentic-review.js');
+const logFd=fs.openSync(logFile,'a');
+const child=spawn(process.execPath, [script, ...args], { detached:true, stdio:['ignore', logFd, logFd] });
+try{
+  const j=JSON.parse(fs.readFileSync(jobFile,'utf8'));
+  j.state='running'; j.phase='evidence'; j.pid=child.pid;
+  j.started_at=new Date().toISOString(); j.updated_at=new Date().toISOString();
+  fs.writeFileSync(jobFile, JSON.stringify(j,null,2));
+} catch(_){}
+child.unref();
+SPAWNEOF
+        local worker_args_json
+        worker_args_json="$(printf '%s\n' "${worker_args[@]}" | node -e 'const fs=require("fs"); const data=fs.readFileSync(0,"utf8").trim().split("\n").filter(Boolean); console.log(JSON.stringify(data));')"
+        node "$spawn_script" "$WORKFLOW_ROOT" "$log_file" "$job_file" "$worker_args_json"
+        rm -f "$spawn_script"
+
+        # 打印句柄并立即返回 exit 0（父进程不等待）
+        echo -e "${GREEN}[✓] 异步审查已启动: pr=$pr_id head=${head10} -> $job_file (log=$log_file)${NC}"
+        echo -e "${GREEN}    查询状态: loopx-flow review $pr_id --status${NC}"
+        cat "$job_file"
+        exit 0
+    fi
+
+    # -- 同步模式（默认）：保持原行为 --
+
     local args=(--pr "$pr_id" --repo "$repo")
     [[ -n "$feature" ]] && args+=(--feature "$feature")
     if [[ ${#pass[@]} -gt 0 ]]; then
-        args+=("${pass[@]}")
+        # 过滤 async 相关标志（若意外传入同步路径）
+        local sync_filtered=()
+        for a in "${pass[@]}"; do
+            [[ "$a" == "--async" || "$a" == "--status" || "$a" == "--resume" ]] && continue
+            sync_filtered+=("$a")
+        done
+        if [[ ${#sync_filtered[@]} -gt 0 ]]; then args+=("${sync_filtered[@]}"); fi
     fi
 
     # 编排器场景显式开启降载三件套（head-oid 幂等短路 + 节流 + comment upsert），

@@ -74,6 +74,11 @@ if (!_budgetValid) {
   console.error(`[-] [FAIL-CLOSED] REVIEW_TIMEOUT_MS 必须是 >0 且 <= ${MAX_TIMEOUT_MS} 毫秒的有限整数（当前值: ${process.env.REVIEW_TIMEOUT_MS}）。`);
   process.exit(1);
 }
+
+const REVIEW_JOB_SCHEMA_V1 = 'loopx_flow_review_job_v1';
+const REVIEW_JOB_STALL_SECONDS = Number(process.env.REVIEW_JOB_STALL_SECONDS || 900);
+const REVIEW_JOB_DIR_NAME = 'jobs';
+
 const REVIEW_CACHE_SCHEMA_V1 = 'loopx_flow_review_cache_v1';
 
 // ADR-0017：阶段重试总预算上限。单次预算 × 最大重试次数会让最长等待放大到 3×（默认 30 分钟）。
@@ -103,6 +108,55 @@ function getReviewCacheDir(repoRoot) {
   }
   return cacheDir;
 }
+
+function getReviewJobsDir(repoRoot) {
+  const { resolveReviewJobsDir } = require('../../../lib/paths');
+  const root = repoRoot || resolveRepoRoot(process.cwd());
+  const dir = resolveReviewJobsDir(root);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function jobHandlePathFor(pr, headOid, repoRoot) {
+  const short = String(headOid || 'unknown').slice(0, 10).toLowerCase();
+  const prNum = String(pr).replace(/[^0-9]/g, '') || String(pr);
+  const jobsDir = getReviewJobsDir(repoRoot);
+  return path.join(jobsDir, `review-${prNum}@${short}.json`);
+}
+
+function jobLogPathFor(pr, headOid, repoRoot) {
+  const short = String(headOid || 'unknown').slice(0, 10).toLowerCase();
+  const prNum = String(pr).replace(/[^0-9]/g, '') || String(pr);
+  const jobsDir = getReviewJobsDir(repoRoot);
+  return path.join(jobsDir, `review-${prNum}@${short}.log`);
+}
+
+function readJobHandle(jobPath) {
+  try {
+    if (!fs.existsSync(jobPath)) return null;
+    const raw = fs.readFileSync(jobPath, 'utf8');
+    const j = JSON.parse(raw);
+    if (!j || j.schema_version !== REVIEW_JOB_SCHEMA_V1) return null;
+    return j;
+  } catch (_) { return null; }
+}
+
+function writeJobHandle(jobPath, handle) {
+  try {
+    const dir = path.dirname(jobPath);
+    fs.mkdirSync(dir, { recursive: true });
+    handle.updated_at = new Date().toISOString();
+    if (!handle.schema_version) handle.schema_version = REVIEW_JOB_SCHEMA_V1;
+    fs.writeFileSync(jobPath, JSON.stringify(handle, null, 2), 'utf8');
+    return true;
+  } catch (_) { return false; }
+}
+
+function currentPhaseFromJobHandle(jobHandle) {
+  if (!jobHandle) return 'unknown';
+  return jobHandle.phase || 'unknown';
+}
+
 
 // --- 降载三件套（契约: specs/features/review-pipeline-throttle/04-contract.md）---
 // INV-T3: 节流与退避失败一律 fail-closed（非零退出），不静默吞掉。
@@ -208,6 +262,12 @@ function reviewStateDir(repoRoot, pr) {
   const dir = path.join(base, suffix);
   fs.mkdirSync(dir, { recursive: true });
   if (memo) memo[key] = dir;
+  // ADR-0017 Stage2: 若处于 --job worker 模式，同步 stage_state_dir 到句柄
+  try {
+    if (typeof global !== 'undefined' && global.__loopx_updateJobState) {
+      global.__loopx_updateJobState({ stage_state_dir: dir });
+    }
+  } catch (_) {}
   return dir;
 }
 
@@ -694,6 +754,7 @@ function parseArgs(argv) {
     else if (a === '--issue-body-file') o.issueBodyFile = argv[++i];
     else if (a === '--impact') o.impact = argv[++i];
     else if (a === '--gate-results') o.gateResultsFile = argv[++i];
+    else if (a === '--job') o.jobFile = argv[++i];
     else if (a === '--agent-bin' || a.startsWith('--agent-bin=')) {
       if (!a.startsWith('--agent-bin=')) o.agentBin = argv[++i];
       else o.agentBin = a.slice(a.indexOf('=') + 1);
@@ -2165,6 +2226,49 @@ async function main() {
     process.exit(2);
   }
   const feature = o.feature || '';
+  // --- ADR-0017 Stage 2: worker mode (--job <path>) ---
+  const jobMode = Boolean(o.jobFile);
+  let jobHandle = null;
+  let jobPath = null;
+  if (jobMode) {
+    jobPath = path.resolve(o.jobFile);
+    jobHandle = readJobHandle(jobPath);
+    if (!jobHandle) {
+      console.error(`[FAIL-CLOSED] --job 指向的句柄不存在或格式非法: ${jobPath}`);
+      process.exit(1);
+    }
+    // Monkey-patch process.exit to ensure failed state is written before exit (except published path handled explicitly)
+    const _origExit = process.exit.bind(process);
+    process.exit = (code) => {
+      try {
+        if (code !== 0) {
+          const cur = readJobHandle(jobPath) || jobHandle || {};
+          if (cur.state !== 'published') {
+            cur.state = 'failed';
+            cur.last_error = cur.last_error || `exit code ${code}`;
+            cur.updated_at = new Date().toISOString();
+            writeJobHandle(jobPath, cur);
+          }
+        }
+      } catch (_) {}
+      return _origExit(code);
+    };
+  }
+
+  const updateJobState = (fields) => {
+    if (!jobMode || !jobPath) return;
+    try {
+      const cur = readJobHandle(jobPath) || jobHandle || {};
+      const merged = { ...cur, ...fields, schema_version: REVIEW_JOB_SCHEMA_V1 };
+      merged.updated_at = new Date().toISOString();
+      writeJobHandle(jobPath, merged);
+      jobHandle = merged;
+      try { if (typeof global !== 'undefined') global.__loopx_updateJobPhase = (phase) => { try { const cur = readJobHandle(jobPath) || {}; cur.phase = phase; cur.updated_at = new Date().toISOString(); writeJobHandle(jobPath, cur); } catch (_) {} }; } catch (_) {}
+    } catch (_) {}
+  };
+  try { if (typeof global !== 'undefined') global.__loopx_updateJobState = updateJobState; global.__loopx_updateJobPhase = (phase) => updateJobState({ phase }); } catch (_) {}
+
+
 
   // --- 0. T1 head-oid 幂等（仅在编排器显式开启 REVIEW_SHORTCIRCUIT=1 时生效；
   //      默认关闭 → 行为与改造前完全一致，不误触本地残留 artifact）：
@@ -2180,6 +2284,20 @@ async function main() {
     process.exit(1);
   }
   const headOid = head.headRefOid;
+
+  // ADR-0017 Stage2: if job mode, update to running + phase evidence
+  if (typeof updateJobState === 'function') {
+    try {
+      updateJobState({
+        state: 'running',
+        phase: 'evidence',
+        pid: process.pid,
+        head_oid: String(headOid).toLowerCase(),
+        stage_state_dir: (() => { try { return reviewStateDir(repoRoot, o.pr); } catch (_) { return null; } })(),
+      });
+    } catch (_) {}
+  }
+
   if (process.env.REVIEW_KEEP_PROMPT === '1') {
     process.env.LOOPX_KEEP_TMP = '1';
   }
@@ -2657,6 +2775,7 @@ async function main() {
     // 发布：完整管线默认直接 gh pr comment（与改造前一致）；REVIEW_UPSERT_PUBLISH=1 时走 upsert
     const useUpsert = process.env.REVIEW_UPSERT_PUBLISH === '1';
     const publishRes = publishReviewCommentUpsert({ repo: o.repo, pr: o.pr, headOid, body: reviewBody, useUpsert });
+    try { safeUpdateJobPhase('publish'); } catch (_) {}
     persistReviewArtifact({
       pr: o.pr, headOid, verdict, reviewBody, findings, reviewer,
       nativeCheck: check.parsed || null,
@@ -2689,6 +2808,19 @@ async function main() {
     // 父目录已空时一并移除（保持 tmpDir 零残留）；并发 sibling 目录存在时 rmdir 抛 ENOTEMPTY → ignore
     try { fs.rmdirSync(path.dirname(stateDir)); } catch (_) { /* ignore */ }
   }
+  // ADR-0017 Stage2: mark job as published with artifact path
+  try {
+    if (jobMode && jobPath) {
+      const cacheDir = getReviewCacheDir(repoRoot);
+      const artPath = path.join(cacheDir, `${o.pr}@${String(headOid).toLowerCase()}.json`);
+      const cur = readJobHandle(jobPath) || {};
+      cur.state = 'published';
+      cur.phase = 'publish';
+      cur.artifact = fs.existsSync(artPath) ? artPath : null;
+      cur.updated_at = new Date().toISOString();
+      writeJobHandle(jobPath, cur);
+    }
+  } catch (_) {}
   console.log(`\n[PASSED] Authentic review pipeline complete (verdict=${verdict}).`);
   process.exit(0);
 }
@@ -2701,6 +2833,15 @@ function runEntry(mainFn, { exit = (code) => process.exit(code), log = console.e
   return Promise.resolve()
     .then(mainFn)
     .catch((err) => {
+      try {
+        if (typeof global !== 'undefined' && global.__loopx_updateJobState) {
+          global.__loopx_updateJobState({
+            state: 'failed',
+            phase: 'failed',
+            last_error: err && err.message ? err.message : String(err),
+          });
+        }
+      } catch (_) {}
       log(`[NOT_VERIFIED] authentic review pipeline aborted: ${err && err.message ? err.message : String(err)}`);
       exit(1);
     });
@@ -2751,4 +2892,11 @@ module.exports = {
   STAGE_STATE_SCHEMA,
   MAX_STAGE_ATTEMPTS,
   localGateAnchor,
+  REVIEW_JOB_SCHEMA_V1,
+  REVIEW_JOB_STALL_SECONDS,
+  getReviewJobsDir,
+  jobHandlePathFor,
+  jobLogPathFor,
+  readJobHandle,
+  writeJobHandle,
 };
