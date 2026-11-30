@@ -39,11 +39,20 @@ const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const HARNESS_DIR = path.join(PROJECT_ROOT, 'skills/verification-harness');
 const PROVE_SCRIPT = path.join(HARNESS_DIR, 'scripts/prove-cli-surface.js');
 const PROVE_MODULE = require(PROVE_SCRIPT);
-// Hard-coded literal (independent of PROVE_MODULE) used by the freshness guard's
-// independent Oracle in test 7, and by the workspace-decoupling skip guards in
-// tests 3 & 7. Kept as a literal so the guard never re-derives its pathspec from
-// the production module it is trying to verify.
-const PROOF_ARTIFACTS_DIR = 'specs/features/verification-harness/proofs';
+// Archive-aware proof locations: `loopx-flow merge` moves the capsule from
+// specs/features/<feature> to specs/archive/<feature>. Both are hard-coded
+// literals (independent of PROVE_MODULE) so the guard never re-derives its
+// pathspec from the production module it is trying to verify.
+const FEATURE_NAME = 'verification-harness';
+const CAPSULE_RELS = [`specs/features/${FEATURE_NAME}`, `specs/archive/${FEATURE_NAME}`];
+const PROOF_ARTIFACTS_DIRS = CAPSULE_RELS.map((rel) => `${rel}/proofs`);
+function firstExistingRel(root, rels) {
+  return rels.find((rel) => fs.existsSync(path.join(root, rel))) || rels[0];
+}
+function capsuleDirFor(root) {
+  return path.join(root, path.dirname(firstExistingRel(root, PROOF_ARTIFACTS_DIRS)));
+}
+const PROOF_ARTIFACTS_DIR = firstExistingRel(PROJECT_ROOT, PROOF_ARTIFACTS_DIRS);
 
 const UPSTREAM_EXPECTED_SHA256 = {
   'LICENSE': 'bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e',
@@ -94,7 +103,7 @@ function git(root, args) {
 // a clean tree and exercises every test). A dirty file INSIDE the proof dir
 // does NOT trigger this guard: Prove's own dirty check excludes that dir (F3).
 function outsideProofDirtyCount() {
-  const status = spawnSync('git', ['-C', PROJECT_ROOT, 'status', '--porcelain', '--untracked-files=all', '--', '.', `:(exclude)${PROOF_ARTIFACTS_DIR}`], { encoding: 'utf8' });
+  const status = spawnSync('git', ['-C', PROJECT_ROOT, 'status', '--porcelain', '--untracked-files=all', '--', '.', ...PROOF_ARTIFACTS_DIRS.map((rel) => `:(exclude)${rel}`)], { encoding: 'utf8' });
   if (status.status !== 0) return -1;
   return status.stdout.split('\n').map((l) => l.trimEnd()).filter(Boolean).length;
 }
@@ -115,7 +124,7 @@ function independentScopeFingerprint(root) {
   const emptyTree = spawnSync('git', ['-C', root, 'hash-object', '-t', 'tree', '/dev/null'], { encoding: 'utf8' });
   assert.strictEqual(emptyTree.status, 0, `git hash-object empty tree failed: ${emptyTree.stderr}`);
   const emptyTreeSha = emptyTree.stdout.trim();
-  const diffRes = spawnSync('git', ['-C', root, 'diff', '--no-color', '--binary', emptyTreeSha, 'HEAD', '--', '.', `:(exclude)${PROOF_ARTIFACTS_DIR}`, ':(exclude)docs/**', ':(exclude)*.md'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const diffRes = spawnSync('git', ['-C', root, 'diff', '--no-color', '--binary', emptyTreeSha, 'HEAD', '--', '.', ...PROOF_ARTIFACTS_DIRS.map((rel) => `:(exclude)${rel}`), ':(exclude)docs/**', ':(exclude)*.md'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   assert.strictEqual(diffRes.status, 0, 'independent git diff must succeed');
   return crypto.createHash('sha256').update(diffRes.stdout, 'utf8').digest('hex');
 }
@@ -234,7 +243,7 @@ test('3. Cold-start Prove runs end-to-end, Proof survives sandbox cleanup, and h
   // reddening. A dirty file INSIDE the proof dir does NOT trigger this skip —
   // the Prove's own dirty check excludes that dir (F3), so the run still
   // proceeds and its freshness/isolation assertions still hold.
-  const outsideStatus = spawnSync('git', ['-C', PROJECT_ROOT, 'status', '--porcelain', '--untracked-files=all', '--', '.', `:(exclude)${PROOF_ARTIFACTS_DIR}`], { encoding: 'utf8' });
+  const outsideStatus = spawnSync('git', ['-C', PROJECT_ROOT, 'status', '--porcelain', '--untracked-files=all', '--', '.', ...PROOF_ARTIFACTS_DIRS.map((rel) => `:(exclude)${rel}`)], { encoding: 'utf8' });
   const outsideDirty = outsideStatus.stdout.split('\n').map((l) => l.trimEnd()).filter(Boolean);
   if (outsideDirty.length > 0) {
     t.skip(`cold-start Prove skipped: ${outsideDirty.length} dirty file(s) OUTSIDE the proof dir (local drafts); run on a clean tree (CI)`);
@@ -499,7 +508,7 @@ test('7. Freshness guard: committed Proof binds to the content-addressed scope_f
   // meaningless for local drafts (skip with an explicit hint); dirty files
   // INSIDE the proof dir mean the committed Proof was tampered with and MUST
   // still be evaluated — never skipped.
-  const outsideStatus = spawnSync('git', ['-C', PROJECT_ROOT, 'status', '--porcelain', '--untracked-files=all', '--', '.', `:(exclude)${PROOF_ARTIFACTS_DIR}`], { encoding: 'utf8' });
+  const outsideStatus = spawnSync('git', ['-C', PROJECT_ROOT, 'status', '--porcelain', '--untracked-files=all', '--', '.', ...PROOF_ARTIFACTS_DIRS.map((rel) => `:(exclude)${rel}`)], { encoding: 'utf8' });
   assert.strictEqual(outsideStatus.status, 0, 'git status must succeed');
   const outsideDirty = outsideStatus.stdout.split('\n').map((l) => l.trimEnd()).filter(Boolean);
   const proofStatus = spawnSync('git', ['-C', PROJECT_ROOT, 'status', '--porcelain', '--untracked-files=all', '--', PROOF_ARTIFACTS_DIR], { encoding: 'utf8' });
@@ -518,7 +527,7 @@ test('7. Freshness guard: committed Proof binds to the content-addressed scope_f
   // would disagree with the committed Proof and redden the guard.
   const fingerprint = independentScopeFingerprint(PROJECT_ROOT);
 
-  const contractPath = path.join(PROJECT_ROOT, 'specs/features/verification-harness/04-contract.md');
+  const contractPath = path.join(capsuleDirFor(PROJECT_ROOT), '04-contract.md');
   const contractRevision = crypto.createHash('sha256').update(fs.readFileSync(contractPath)).digest('hex');
 
   assert.strictEqual(committed.scope_fingerprint, fingerprint, 'committed Proof scope_fingerprint is stale (independent Oracle mismatch); rerun prove-cli-surface and commit the new artifact');
@@ -753,8 +762,9 @@ test('14. H1: Contract-Status change stales the Proof (red) and a same-round re-
   const scratchRoot = makeScratch('vh-gate1-reprove-');
   const sourceRoot = prepareSourceCopy(scratchRoot);
   const sourceScript = path.join(sourceRoot, 'skills/verification-harness/scripts/prove-cli-surface.js');
-  const contractPath = path.join(sourceRoot, 'specs/features/verification-harness/04-contract.md');
-  const proofsDir = path.join(sourceRoot, 'specs/features/verification-harness/proofs');
+  const sourceCapsuleDir = capsuleDirFor(sourceRoot);
+  const contractPath = path.join(sourceCapsuleDir, '04-contract.md');
+  const proofsDir = path.join(sourceCapsuleDir, 'proofs');
   const proofPath = path.join(proofsDir, 'cli-surface-proof.json');
   const env = { ...process.env, LOOPX_TMP_DIR: path.join(scratchRoot, 'loopx-tmp'), LOOPX_USAGE_PING: '0' };
 

@@ -78,6 +78,18 @@ function proofsRelForFeature(feature) {
   return `specs/features/${feature}/proofs`;
 }
 
+// A capsule is archived by `loopx-flow merge` (specs/features -> specs/archive).
+// The Proof must stay verifiable after that move, so both locations are part of
+// the source scope: the archived proofs are excluded from the fingerprint and
+// the archived contract is accepted as the binding source.
+function proofScopeRels(feature) {
+  return [proofsRelForFeature(feature), `specs/archive/${feature}/proofs`];
+}
+
+function capsuleRelCandidates(feature) {
+  return [`specs/features/${feature}`, `specs/archive/${feature}`];
+}
+
 function parseArgs(argv) {
   let outputDir = '';
   let feature = DEFAULT_FEATURE;
@@ -167,9 +179,12 @@ function gitText(root, args) {
 const PROOF_ARTIFACTS_REL = proofsRelForFeature(DEFAULT_FEATURE);
 
 function sourceScopePaths(proofsRel) {
+  const rels = Array.isArray(proofsRel)
+    ? proofsRel
+    : (proofsRel ? [proofsRel] : proofScopeRels(DEFAULT_FEATURE));
   return [
     '.',
-    `:(exclude)${proofsRel || PROOF_ARTIFACTS_REL}`,
+    ...rels.map((rel) => `:(exclude)${rel}`),
     ':(exclude)docs/**',
     ':(exclude)*.md',
   ];
@@ -255,7 +270,7 @@ function trackedOutputOffenders(root, outputDir) {
 // + `contract_revision`, and refuse to run on a dirty workspace.
 function readSourceBinding(root, outputDir, feature) {
   const capsule = feature || DEFAULT_FEATURE;
-  const proofsRel = proofsRelForFeature(capsule);
+  const scopeRels = proofScopeRels(capsule);
   const headCheck = gitText(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
   if (headCheck.status !== 0 || !headCheck.stdout.trim()) {
     return {
@@ -265,10 +280,14 @@ function readSourceBinding(root, outputDir, feature) {
 
   // M1: the feature capsule owns both the Proof directory and the contract. A
   // missing contract must fail closed (never silently degrade to `null`).
-  const contractPath = path.join(root, 'specs/features', capsule, '04-contract.md');
-  if (!fs.existsSync(contractPath)) {
+  // Archive-aware: after `loopx-flow merge` the capsule lives under
+  // specs/archive/<feature>, and the same contract bytes must still bind.
+  const contractPath = capsuleRelCandidates(capsule)
+    .map((rel) => path.join(root, rel, '04-contract.md'))
+    .find((candidate) => fs.existsSync(candidate));
+  if (!contractPath) {
     return {
-      error: `feature contract not found for --feature ${capsule}: expected specs/features/${capsule}/04-contract.md; refusing to emit a Proof without a contract binding.`,
+      error: `feature contract not found for --feature ${capsule}: expected specs/features/${capsule}/04-contract.md (or its archived copy specs/archive/${capsule}/04-contract.md); refusing to emit a Proof without a contract binding.`,
     };
   }
 
@@ -282,7 +301,7 @@ function readSourceBinding(root, outputDir, feature) {
   // artifact files it will write, never the whole directory (P1-A): otherwise a
   // dirty tracked file in that directory would be invisible to the guard and a
   // green Proof could certify uncommitted source.
-  const dirtyPaths = ['.', `:(exclude)${proofsRel}`];
+  const dirtyPaths = ['.', ...scopeRels.map((rel) => `:(exclude)${rel}`)];
   if (outputDir) {
     const relOutput = repoRelativeDir(root, outputDir);
     if (relOutput && !relOutput.startsWith('..') && !path.isAbsolute(relOutput)) {
@@ -310,7 +329,7 @@ function readSourceBinding(root, outputDir, feature) {
     };
   }
 
-  const fingerprint = sourceScopeFingerprint(root, proofsRel);
+  const fingerprint = sourceScopeFingerprint(root, scopeRels);
   if (!fingerprint) {
     return { error: 'git diff failed while computing the content-addressed scope_fingerprint.' };
   }
@@ -1379,6 +1398,8 @@ module.exports = {
   DEFAULT_FEATURE,
   PROOF_ARTIFACTS_REL,
   proofsRelForFeature,
+  proofScopeRels,
+  capsuleRelCandidates,
   sourceScopePaths,
   sourceScopeFingerprint,
   classifyLoopx23,
