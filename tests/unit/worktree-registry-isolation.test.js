@@ -167,3 +167,22 @@ exit 0
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('显式 registry 路径不存在时 feature 拒绝 bootstrap 创建孤儿 registry', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-wt-explicit-'));
+  const mainRepo = path.join(root, 'main');
+  try {
+    makeRepo(mainRepo);
+    const missing = path.join(root, 'missing', 'registry.json');
+    const result = spawnSync(LOOPX_FLOW, ['--registry', missing, 'feature', 'explicit-missing'], {
+      cwd: mainRepo,
+      env: { ...process.env, HOME: path.join(root, 'home'), LOOPX_REGISTRY: '' },
+      encoding: 'utf8',
+    });
+    assert.notStrictEqual(result.status, 0);
+    assert.match(result.stderr, /显式指定的 LoopX registry 不存在/);
+    assert.strictEqual(fs.existsSync(missing), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

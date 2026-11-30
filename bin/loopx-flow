@@ -68,6 +68,10 @@ run_loopx() {
 }
 
 run_loopx_bootstrap() {
+    if [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 1 && ! -f "$LOOPX_REGISTRY_PATH" ]]; then
+        echo "[-] [FAIL-CLOSED] 显式指定的 LoopX registry 不存在，拒绝用 bootstrap 静默创建: $LOOPX_REGISTRY_PATH" >&2
+        return 1
+    fi
     if [[ "${#REGISTRY_ARGS[@]}" -gt 0 ]]; then
         loopx "${REGISTRY_ARGS[@]}" "$@"
     elif [[ "${#REGISTRY_BOOTSTRAP_ARGS[@]}" -gt 0 ]]; then

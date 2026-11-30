@@ -109,8 +109,7 @@ wf_init_paths() {
     REGISTRY_BOOTSTRAP_ARGS=()
     if [[ -f "$LOOPX_REGISTRY_PATH" ]]; then
         REGISTRY_ARGS=(--registry "$LOOPX_REGISTRY_PATH")
-    elif [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 1 ]] \
-        || [[ -n "$WF_CANONICAL_PROJECT_ROOT" && "$WF_CANONICAL_PROJECT_ROOT" != "$EFFECTIVE_ROOT" ]]; then
+    elif [[ -n "$WF_CANONICAL_PROJECT_ROOT" && "$WF_CANONICAL_PROJECT_ROOT" != "$EFFECTIVE_ROOT" ]]; then
         # 仅 bootstrap 允许创建尚不存在的目标；status/pr/release-approve 等只读命令
         # 不得因此丢失原有的运行时 registry 回退。
         REGISTRY_BOOTSTRAP_ARGS=(--registry "$LOOPX_REGISTRY_PATH")
