@@ -21,8 +21,21 @@ function setupMocks() {
   fs.writeFileSync(TEST_REGISTRY, JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
 
   fs.writeFileSync(path.join(MOCK_BIN_DIR, 'loopx'), `#!/usr/bin/env bash
-echo "$*" >> ${CALLS_LOG}
 args="$*"
+# 能力探针的第 1 层会真实调用 --version / --help：按 loopx 2.3.0 锚点帮助签名应答，再记录业务调用。
+if [[ "$args" == "--version" ]]; then echo "loopx 2.3.0"; exit 0; fi
+if [[ "$args" == *"--help"* ]]; then
+  case "$args" in
+    "todo claim --help") echo "usage: loopx todo claim --goal-id GOAL_ID [options]"; echo "  --goal-id GOAL_ID"; echo "  --todo-id TODO_ID"; echo "  --claim-operation-id CLAIM_OPERATION_ID"; echo "  --claimed-by CLAIMED_BY"; echo "  --agent-id AGENT_ID" ;;
+    "todo complete --help") echo "usage: loopx todo [--format {markdown,json}] --goal-id GOAL_ID"; echo "  --claim-operation-id CLAIM_OPERATION_ID"; echo "  --evidence EVIDENCE" ;;
+    "todo add --help") echo "usage: loopx todo [--format {markdown,json}] --goal-id GOAL_ID"; echo "  --required-write-scope REQUIRED_WRITE_SCOPES"; echo "  --task-domain TASK_DOMAIN"; echo "  --task-repository TASK_REPOSITORY"; echo "  --validation-command VALIDATION_COMMAND"; echo "  --operation-id OPERATION_ID"; echo "  --claim-operation-id CLAIM_OPERATION_ID"; echo "  --task-class {advancement_task,continuous_monitor,user_gate,user_action,blocker}"; echo "  --decision-scope DECISION_SCOPE"; echo "  --decision-outcome {approve,reject,cancel}"; echo "  --global-gate" ;;
+    "issue-fix --help") echo "usage: loopx issue-fix [-h] {repository-memory-sync,workflow-plan,feasibility,outcome,metrics} ..." ;;
+    "integration-branch --help") echo "usage: loopx integration-branch [-h] {configure,status,sync} ..." ;;
+    *) echo "usage: loopx" ;;
+  esac
+  exit 0
+fi
+echo "$*" >> ${CALLS_LOG}
 goal=""; todo=""
 for ((i=1; i<=$#; i++)); do
   case "\${!i}" in
@@ -32,7 +45,7 @@ for ((i=1; i<=$#; i++)); do
 done
 
 if [[ "$args" == *"agent-directory"* ]]; then
-  echo '{"ok":true,"registered_agent_count":1,"rows":[{"agent_id":"native-dispatch-agent","registered":true}]}'
+  echo '{"ok":true,"schema_version":"peer_agent_directory_v0","registered_agent_count":1,"rows":[{"agent_id":"native-dispatch-agent","registered":true}]}'
   exit 0
 fi
 
@@ -64,7 +77,7 @@ if [[ "$args" == *"task-lease inspect"* ]]; then
 fi
 
 if [[ "$args" == *"todo list"* ]]; then
-  echo "{\\"ok\\":true,\\"todo\\":{\\"todo_id\\":\\"\${todo}\\",\\"status\\":\\"\${MOCK_TODO_STATUS:-open}\\",\\"claimed_by\\":\\"native-dispatch-agent\\",\\"done\\":false}}"
+  echo "{\\"ok\\":true,\\"projection_envelope\\":{\\"schema_version\\":\\"loopx_projection_envelope_v0\\"},\\"todo\\":{\\"todo_id\\":\\"\${todo}\\",\\"status\\":\\"\${MOCK_TODO_STATUS:-open}\\",\\"claimed_by\\":\\"native-dispatch-agent\\",\\"done\\":false}}"
   exit 0
 fi
 
@@ -82,7 +95,7 @@ if [[ "$args" == *"issue-fix feasibility"* ]]; then
     echo "[Mock LoopX] feasibility engine error" >&2
     exit 1
   fi
-  echo '{"decision": {"route": "fix_pr", "rationale": "bounded scope with confirmed reproduction"}}'
+  echo '{"decision": {"route": "fix_pr", "reason_codes": ["bounded_scope", "reproduction_confirmed"]}}'
   exit 0
 fi
 
@@ -250,6 +263,12 @@ test('5. Issue feasibility routing: must consult loopx issue-fix feasibility and
     assert.strictEqual(calls.includes('--scope-class bounded'), true, 'must pass scope observation');
     assert.strictEqual(calls.includes('--issue-ref 123'), true, 'must pass issue ref');
     assert.strictEqual(res.stdout.includes('fix_pr'), true, `must honor feasibility route verdict, got: ${res.stdout}`);
+    assert.strictEqual(res.stdout.includes('bounded_scope'), true, 'must print decision.reason_codes');
+
+    fs.rmSync(CALLS_LOG, { force: true });
+    const noGoal = runFlow(['issue', '123', '--execute']);
+    assert.strictEqual(noGoal.status, 1, '--execute without a Goal must fail closed');
+    assert.match(noGoal.stderr, /--execute 需要 --goal-id/);
 
     fs.rmSync(CALLS_LOG, { force: true });
     const blocked = runFlow(['issue', '123'], { MOCK_FEASIBILITY_FAIL: '1' });

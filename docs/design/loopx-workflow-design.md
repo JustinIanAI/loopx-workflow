@@ -43,7 +43,7 @@ flowchart LR
   loopx -->|route_lease_receipt_lock| flow
 ```
 
-编排器是 `bin/loopx-flow`（bash），Conductor 以 Skill + Agent 指令 + 少量确定性脚本实现；Conductor 只读回状态、计算下一步、路由领域 Skill、校验产物并在 Gate 停，不拥有权威状态。编排器在仓库根解析 `.loopx/registry.json`，存在则给 LoopX 命令加上 `--registry`。事实来源分三类：Git（规格/决策）、LoopX（执行控制）、GitHub/CI（交付/审批）。`review` 与 PR 正文调用 `skills/code-review/scripts/authentic-review.js`。`respond` 调用 `skills/code-review/scripts/respond-report.js`。质量收据适配在 `skills/code-review/scripts/ingest-to-loopx-quality.js`。
+编排器是 `bin/loopx-flow`（bash），Conductor 以 Skill + Agent 指令 + 少量确定性脚本实现；Conductor 只读回状态、计算下一步、路由领域 Skill、校验产物并在 Gate 停，不拥有权威状态。编排器在仓库根解析 `.loopx/registry.json`，存在则给 LoopX 命令加上 `--registry`；本地不存在时向 LoopX 探询其运行时 registry（`loopx --format json status` 的 `registry` 字段）再传 `--registry`，探询失败保持 fail-closed（[ADR-0024](../adr/0024-resolve-runtime-registry-from-loopx.md)）。事实来源分三类：Git（规格/决策）、LoopX（执行控制）、GitHub/CI（交付/审批）。`review` 与 PR 正文调用 `skills/code-review/scripts/authentic-review.js`。`respond` 调用 `skills/code-review/scripts/respond-report.js`。质量收据适配在 `skills/code-review/scripts/ingest-to-loopx-quality.js`。
 
 ## 3. 命令与需求
 
@@ -54,21 +54,21 @@ flowchart LR
 | `doctor` | `cmd_doctor`、`cmd_doctor_control_plane` | 环境哨兵、`REQ-ENV-1`、`REQ-ENV-2`、`REQ-CAPABILITY-1`、`REQ-SKILL-READY-1` | preflight 失败（含本机已有 `loopx` 时 required skills/routes/新鲜度未通过）、`loopx doctor` 失败、本机没有 `loopx`、或集中式三层能力/`schema_version` 探针命中 BLOCK 缺口均非 0，并输出「能力→探测信号→PASS/WARN/BLOCK」矩阵与诊断卡（含原因/影响/修复命令）。控制面路由/registry 一致性、`~/.loopx` 半迁移残留、运行时工件被跟踪、GitHub API 50% 预算基线为 WARN 级检查（见 ADR-0007、ADR-0015） |
 | `init` | `cmd_init` | `REQ-MAIN-1`、`REQ-AUTH-MODE-1`、`REQ-SKILL-READY-1` | 安装 pre-commit；确认 `authorization_mode` 与风险接受；preflight 在已有 `loopx` 时阻断缺失或过期的 required skills；有 `loopx` 时 `bootstrap` 失败则退出 |
 | `feature <name>` | `cmd_feature` | `REQ-FAILCLOSED-2`、`REQ-CAPSULE-1` | 分支创建或切换失败则退出，不写胶囊 |
-| `approve contract <feature>` | `cmd_approve` | `REQ-CHECKPOINT-1`、`REQ-GATE1-AUTH-1`、`REQ-AUTH-MODE-1` | 缺配置/规格不完整/未授权/`configure-goal`/`user_gate` 写入失败均非 0；先锁最终内容 SHA256，成功后才原子写入批准标记 |
+| `approve contract <feature>` | `cmd_approve` | `REQ-CHECKPOINT-1`、`REQ-GATE1-AUTH-1`、`REQ-AUTH-MODE-1`、`REQ-PR-LIFECYCLE-1` | 缺配置/规格不完整/未授权（默认校验 `accepted_by` 的 GitHub `gate=1` 评论；`--prepare` 打印模板；`--interactive` 回退 TTY）/规格包未跟踪或未推送/无 PR/`presentation=pending`/`configure-goal`/`user_gate` 写入失败均非 0；先核验发布前置与规格完整性，再锁最终内容 SHA256，成功后才原子写入批准标记 |
 | `gate verify decisions\|contract` | `cmd_gate` | `REQ-GATE-DECISIONS-1`、`REQ-CONTRACT-LOCK-1`、`REQ-GATE1-AUTH-1` | 见第 5 节：SHA + user_gate 授权记录 + evidence 串；没有 `pr` 这个 stage |
-| `check [feature] [--goal-id] [--with-ocr]` | `cmd_check` | `REQ-GATE-1`、`REQ-QUALITY-1`、`REQ-QUALITY-3`、`REQ-EVIDENCE-1`、`REQ-CHECK-IDENTITY-1`、`REQ-FAILCLOSED-1` | 无 feature 且无 `--goal-id` 则非 0；有胶囊时先 `gate verify contract`；前置解析真实远程基线并诊断 Goal 资格；四门禁后必须收据 `ok=true` 才打印成功 |
+| `check [feature] [--goal-id] [--with-ocr]` | `cmd_check` | `REQ-GATE-1`、`REQ-QUALITY-1`、`REQ-QUALITY-3`、`REQ-EVIDENCE-1`、`REQ-CHECK-IDENTITY-1`、`REQ-FAILCLOSED-1` | 无 feature 且无 `--goal-id` 则非 0；有胶囊时先 `gate verify contract`；工作区必须干净（`.loopx/` 运行态除外；未提交改动无法被凭据覆盖，脏树 fail-closed）；前置解析真实远程基线并诊断 Goal 资格；四门禁后必须收据 `ok=true` 才打印成功 |
 | `todo list\|claim\|done` | `cmd_todo` | `REQ-NATIVE-1`、`REQ-LEASE-1`、`REQ-CAPABILITY-1` | 没有 `loopx` 或三层能力/`schema_version` 探针不通过则退出。`claim` 先按 `next_cursor` 完整分页读完 `agent-directory` 解析已注册 owner（缺失、歧义、游标异常或 `LOOPX_AGENT_ID` 未注册时非 0 且不申领），随后直接委托受管 `loopx --format json todo claim --goal-id --todo-id --agent-id --claimed-by`，将 `claim_operation_id` 与五元组（`goal_id`/`todo_id`/`agent_id`/`registry_path`/`handoff_mode`）缓存至 `$LOOPX_TMP_DIR/claims/<gid>--<tid>.json`（透明适配 `hard_lease`/`soft_claim`）。`done` 委托 `loopx --format json todo complete` 原子完成并释放租约，执行 Q1 双分流停机恢复：缓存缺失或五元组不匹配时仅在租约有效且同 Owner 自动补领 receipt；已过期（`lease_state=expired`）/已释放/已转让/`deferred` 一律 Fail-Closed 非 0 停机并原样透出 LoopX `recovery` 指引，严禁静默重 `claim`（见 ADR-0015） |
 | `issue <id>` | `cmd_issue` | `REQ-NATIVE-1`、`REQ-ISSUE-PIPELINE-1`、`REQ-FAILCLOSED-1` | 读取 `decision.route`；`fix_pr` 走同一 Goal/Evidence/Gate2；不得直推 main |
 | `sync [--goal-id <gid>]` | `cmd_sync` → `sync_global_required` | `REQ-FACADE-1`、`REQ-FACADE-2`、`REQ-FAILCLOSED-1` | 不带 Goal 同步所选 registry 全部目标；带 Goal 原样透传。先解析参数再校验 CLI/registry；错参 exit 2，缺环境或三次尝试失败 exit 1；不推断分支、不创建 Goal、不改授权。仅接受分离式 --goal-id，一次且值非空白、不以 - 开头；独立 -h/--help exit 0。复用 run_loopx 保留 registry 数组及含空格路径；成功仅打印摘要，失败保留 helper 最后诊断及门面重跑指令 |
 | `integrate [--execute\|--status]` | `cmd_integrate` | `REQ-NATIVE-1` | 默认 preview，不落盘。`--execute` 才 sync 落盘 |
-| `pr create\|preview\|update\|ready` | `cmd_pr` | `REQ-PR-BODY-1`、`REQ-PR-LIFECYCLE-1` | 调用 `authentic-review.js --generate-pr-body`；draft→ready 不代表合并授权 |
+| `pr create\|preview\|update\|ready` | `cmd_pr` | `REQ-PR-BODY-1`、`REQ-PR-LIFECYCLE-1` | 调用 `authentic-review.js --generate-pr-body`；draft→ready 不代表合并授权；`create` 失败写 `presentation=pending` 持久标记并非 0（Gate1 据此阻断） |
 | `review <pr>` | `cmd_review` | `REQ-REVIEW-1`、`REQ-REVIEW-2`、`REQ-GATE2-MODE-1` | 发布 formal review（Agent 只发 COMMENT）；基于文件流契约与两阶段解耦；模板/审查不可用 `NOT_VERIFIED`，不发评论 |
 | `respond <pr>` | `cmd_respond` | `REQ-RESPOND-1` | 只接受精确 head artifact；四门禁或既有产物失败不发评论；无 `loopx` 时 status 记为跳过 |
 | `merge <pr> [feature]` | `cmd_merge` | `REQ-CHECKPOINT-2`、`REQ-CHECKPOINT-3`、`REQ-GATE2-MODE-1`、`REQ-CI-PROTECTION-1`、`REQ-GOAL-1`、`REQ-CAPSULE-1` | 见第 6 节；按 Mode A/B 校验审批与 readiness；已 MERGED 可重跑补步骤，任何未完成步骤非 0 |
 | `context <feature>` | `cmd_context` | 审阅入口 | 打印 `00-INDEX.md` |
 | `status` | `cmd_status` | 观察 | 只读；`loopx` 不可用时的退出码保持现状，不纳入失败即停 |
 | `status --next` | `cmd_status_next` | `REQ-STATUS-NEXT-1` | 只读投影 + 下一步建议，不写状态；不是 resume |
-| `release-approve <pr>` | `cmd_release_approve` | `REQ-GATE2-MODE-1` | Mode B 专用；非 TTY/`--yes` 非 0；principal 必须等于配置 `accepted_by` |
+| `release-approve <pr>` | `cmd_release_approve` | `REQ-GATE2-MODE-1` | Mode B 专用；默认校验 `accepted_by` 的 GitHub `gate=2` 评论（`--prepare` 打印模板，`--interactive` 走 TTY 并写评论）；`--yes` 非 0 |
 | `archive <feature>` | `cmd_archive` | 手动归档 | 有目录则移动；合入由 `merge` 移动；重复移动前判重 |
 ### 3.1 L0 命令契约与能力矩阵
 
@@ -77,25 +77,25 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 | 命令 | 原生能力映射（LoopX/GitHub） | Workflow 增强约束 | 前置与后置条件 | 失败与恢复策略 | 证据契约 |
 |---|---|---|---|---|---|
 | `feature` | `loopx bootstrap --goal-id <feature>-goal --state-file` + `sync-global` | 强制 `1 Feature : 1 Goal`；创建/切换 `feature/<name>` 分支、初始化胶囊骨架；运行态 `ACTIVE_STATE.md` 归 LoopX runtime 不入 Git | **前置**：工作区允许建/切分支；若含 LoopX 则 `goal.bootstrap` 能力可用。<br>**后置**：位于 `feature/<name>` 分支，胶囊文件存在，Goal 已注册且 `sync-global` 完成 | 分支创建/切换失败立即非 0 且不创建胶囊；重入先读回 Goal 是否已存在，不重复建 Goal；`sync-global` 重试后仍失败返回 `PARTIAL`（非 0） | 胶囊目录 `specs/features/<feature>/`（`00-INDEX.md`～`05-evidence.md`）与 LoopX registry Goal 条目（均不含运行态 `ACTIVE_STATE.md` 入 Git） |
-| `approve contract` | `loopx configure-goal --progress-review-contract-revision <sha>` + `loopx todo add/complete`（`user_gate`）+ `gh api`（Mode A 核验） | 规格包完整性核验（`01-decisions` APPROVED、`04-contract` 含 AC/Scope/Verification Plan/依赖顺序、Story 与 AC 对齐、引用 ≥1 条 REQ/ADR）；按 `authorization_mode`（`single_owner` TTY + 风险接受 / `independent` 第二账号 Draft PR `gate=1` 评论）核验审批主体 | **前置**：`loopx` 与 `todo.user_gate` 可用；`loopx-workflow.config.json` 合法；规格包完整且审批主体通过。<br>**后置**：最终带 `Contract-Status: FROZEN & APPROVED` 的 SHA256 已写入 Goal `contract_revision`、`user_gate` 审计记录落盘、契约批准标记原子写入且 `sync-global` 完成 | 任一步失败非 0 且不得在 `04-contract.md` 留下批准标记；重跑以新 SHA 与新 `user_gate` 记录取代旧授权 | LoopX `progress_review.contract_revision` + `user_gate` 记录（`decision-scope=other:goal:<sha>`、`decision-outcome=approve`、固定 `evidence` 串）+ `04-contract.md` 批准标记 |
+| `approve contract` | `loopx configure-goal --progress-review-contract-revision <sha>` + `loopx todo add/complete`（`user_gate`）+ `gh api`（Mode A 核验）+ `git ls-files`/`git ls-remote`/`gh pr view`（发布前置） | 发布前置核验（规格包三件套被 Git 跟踪、`specs/features/<feature>/**` 无未提交/未跟踪文件、`HEAD == origin/<branch>`、存在 `OPEN` 且 `headRefOid == HEAD` 的可读 PR、无 `presentation=pending` 标记）；规格包完整性核验（`01-decisions` 存在、可审阅且未被否决（状态白名单口径见第 5 节）——其 APPROVED 落款由本命令在授权通过后写入，不作前置、`04-contract` 含 AC/Scope/Verification Plan/依赖顺序、Story 与 AC 对齐、引用 ≥1 条 REQ/ADR）；按 `authorization_mode`（`single_owner` 默认 `accepted_by` 的 GitHub `gate=1` 评论，`--interactive` 回退 TTY + 风险接受 / `independent` 第二账号 Draft PR `gate=1` 评论）核验审批主体 | **前置**：`loopx` 与 `todo.user_gate` 可用；`loopx-workflow.config.json` 合法；规格包完整且审批主体通过；规格包已提交并推送、存在可读 PR。<br>**后置**：最终带 `Contract-Status: FROZEN & APPROVED` 的 SHA256 已写入 Goal `contract_revision`、`user_gate` 审计记录落盘、契约批准标记原子写入且 `sync-global` 完成 | 任一步失败非 0 且不得在 `04-contract.md` 留下批准标记；规格包未跟踪/未推送/无 PR/`presentation=pending` 一律阻断（不得降级 WARN）；重跑以新 SHA 与新 `user_gate` 记录取代旧授权 | LoopX `progress_review.contract_revision` + `user_gate` 记录（`decision-scope=other:goal:<sha>`、`decision-outcome=approve`、固定 `evidence` 串）+ `04-contract.md` 批准标记 |
 | `todo` | `loopx agent-directory` + 受管 `loopx --format json todo claim` / `loopx --format json todo complete` / `loopx todo list`（ADR-0015） | 完整分页解析已注册 Agent 身份；直接委托受管执行（`manage_execution=True`，透明适配 `hard_lease` / `soft_claim`）；在 `$LOOPX_TMP_DIR/claims/<gid>--<tid>.json` 缓存 `claim_operation_id` 与五元组（`goal_id`/`todo_id`/`agent_id`/`registry_path`/`handoff_mode`）；禁止编排层手工调用 `task-lease acquire/release/renew` | **前置**：`loopx` 可用、三层能力/`schema_version` 探针通过、当前 Goal 存在且已解析唯一合法已注册 `agent_id`；`done` 需有效 `claim_operation_id`。<br>**后置**：`claim` 成功写入五元组缓存并返回 `claim_operation_id`；`done` 原子置 Todo 为 `done` 并释放租约（`released`）且清理缓存 | 身份缺失/歧义/游标异常非 0 且不申领；`done` 走 Q1 双分流：缓存缺失或五元组失配时仅租约有效且同 Owner 自动补领 receipt；租约已过期（`lease_state=expired`）/已释放/已转让/`deferred` 一律 Fail-Closed 非 0 停机并原样透出 LoopX `recovery`，严禁静默重 `claim`；`todo update` CAS 冲突先 `todo list` 对账 `provider_revision` | LoopX Todo/Lease 权威状态（`loopx_coordination_todo_*_v0` 返回体）+ 临时跨进程凭证缓存 `$LOOPX_TMP_DIR/claims/<gid>--<tid>.json`（非第二权威状态源） |
 | `sync` | `loopx sync-global [--goal-id <gid>]` | 复用 `sync_global_required` 的三次尝试与 `run_loopx` 的 registry argv；无 Goal 时同步全部，不从分支推断 | **前置**：参数有效、LoopX 可用、所选源 registry 存在。<br>**后置**：LoopX 返回成功后打印完成摘要；不改 Goal 生命周期或审批状态 | 错参 exit 2 且不调用底层；独立 help exit 0；缺环境或三次失败 exit 1，保留最后错误与带 registry/Goal 的重跑命令；不自动 bootstrap 或回滚原生写入 | 原生同步结果的退出状态及诊断；入口不维护第二份 registry 或执行状态 |
 | `integrate` | `loopx integration-branch status` / `sync` | 严格分离默认 preview（只读预演）与显式 `--execute`（落盘同步），不改写 LoopX 结论 | **前置**：`loopx` 与 `integration-branch` 能力探测通过（缺失/UNKNOWN 仅阻断本命令）；有效仓库与目标上下文。<br>**后置**：preview 零落盘副作用；`--execute` 完成目标分支同步且返回 LoopX 状态 | 缺能力/探针失败立即 `BLOCKED`（非 0）；同步冲突按 LoopX 输出停机，先读回真实状态不重复落盘 | LoopX `integration-branch` JSON/状态输出及同步后的 Git 分支状态 |
 | `check` | 本地四大门禁（`npm run typecheck/lint/build/test`）+ `loopx change-quality prepare/record/verify`（via `ingest-to-loopx-quality.js`） | 无 feature 且无 `--goal-id` 直接阻断；有胶囊先跑 `gate verify contract`；前置解析真实远程基线（`origin/HEAD→origin/main→origin/master`）与 Goal 资格；Adapter 只翻译不造假；四门禁禁标 `not_applicable`；可选 `--with-ocr` | **前置**：契约锁定有效（有胶囊时）；远程基线可解析；Goal 已启用 `change-quality` 资格；`change-quality.strict-receipt` 能力与 `change_quality_*_v2` Schema 探针通过。<br>**后置**：四门禁全部退出码 0，`05-evidence.md` 按六状态更新，LoopX `change-quality verify` 收据 `ok=true` | 任一前置/门禁/收据校验失败非 0（`BLOCKED`/`FAILED`/`NOT_VERIFIED`），不写入 `passed` 也不打印成功；缺资格打印带 `--execute` 的 `configure-goal` 修复指令 | `specs/features/<feature>/05-evidence.md`（六状态与 `Real-vs-Mock` 验证矩阵）+ LoopX `change_quality_receipt_v2` / `change_quality_receipt_verification_v2` 权威收据 |
 | `issue` | `gh issue view` + `gh repo view` + `loopx issue-fix feasibility --format json` | 严格读取 `decision.route`（仅接受 `fix_pr` / `comment_only` / `triage_only`）；`fix_pr` 复用管线 A 的 Goal/Todo/Evidence/Gate2，Fast Path 不得绕过 Gate2 且禁止直推 `main` | **前置**：`loopx`、`gh` 与 `issue-fix.feasibility` 能力探针通过；目标 Issue 可读。<br>**后置**：输出合法路由；进入 `fix_pr` 后落入同标准 Goal/Branch/Evidence/Gate2 轨迹 | 缺 `loopx`/`gh`/`issue-fix.feasibility` 或路由为空/非法值立即 `BLOCKED`/`NOT_VERIFIED`（非 0），不进入直推分支 | LoopX `issue-fix feasibility` JSON（`decision.route`）与后续 `fix_pr` 对应的 Goal/PR/证据链 |
 | `gate verify` | 只读核验 `${LOOPX_REGISTRY:-.loopx/registry.json}` + LoopX `user_gate` 记录 | 校验 `decisions` APPROVED 标记或 `contract` 双重锁定（文件 SHA256 == Goal `contract_revision` + 最新未 supersede `user_gate` 记录 + `evidence` 固定串与 `authorization_mode` 一致） | **前置**：目标胶囊存在（活跃或归档）；`contract` 校验需可读有效 registry（附属 worktree 缺 registry Fail-Closed）。<br>**后置**：纯只读核验通过返回 0，零写入副作用 | 缺文件/缺 `FROZEN & APPROVED`/SHA 不匹配/缺授权记录/模式不一致/缺键均返回 `BLOCKED`（非 0）并打印差异诊断 | 只读核验输出（对比 `04-contract.md` SHA256、`registry.json` 与 `user_gate` 审计记录），不产出第二份授权文件 |
-| `pr` | `gh pr create` / `edit` / `ready`（正文经 stdin 传入）+ `authentic-review.js --generate-pr-body` | 固定四段正文（动机/改动思路/具体改动/对主干的风险）+ 含 `Real-vs-Mock` 列的验证矩阵 + 六问；支持阶段 4 `create --draft` 与阶段 7 `ready`；正文经 stdin 零落盘临时文件；缺信息写 `NOT_PROVIDED` | **前置**：`gh` 可用且已认证；当前为非主干特性分支；胶囊与真实 Git diff 可读。<br>**后置**：PR 创建/更新/就绪完成，远端 PR 正文与当前 diff / 胶囊一致；`draft→ready` 不代表合并授权 | 缺 `gh` 或正文生成/远端 API 失败非 0；重入 `create` 先读回当前分支是否已有 PR 禁止重复建 PR；`create --draft` 失败降级提示 `presentation=pending` | GitHub PR 元数据与四段正文 + 验证矩阵 + 六问（来源于胶囊与真实 `git diff`） |
+| `pr` | `gh pr create` / `edit` / `ready`（正文经 stdin 传入）+ `authentic-review.js --generate-pr-body` | 固定四段正文（动机/改动思路/具体改动/对主干的风险）+ 含 `Real-vs-Mock` 列的验证矩阵 + 六问；支持阶段 4 `create --draft` 与阶段 7 `ready`；正文经 stdin 零落盘临时文件；缺信息写 `NOT_PROVIDED` | **前置**：`gh` 可用且已认证；当前为非主干特性分支；胶囊与真实 Git diff 可读。<br>**后置**：PR 创建/更新/就绪完成，远端 PR 正文与当前 diff / 胶囊一致；`draft→ready` 不代表合并授权 | 缺 `gh` 或正文生成/远端 API 失败非 0；重入 `create` 先读回当前分支是否已有 PR 禁止重复建 PR；`create` 失败写 `.loopx/presentation/<feature>.json`（`presentation=pending`）并打印明确 stderr，非 0 且阻断 Gate1（不再降级 WARN） | GitHub PR 元数据与四段正文 + 验证矩阵 + 六问（来源于胶囊与真实 `git diff`） |
 | `review` | `loopx pr-review` 原生评审包 + `loopx pr-review --check-result` + 审查者 CLI（stdin 管道）+ `gh api` formal review | 遵循 ADR-0013 文件/流输入契约与两阶段解耦；仅发布 Agent `COMMENT`/`REQUEST_CHANGES` formal review（严禁自动生成 author-owned 批准标题）；评审缓存落入 `$REPO_ROOT/.loopx/cache/reviews/`（`v1`）且命中仍须重跑 `--check-result` | **前置**：`loopx`、`gh`、`pr-review.check-result` 能力与 `pull_request_review_*` Schema 探针通过；PR 非 Draft；原生 `review_template` 章节非空且审查者 CLI 可用。<br>**后置**：`check-result` 返回 `ok=true` 且 formal review 已发布至当前 `headRefOid` | 模板缺失/审查者不可用/输出不可解析/`check-result` 未通过均返回 `NOT_VERIFIED`（非 0）且不发布自造报告；复审存在未清 `reproducible` 时 verdict 上限 `REQUEST_CHANGES` | GitHub formal review（绑定精确 `headRefOid`、五段报告、verdict 与模型声明）+ LoopX `pull_request_review_result_v1` 校验通过 + 可丢弃缓存 `loopx_flow_review_cache_v1` |
 | `respond` | 本地四门禁 + `loopx status`（若本机有 `loopx`）+ `gh api` 评论（via `respond-report.js`，stdin 传输） | 复用五段结构回复审阅意见；**只接受与当前 PR `headRefOid` 精确匹配的既有审查产物**，严禁回退旧 head 缓存 | **前置**：`gh` 可用；当前 PR `headRefOid` 存在精确对应的既有审查产物；四门禁全绿（本机有 `loopx` 时 `loopx status` 亦须成功）。<br>**后置**：回复评论已发布至目标 PR | 精确 head 审查产物缺失、四门禁任一失败或 `loopx status` 失败均 Fail-Closed 非 0 且不发评论（无 `loopx` 时 `loopx status` 记为跳过） | GitHub PR 审阅回复评论（绑定精确 `headRefOid` 与实测四门禁结果） |
 | `merge` | `gh pr view` + `loopx pr-review --check-merge-readiness <pr>@<oid>` + `gh pr merge --squash --delete-branch` + `loopx goal-lifecycle stop` / `retire-global-goal` / `sync-global` + Git archive push | 按 `authorization_mode`（Mode A 非作者 `APPROVED` / Mode B Agent COMMENT + `release-approve` 评论 + `blocking_reasons` 三档判定）校验 Gate2；二次核对 `headRefOid` 防换头；已 `MERGED` 时跳过合并进入幂等前向补偿；可选接入 `goal-acceptance` | **前置**：`loopx`、`gh`、`pr-review.merge-readiness`、`goal.lifecycle` 能力与 Schema 探针通过；PR 非 Draft 且满足 Mode A/B Gate2 授权与 CI/分支保护；二次读取 `headRefOid` 一致。<br>**后置**：PR 已 Squash 合入，Goal 已 stop + retire + sync-global，胶囊归档至 `specs/archive/<feature>/` 并推送远端 | 授权/readiness/HEAD 校验失败非 0 且不调用 `gh pr merge`；合并后 stop/retire/sync/archive 任一步失败返回 `PARTIAL`（非 0）并打印「已合入、未闭环」与重跑命令，重跑先读回真实状态补齐剩余步骤、不重复合并 | GitHub `MERGED` 状态 + Gate2 授权记录 + LoopX 已退役 Goal 状态 + `specs/archive/<feature>/`（可选独立命名 `ACTIVE_STATE.snapshot.md`，`historical_snapshot: true`） |
 | `archive` | 本地 `git mv` + Git commit / push | 将已完成特性胶囊从 `specs/features/<feature>/` 移至 `specs/archive/<feature>/`；归档快照仅允许独立命名 `ACTIVE_STATE.snapshot.md`（`historical_snapshot: true`） | **前置**：目标特性目录存在（或已归档用于幂等判重）；工作区可安全提交推送。<br>**后置**：胶囊位于 `specs/archive/<feature>/` 且已提交推送至远端 | 移动前判重（已存在于 `specs/archive/<feature>/` 时跳过不嵌套）；commit 或 push 失败返回 `PARTIAL`/`FAILED`（非 0） | Git 归档提交与 `specs/archive/<feature>/` 不可变目录快照 |
-| `release-approve` | `gh api user` + `gh api` 发布结构化 PR 评论（stdin 传输） | Mode B（`single_owner`）专用 Gate2 人工发布授权；强制 TTY 确认（拒绝非 TTY / `--yes`）；校验 `principal == single_owner_risk_acceptance.accepted_by`；不宣称 `separation_of_duties` | **前置**：`gh` 可用；配置 `authorization_mode == single_owner` 且风险接受有效；交互式 TTY 确认通过；当前 PR 非 Draft 且存在合法 `headRefOid` 与 `contract_sha`。<br>**后置**：PR 上写入绑定当前 `head` 与 `contract_sha` 的结构化 `gate=2` 评论 | 非 TTY、传入 `--yes`、配置模式非 `single_owner` 或 `principal != accepted_by` 均返回 `BLOCKED`/`NEEDS_HUMAN`（非 0），不写授权评论 | GitHub PR 结构化评论（标记 `<!-- loopx-flow:release-authorization:<pr>@<head> -->` 与固定键值串 `gate=2;mode=single_owner;head=...;contract_sha=...;principal=...;approved_at=...;risk_acceptance=...`） |
+| `release-approve` | `gh api user` + `gh api` 发布结构化 PR 评论（stdin 传输） | Mode B（`single_owner`）专用 Gate2 人工发布授权；默认校验 `accepted_by` 的 GitHub `gate=2` 评论（`--prepare` 打印模板，`--interactive` 走 TTY 并写评论）；拒绝 `--yes`；不宣称 `separation_of_duties` | **前置**：`gh` 可用；配置 `authorization_mode == single_owner` 且风险接受有效；存在 `accepted_by` 的合法 `gate=2` 评论（或 `--interactive` TTY 确认通过）；当前 PR 非 Draft 且存在合法 `headRefOid` 与 `contract_sha`。<br>**后置**：PR 上存在绑定当前 `head` 与 `contract_sha` 的结构化 `gate=2` 评论（评论路径复用不重复写；`--interactive` 写入） | 无 `accepted_by` 合法评论且未加 `--interactive`、传入 `--yes`、配置模式非 `single_owner`（或 `--interactive` 下 `principal != accepted_by`）均返回 `BLOCKED`/`NEEDS_HUMAN`（非 0），不写授权评论 | GitHub PR 结构化评论（标记 `<!-- loopx-flow:release-authorization:<pr>@<head> -->` 与固定键值串 `gate=2;mode=single_owner;head=...;contract_sha=...;principal=...;risk_acceptance=...（`approved_at` 为 `--interactive` 写入的可选字段，评论路径不要求）`） |
 
 **上游契约锚点与三层能力探针矩阵（`REQ-CAPABILITY-1` / [ADR-0015](../adr/0015-todo-managed-execution-and-capability-probe.md)）**：
 
 - **上游锚点**：`loopx-project/loopx@f4c5d6d7`（本机实测 `loopx 2.3.0`）。不 Pin 精确版本号，通过集中式 `probe_loopx_capabilities` 执行三层校验：
   1. **第 1 层（`--help` 子命令与必填 Flag 签名探针 · Fail-Closed）**：按子命令实际帮助入口探测，不依赖顶层 `--help` 粗匹配；
-  2. **第 2 层（JSON `schema_version` 白名单探针 · Fail-Closed）**：校验 Todo（`loopx_coordination_todo_claim_result_v0` / `loopx_coordination_todo_update_result_v0` / `loopx_coordination_todo_terminal_lifecycle_result_v0`）、状态任务图（`task_graph_projection_v0` / `agent_lane_next_action_projection_v0`）、质量与审查（`change_quality_prepare_packet_v2` / `change_quality_receipt_v2` / `change_quality_receipt_verification_v2` / `pull_request_review_execution_contract_v2` / `pull_request_review_result_v1`）及启用时的可选 `goal-acceptance` 白名单；遇到白名单外或缺失 `schema_version` 立即 Fail-Closed 非 0 并输出《LoopX 升级契约差异诊断卡》；
+  2. **第 2 层（JSON `schema_version` 白名单探针 · Fail-Closed）**：所有经 `read_loopx_json` 统一入口消费的载荷都按其登记路径校验，当前 9 个消费方（锚点 `loopx 2.3.0` 实测）：`status` / `todo.list` 读 `projection_envelope.schema_version=loopx_projection_envelope_v0`；`agent-directory=peer_agent_directory_v0`、`task-lease.inspect=task_lease_v0`、`todo.add=loopx_coordination_todo_create_result_v0`、`todo.claim=loopx_coordination_todo_claim_result_v0`、`todo.complete=loopx_coordination_todo_terminal_lifecycle_result_v0`、`change-quality.prepare=change_quality_prepare_packet_v2`、`change-quality.verify=change_quality_receipt_verification_v2` 读顶层 `schema_version`。L0 命令消费路径遇到白名单外或缺失 `schema_version` 立即 Fail-Closed 非 0 并输出《LoopX 升级契约差异诊断卡》（`doctor` 的 `status` 视图按 ADR 降级为 WARN）；**覆盖边界**：`pr-review --check-merge-readiness` 与 `issue-fix feasibility` 因成功包/错误包 schema 不同，仍由调用点判定 `ok` 与业务字段，不经过本 wrapper，也不登记在白名单内；
   3. **第 3 层（版本号软提示 · 非阻断）**：`loopx --version` 偏离已验证锚点但第 1、2 层全通过时，仅输出 `WARN` 软提示而不阻断。
 - **隔离 Registry Real-CLI Canary 边界**：本地 `loopx` 主路径与边界验证须在 `$LOOPX_TMP_DIR` / 测试临时目录创建的独立 `--registry` 与 `--runtime-root` 中运行真实 `loopx` 二进制并在结束时清理，主仓 `.loopx/registry.json` 与宿主机 `~/.loopx` 保持 **0 残留**；Contract Fake CLI 仅用于隔离 `gh` 外部网络与负向能力/Schema 故障注入（ADR-0010 T2/T3）。
 
@@ -200,7 +200,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 | 阶段 | 人要留下的文件 | 命令 |
 |---|---|---|
 | 0 体检 | 无 | `doctor`，必要时 `init`（确认 `authorization_mode`） |
-| 1 实现取舍 | `01-decisions.md`，产品级取舍另写 ADR | `gate verify decisions` 只检查 APPROVED 标记 |
+| 1 实现取舍 | `01-decisions.md`，产品级取舍另写 ADR | `gate verify decisions` 检查 APPROVED 标记（否决优先、白名单口径；见第 5 节） |
 | 2 需求切片 | `02-prd.md` 列出 `REQ-*` 或 ADR | 若行为超出 PRD，先改 PRD |
 | 3 故事 | `03-stories.md` | 按独立可验证的业务结果与边界拆分（不设 diff 行数上限，禁止为减小行数切碎代码；增量 PR 须声明剩余 gap、下一 owner 与独立可测性） |
 | 4 规格包与断点 1 | `04-contract.md`（签名/不变量 + AC 矩阵/Scope/Verification Plan/依赖顺序）；`00-INDEX.md` 规格包视图 | `approve contract`（Specification Authorization） |
@@ -210,7 +210,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 | 8 断点 2 | 归档目录与已停机的 Goal | Mode A：GitHub 非作者 Approve；Mode B：`release-approve`；之后 `merge` |
 
 
-**Gate1（Specification Authorization）**：`approve contract` 读取 `loopx-workflow.config.json` 的 `authorization_mode`；`single_owner` 需 TTY 确认 + 风险接受，`independent` 需 Draft PR 上另一 GitHub 账号的 `gate=1` 评论；核对 01-decisions APPROVED、04-contract 的 AC/Scope/Verification Plan/依赖顺序、每个 story id 在 AC 矩阵中的一行、至少一条 REQ/ADR；锁 04-contract SHA 并写 `user_gate` 授权记录（固定 evidence 串）；任一失败非 0 且不写批准标记。
+**Gate1（Specification Authorization）**：`approve contract` 读取 `loopx-workflow.config.json` 的 `authorization_mode`；先核验发布前置（规格包三件套被 Git 跟踪、`specs/features/<feature>/**` 无未提交/未跟踪文件、`HEAD == origin/<branch>`、存在 `OPEN` 且 `headRefOid == HEAD` 的可读 PR、无 `presentation=pending` 标记）；`single_owner` 默认由 `accepted_by` 的 GitHub `gate=1` 评论授权（`--prepare` / `--interactive` 见 ADR-0019）并需风险接受，`independent` 需 Draft PR 上另一 GitHub 账号的 `gate=1` 评论；核对 01-decisions 存在、可审阅且未被否决（状态白名单口径见第 5 节；`APPROVED BY HUMAN` 落款由本命令在人工授权通过后写入，不作为前置——把自身输出当输入会让新胶囊永远进不了 Gate1）、04-contract 的 AC/Scope/Verification Plan/依赖顺序、每个 story id 在 AC 矩阵中的一行、至少一条 REQ/ADR；锁 04-contract SHA 并写 `user_gate` 授权记录（固定 evidence 串）；任一失败非 0 且不写批准标记。
 
 **Gate2（Release Authorization）**：Mode A（`independent`）要求非作者 formal review `APPROVED` 且 `review.commit_id == headRefOid`；Mode B（`single_owner`）要求当前 head 的 Agent COMMENT + `release-approve` 评论（head/contract 与当前 PR 一致）；`merge` 按模式复核 readiness、二次 HEAD 后合入。Gate1 批准不得继承为 Gate2。
 
@@ -230,7 +230,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 8. 读最新 `user_gate` 授权记录：`decision-scope == other:goal:<当前 SHA>`、`decision_outcome=approve`、未被 supersede。
 9. 解析其 `--evidence` 固定串：`authorization_mode` 与 `loopx-workflow.config.json` 一致；`contract_sha` == 当前 SHA；`single_owner` 要求 `principal == 配置 accepted_by` 且 `risk_acceptance == accepted_by@accepted_at`；`independent` 要求 `principal` 等于 ADR-0012 `gate=1` 评论的 approver（评论在 `approve` 时核验）。缺键/值不一致非 0。`spec_commit` 只作追溯，不参与比对。
 
-`gate verify decisions` 只做文本标记检查，不计算指纹。标记须匹配 frontmatter `status: APPROVED`，或列表项里的 `Status` / `方案状态` 含 `APPROVED`。
+`gate verify decisions` 只做文本标记检查，不计算指纹。状态行统一取 frontmatter `status:`、列表项 `- **Status**:`、`- **方案状态**：`、`- **状态**：` 或 `- **决策状态**：` 五种载体（大小写无关；后两者是 ADR 的通用写法，胶囊沿用）；判定规则（ADR-0025）：状态值必须落在白名单 `PROPOSED`/`DRAFT`/`APPROVED`/`待评审`/`草案`/`提议`/`已批准`/`进行中` 的整值内（英文可带括注、中文不允许括注），任一状态行不在白名单（含 `REJECTED`/`DEFERRED`/`SUPERSEDED`/`DECLINED` 与中文 `已否决`/`挂起`/`驳回`）即 `GATE FAIL`（否决优先，未知状态 Fail-Closed）；`APPROVED` 判定作用在归一化状态值的**整值**上（`approved` / `approved by [human]` + 可选括注），整行子串匹配不成立：`DISAPPROVED`、`APPROVED FOR REVIEW`、`PROPOSED (previously APPROVED)`、`APPROVED (pending legal)`、`APPROVED (superseded)`、`APPROVED (needs revision)` 都不算批准；同一文件解析出的所有状态值必须一致为批准（`APPROVED` 与 `PROPOSED` 并存判非批准），`PROPOSED`/`DRAFT` 的括注命中**明确否决**词（`PROPOSED (rejected)`、`DRAFT (已否决)`）按否决 fail-closed；`pending`/`待`/`needs revision` 这类「等待批准」括注（脚手架默认 `DRAFT (Pending Human Approval)`）不算否决，否决词集与批准保留词集分开维护。未解析的状态样式行（表格/标题/加号载体）与已识别行并存时同样 fail-closed。落款写入覆盖同一载体集合：命中任一载体即整行改写为新落款，frontmatter 胶囊在块内替换/新增 `status:`（首行必须是 `---`）。`approve contract` 的前置同一口径：决策文件存在、除标题/分隔线外有正文、且未被否决；`APPROVED BY HUMAN` 落款由本命令在人工授权通过后写入，不作前置。
 
 `hard-guard` 胶囊里写过的 `docs/decisions/<feature>-decisions.md` 和 `.feat/specs/<feature>/tasks.md` 不是当前路径。不要按那份历史 PRD 恢复这两处。
 
@@ -240,7 +240,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 
 1. 未传 feature 时，用 `headRefName` 匹配 `feature/<name>`。
 2. 读取 `gh pr view --json state,mergedAt,reviewDecision,headRefOid`。
-3. 若 PR 未合并：读取 `headRefOid`；没有 `loopx` 则退出；按 `authorization_mode` 校验授权——**Mode A**：formal review `commit_id == headRefOid`、author ≠ PR author、`reviewDecision == APPROVED`；**Mode B**：当前 head 有 Agent COMMENT 且 `release-approve` 评论的 `head`/`contract_sha` 与当前 PR 一致。随后有 feature 时附加 `--goal-id <feature>-goal`；调用 `loopx pr-review --check-merge-readiness <pr>@<oid>`：Mode A 以 `ready` 字段为准；Mode B 解析 `blocking_reasons` 做三档判定（允许列表→非0；忽略列表→跳过；其余/缺失/解析失败→非0），不看退出码与 `ok`。再读 `headRefOid`，与前面不同则退出；`gh pr merge --squash --delete-branch`。
+3. 若 PR 未合并：读取 `headRefOid`；没有 `loopx` 则退出；按 `authorization_mode` 校验授权——**Mode A**：formal review `commit_id == headRefOid`、author ≠ PR author、`reviewDecision == APPROVED`；**Mode B**：当前 head 有 Agent 审查证据且 `release-approve` 评论的 `head`/`contract_sha` 与当前 PR 一致。**审查证据门（ADR-0026）**：纯文档 PR 接受 `docs-static:<pr>@<head>`；代码 PR 接受 `review` 或 `review-summary` 标记；复审 ≥2 轮时当前 head 还必须是 `English verdict: APPROVE` 或已有 summary。随后有 feature 时附加 `--goal-id <feature>-goal`；调用 `loopx pr-review --check-merge-readiness <pr>@<oid>`：Mode A 以 `ready` 字段为准；Mode B 解析 `blocking_reasons` 做三档判定（允许列表→非0；忽略列表→跳过；其余/缺失/解析失败→非0），不看退出码与 `ok`。再读 `headRefOid`，与前面不同则退出；`gh pr merge --squash --delete-branch`。
 4. 若 PR 已 `MERGED`：跳过第 3 步的合并与 readiness，只进入补偿。
 5. 有 feature 且有 `loopx` 时执行 `goal-lifecycle --operation stop`。失败时检查 Goal 是否已停止；已停止视为成功，否则非 0。
 6. `retire-global-goal` 与 `sync-global`：失败时先判断是否已退役/已同步；未完成则非 0。
@@ -255,11 +255,17 @@ squash 不可回滚，merge 只做前向补偿；补偿以 PR/Goal/目录的可�
 `cmd_issue`：
 
 1. 要求本机有 `loopx` 和 `gh`。
-2. 可选 `--reproduction`、`--scope`，默认 `missing` 与 `uncertain`。
-3. `gh issue view` 取标题，`gh repo view` 取 `nameWithOwner`。
-4. 调用 `loopx issue-fix feasibility --format json`，读 `decision.route`（不是顶层 `route`）。
+2. 解析 `--goal-id`、`--project`、`--impact R0|R1|R2`、`--base-branch`、`--issue-branch`、`--execute`、`--init-goal`；保留 `--reproduction`、`--scope`，默认 `missing` 与 `uncertain`。
+3. `gh issue view` 取 number/title/state/body/labels；从 body 的 `Impact:` 或 `<!-- loopx-impact: {...} -->` 读影响级别，缺省 R1，非法值非 0。`gh repo view` 取 `nameWithOwner`。
+4. 调用 `loopx issue-fix feasibility --format json`，读 `decision.route` 与 `decision.reason_codes[]`（不是 `decision.rationale`）。
 5. 只接受 `fix_pr`、`comment_only`、`triage_only`。空路由或其他值退出。
-6. `fix_pr` 走与 Feature 相同的 Goal/Todo/Evidence/Gate2：先 red test，再修复、`check`、PR、Review、Gate2、`merge`；Fast Path 不得绕过 Gate2；`scripts/fast-fix-push.sh` 不得直推 `main`（改为分支+PR 或显式受控操作）。
+6. `fix_pr`：
+   - 默认 dry-run：调 `issue-fix workflow-plan --repo-path <root> --base-branch <base> --issue-branch fix/issue-<id> --no-write-domain-state --format json`；无 Goal 时省略 `--goal-id`，只打印 `branch_plan`/`validation_plan`/`next_safe_action`/`ordered_loopx_todo_writeback_preview` 与下一步命令，不建分支、不写 domain state。
+   - `--init-goal` / `--execute` 共享同一个工作区守卫，且守卫排在首次 LoopX 写入之前：`--init-goal` 先要求工作区干净（`.loopx/` 运行态除外），再做 `loopx bootstrap --goal-id issue-<id>-goal --project <root> --display-name ... --state-file .loopx/goals/issue-<id>-goal/ACTIVE_GOAL_STATE.md` 与 `loopx configure-goal --goal-id ... --change-quality-enabled --change-quality-strict-receipt --execute`；已存在幂等跳过。脏树不得留下已登记的 Goal。
+   - `--execute`：要求 `--goal-id` 或 `--init-goal`；沿用同一守卫（守卫已先于 `--init-goal` 执行），显式 `--goal-id` 还必须已登记并启用 change-quality（否则 `--init-goal` 指引后退出）；随后调 `issue-fix caller-repo-branch --repo-path <root> --issue-branch fix/issue-<id> --validation-command "npm run test" --execute --format json`，建/领分支。
+   - `ordered_loopx_todo_writeback_preview` 是 preview-only（`would_write=false`），不得直接当 Todo 写入。
+7. `comment_only` / `triage_only` 只打印响应建议，不建 Goal/分支。
+8. R0/R1/R2：R0 纯文档 0 Goal、不跑 `check`（仍需在 `fix/issue-<id>` 分支开 PR 并走 Gate2，禁止直推 `main`）；R1/R2 绑定每 Issue Goal，先 red test，再修复、`loopx-flow check --goal-id`、`pr create --issue`、`review`、Gate2、`merge --goal-id`。Issue 路径不写 `05-evidence.md`。R2 留在 Issue 管线；只有 `contract_impact=changed` 才要求 Accepted ADR，且该义务与影响级别正交（R1 标记声明 `changed` 同样受检；R0 断言的 `contract_impact` 必须是 `none`，否则 `INVALID`），被本 PR 新增/修改的 ADR 还需外部主体的 `adr-accepted: <path>` + `head=<oid>` 授权评论（`single_owner` 为 `accepted_by`，`independent` 为绑定 head 的非作者 approver；自证无效，`release-approve --prepare` 两种模式都打印模板）。受检 ADR 集合 = `adrs[]` ∪ diff 中的 `docs/adr/*.md`（漏报不算数，`pr update --adr` 只做并集；声明的 ADR 无一随本 PR 变更时需 `contract_rationale` 说明相关性，否则 `ADR_NOT_IN_DIFF`），Accepted 只认状态字段行。`merge` 解析 PR body 时按分支 Issue 编号选取 `loopx-impact` 标记（Issue 正文自带标记不参与判定），issue 字段与分支不一致 fail-closed；`loopx-meta`/`loopx-impact` 都只认 HTML 注释标记（围栏与行内 code 里的示例、正文任意位置的 `"goal_id": "..."` 文本都不算声明），同一 Issue 的 `loopx-impact` 必须唯一，重复标记在 `merge` 与 `pr update --issue` 都 fail-closed（追加弱标记不能覆盖 ADR/回滚义务），正文读取失败一律 fail-closed，不回落默认值；impact 校验对**带标记的任意分支**生效，改分支名不能绕过，Goal 门与 impact 校验共用同一份标记解析；`pr update --issue` 未显式传参时继承现有 `loopx-meta.goal_id` 与标记的 level/contract_impact/adrs/regression/rollback/contract_rationale（避免一次改标题就把权威 Goal 重绑）；非 `fix/*` 分支但 `loopx-meta.goal_id` 为 `issue-<id>-goal` 时同样按 Issue 交付校验；`regression[]` 必须是测试文件（`tests/` 下或无前缀的 `*.test.*`/`*.spec.*`），否则 `REGRESSION_NOT_TEST` 阻断；R2 且 `contract_impact=none` 必须有 `contract_rationale`，否则 `CONTRACT_RATIONALE_MISSING` 阻断；`pr create` 的显式 `--impact` 覆盖 Issue 声明时告警；`issue --impact` 与 `pr update --issue` 同样只允许上调（Issue 声明是下限而非上限，显式值高于声明是合法上调），`pr update` 还校验目标 PR 的 head 分支属于同一 Issue（读取 head 分支失败一律 fail-closed，不把「读不到」当成不冲突；head 非 `fix/issue-<id>` 时必须已有 `loopx-meta` 绑定 `issue-<id>-goal` 或正文已声明 `issue:<id>`）；`merge` 回读 Issue 正文，标记低于声明即阻断（读不到或声明值不可解析——如 `R7`、`R2x`——同样 fail-closed，不能按较低标记放行），`--rollback` 可写明具体回滚动作（显式值覆盖标记继承）；`impact:R0` 不写 `loopx-meta`；`feature/*` 分支上未声明 `issue` 的标记按 Feature PR 处理。合入后的 Goal 停机/退役只对本次交付的 Goal 执行（显式 `--goal-id`、Issue 交付、`feature/*` 分支或有本地胶囊的 Feature）；正文里无关的 `loopx-meta` Goal 只告警不补偿。Fast Path 不得绕过 Gate2；`scripts/fast-fix-push.sh` 不得直推 `main`。
 
 AGENTS 管线 B 的规程必须在 `REQ-ISSUE-PIPELINE-1` 内执行，不能把 Fast-Path 当作绕过 Gate2 的例外。`fix_pr` 进入 Review 时，审查输入遵循 §8：大 Diff 落在运行沙箱并以只读路径传给审查者，stdin 超限或宿主截断标记一律 Fail-Closed，不在本管线内联大 Diff。
 
@@ -289,21 +295,93 @@ PR 正文的逐文件说明来自真实 diff hunk/符号或模型输出；无法
 
 `--with-ocr` 只影响 `check` 里的扫描脚本，不改变 `review` 的发布条件。
 
+### 8.1 纯文档 PR 的静态路径 (ADR-0006 / ADR-0026)
+
+**适用面（收窄）**：仅当 PR 的完整文件集全部匹配 `docs/**/*.md` 或 `specs/**/*.md` 时，才走纯文档路径。`AGENTS.md`、`README.md`、`skills/**/*.md`、`.github/**` 是常驻指令/模板面，改一行即改变 Agent 行为，**不属于**纯文档路径，仍走完整模型审查。
+
+- **豁免 L2 模型审查**：不调用 `authentic-review.js`，不要求 `### 关键代码讲解`，不阻塞于缺失的 CI 状态，不强制生成代码质量收据；`review` 的模型轮次不计入 3 轮上限。
+- **替代门禁：`scripts/docs-static-check.js` 静态三项**（只扫本次 diff 的文件及其直接引用，不因历史遗留失败）：
+  1. ADR 元数据：改动的 `docs/adr/*.md` 必须有合法 `- **状态**：` 与 `- **日期**：YYYY-MM-DD`；状态改为 `Accepted` 时必须有绑定当前 head 的 `adr-accepted: <path>` 授权评论。
+  2. 交叉引用：相对链接可解析；`ADR-NNNN` 指向存在的 ADR；`REQ-*` 在 PRD 中有定义。
+  3. Markdown：代码围栏成对、HTML 注释成对、表格列数一致。
+- **通过标记**：静态三项通过时发布 `<!-- loopx-flow:docs-static:<pr>@<head> -->`；失败只打印诊断，不发布可用于 `merge` 的标记。
+- **合入依据**：`merge` 的 Mode B 审查证据门接受 `docs-static` 标记，但要求当前 PR 文件集仍全部是 `docs/**` 或 `specs/**`（防止“先文档后偷偷加代码”）。人类 Gate2 仍是唯一合并授权。
+- **强制逃生口**：`review --full-review` 可让纯文档 PR 走完整模型审查；`review --docs` 用于断言“必须是纯文档”，对含代码的 PR 直接非 0。
+
+### 8.1.1 复审轮次、carryover 与终局汇总 (ADR-0026)
+
+- **轮次**：按 GitHub 上 `<!-- loopx-flow:review:<pr>@<head> -->` 去重计数；`docs-static` 与 `review-summary` 不计轮。`review.max_rounds` 默认 3（范围 1–5），第 4 次模型复审退出码 2。
+- **carryover**：每份报告尾部写 `<!-- loopx-review-findings: {...} -->`；下一轮自动继承上一条不同 head 的 P0–P2，模型必须逐条裁决 `fixed`/`reproducible`/`obsolete`。轮次 ≥2 但取不到结构化 findings 时 fail-closed。
+- **P3**：不进入 carryover、不改变 verdict；P3-only 时 verdict 为 `APPROVE`，只在正文“非阻塞建议（仅记录一次）”出现。
+- **终局汇总**：第 3 轮修复后的唯一出口是 `review --summary`。summary 不产生新 finding，输出轮次总览、findings 账本（处置/证据）、修复核验与结论；有未闭环 P0–P2 时非 0 且不发布；成功时发布 `<!-- loopx-flow:review-summary:<pr>@<head> -->` 并写 `结论: 可进入 Gate2`。
+- **合入门禁**：复审 ≥2 轮时，`merge` 要求当前 head 存在 `English verdict: APPROVE` 的 review 报告或 summary 标记。
+- **信任根**：`docs-static`/`review`/`review-summary` 标记只信任 PR 作者或 `accepted_by` 发布的评论；代码 PR 的 summary 必须通过 `loopx change-quality verify --goal-id` 严格收据，`--evidence` 只作补充；人工账本（`--ledger`）必须覆盖全部 review head，`declined` 必须带理由。
+
 ### 8.2 证据契约与新鲜度 (ADR-0011)
 
 `05-evidence.md` 由 `ingest` 生成：Evidence Ref 用既有 REQ/Story/AC/Test 拼接，不新开编号；六状态 `passed/failed/blocked/not_run/not_applicable/deferred`；四门禁不得标 `not_applicable`。`ingest` 只消费 `check` 的退出码，缺结果拒绝写 `passed`。
 
 LoopX `validation.status` 只映射 `passed/failed/skipped`：`not_run/blocked/deferred → skipped + required:true`（check 非 0）；`not_applicable` 只留 05-evidence。Freshness 只对齐 `scope_fingerprint` / `headRefOid` / `contract_revision`；纯 docs（全部在 `docs/**` 与非契约 `*.md`）不使代码证据失效；`package.json`/`package-lock.json` blob 变化使全部 Test 行失效。
 
-### 8.1 纯文档 PR 的审查豁免与静态三项自检 (ADR-0006)
+#### 8.2.1 证据核验清单投影与 Stage 2 Fail-Closed（ADR-0013 2026-11-25 增补）
 
-当 PR 为纯 Markdown 变动（如全局架构规范治理、docs-only 决策批）时，触发双轨流转中的纯文档路径：
-- **豁免 L2 代码对抗审查**：不调用 `authentic-review.js` 跑模型审查，不要求 `### 关键代码讲解`，不阻塞于缺失的 CI 状态（启用 `--no-pr-review-wait-for-ci`），不强制生成代码质量收据。
-- **替代门禁：文档静态三项核验**：
-  1. ADR 元数据完整（包含 `Status: Accepted`、审批人与决策日期）。
-  2. 需求与设计交叉引用无死链（所引用的 `REQ-*`、`ADR-*` 存在且一致）。
-  3. Markdown 语法合规。
-- **合入依据**：以线下/线上研讨纪要或 `design-grill` 决策记录为准，人类 Maintainer 在 PR 页面直接 Approve 后 Squash 合入。日常特性研发采用契约与代码同分支单 PR 交付。
+本节区分**已实现**与**目标态**。2026-11-28 之前本节把两者写混，把尚未落地的能力描述成现状（Issue #76 审查 P1）；修订后凡未实现的条目一律标注「未实现」，不得作为现状引用。
+
+**现状（本仓已实现）**
+
+- **Stage 2 Fail-Closed**：`truncated`（模型输出含宿主截断标记）、`stdinRejected`（stdin 超限拒绝）、任何 `ok !== true`（超时 / 非 0 / CLI 不可用），以及输出无法解析为 JSON，一律 `[NOT_VERIFIED]` + 非 0 退出、不调用 `gh` 发布，并把 `error_class` 写入 `pipeline.log`；运行目录 `$LOOPX_TMP_DIR/review-pr<N>-XXXXXX/` 保留留证。**仍放行的一类**：JSON 合法但缺少 `evidence` 对象——此时不合并证据、继续走封顶，这是与目标态之间剩下的差距（见下）。
+- **封顶只改裁决**：`capVerdictInBody` 做两件事——`authorOwned` 时把 APPROVE 标题降为 REQUEST_CHANGES；把 `English verdict: APPROVE` 行替换为封顶说明 + `REQUEST_CHANGES`。**不**投影 `approval_blockers`。
+- **精确 head 锚定只有 P0**：`localGateAnchor` 比较本地 `HEAD` 与 `headRefOid`，不一致时跳过本地四门禁并把对应 validation 行标 `unverified`；**没有** `runDir/repo` 精确 head 检出。
+- **发布前硬门禁**：`loopx pr-review --check-result` 必须 `ok === true` 才允许发布（唯一裁决，不自行判定版式通过）。
+
+**目标态（ADR-0013 增补决策 2 / 4 的要求，尚未实现）**
+
+- Stage 2 返回 JSON 但未补到任何被请求的证据（`evidence` 缺失或为空）时也拒绝发布；当前这类仍按「该证据未补到」继续走封顶。
+- 封顶触发时将 `approval_blockers` 完整明细机械投影为第 5 段 `### 证据核验清单（LoopX 契约投影）`（位于 `## 我的整体评价` 之前），列示「应审 N / 通过 X / 未通过 Y + 逐项原因」；数据 100% 来自 `check-result.json`/`result.json`，编排层不改写 LoopX 结论，注入后二次过 `check-result`。
+- `gates()` 与 `buildEvidenceGraph` 锚定 `runDir/repo/` 的精确 `headRefOid` 只读代码树（取代 P0 的「不匹配就跳过」）。
+- 补证由 `check-result` 报错驱动按内聚域分批（≤3 域、≤2 轮有界收敛）。
+
+INV2/INV4/INV5 不变量分别挂靠 `REQ-RESPOND-1`/`REQ-EVIDENCE-1`/`REQ-REVIEW-2`（见 ADR-0013 增补决策 4），不新开编号体系。
+
+#### 8.2.2 审查管线可靠性契约（ADR-0017）
+
+以下契约以 ADR-0017（Proposed）为准；`REVIEW_MAX_TOTAL_ATTEMPTS`、`REVIEW_MAX_TOTAL_MS`、`REVIEW_STATE_STALE_MS`、`owner.lock` 与三件齐全 salvage 判据为提案项，ADR 接受并实现前不改变现有行为与失败条件。
+
+**阶段状态**：`loopx_flow_review_stage_state_v1` 是本地运行状态，不是证据。身份组（`pr`/`stage`/`head_oid`/`prompt_sha256`/`agent_bin`/`selection_hash`）任一变化即作废旧状态；`attempts_total` 跨进程累计；产物只落本进程运行目录；`pipeline.log` 写失败只告警，不阻断审查。
+
+**预算**：单次 `REVIEW_TIMEOUT_MS` 默认 600000、硬上限 `REVIEW_TIMEOUT_MS_MAX` 默认 7200000，非法值 fail-closed；单 head 总尝试 `REVIEW_MAX_TOTAL_ATTEMPTS` 默认 3、硬上限 6，总时间 `REVIEW_MAX_TOTAL_MS` 默认 `REVIEW_TIMEOUT_MS × 总尝试上限`，两者必须跨进程累计，达上限即停止重试；只有 `ETIMEDOUT` 可重试，CLI 缺失、stdin 超限、截断一次即终。
+
+**salvage**：只有 `review_body` + `verdict` + `declaration` 三件齐全且可解析才按成功恢复；缺一即按 `TRUNCATED` fail-closed。被接受的 salvage 必须在 `## 我的整体评价` 机械披露恢复字段清单，并写入 `05-evidence.md`，`Status` 不得因 salvage 升为 `passed`。
+
+**并发与续跑**：运行子目录 `review-pr<N>/<pid>-<random>/` 创建时原子写 `owner.lock`（`O_EXCL`）；发现候选目录必须跳过活跃锁；`pid` 不存在或 mtime 超过 `REVIEW_STATE_STALE_MS`（默认 `2 × REVIEW_TIMEOUT_MS_MAX`）视为陈旧；只删本进程子目录，父目录仅在已空时删除。
+
+**复用分工**：阶段状态只复用"同 head + 同 prompt + 同模型身份"的模型输出；`.loopx/cache/reviews` 只做整轮短路且命中必须重跑 `--check-result`；结论是否仍有效只由原生 `--fresh-audit-exact-head` 判定。三者都不得替代发布前的 `--check-result ok === true`。
+
+**Goal 身份**：`review` 必须解析 `<feature>-goal` 或显式 `--goal-id`，并以 `--goal-id` 传给 `loopx pr-review`；拉包与 `--check-result` 必须使用同一 Goal 配置与同一 packet；无法解析时 fail-closed，不得回落机器默认。
+
+**证据交叉**：`05-evidence.md` 必须同时记录本轮 `check-result` 摘要（`ok`、`approval_blockers` 计数、`reviewed_head`）与 `change-quality` receipt 标识（goal、diff SHA、receipt 路径/ID），两者绑定同一 `headRefOid` 与 `scope_fingerprint`。
+
+### 8.3 原生 pr-review 能力消费矩阵（ADR-0017）
+
+编排层只做绑定、校验与投影；审查队列与结论有效性以 `loopx pr-review` 为准。新增消费项必须先在本节登记并写明失败条件。
+
+| 原生能力 | 当前状态 | 消费约束 |
+| :--- | :--- | :--- |
+| `--target-exact-head` 评审包 | 已消费 | 只按精确 head 拉包；命令失败 `NOT_VERIFIED` |
+| `review_template` 五段 | 已消费 | 版式唯一来源；缺失 `NOT_VERIFIED`，不自造五段 |
+| `agent_response_contract.review_execution_contract` | 已消费 | 证据项由主机装配，模型不手写全量 JSON |
+| `review_plan.required_evidence_ids` / `evidence_commands` | 已消费 | 只执行清单内命令；输出落沙箱 |
+| `--check-result` | 已消费（硬门禁） | `ok === true` 才允许发布；封顶时投影 `approval_blockers` |
+| `--check-merge-readiness` | 已消费 | Mode A/B/默认三种判定；exact head + 二次 HEAD 校验 |
+| `--goal-id` | 待实现（D6） | 当前 `review` 未传；实现后 `review` 与 `merge` 都必须传，缺失 fail-closed |
+| `--fresh-audit-exact-head` | 待收敛（D5） | 结论有效性唯一权威；`--force-recheck` 必须对齐，不得只清本地缓存 |
+| `--check-approval-closeout` | 未消费 | 归 ADR-0012；Mode A/B 审批事实源待从 `gh pr view` 收敛 |
+| 队列 `--state` / `--review-order` / `--since` / `--limit` | 未消费 | 当前单 PR 定向；他人 PR 优先无执行保障 |
+| `--autonomous-observation` 系列 | 未消费 | 自主巡检未启用；启用前登记状态目录与幂等键 |
+| `loopx review-batch` | 未消费 | 批量审查走独立 Issue；禁止自建第三套批量逻辑 |
+| `loopx review-packet` | 未消费 | Goal 交付包，与本管线不同层；需要时显式接入 |
+
+**写权限边界**：原生 skill 是只读入口，不 comment / approve / merge。`loopx-flow review` 发布 formal review 的前提是：PR 非 Draft、精确 head、`check-result ok === true`、人类断点授权（Mode A 非作者 Approve / Mode B `release-approve`）。Agent 只发 COMMENT / REQUEST_CHANGES，不生成 author-owned 批准标题。`respond` 与复审 carryover 复用同一五段，不另立报告格式。
 
 ## 9. 资产
 
@@ -383,6 +461,9 @@ Goal 标识：`cmd_feature` 使用 `<feature>-goal`。契约核验同时接受 `
 | 未跑过 `init` | `git commit` on `main` | —（未安装钩子） | 钩子不存在，本仓库命令不会拦截 |
 | 缺 `loopx-workflow.config.json` 或 Gate1 配置无效 | `approve contract` | `BLOCKED` | 非 0，不写批准标记 |
 | 规格包缺 AC/Scope/Verification Plan、Story 无 AC，或 story id 在 AC 矩阵无行 | `approve contract` | `BLOCKED` | 非 0，不写批准标记 |
+| 规格包三件套未被 Git 跟踪、`specs/features/<feature>/**` 有未提交/未跟踪文件，或 `HEAD != origin/<branch>` | `approve contract` | `BLOCKED` | 非 0，不写批准标记 |
+| 当前分支无可读 `OPEN` PR，或存在 `presentation=pending` 标记 | `approve contract` | `BLOCKED` | 非 0，不写批准标记（不再降级 WARN） |
+| `pr create --draft` 失败 | `pr create` | `FAILED` | 非 0 + 明确 stderr + `.loopx/presentation/<feature>.json` 持久标记，阻断 Gate1 |
 | 配置文件存在但 JSON 非法或 `authorization_mode` 非法 | `merge` | `BLOCKED` | 非 0，不退回 `reviewDecision`，不调用 `gh pr merge` |
 | `single_owner` 缺风险接受 | `approve contract` | `NEEDS_HUMAN` / `BLOCKED` | 非 0 |
 | `independent` 缺有效第二账号 `gate=1` 评论 | `approve contract` | `NEEDS_HUMAN` | 非 0 |

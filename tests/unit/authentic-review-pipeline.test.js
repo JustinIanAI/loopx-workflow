@@ -57,7 +57,9 @@ function nativeModelOut({ verdict = 'request_changes', headOid = HEAD, findings 
 }
 
 function makeSandbox(opts = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-review-'));
+  // tmpParent 让用例可以把沙箱建在指定前缀下（例如路径里含 "claude" 的目录），
+  // 用来证明断言不依赖 os.tmpdir() 的路径内容。
+  const dir = fs.mkdtempSync(path.join(opts.tmpParent || os.tmpdir(), 'auth-review-'));
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin, { recursive: true });
   const logs = path.join(dir, 'logs');
@@ -201,6 +203,23 @@ exit 0
   const tmpDir = path.join(dir, 'tmp');
   fs.mkdirSync(tmpDir, { recursive: true });
   return { dir, bin, logs: path.join(logs, 'calls.log'), tmpDir };
+}
+
+// calls.log records `$0 $*` for every mock invoked, and prompts piped into a
+// mock are appended as raw body text. Match the invoked executable's basename
+// under the sandbox bin/ instead of the raw log, so a TMPDIR containing the
+// substring "claude" (e.g. ".../multica-claude-warm-.../tmp") cannot fake an
+// invocation that never happened.
+function invokedBinaries(sbx) {
+  const prefix = sbx.bin + path.sep;
+  const names = new Set();
+  if (!fs.existsSync(sbx.logs)) return names;
+  for (const line of fs.readFileSync(sbx.logs, 'utf8').split('\n')) {
+    if (!line.startsWith(prefix)) continue;
+    const [name] = line.slice(prefix.length).split(/\s+/, 1);
+    if (name) names.add(name);
+  }
+  return names;
 }
 
 function run(sbx, args, envExtra) {
@@ -616,12 +635,39 @@ describe('R3 agent policy and model declaration', () => {
     const f = path.join(os.tmpdir(), 'codex-unused-' + Date.now() + '.json');
     fs.writeFileSync(f, nativeModelOut({ verdict: 'approve', findings: [] }));
     const sbx = makeSandbox({ omitCodex: true, codexStdoutFile: f, verdict: 'approve' });
-    const nodeDir = path.dirname(process.execPath);
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], { PATH: `${sbx.bin}:${nodeDir}:/usr/bin:/bin` });
+    // 不能把 dirname(process.execPath) 直接放进 PATH：node 的同目录可能同时装着
+    // 真实 codex/claude（例如 /usr/local/bin），用例就会从「codex 不可用」变成
+    // 「调用真实 codex 直到超时」。只暴露一个 node shim，保持环境无关。
+    const nodeShim = path.join(sbx.dir, 'nodeshim');
+    fs.mkdirSync(nodeShim);
+    fs.symlinkSync(process.execPath, path.join(nodeShim, 'node'));
+    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], { PATH: `${sbx.bin}:${nodeShim}:/usr/bin:/bin` });
     assert.notStrictEqual(r.code, 0);
     assert.ok(r.out.includes('NOT_VERIFIED') || r.out.includes('codex CLI unavailable'));
-    const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.ok(!calls.includes('claude'));
+    const invoked = invokedBinaries(sbx);
+    assert.ok(!invoked.has('claude'), `codex 不可用时不得回退到 claude，实际调用：${[...invoked].join(', ') || '(none)'}`);
+  });
+
+  test('sandbox path containing "claude" does not fake a claude invocation', () => {
+    // 回归：TMPDIR 形如 .../multica-claude-warm-.../tmp 时，calls.log 里的
+    // 绝对路径会包含 "claude"，裸子串断言必然假红。
+    const tmpParent = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-warm-'));
+    try {
+      const f = path.join(tmpParent, 'codex-unused.json');
+      fs.writeFileSync(f, nativeModelOut({ verdict: 'approve', findings: [] }));
+      const sbx = makeSandbox({ tmpParent, omitCodex: true, codexStdoutFile: f, verdict: 'approve' });
+      const nodeShim = path.join(sbx.dir, 'nodeshim');
+      fs.mkdirSync(nodeShim);
+      fs.symlinkSync(process.execPath, path.join(nodeShim, 'node'));
+      const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], { PATH: `${sbx.bin}:${nodeShim}:/usr/bin:/bin` });
+      assert.notStrictEqual(r.code, 0);
+      assert.ok(sbx.dir.includes('claude'), '前置条件：沙箱路径必须包含 "claude"');
+      const invoked = invokedBinaries(sbx);
+      assert.ok(!invoked.has('claude'), `沙箱路径含 claude 时也不得误判为调用 claude，实际调用：${[...invoked].join(', ') || '(none)'}`);
+      fs.rmSync(sbx.dir, { recursive: true, force: true });
+    } finally {
+      fs.rmSync(tmpParent, { recursive: true, force: true });
+    }
   });
 
   test('explicit --agent-bin claude is allowed', () => {
@@ -630,8 +676,8 @@ describe('R3 agent policy and model declaration', () => {
     const sbx = makeSandbox({ omitCodex: true, claudeStdoutFile: f, verdict: 'request_changes' });
     const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--agent-bin', 'claude']);
     assert.strictEqual(r.code, 0, r.out);
-    const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.ok(calls.includes('claude -p'));
+    const invoked = invokedBinaries(sbx);
+    assert.ok(invoked.has('claude'), `显式 --agent-bin claude 必须实际调用 claude，实际调用：${[...invoked].join(', ') || '(none)'}`);
   });
 
   test('Reviewer line records configured default model instead of codex', () => {
@@ -749,6 +795,9 @@ describe('P0-A1 gates env isolation', () => {
     const res = spawnSync(process.execPath, [
       '--test',
       '--test-concurrency=1',
+      // 固定 reporter：默认 reporter 的汇总行随 Node 主版本漂移（Node 22 TAP `# fail 0`，
+      // Node 25 spec `ℹ fail 0`），断言必须依赖显式契约。
+      '--test-reporter=tap',
       'tests/unit/issues/issue-8.test.js',
     ], {
       cwd: PROJECT_ROOT,
@@ -757,7 +806,7 @@ describe('P0-A1 gates env isolation', () => {
     });
     assert.strictEqual(res.status, 0, `${res.stdout}\n${res.stderr}`);
     assert.match(res.stdout, /D2 gc/);
-    assert.match(res.stdout, /# fail 0/);
+    assert.match(res.stdout, /^# fail 0$/m);
   });
 
   test('stage2 manifest includes priorEntries with the sandbox and stage2 files', () => {
@@ -806,6 +855,43 @@ exit 0
     const resultJson = JSON.parse(fs.readFileSync(path.join(runPath, 'result.json'), 'utf8'));
     assert.strictEqual(resultJson.evidence.e1.status, 'verified');
     fs.rmSync(path.join(PROJECT_ROOT, '.loopx', 'cache', 'reviews', `7@${HEAD}.json`), { force: true });
+  });
+
+  // ADR-0013 增补决策 2：阶段 2 的任何失败都必须 fail-closed。
+  // 修复前这里只有 truncated/stdinRejected 会退出；非 0 与不可解析会被静默忽略，
+  // 证据保持 unverified，随后仍以「封顶」正文发布——正是 ADR 禁止的「带空白证据误发」。
+  function stage1ThenStage2Fails(sbx, stage2Script) {
+    const stage1File = path.join(sbx.dir, 'stage1.json');
+    fs.writeFileSync(stage1File, nativeModelOut({ verdict: 'approve', findings: [] }));
+    const counterFile = path.join(sbx.dir, 'codex-count');
+    fs.writeFileSync(path.join(sbx.bin, 'codex'), `#!/usr/bin/env bash
+echo "$0 $*" >> ${JSON.stringify(sbx.logs)}
+if [[ ! -t 0 ]]; then cat >> ${JSON.stringify(sbx.logs)}; printf '\\n' >> ${JSON.stringify(sbx.logs)}; fi
+n=0
+if [[ -f ${JSON.stringify(counterFile)} ]]; then n=$(cat ${JSON.stringify(counterFile)}); fi
+n=$((n+1))
+echo "$n" > ${JSON.stringify(counterFile)}
+if [[ "$n" == "1" ]]; then cat ${JSON.stringify(stage1File)}; exit 0; fi
+${stage2Script}
+`, { mode: 0o755 });
+  }
+
+  test('stage2 非 0 退出 → [NOT_VERIFIED] + 退出码 1，且不发布', () => {
+    const sbx = makeSandbox({ verdict: 'approve' });
+    stage1ThenStage2Fails(sbx, 'echo "stage2 boom" >&2\nexit 3');
+    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    assert.strictEqual(r.code, 1, r.out);
+    assert.match(r.out, /\[NOT_VERIFIED\] 阶段 2 拒绝发布/);
+    assert.doesNotMatch(fs.readFileSync(sbx.logs, 'utf8'), /pr comment/);
+  });
+
+  test('stage2 输出不可解析 → 以 OUTPUT_UNPARSABLE 拒绝发布，不再降级为封顶正文', () => {
+    const sbx = makeSandbox({ verdict: 'approve' });
+    stage1ThenStage2Fails(sbx, 'echo "阶段 2 没有 JSON，只有散文"');
+    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    assert.strictEqual(r.code, 1, r.out);
+    assert.match(r.out, /\[NOT_VERIFIED\] 阶段 2 拒绝发布（OUTPUT_UNPARSABLE）/);
+    assert.doesNotMatch(fs.readFileSync(sbx.logs, 'utf8'), /pr comment/);
   });
 
   test('ghApiWithBackoff PATCH passes separate -X and PATCH tokens (no leading space method)', () => {
@@ -946,5 +1032,105 @@ describe('host truncation fail-closed guard', () => {
     assert.strictEqual(r.code, 0, r.out);
     assert.match(fs.readFileSync(sbx.logs, 'utf8'), /pr comment/);
     fs.rmSync(pre, { recursive: true, force: true });
+  });
+});
+
+describe('阶段 2 证据对齐沿用同一 head 锚定（#109 复审 P1 回归）', () => {
+  const CASE_ID = 'changed_invariant_positive';
+  // 指向本仓一个真实存在且通过的单测：若阶段 2 重建时丢了 headAnchored，
+  // 宿主会在 PROJECT_ROOT 上真的跑它并判 passed（即在他版代码上取证）。
+  const TEST_PATH = 'tests/unit/review-anchor-head.test.js';
+
+  function scriptedCodex(sbx, files) {
+    const counter = path.join(sbx.dir, 'codex-seq');
+    fs.writeFileSync(path.join(sbx.bin, 'codex'), `#!/usr/bin/env bash
+echo "$0 $*" >> ${JSON.stringify(sbx.logs)}/calls.log
+n=0
+[[ -f ${JSON.stringify(counter)} ]] && n=$(cat ${JSON.stringify(counter)})
+n=$((n+1)); echo "$n" > ${JSON.stringify(counter)}
+case "$n" in
+  1) cat ${JSON.stringify(files[0])} ;;
+  *) cat ${JSON.stringify(files[1] || files[0])} ;;
+esac
+exit 0
+`, { mode: 0o755 });
+  }
+
+  test('本地不在被审 head + 阶段 2 给出 test_path → 该行仍为 unverified，不在本地实测', () => {
+    const sbx = makeSandbox();
+    // 沙箱不是 git 仓库 → localGateAnchor 判 match=false（本地不在被审 head）。
+
+    // 自定义 packet：review_plan 要求 validation_matrix，契约给出该证据的字段表；
+    // 默认 sandbox packet 只要求 e1，无法覆盖「阶段 2 重建证据图」这条路径。
+    const packetFile = path.join(sbx.dir, 'packet.json');
+    fs.writeFileSync(packetFile, JSON.stringify({
+      schema_version: 'pull_request_review_packet_v0',
+      repository: 'o/r',
+      request: { source: 'github_cli' },
+      reviewer_execution: { status: 'unavailable', reason: 'session_not_bound' },
+      agent_response_contract: {
+        review_execution_contract: {
+          policy_revision: 26,
+          evidence_requirements: [{
+            evidence_id: 'validation_matrix',
+            items_field: 'items',
+            item_fields: ['case_id', 'invariant_or_case', 'command_or_check', 'status', 'result', 'required', 'skip_or_failure_reason'],
+          }],
+        },
+      },
+      pull_requests: [{
+        number: 771,
+        head_oid: HEAD,
+        headRefOid: HEAD,
+        headRefName: 'feature/x',
+        title: 't',
+        review_action_kind: 'review',
+        review_template: {
+          schema: 'pr_review_five_block_template_v0',
+          sections: ['动机', '改动思路', '具体改动', '对主干的风险', '我的整体评价']
+            .map((label) => ({ label, minimum_prose_characters: 10, agent_instruction: `${label}约束` })),
+          output_hint: 'NATIVE_OUTPUT_HINT_XYZ',
+        },
+        review_plan: { required_evidence_ids: ['validation_matrix'], applicability: { behavior_bearing_change: true } },
+        evidence_commands: ['echo evidence-ok'],
+        motivation: 'LoopX extracted motivation text.',
+      }],
+    }, null, 2));
+
+    const stage1 = path.join(sbx.dir, 'stage1.json');
+    const stage2 = path.join(sbx.dir, 'stage2.json');
+    fs.writeFileSync(stage1, '```json\n' + JSON.stringify({
+      review_body: nativeReviewBody('APPROVE'),
+      verdict: 'APPROVE',
+      findings: [],
+      reviewer: { actor_kind: 'model_agent', declaration_source: 'self_reported', declared_model: 'codex', declared_provider: 'openai' },
+      headOid: HEAD,
+      evidence: {
+        validation_matrix: {
+          items: [{ case_id: CASE_ID, invariant_or_case: 'anchor invariant', test_path: [TEST_PATH] }],
+        },
+      },
+    }) + '\n```');
+    fs.writeFileSync(stage2, '```json\n' + JSON.stringify({
+      evidence: { validation_matrix: { items: [{ case_id: CASE_ID, test_path: [TEST_PATH] }] } },
+    }) + '\n```');
+    scriptedCodex(sbx, [stage1, stage2]);
+
+    // 成功路径会清理运行临时目录，评审产物（含 result_payload）落在仓库缓存里；
+    // 用独立 PR 号避免与其它用例的 pr@head 产物互相覆盖。
+    const artifactPath = path.join(PROJECT_ROOT, '.loopx', 'cache', 'reviews', `771@${HEAD.toLowerCase()}.json`);
+    try {
+      const r = run(sbx, ['--pr', '771', '--repo', 'o/r', '--feature', FEATURE, '--packet-file', packetFile], { REVIEW_TWO_STAGE_ALIGNMENT: '1' });
+      assert.strictEqual(r.code, 0, r.out);
+
+      const artifact = JSON.parse(fs.readFileSync(artifactPath, 'utf8'));
+      const items = artifact.result_payload.evidence.validation_matrix.items;
+      const row = items.find((it) => it && it.case_id === CASE_ID);
+      assert.ok(row, `应保留 ${CASE_ID} 行: ${JSON.stringify(items)}`);
+      assert.strictEqual(row.status, 'unverified', `阶段 2 不得在他版代码上取证: ${JSON.stringify(row)}`);
+      assert.strictEqual(row.command_or_check, 'NOT_RUN');
+    } finally {
+      fs.rmSync(artifactPath, { force: true });
+    }
   });
 });
