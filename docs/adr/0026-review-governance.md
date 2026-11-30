@@ -1,0 +1,80 @@
+# ADR-0026：审查治理——文档静态分流、上轮继承、单在途主题与三轮上限
+
+- **状态**：Proposed（本 PR 交付代码与正文；Accepted 需 Owner 在 Gate2 发布含 `adr-accepted: docs/adr/0026-review-governance.md` 与 `head=<oid>` 的授权评论）
+- **日期**：2026-11-29
+- **关联**：[ADR-0006](0006-document-code-change-governance.md)、[ADR-0013](0013-align-review-architecture-with-loopx-philosophy.md)、[ADR-0017](0017-review-pipeline-reliability.md)、[ADR-0023](0023-issue-impact-levels-and-fix-delivery.md)、`REQ-DOCS-DELIVERY-1`、`REQ-REVIEW-1`、`REQ-REVIEW-2`
+
+## 背景
+
+2026-11-27 至 11-29 的文档型 PR 暴露了审查管线的四个结构性问题：
+
+1. **文档 PR 被按代码标准审**：ADR-0006 与 `REQ-DOCS-DELIVERY-1` 已规定纯 Markdown PR 豁免 L2 模型审查，但 `loopx-flow review` 没有实现分流。PR #116（5 个 `specs/**/*.md` 文件）产生 6 份模型报告，PR #107（2 个文档文件）产生 1 份，均要求代码证据。
+2. **复审失忆**：文档/跨胶囊 PR 没有 `review-carryover.json`，每轮从零审。PR #116 的 6 轮里后 3 轮只围绕同一句兜底 ADR 反复改写；PR #112 的 8 轮里多次重审已确认的表述。
+3. **并行线空转**：PR #112 与 #115 改同一批 `AGENTS.md`/ADR/PRD/design 文件，同时开放；#115 合入后 #112 的 8 轮报告与“目标态”标注全部失效，PR 仍处于冲突状态。
+4. **无终止条件**：PR #109 已有 12 份报告、#115 有 28 份；每轮 P3 也要求新提交，报告数量约等于提交数（0.7–0.9/commit）。
+
+PR #129 曾试图用一行 `AGENTS.md` 规则解决第 4 点，但它在自述中明确“不改代码、不在 CLI 硬性计数”，并把 `AGENTS.md` 判为 R0 纯文档。这会让规范先于实现生效，是 #112 模式的重复；本 ADR 取代 #129 的方案。
+
+## 决策
+
+### 决策 1：文档静态分流（收窄 ADR-0006 的适用面）
+
+- `docs/**/*.md` 与 `specs/**/*.md` 的 PR 不调用 `authentic-review.js`，只执行静态三项：ADR 元数据、交叉引用、Markdown 语法。
+- `AGENTS.md`、`README.md`、`skills/**/*.md`、`.github/**` **不属于**文档静态路径，仍走完整模型审查。它们是常驻指令/模板面，改一行即改变 Agent 行为。
+- 静态报告发布 `<!-- loopx-flow:docs-static:<pr>@<head> -->` 标记；`merge` 接受该标记作为文档 PR 的审查证据，但要求当前文件集仍全部在 `docs/**` 或 `specs/**` 内。
+- 改动 ADR 状态为 `Accepted` 时，静态检查要求 PR 上存在绑定当前 head 的 `adr-accepted: <path>` 授权评论；作者自写 `Accepted` 不构成授权。
+- 静态检查只扫描本次变更的文件及其直接引用，不因历史遗留文档失败而阻断。
+
+### 决策 2：上轮 findings 自动继承
+
+- 每份 review 报告尾部写入隐藏标记 `loopx-review-findings`（schema `loopx_review_findings_v1`），结构化保存 P0–P2 findings 与本轮 carryover 裁决。
+- 下一轮启动时，若未显式传 `--carryover-file`，从上一条不同 head 的报告标记中恢复 P0–P2；本地缓存只作加速。
+- 轮次 ≥2 但取不到上轮 findings 时 fail-closed，禁止“失忆重审”。
+- P3 不进入 carryover；P3-only 时 verdict 为 `APPROVE`，P3 只写入“非阻塞建议（仅记录一次）”。
+
+### 决策 3：同一主题只允许一条在途 PR
+
+- 用真实文件集计算主题键：同一 `capsule:<f>` → `capsule:<f>`；否则同一 ADR → `adr:<n>`；否则同一 Issue → `issue:<n>`；否则产品根组合 → `roots:<agents/prd/design/guide>`。
+- 与任一 OPEN PR 主题键相同，或同一 Issue → `pr create` 非 0，并列出冲突 PR 与共享文件根。纯代码文件重叠（`cli`/`skill`）只作提示，不单独阻断——否则 #109（adr:0025）与 #112（adr:0023）会互相误伤。
+- 例外只有两个：`--stack-on <pr>`（要求父 PR head 是当前 HEAD 的祖先）与 `pr supersede <pr>`（仅同作者，发布 `loopx-superseded-by` 评论并关闭）。
+- PR body 写入 `loopx-topic` 标记，供后续审计与 `pr update` 复用。
+
+### 决策 4：三轮上限与终局汇总
+
+- 同一 PR 的模型复审最多 3 轮；轮次按 `loopx-flow:review:<pr>@<head>` 标记去重计数。第 4 次 `review` 一律退出码 2。
+- 第 3 轮修复后的唯一出口是 `loopx-flow review <pr> --summary`：生成终局账本，不产生新 finding。
+- 账本必须逐条列出：历次问题、处置（`fixed` / `declined` + 理由 / `deferred` + owner）、类型（缺陷 / 文档口径 / 测试缺口 / 风格）、等级（P0–P3）、对 `main` 的影响与风险。
+- summary 有未闭环 P0–P2 时退出码 1，不发布；成功时发布 `<!-- loopx-flow:review-summary:<pr>@<head> -->`，正文含 `结论: 可进入 Gate2`。
+- 复审 ≥2 轮时，`merge` 要求当前 head 存在 APPROVE 报告或 summary 标记；否则 fail-closed。
+- 历史 PR（标记协议之前）允许一次 `--summary --legacy`：只做账本整理，prompt 禁止新增 finding，且必须覆盖每一轮 head。
+- **信任根**：`docs-static` / `review` / `review-summary` 标记只信任 **PR 作者或 `accepted_by`** 发布的评论；代码 PR 的 summary 必须通过 `loopx change-quality verify --goal-id` 的严格收据，`--evidence` 只作补充。人工账本（`--ledger`）必须覆盖 GitHub 上全部 review head，可把 P2 标为 `declined + 理由`。
+
+## 否决
+
+- **只写 `AGENTS.md`、不改代码**（#129 方案）：规范先行、实现缺席，重复 #112 的失败模式。
+- **把 `AGENTS.md`/`skills/**` 也纳入文档静态路径**：它们改变 Agent 行为，静态检查无法证明其语义正确。
+- **本地文件记录轮次**：多机/多 Agent 会漂移；GitHub 标记是唯一跨机器权威。
+- **允许人工触发第 4 轮**：留下后门，等于没有上限。
+- **自动关闭同主题 PR**：关闭他人 PR 是授权动作；只提供同作者 `supersede`。
+- **把 P3 也纳入阻塞**：P3 是噪声源，重复提交不产生新证据。
+
+## 影响与迁移
+
+- `bin/loopx-flow review`：新增 `--docs`（默认自动判定）与 `--full-review`（强制模型审查）、`--summary`、轮次上限。
+- `bin/loopx-flow pr create`：新增 `--stack-on <pr>` 与 `pr supersede <pr>`；PR body 新增 `loopx-topic`。
+- `bin/loopx-flow merge`：接受 `docs-static`/`review-summary` 标记；复审 ≥2 轮时要求 APPROVE 或 summary。
+- `authentic-review.js`：新增 findings 标记、自动 carryover、P3 非阻塞、第 4 轮硬拒绝。
+- `loopx-workflow.config.json`：新增 `review.max_rounds`（默认 3，范围 1–5，`doctor` 校验）。
+- 存量 PR：#129 内容并入本 PR 后关闭；#112 建议以 #115 为 superseded 关闭；#109 用 `--summary --legacy` 收口。
+
+## 回写
+
+- PRD：修订 `REQ-DOCS-DELIVERY-1`；新增 `REQ-REVIEW-3`、`REQ-REVIEW-4`、`REQ-PR-TOPIC-1`。
+- 设计：§8.1 改为文件集判定与静态标记；§8 新增轮次/carryover/P3 条款；§6 合入增加 summary 门禁；§7/§3.1 命令表同步。
+- AGENTS.md：铁律 5/6/7 写入文档分流、3 轮上限、carryover 与单在途主题。
+
+## 不做什么
+
+- 不修改 LoopX 原生 `pr-review` 的 verdict policy 或服务端规则。
+- 不改变 Gate1/Gate2 的授权主体与 `authorization_mode`。
+- 不做语义级“文档是否说谎”的自动判定；由 summary 账本与人工 Gate2 承担。

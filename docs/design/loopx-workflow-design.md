@@ -238,7 +238,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 
 1. 未传 feature 时，用 `headRefName` 匹配 `feature/<name>`。
 2. 读取 `gh pr view --json state,mergedAt,reviewDecision,headRefOid`。
-3. 若 PR 未合并：读取 `headRefOid`；没有 `loopx` 则退出；按 `authorization_mode` 校验授权——**Mode A**：formal review `commit_id == headRefOid`、author ≠ PR author、`reviewDecision == APPROVED`；**Mode B**：当前 head 有 Agent COMMENT 且 `release-approve` 评论的 `head`/`contract_sha` 与当前 PR 一致。随后有 feature 时附加 `--goal-id <feature>-goal`；调用 `loopx pr-review --check-merge-readiness <pr>@<oid>`：Mode A 以 `ready` 字段为准；Mode B 解析 `blocking_reasons` 做三档判定（允许列表→非0；忽略列表→跳过；其余/缺失/解析失败→非0），不看退出码与 `ok`。再读 `headRefOid`，与前面不同则退出；`gh pr merge --squash --delete-branch`。
+3. 若 PR 未合并：读取 `headRefOid`；没有 `loopx` 则退出；按 `authorization_mode` 校验授权——**Mode A**：formal review `commit_id == headRefOid`、author ≠ PR author、`reviewDecision == APPROVED`；**Mode B**：当前 head 有 Agent 审查证据且 `release-approve` 评论的 `head`/`contract_sha` 与当前 PR 一致。**审查证据门（ADR-0026）**：纯文档 PR 接受 `docs-static:<pr>@<head>`；代码 PR 接受 `review` 或 `review-summary` 标记；复审 ≥2 轮时当前 head 还必须是 `English verdict: APPROVE` 或已有 summary。随后有 feature 时附加 `--goal-id <feature>-goal`；调用 `loopx pr-review --check-merge-readiness <pr>@<oid>`：Mode A 以 `ready` 字段为准；Mode B 解析 `blocking_reasons` 做三档判定（允许列表→非0；忽略列表→跳过；其余/缺失/解析失败→非0），不看退出码与 `ok`。再读 `headRefOid`，与前面不同则退出；`gh pr merge --squash --delete-branch`。
 4. 若 PR 已 `MERGED`：跳过第 3 步的合并与 readiness，只进入补偿。
 5. 有 feature 且有 `loopx` 时执行 `goal-lifecycle --operation stop`。失败时检查 Goal 是否已停止；已停止视为成功，否则非 0。
 6. `retire-global-goal` 与 `sync-global`：失败时先判断是否已退役/已同步；未完成则非 0。
@@ -293,15 +293,27 @@ PR 正文的逐文件说明来自真实 diff hunk/符号或模型输出；无法
 
 `--with-ocr` 只影响 `check` 里的扫描脚本，不改变 `review` 的发布条件。
 
-### 8.1 纯文档 PR 的审查豁免与静态三项自检 (ADR-0006)
+### 8.1 纯文档 PR 的静态路径 (ADR-0006 / ADR-0026)
 
-当 PR 为纯 Markdown 变动（如全局架构规范治理、docs-only 决策批）时，触发双轨流转中的纯文档路径：
-- **豁免 L2 代码对抗审查**：不调用 `authentic-review.js` 跑模型审查，不要求 `### 关键代码讲解`，不阻塞于缺失的 CI 状态（启用 `--no-pr-review-wait-for-ci`），不强制生成代码质量收据。
-- **替代门禁：文档静态三项核验**：
-  1. ADR 元数据完整（包含 `Status: Accepted`、审批人与决策日期）。
-  2. 需求与设计交叉引用无死链（所引用的 `REQ-*`、`ADR-*` 存在且一致）。
-  3. Markdown 语法合规。
-- **合入依据**：以线下/线上研讨纪要或 `design-grill` 决策记录为准，人类 Maintainer 在 PR 页面直接 Approve 后 Squash 合入。日常特性研发采用契约与代码同分支单 PR 交付。
+**适用面（收窄）**：仅当 PR 的完整文件集全部匹配 `docs/**/*.md` 或 `specs/**/*.md` 时，才走纯文档路径。`AGENTS.md`、`README.md`、`skills/**/*.md`、`.github/**` 是常驻指令/模板面，改一行即改变 Agent 行为，**不属于**纯文档路径，仍走完整模型审查。
+
+- **豁免 L2 模型审查**：不调用 `authentic-review.js`，不要求 `### 关键代码讲解`，不阻塞于缺失的 CI 状态，不强制生成代码质量收据；`review` 的模型轮次不计入 3 轮上限。
+- **替代门禁：`scripts/docs-static-check.js` 静态三项**（只扫本次 diff 的文件及其直接引用，不因历史遗留失败）：
+  1. ADR 元数据：改动的 `docs/adr/*.md` 必须有合法 `- **状态**：` 与 `- **日期**：YYYY-MM-DD`；状态改为 `Accepted` 时必须有绑定当前 head 的 `adr-accepted: <path>` 授权评论。
+  2. 交叉引用：相对链接可解析；`ADR-NNNN` 指向存在的 ADR；`REQ-*` 在 PRD 中有定义。
+  3. Markdown：代码围栏成对、HTML 注释成对、表格列数一致。
+- **通过标记**：静态三项通过时发布 `<!-- loopx-flow:docs-static:<pr>@<head> -->`；失败只打印诊断，不发布可用于 `merge` 的标记。
+- **合入依据**：`merge` 的 Mode B 审查证据门接受 `docs-static` 标记，但要求当前 PR 文件集仍全部是 `docs/**` 或 `specs/**`（防止“先文档后偷偷加代码”）。人类 Gate2 仍是唯一合并授权。
+- **强制逃生口**：`review --full-review` 可让纯文档 PR 走完整模型审查；`review --docs` 用于断言“必须是纯文档”，对含代码的 PR 直接非 0。
+
+### 8.1.1 复审轮次、carryover 与终局汇总 (ADR-0026)
+
+- **轮次**：按 GitHub 上 `<!-- loopx-flow:review:<pr>@<head> -->` 去重计数；`docs-static` 与 `review-summary` 不计轮。`review.max_rounds` 默认 3（范围 1–5），第 4 次模型复审退出码 2。
+- **carryover**：每份报告尾部写 `<!-- loopx-review-findings: {...} -->`；下一轮自动继承上一条不同 head 的 P0–P2，模型必须逐条裁决 `fixed`/`reproducible`/`obsolete`。轮次 ≥2 但取不到结构化 findings 时 fail-closed。
+- **P3**：不进入 carryover、不改变 verdict；P3-only 时 verdict 为 `APPROVE`，只在正文“非阻塞建议（仅记录一次）”出现。
+- **终局汇总**：第 3 轮修复后的唯一出口是 `review --summary`。summary 不产生新 finding，输出轮次总览、findings 账本（处置/证据）、修复核验与结论；有未闭环 P0–P2 时非 0 且不发布；成功时发布 `<!-- loopx-flow:review-summary:<pr>@<head> -->` 并写 `结论: 可进入 Gate2`。
+- **合入门禁**：复审 ≥2 轮时，`merge` 要求当前 head 存在 `English verdict: APPROVE` 的 review 报告或 summary 标记。
+- **信任根**：`docs-static`/`review`/`review-summary` 标记只信任 PR 作者或 `accepted_by` 发布的评论；代码 PR 的 summary 必须通过 `loopx change-quality verify --goal-id` 严格收据，`--evidence` 只作补充；人工账本（`--ledger`）必须覆盖全部 review head，`declined` 必须带理由。
 
 ### 8.2 证据契约与新鲜度 (ADR-0011)
 

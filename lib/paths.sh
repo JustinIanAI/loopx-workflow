@@ -207,13 +207,21 @@ wf_register_temp_file() {
 # 与 authentic-review.js#isolatedGateEnv 同一思路，不另起机制。
 gate_child_env() {
     local -a strip=()
+    local -a locale_norm=()
     local name
     while IFS= read -r name; do
         case "$name" in
             LOOPX_TMP_DIR|LOOPX_REGISTRY|REVIEW_*) strip+=(-u "$name") ;;
         esac
     done < <(compgen -e 2>/dev/null || true)
-    env ${strip[@]+"${strip[@]}"} "$@"
+    # macOS 没有 C.UTF-8：bash 的 setlocale 警告会污染捕获的 JSON（fastpath-protection）。
+    # 与 authentic-review.js#isolatedGateEnv 同一口径，在门禁子进程里归一到 valid locale。
+    if [[ "$(uname -s 2>/dev/null || echo)" == "Darwin" ]]; then
+        [[ "${LC_ALL:-}" == "C.UTF-8" ]] && locale_norm+=("LC_ALL=en_US.UTF-8")
+        [[ "${LANG:-}" == "C.UTF-8" ]] && locale_norm+=("LANG=en_US.UTF-8")
+        [[ "${LC_CTYPE:-}" == "C.UTF-8" ]] && locale_norm+=("LC_CTYPE=en_US.UTF-8")
+    fi
+    env ${strip[@]+"${strip[@]}"} ${locale_norm[@]+"${locale_norm[@]}"} "$@"
 }
 
 wf_unregister_temp_file() {
