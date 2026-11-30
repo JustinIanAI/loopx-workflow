@@ -883,3 +883,20 @@ test('17. P2-B: AGENTS.md, skills/README.md and preflight CORE_SKILLS agree on 1
   assert.match(agentsMd, /verification-harness/u, 'AGENTS.md must still reference verification-harness');
 });
 
+// ADR-0019 regression: Gate 1's headless single_owner comment path must be
+// exercised by the Prove itself, not only documented. The old `--interactive`
+// TTY requirement is a fallback, never the required authorization surface.
+test('18. Step 4 covers ADR-0019 headless single_owner gate=1 authorization (no TTY)', () => {
+  const proofPath = path.join(PROJECT_ROOT, PROOF_ARTIFACTS_DIR, 'cli-surface-proof.json');
+  assert.strictEqual(fs.existsSync(proofPath), true, 'Committed Proof JSON must exist');
+  const proof = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
+  const step = (proof.steps || []).find((s) => s.id === 'cli-gate1-approve-and-tamper-detect');
+  assert.ok(step, 'Proof must contain cli-gate1-approve-and-tamper-detect');
+  assert.strictEqual(step.status, 'passed', 'Gate 1 step must be passed');
+  const text = (step.observations || []).join(' ');
+  assert.match(text, /single_owner/u, 'step 4 must record the single_owner comment path');
+  assert.match(text, /accepted_by/u, 'step 4 must record the accepted_by author condition');
+  assert.match(text, /no TTY/u, 'step 4 must record that the pass needs no TTY');
+  assert.match(text, /independent/u, 'step 4 must keep the independent second-principal path');
+});
+

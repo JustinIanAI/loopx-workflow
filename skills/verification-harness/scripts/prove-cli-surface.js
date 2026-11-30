@@ -1041,6 +1041,81 @@ function main() {
           'Tampered contract rejection must report CONTRACT_TAMPERED'
         );
 
+        // ADR-0019: single_owner Gate 1 is authorized by the accepted_by-authored
+        // GitHub gate=1 comment, not by a TTY. Reset the approval-mutated capsule
+        // (approve rewrites 04-contract.md, 01-decisions.md and 00-INDEX.md) back
+        // to the committed DRAFT, then drive the online path end-to-end.
+        execFileSync('git', ['checkout', '--', 'specs/features/demo-slice'], { cwd: ws.repoDir });
+        const authCfgPath = path.join(ws.repoDir, 'loopx-workflow.config.json');
+        fs.writeFileSync(authCfgPath, JSON.stringify({
+          schema_version: 'loopx_workflow_config_v0',
+          authorization_mode: 'single_owner',
+          single_owner_risk_acceptance: {
+            accepted_by: 'owner',
+            accepted_at: '2026-11-30T00:00:00Z',
+          },
+        }, null, 2) + '\n');
+        execFileSync('git', ['add', 'loopx-workflow.config.json'], { cwd: ws.repoDir });
+        execFileSync('git', ['commit', '-qm', 'chore: configure single_owner authorization mode'], { cwd: ws.repoDir });
+        const ownerSpecCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ws.repoDir, encoding: 'utf8' }).trim();
+        execFileSync('git', ['push', '-q', 'origin', 'feature/demo-slice'], { cwd: ws.repoDir });
+        fs.writeFileSync(ws.ghPrViewFile, JSON.stringify({
+          number: 43,
+          state: 'OPEN',
+          isDraft: true,
+          url: 'https://github.com/JustinIanAI/loopx-workflow/pull/43',
+          headRefOid: ownerSpecCommit,
+        }, null, 2) + '\n');
+
+        const ownerMarker = `<!-- loopx-flow:gate1-authorization:demo-slice@${expectedLockedSha} -->`;
+        const ownerCommentBody = `gate=1;mode=single_owner;contract_sha=${expectedLockedSha};spec_commit=${ownerSpecCommit};approver=owner`;
+
+        // Negative 1: no authorizing comment at all -> fail closed, never FROZEN.
+        fs.writeFileSync(ws.ghCommentsFile, '[]\n');
+        const ownerMissing = runCli(ws, ['approve', 'contract', 'demo-slice']);
+        assertCondition(ownerMissing.status !== 0, 'single_owner approve without a gate=1 comment must fail closed');
+        assertCondition(
+          !fs.readFileSync(contractPath, 'utf8').includes('FROZEN & APPROVED'),
+          'A failed single_owner approve must not write FROZEN & APPROVED'
+        );
+
+        // Negative 2: comment authored by someone other than accepted_by -> fail closed.
+        fs.writeFileSync(ws.ghCommentsFile, JSON.stringify([
+          { body: [ownerMarker, ownerCommentBody].join('\n'), user: { login: 'intruder' } },
+        ], null, 2));
+        const ownerWrongAuthor = runCli(ws, ['approve', 'contract', 'demo-slice']);
+        assertCondition(
+          ownerWrongAuthor.status !== 0,
+          'single_owner approve must reject a gate=1 comment whose author is not accepted_by'
+        );
+        assertCondition(
+          !fs.readFileSync(contractPath, 'utf8').includes('FROZEN & APPROVED'),
+          'A wrong-author single_owner approve must not write FROZEN & APPROVED'
+        );
+
+        // Positive: accepted_by-authored comment authorizes headlessly (no TTY, no --yes).
+        fs.writeFileSync(ws.ghCommentsFile, JSON.stringify([
+          { body: [ownerMarker, ownerCommentBody].join('\n'), user: { login: 'owner' } },
+        ], null, 2));
+        const ownerApprove = runCli(ws, ['approve', 'contract', 'demo-slice']);
+        assertCondition(
+          ownerApprove.status === 0,
+          `single_owner headless approve with an accepted_by gate=1 comment must succeed (${ownerApprove.status}):\nSTDOUT:\n${ownerApprove.stdout}\nSTDERR:\n${ownerApprove.stderr}`
+        );
+        assertCondition(
+          fs.readFileSync(contractPath, 'utf8') === GOLDEN_LOCKED_CONTRACT_TEXT,
+          'single_owner approve must lock the golden contract bytes'
+        );
+        assertCondition(
+          sha256Buffer(fs.readFileSync(contractPath)) === expectedLockedSha,
+          'single_owner approve must lock the golden SHA-256'
+        );
+        const ownerVerify = runCli(ws, ['gate', 'verify', 'contract', 'demo-slice']);
+        assertCondition(
+          ownerVerify.status === 0,
+          `gate verify contract failed after single_owner approve (${ownerVerify.status}): ${ownerVerify.stderr}`
+        );
+
         const ghCallLines = fs.readFileSync(ws.ghCallsLog, 'utf8').trim().split('\n').filter(Boolean);
         assertCondition(ghCallLines.length >= 3, 'Contract Fake gh must record cross-process argv calls');
 
@@ -1050,6 +1125,8 @@ function main() {
           status: 'passed',
           real_vs_mock: 'real+contract_fake',
           observations: [
+            `single_owner headless authorize: missing comment and non-accepted_by author both failed closed; accepted_by gate=1 comment locked golden SHA-256 ${expectedLockedSha.slice(0, 16)}... (exit=0, no TTY)`,
+            `independent second-principal gate=1 comment locked the same golden SHA (exit=0)`,
             `locked bytes === golden fixture; registry contract_revision === on-disk SHA-256 ${expectedLockedSha.slice(0, 16)}... (exit=0)`,
             'gate verify contract passed (exit=0) when intact and blocked with CONTRACT_TAMPERED (exit!=0) after 1-line edit',
             `audited ${ghCallLines.length} cross-process gh CLI invocations`,
