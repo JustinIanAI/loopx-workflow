@@ -704,7 +704,7 @@ test('11. P1-A: dirty tracked source + --output-dir covering that file exits 2 w
   // tracked source tree would mutate the very repo the Proof claims is untouched.
   const cleanRoot = prepareSourceCopy(makeScratch('vh-prove-bypass-clean-'));
   const cleanScript = path.join(cleanRoot, 'skills/verification-harness/scripts/prove-cli-surface.js');
-  const cleanOutDir = path.join(cleanRoot, 'specs/features/verification-harness');
+  const cleanOutDir = capsuleDirFor(cleanRoot);
   const trackedDir = spawnSync(process.execPath, [cleanScript, '--output-dir', cleanOutDir], {
     cwd: cleanRoot,
     encoding: 'utf8',
