@@ -1,6 +1,6 @@
 # Feature Contract & Tasks: registry-worktree-isolation
 
-- **Contract-Status**: DRAFT (Pending Approval)
+- **Contract-Status**: FROZEN & APPROVED
 - **Feature Branch**: feature/registry-worktree-isolation
 - **LoopX Goal**: registry-worktree-isolation-goal
 - **ADR**: `docs/adr/0027-canonical-project-registry-for-linked-worktrees.md`

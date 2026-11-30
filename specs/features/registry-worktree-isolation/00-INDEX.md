@@ -4,8 +4,8 @@
 - **Feature Name**: `registry-worktree-isolation`
 - **Branch**: `feature/registry-worktree-isolation`
 - **LoopX Goal**: `registry-worktree-isolation-goal`
-- **Current Status**: `IN_PROGRESS (Stage 1~4 ready for Gate1)`
-- **Contract Status**: `DRAFT (Pending Approval)`
+- **Current Status**: APPROVED (Stage 5 TDD Ready)
+- **Contract Status**: FROZEN & APPROVED
 
 ## 过程文档索引
 1. [01-decisions.md](01-decisions.md) - 阶段 1：架构决策备忘录

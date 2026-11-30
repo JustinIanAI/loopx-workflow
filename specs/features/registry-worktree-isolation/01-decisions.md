@@ -1,6 +1,6 @@
 # Architecture Decisions: registry-worktree-isolation
 
-- **Status**: PROPOSED
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-11-30 15:51:19)
 - **Feature**: registry-worktree-isolation
 - **ADR**: [ADR-0027](../../docs/adr/0027-canonical-project-registry-for-linked-worktrees.md)
 - **Requirements**: `REQ-CONTRACT-LOCK-1`, `REQ-ENV-1`, `REQ-ENV-3`
