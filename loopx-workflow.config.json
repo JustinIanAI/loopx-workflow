@@ -1,11 +1,8 @@
 {
   "schema_version": "loopx_workflow_config_v0",
   "authorization_mode": "single_owner",
-  "review": {
-    "max_rounds": 3
-  },
   "single_owner_risk_acceptance": {
-    "accepted_by": "JustinIanAI",
-    "accepted_at": "2026-11-12T09:43:44Z"
+    "accepted_by": "zshugehard",
+    "accepted_at": "2026-11-30T08:30:47.904Z"
   }
 }
