@@ -330,7 +330,6 @@ try{const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.w
         if ! [[ "$PROJECT_ROOT/.loopx/registry.json" -ef "$LOOPX_REGISTRY_PATH" ]]; then
             echo -e "${YELLOW}[WARN] 检测到 worktree 本地 registry 影子: $PROJECT_ROOT/.loopx/registry.json${NC}"
             echo -e "       🛠️ 修复: 先确认其中 Goal 已在主 registry 或显式 --registry 下可见，再删除影子文件；不要用 mv 隐藏问题"
-            fail=1
         fi
     fi
     # 项目 registry 可能是运行时 registry 的子集：默认视图会看不到只存在于运行时

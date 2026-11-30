@@ -25,7 +25,7 @@
 ## 3. 测试取舍
 
 - registry 写入测试使用 `LOOPX_REGISTRY` 临时文件；
-- 配置隔离使用 `LOOPX_WORKFLOW_CONFIG` 指向不存在的临时路径，不再重命名真实文件；
+- 不提供生产可设置的配置路径重定向；需要“无 config”断言的旧测试临时移开真实配置，并在 `finally` 恢复；registry 不再移动；
 - 真实 registry 的断言从“必须不存在”改为“内容 hash 不变”；
 - 固定受宿主 locale 影响的测试环境，避免 bash warning 被当作 JSON 响应。
 

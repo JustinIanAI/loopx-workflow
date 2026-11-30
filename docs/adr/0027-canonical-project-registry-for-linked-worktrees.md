@@ -39,7 +39,7 @@ ADR-0007 D1 要求附属 worktree 缺 `.loopx/registry.json` 时 fail-closed；A
 ## 影响
 
 - `lib/paths.sh`：新增 canonical 项目根解析；linked worktree 默认 registry 指向主 checkout；缺失时 fail-closed。
-- `bin/loopx-flow`：`init` / `feature` / `issue` 的 Goal bootstrap 绑定主 checkout；`doctor` 检测 worktree registry 影子；`LOOPX_WORKFLOW_CONFIG` 支持测试隔离。
+- `bin/loopx-flow`：`init` / `feature` / `issue` 的 Goal bootstrap 绑定主 checkout；`doctor` 检测 worktree registry 影子；不提供生产可设置的配置路径重定向。
 - `tests/unit`：registry/config 写入与重命名改为临时 fixture；新增 linked worktree `feature` 绑定回归。
 - `docs/prd/loopx-workflow.md`、`docs/design/loopx-workflow-design.md`：registry 求值顺序回写。
 

@@ -98,6 +98,7 @@ test('doctor 报告 linked worktree 的本地 registry 影子', () => {
       encoding: 'utf8',
       timeout: 60000,
     });
+    assert.strictEqual(result.status, 0, '影子 registry 只应告警，不应阻断阶段 0');
     assert.match(result.stdout + result.stderr, /检测到 worktree 本地 registry 影子/);
   } finally {
     try { execFileSync('git', ['worktree', 'remove', '--force', wtRepo], { cwd: mainRepo, stdio: 'ignore' }); } catch (_) {}

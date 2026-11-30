@@ -27,7 +27,7 @@
 **AC**
 
 - AC-3.1 写 registry 的测试只使用 `LOOPX_REGISTRY` 临时文件；
-- AC-3.2 配置隔离使用 `LOOPX_WORKFLOW_CONFIG`，不重命名真实配置；
+- AC-3.2 不提供生产配置路径重定向；旧测试临时移开真实配置并在 `finally` 恢复；
 - AC-3.3 真实项目 registry 断言为 hash 不变，而不是“必须不存在”。
 
 ## Story-4：影子检测与独立 clone 兼容

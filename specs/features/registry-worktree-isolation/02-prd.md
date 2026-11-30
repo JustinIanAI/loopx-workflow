@@ -6,7 +6,7 @@
 
 **before**：在 linked worktree 执行 `loopx-flow feature` / `init` 会生成 worktree 本地 `.loopx/registry.json`；后续 `loopx-flow` 优先读取该影子文件，导致主 checkout 的项目 Goal 不可见。操作者只能把 registry 文件 `mv` 到 `.loopx/tmp/`。测试还会写、删或重命名真实 registry/config，文件存在时测试失败。
 
-**after**：linked worktree 默认使用主 checkout 的 `<main>/.loopx/registry.json`；Goal 创建绑定主 checkout；worktree 不再生成项目 registry。registry 缺失时 fail-closed，并给出主 checkout 修复指令。测试使用临时 registry/config，真实文件存在时仍可全绿。
+**after**：linked worktree 默认使用主 checkout 的 `<main>/.loopx/registry.json`；Goal 创建绑定主 checkout；worktree 不再生成项目 registry。registry 缺失时 fail-closed，并给出主 checkout 修复指令。测试写入使用临时 registry；需要“无 config”断言的旧测试临时移开真实 config 并在 `finally` 恢复；真实 registry 内容只做 hash 不变断言。
 
 ## 2. REQ 映射
 

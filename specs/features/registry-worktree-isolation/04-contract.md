@@ -41,7 +41,7 @@ export interface RegistryInvariants {
 3. canonical registry 缺失时 fail-closed；不静默回落到 worktree 影子或全局。
 4. 独立 clone 的 canonical 根是自身，继续 ADR-0024 的本地缺失回落。
 5. `feature` / `issue` / `init` 的 Goal 创建使用 `GOAL_PROJECT_ROOT`，state 写入主 checkout。
-6. 测试不得写、删、重命名真实项目 registry/config；真实文件只能做 hash 不变断言。
+6. 测试不得写、删、移动真实项目 registry；需要“无 config”断言的旧测试可临时移开真实 config，但必须在 `finally` 恢复；真实 registry 只能做 hash 不变断言。
 
 ## 2. AC 矩阵
 
@@ -54,7 +54,7 @@ export interface RegistryInvariants {
 | Story-2 | AC-2.2 | bootstrap `--registry` 指向主 registry | 同上 |
 | Story-2 | AC-2.3 | worktree 无 `.loopx/registry.json` | 同上 |
 | Story-3 | AC-3.1 | registry 测试只用临时 `LOOPX_REGISTRY` | `fail-closed-hardening.test.js` / `guard.test.js` |
-| Story-3 | AC-3.2 | config 隔离不重命名真实文件 | `repo-isolation.js` + `pipeline-pr.test.js` |
+| Story-3 | AC-3.2 | 旧 config 断言临时移开真实文件并在 finally 恢复 | `repo-isolation.js` + `pipeline-pr.test.js` |
 | Story-3 | AC-3.3 | 真实 registry hash 不变 | `todo-managed-execution.test.js` |
 | Story-4 | AC-4.1 | `doctor` 报告 worktree registry 影子 | `bin/loopx-flow` 控制面检查 |
 | Story-4 | AC-4.2 | 独立 clone 保持回落 | `registry-default-resolution.test.js` |
@@ -63,7 +63,7 @@ export interface RegistryInvariants {
 ## 3. Scope
 
 - `lib/paths.sh`：canonical 项目根、worktree 默认 registry、缺失阻断。
-- `bin/loopx-flow`：`GOAL_PROJECT_ROOT`、`init`/`feature`/`issue` bootstrap 绑定、doctor 影子检测、`LOOPX_WORKFLOW_CONFIG`。
+- `bin/loopx-flow`：`GOAL_PROJECT_ROOT`、`init`/`feature`/`issue` bootstrap 绑定、doctor 影子检测；不提供生产配置路径重定向。
 - `tests/unit/`：registry/config 隔离与 worktree 回归。
 - `docs/adr/0027-*.md` 与 PRD/设计文档回写。
 
