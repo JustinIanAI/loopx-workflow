@@ -57,6 +57,7 @@ const {
   resolveLoopxExecutable,
   discoverBaseRef,
 } = require('../../../lib/paths');
+const reviewGovernance = require('../../../lib/review-governance');
 
 function writePromptArtifact(runDir, pr, headOid, prompt, stage = 'stage1') {
   const head10 = String(headOid || 'unknown').slice(0, 10);
@@ -868,7 +869,7 @@ function resolveReviewPolicyRevision({ packet, pr, headOid, loopxBin, env, probe
 }
 
 function prView(repo, prId) {
-  const r = sh('gh', ['pr', 'view', String(prId), '--repo', repo, '--json', 'headRefOid,headRefName,changedFiles']);
+  const r = sh('gh', ['pr', 'view', String(prId), '--repo', repo, '--json', 'headRefOid,headRefName,changedFiles,comments']);
   if (r.status !== 0) throw new Error(`gh pr view failed: ${(r.stderr || r.stdout || '').slice(0, 200)}`);
   return JSON.parse(r.stdout);
 }
@@ -1105,7 +1106,9 @@ function gates(opts = {}) {
   const out = {};
   const gateEnv = isolatedGateEnv(opts.env || process.env);
   for (const g of names) {
-    const r = sh(bin, ['run', g], 300000, gateEnv);
+    // `npm test` 在本仓库已稳定超过 5 分钟；test 门禁单独放宽到 10 分钟，
+    // 其余门禁维持 5 分钟。超时会被记录为 exit null（假失败），不能作为证据。
+    const r = sh(bin, ['run', g], g === 'test' ? 600000 : 300000, gateEnv);
     out[g] = r.status === 0 ? 'PASSED' : `FAILED (exit ${r.status})`;
   }
   if (!opts.noCache) GATES_CACHE = out;
@@ -1216,6 +1219,34 @@ function loadPriorFindings(carryPath) {
       summary: String(f.summary || '').replace(/[\r\n]+/g, ' ').slice(0, 300),
     }));
   } catch (_) { return []; }
+}
+
+function configuredMaxRounds(repoRoot) {
+  try {
+    const p = path.join(repoRoot, 'loopx-workflow.config.json');
+    const cfg = JSON.parse(fs.readFileSync(p, 'utf8'));
+    const v = cfg && cfg.review && cfg.review.max_rounds;
+    return Number.isInteger(v) && v >= 1 && v <= 5 ? v : 3;
+  } catch (_) { return 3; }
+}
+
+function findingsFromPriorComments(comments, pr, headOid) {
+  const reports = reviewGovernance.extractReports(comments, pr)
+    .filter((r) => r.head && r.head !== String(headOid).toLowerCase());
+  // null = 找不到上轮报告（fail-closed）；[] = 上轮报告存在但没有 P0–P2（合法，继续审）。
+  if (!reports.length) return null;
+  const latest = reports[reports.length - 1];
+  return (latest.findings || [])
+    .filter((f) => ['P0', 'P1', 'P2'].includes(String(f.severity)))
+    .filter((f) => !['fixed', 'obsolete'].includes(String(f.status || '')))
+    .map((f, i) => ({
+      index: i + 1,
+      id: String(f.id || `R-${latest.head.slice(0, 7)}-F${i + 1}`),
+      file: String(f.file || 'unknown'),
+      line: f.line == null ? null : f.line,
+      severity: String(f.severity || 'P2'),
+      summary: String(f.summary || '').slice(0, 300),
+    }));
 }
 
 function carryoverModifiedInDiff(carryPath, repoRoot) {
@@ -2319,8 +2350,26 @@ async function main() {
   }
 
   // --- 3. 构建提示词：原生 review_template（透传，不重写）---
+  // ADR-0026 决策 4：轮次硬上限。直接调用本脚本也不能绕过。
+  const commentBodies = (Array.isArray(head.comments) ? head.comments : [])
+    .map((c) => (typeof c === 'string' ? c : c && c.body ? String(c.body) : ''));
+  const roundsBefore = reviewGovernance.countReviewRounds(commentBodies, o.pr);
+  const maxRounds = configuredMaxRounds(repoRoot);
+  if (roundsBefore >= maxRounds) {
+    console.error(`[-] [FAIL-CLOSED] PR #${o.pr} 已达到 ${maxRounds} 轮复审上限（当前 ${roundsBefore} 轮）；请使用 loopx-flow review ${o.pr} --summary。`);
+    process.exit(2);
+  }
   const carryPath = o.carryoverFile || path.join(repoRoot, 'specs', 'features', feature, 'review-carryover.json');
-  const priorFindings = loadPriorFindings(carryPath);
+  let priorFindings = loadPriorFindings(carryPath);
+  if (!o.carryoverFile && !priorFindings.length && roundsBefore >= 1) {
+    const recovered = findingsFromPriorComments(commentBodies, o.pr, headOid);
+    if (recovered === null) {
+      console.error('[NOT_VERIFIED] 已有上轮 review 报告，但取不到结构化 findings；禁止失忆重审。请用 --carryover-file 提供账本。');
+      process.exit(1);
+    }
+    priorFindings = recovered;
+    console.log(`[i] 已从 GitHub 上轮报告恢复 ${priorFindings.length} 条未闭环 P0–P2 findings（ADR-0026 carryover）。`);
+  }
   if (priorFindings.length && carryoverModifiedInDiff(carryPath, repoRoot)) {
     console.error('[NOT_VERIFIED] carryover 文件在本 PR 被修改，历史 findings 完整性不可信；请从私有 review artifact 提供。');
     process.exit(1);
@@ -2402,6 +2451,19 @@ async function main() {
   if (carryover.some(c => c.status === 'reproducible') && verdict === 'APPROVE') {
     console.log('[CAPPED] unresolved reproducible carryover -> verdict capped at REQUEST_CHANGES (INV4)');
     verdict = 'REQUEST_CHANGES';
+  }
+  // ADR-0026 决策 2：P3 只记录一次，不阻塞、不跨轮继承。
+  const blockingFindings = findings.filter(f => ['P0', 'P1', 'P2'].includes(f.severity));
+  const p3Findings = findings.filter(f => f.severity === 'P3');
+  // 只有“模型确实给出了非空 finding，且全部是 P3”时才允许改判；
+  // findings 为空但模型因证据不完整给 REQUEST_CHANGES 时必须保留原裁决。
+  if (verdict === 'REQUEST_CHANGES'
+      && p3Findings.length > 0
+      && findings.length === p3Findings.length
+      && blockingFindings.length === 0
+      && !carryover.some(c => c.status === 'reproducible')) {
+    verdict = 'APPROVE';
+    console.log('[P3] 仅剩非阻塞建议 -> verdict APPROVE（ADR-0026）。');
   }
 
   // --- 5. 确定 review_body：严格使用模型产出的原生五段式正文（禁止自造降级正文）---
@@ -2533,6 +2595,34 @@ async function main() {
   if (archAssessment && archAssessment.current_pr_boundary && !reviewBody.includes(archAssessment.current_pr_boundary)) {
     reviewBody = reviewBody.replace(/(##\s*我的整体评价[\s\S]*?)(?=\n##\s|\nEnglish verdict:|$)/, (m) => `${m}\n\n> 当前 PR 边界：${archAssessment.current_pr_boundary}`);
   }
+  if (p3Findings.length) {
+    reviewBody += `\n\n### 非阻塞建议（P3，仅记录一次）\n`
+      + p3Findings.map(f => `- \`${f.file}:${f.line == null ? '-' : f.line}\` ${f.summary}`).join('\n') + '\n';
+  }
+  // 机器可读 findings 标记：下一轮 carryover 与终局 summary 的唯一结构化来源（ADR-0026）。
+  const carriedFindings = (carryover || [])
+    .map((c, i) => {
+      const idx = Number.isInteger(c.finding_index) ? c.finding_index - 1 : i;
+      const p = priorFindings[idx];
+      if (!p) return null;
+      return {
+        ...p,
+        id: p.id || `R-${String(headOid).slice(0, 7)}-F${c.finding_index}`,
+        status: c.status,
+        evidence: c.evidence,
+      };
+    })
+    .filter(Boolean);
+  const markerFindings = [
+    ...carriedFindings,
+    ...blockingFindings.map((f, i) => ({
+      ...f,
+      id: f.id || `R-${String(headOid).slice(0, 7)}-F${i + 1}`,
+    })),
+  ];
+  reviewBody = `${reviewBody}\n\n${reviewGovernance.buildFindingsMarker({
+    pr: o.pr, head: headOid, verdict, findings: markerFindings, p3: p3Findings,
+  })}\n`;
   const walkthrough = assertKeyCodeWalkthrough(reviewBody, pkt.behaviorBearing);
   if (!walkthrough.pass) {
     console.error(`[NOT_VERIFIED] ${walkthrough.reason}`);
