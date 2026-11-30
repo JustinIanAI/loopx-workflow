@@ -1,6 +1,6 @@
 # Feature Contract & Tasks: review-async-job
 
-- **Contract-Status**: DRAFT
+- **Contract-Status**: FROZEN & APPROVED
 - **Feature Branch**: feature/review-async-job
 - **LoopX Goal**: review-async-job-goal
 - **ADR**: ADR-0017 (async review execution), ADR-0013, ADR-0011, ADR-0014, ADR-0010

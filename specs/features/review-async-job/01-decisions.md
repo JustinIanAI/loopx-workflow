@@ -1,5 +1,5 @@
 # Architecture Decisions: review-async-job
-- **Status**: PROPOSED
+- **Status**: APPROVED BY HUMAN (zshugehard@2026-11-30 16:31:14)
 - **Feature**: review-async-job
 - **ADR Refs**: ADR-0017 (review pipeline async execution / reliability), ADR-0013 (review arch with LoopX philosophy), ADR-0011 (evidence traceability), ADR-0014 (temp artifact path), ADR-0010 (command contracts)
 - **PRD Refs**: REQ-REVIEW-1/2/3/4, REQ-FACADE-1/2, REQ-CAPABILITY-1, REQ-FAILCLOSED-*, REQ-CHECKPOINT-1
