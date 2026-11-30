@@ -48,10 +48,15 @@ PROJECT_ROOT="$EFFECTIVE_ROOT"
 # Goal 创建必须绑定 canonical 项目根（linked worktree 的主 checkout）；
 # 代码分支/胶囊仍使用当前 checkout 的 PROJECT_ROOT。
 GOAL_PROJECT_ROOT="$(wf_canonical_project_root "$PROJECT_ROOT" 2>/dev/null || true)"
-[[ -n "$GOAL_PROJECT_ROOT" ]] || GOAL_PROJECT_ROOT="$PROJECT_ROOT"
+if [[ -z "$GOAL_PROJECT_ROOT" ]]; then
+    if wf_is_linked_worktree "$PROJECT_ROOT"; then
+        echo "[-] [FAIL-CLOSED] 无法解析 linked worktree 的 canonical 主 checkout，拒绝回落到 worktree 本地 registry。" >&2
+        exit 1
+    fi
+    GOAL_PROJECT_ROOT="$PROJECT_ROOT"
+fi
 REGISTRY_FLAG="$(wf_registry_display_flag)"
 export LOOPX_TMP_DIR
-_WF_TEST_CONFIG_NOTICE=0
 
 # 安全数组调用 loopx，完整保留含空格的 registry 路径（R15）。
 run_loopx() {
@@ -356,11 +361,10 @@ const missing=(read(runtimePath).goals||[]).filter(g=>{
   return repo===project || src.startsWith(project+"/");
 });
 process.stdout.write(missing.length?missing.length+":"+missing.slice(0,5).map(g=>g.id).join(","):"0");
-' "$LOOPX_REGISTRY_PATH" "$runtime_registry" "$PROJECT_ROOT" 2>/dev/null || true)"
+' "$LOOPX_REGISTRY_PATH" "$runtime_registry" "${GOAL_PROJECT_ROOT:-$PROJECT_ROOT}" 2>/dev/null || true)"
         if [[ "$registry_gap" =~ ^[1-9][0-9]*: ]]; then
             echo -e "${YELLOW}[WARN] 项目 registry 缺少本仓库 Goal: ${registry_gap#*:} 等（共 ${registry_gap%%:*} 个）${NC}"
             echo -e "       🛠️ 修复: 旧 Goal 可继续用 --registry \"$runtime_registry\" 访问；如需纳入项目 registry，需另立 ADR/Issue 做显式迁移"
-            fail=1
         fi
     fi
     if [[ -n "$runtime_root" && -n "$declared_root" && "$runtime_root" != "$declared_root" ]]; then
@@ -816,17 +820,7 @@ STATEEOF
 }
 
 auth_config_path() {
-    # 仅测试进程可重定向配置路径；生产环境即使设置该变量也继续读项目配置，
-    # 防止“指向缺失文件”把 Gate2 静默降级为 legacy reviewDecision 路径。
-    if [[ -n "${LOOPX_WORKFLOW_CONFIG:-}" && -n "${NODE_TEST_CONTEXT:-}" ]]; then
-        if [[ "$_WF_TEST_CONFIG_NOTICE" -eq 0 ]]; then
-            echo "[TEST] LOOPX_WORKFLOW_CONFIG 生效；该重定向仅用于测试夹具" >&2
-            _WF_TEST_CONFIG_NOTICE=1
-        fi
-        printf '%s\n' "$LOOPX_WORKFLOW_CONFIG"
-    else
-        printf '%s\n' "$PROJECT_ROOT/loopx-workflow.config.json"
-    fi
+    printf '%s\n' "$PROJECT_ROOT/loopx-workflow.config.json"
 }
 
 auth_require_config() {

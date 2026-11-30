@@ -98,7 +98,6 @@ Node 侧对应 `fs.mkdtempSync` + `process.on('exit', code => ...)`（以及 `SI
 | `REPO_ROOT` | 被操作的目标仓库（当前 worktree） | 惰性求值：`git -C "$PWD" rev-parse --show-toplevel`；非 Git 仓时返回空，由命令按需调用 `require_repo_root` fail-closed（避免误伤 `help` 与 `preflight-check.sh --fix` 的首次 `git init`） |
 | `GOAL_PROJECT_ROOT` | Goal 创建的 canonical 项目根 | linked worktree 通过 `git-common-dir` 解析主 checkout；独立 clone 为自身；`bootstrap --project` 与 Goal `state_file` 绑定该根（[ADR-0027](../adr/0027-canonical-project-registry-for-linked-worktrees.md)） |
 | `LOOPX_REGISTRY` | LoopX 项目注册表 | 全局 `--registry <path>` > `LOOPX_REGISTRY` env > linked worktree 的 `<main>/.loopx/registry.json` > 单独 checkout 的 `$REPO_ROOT/.loopx/registry.json` > LoopX 自报的运行时 registry（`loopx --format json status` 的 `registry`，仅非 linked worktree；[ADR-0024](../adr/0024-resolve-runtime-registry-from-loopx.md) / [ADR-0027](../adr/0027-canonical-project-registry-for-linked-worktrees.md)）；按命令矩阵在入口 fail-closed（D1） |
-| `LOOPX_WORKFLOW_CONFIG` | **仅测试进程**的授权配置重定向 | 只有 `NODE_TEST_CONTEXT` 存在时才生效；生产环境忽略该变量，继续读取 `$REPO_ROOT/loopx-workflow.config.json`，防止缺失路径旁路 Gate2 |
 | `LOOPX_TMP_DIR` | 临时沙箱 | env > `$REPO_ROOT/.loopx/tmp`（每个 worktree 各自一份，天然隔离；非 Git 仓的 `preflight` 等场景安全回退到 `$WORKFLOW_ROOT/.loopx/tmp` 或变量捕获） |
 
 资产读取用 `WORKFLOW_ROOT`；一切数据读写（`.loopx/*`、`specs/*`、git 操作、`--repo-path`、`npm --prefix` / `cd "$REPO_ROOT"`）用 `REPO_ROOT`。`bin/loopx-flow` 中 85 处 `PROJECT_ROOT` 逐一归类；CWD 相对路径一律改为基于 `REPO_ROOT`。
