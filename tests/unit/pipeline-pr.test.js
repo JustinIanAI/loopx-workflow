@@ -295,7 +295,12 @@ test('PR Pipeline End-to-End Simulation: Feature -> Approval -> Review -> Merge 
     console.log('[Test E2E] 5. Running loopx-flow merge for PR #101...');
     const mergeRes = withoutRepoConfig(() => spawnSync(LOOPX_FLOW, ['merge', '101', featureName], {
       encoding: 'utf8',
-      env: testEnv
+      env: {
+        ...testEnv,
+        ...(process.env.LOOPX_WORKFLOW_CONFIG
+          ? { LOOPX_WORKFLOW_CONFIG: process.env.LOOPX_WORKFLOW_CONFIG }
+          : {})
+      }
     }));
     assert.strictEqual(mergeRes.status, 0, `Merge must succeed: ${mergeRes.stderr}`);
     assert.strictEqual(mergeRes.stdout.includes('GitHub 审查决议确认: APPROVED'), true);

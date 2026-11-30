@@ -1,0 +1,50 @@
+# ADR-0027：linked worktree 绑定 canonical 项目 registry
+
+- **状态**：Proposed（机制与单测已落地；置 `Accepted` 需人类 Maintainer 在 PR 的 Gate2 签批）
+- **日期**：2026-11-30
+- **关联**：[ADR-0007](0007-environment-governance.md)（D1 worktree 隔离）、[ADR-0024](0024-resolve-runtime-registry-from-loopx.md)（本地缺失时向 LoopX 解析运行时 registry）、`REQ-CONTRACT-LOCK-1`
+
+## 背景
+
+ADR-0007 D1 要求附属 worktree 缺 `.loopx/registry.json` 时 fail-closed；ADR-0024 只在**非附属 worktree**的本地缺失场景追加 LoopX 自报 registry 的 fallback。两者都没有定义 linked worktree 的 canonical 项目 registry。
+
+实际结果是：
+
+- `loopx-flow feature` / `loopx-flow init` 在 worktree 里执行 `loopx bootstrap`；
+- `bootstrap` 是 LoopX 的 registry-optional 命令，不会自动回落全局，而是写当前 worktree 的 `.loopx/registry.json`；
+- `loopx-flow` 又优先读取该本地文件，导致 worktree 的影子 registry 覆盖主 checkout 的项目 registry；
+- 操作者只能把 registry 文件 `mv` 到 `.loopx/tmp/` 来强制改用另一份 registry，形成不可审计的临时状态。
+
+同时，测试直接写、删、重命名真实项目根下的 `.loopx/registry.json` 与 `loopx-workflow.config.json`，把“文件移动”变成了跑测试的前置动作。
+
+## 决策
+
+1. **一个逻辑项目只有一份项目 registry**：`<main>/.loopx/registry.json`。linked worktree 不拥有项目 registry。
+2. **linked worktree 解析 canonical 项目根**：通过 `git rev-parse --git-common-dir` 找到主 checkout；默认 registry 解析为 `<main>/.loopx/registry.json`。显式 `--registry` / `LOOPX_REGISTRY` 仍优先。
+3. **独立 clone 保持原行为**：不是 linked worktree 时 canonical 项目根是自身，沿用 ADR-0024 的本地缺失 → LoopX 自报 fallback。
+4. **Goal 创建绑定 canonical 项目根**：`feature` / `issue` / `init` 的 `loopx bootstrap --project` 使用主 checkout；worktree 只承载代码与胶囊，不写项目 Goal route。
+5. **canonical registry 缺失时 fail-closed**：linked worktree 不回落本地影子文件；需在主 checkout bootstrap 或显式指定 registry。创建新 Goal 时，`bootstrap --registry <main>/.loopx/registry.json` 可在主 checkout 创建该文件。
+6. **禁止用 `mv` 管理 registry**：`doctor` 检测 worktree 本地 registry 影子并提示删除；旧 Goal 不做自动迁移。
+7. **测试完全隔离**：写 registry 的测试使用 `LOOPX_REGISTRY` 临时文件；配置隔离使用 `LOOPX_WORKFLOW_CONFIG` 指向不存在的临时路径；测试不得重命名真实项目文件，断言真实文件“未被修改”而不是“必须不存在”。
+
+## 否决
+
+- **每个 worktree 一份项目 registry**：把同一逻辑项目拆成 N 个 Goal 源，route 随 worktree 删除而丢失。
+- **linked worktree 自动回指后再 `bootstrap --project <worktree>`**：registry 指向主 checkout，但 Goal 的 `repo` / `state_file` 仍绑定 worktree，route 更隐蔽地损坏。
+- **全量迁移旧 Goal**：旧 `source_registry` 大量缺失，canonical authority / route collision 成本与本次隔离目标不成比例。
+- **用 `mv` 隐藏影子文件**：不改变解析顺序，也不改变 Goal route，只是把问题移入 `.loopx/tmp/`。
+- **测试继续重命名真实 `loopx-workflow.config.json`**：测试中断会留下删除 + `.test-bak` 的脏工作区，直接阻断 `loopx-flow check`。
+
+## 影响
+
+- `lib/paths.sh`：新增 canonical 项目根解析；linked worktree 默认 registry 指向主 checkout；缺失时 fail-closed。
+- `bin/loopx-flow`：`init` / `feature` / `issue` 的 Goal bootstrap 绑定主 checkout；`doctor` 检测 worktree registry 影子；`LOOPX_WORKFLOW_CONFIG` 支持测试隔离。
+- `tests/unit`：registry/config 写入与重命名改为临时 fixture；新增 linked worktree `feature` 绑定回归。
+- `docs/prd/loopx-workflow.md`、`docs/design/loopx-workflow-design.md`：registry 求值顺序回写。
+
+## 不做什么
+
+- 不迁移旧的全局 Goal，不删除 `~/.loopx/registry.global.json`。
+- 不改变 Gate1/Gate2 授权模型。
+- 不禁止显式 `--registry` / `LOOPX_REGISTRY`；显式路径仍优先。
+- 不允许同一 Goal 在多个 worktree 并行写入；该约束由操作流程与 LoopX 租约承担，不在本 ADR 引入新的租约层。

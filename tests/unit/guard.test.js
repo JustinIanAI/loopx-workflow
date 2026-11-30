@@ -30,23 +30,14 @@ test('2. Stage Signature Gate: contract check in specs/features/<feat>/04-contra
     ? path.join(PROJECT_ROOT, 'specs/features/hard-guard/04-contract.md')
     : path.join(PROJECT_ROOT, 'specs/archive/hard-guard/04-contract.md');
   const contractSha = crypto.createHash('sha256').update(fs.readFileSync(contractPath)).digest('hex');
-  // 隔离：写入临时 registry（LOOPX_REGISTRY），绝不污染真实 .loopx/registry.json。
-  // 真实 registry 被测试造出无 state_file 的 orphan goal 会阻塞 loopx migrate-local-state
-  // （见 docs/adr/0007-environment-governance.md / INV-ENV-6）。
-  const realRegPath = path.join(PROJECT_ROOT, '.loopx/registry.json');
+  // 隔离：只写临时 registry（LOOPX_REGISTRY），不读取也不污染真实项目 registry。
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-registry-'));
   const regPath = path.join(tmpDir, 'registry.json');
-  let reg = { goals: [] };
-  if (fs.existsSync(realRegPath)) {
-    try { reg = JSON.parse(fs.readFileSync(realRegPath, 'utf8')); } catch (_) {}
-  }
-  if (!Array.isArray(reg.goals)) reg.goals = [];
-  reg.goals = reg.goals.filter(item => item.id !== 'hard-guard-goal' && item.goal_id !== 'hard-guard-goal');
-  reg.goals.push({
+  const reg = { goals: [{
     id: 'hard-guard-goal',
     state_file: path.join(tmpDir, 'ACTIVE_GOAL_STATE.md'),
     control_plane: { progress_review: { contract_revision: contractSha } }
-  });
+  }] };
   fs.mkdirSync(path.dirname(regPath), { recursive: true });
   fs.writeFileSync(regPath, JSON.stringify(reg, null, 2));
 

@@ -4,6 +4,8 @@
 - **日期**：2026-11-28
 - **关联**：[ADR-0007](0007-environment-governance.md)（双根唯一真相模块、D1 worktree fail-closed、「不做第二套 registry 兜底」）、[ADR-0012](0012-delivery-authorization-and-recovery.md)（Gate2 交付授权）、`REQ-FAILCLOSED-1`
 
+> 2026-11-30 修订：linked worktree 的 canonical 项目 registry 由 [ADR-0027](0027-canonical-project-registry-for-linked-worktrees.md) 定义；本 ADR 的“worktree 不参与解析”仅继续适用于“无法解析 canonical 主 checkout”的失败路径。
+
 ## 背景
 
 ADR-0007 规定「所有运行态目录与默认 registry 统一锚定 `REPO_ROOT`」，于是 `lib/paths.sh` 把默认 registry 写成 `<repo>/.loopx/registry.json`。完成 D1 迁移后，权威 registry 实际位于 LoopX 的 `runtime_root`（本机 `~/.loopx/registry.global.json`），项目本地不再有该文件。

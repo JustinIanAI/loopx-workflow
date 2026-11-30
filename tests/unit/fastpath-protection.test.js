@@ -111,6 +111,9 @@ function createPathWithoutGh() {
 
 function runCheck(options) {
   const env = Object.assign({}, process.env);
+  // 宿主的 C.UTF-8 在缺少 locale 的机器上会让 bash 向 stderr 打 warning，
+  // 被脚本的 `2>&1` 捕进保护 JSON。测试固定 C locale，避免把环境噪声当响应体。
+  env.LC_ALL = 'C';
   if (options.mockDir) {
     env.PATH = options.mockDir + path.delimiter + (process.env.PATH || '');
   }

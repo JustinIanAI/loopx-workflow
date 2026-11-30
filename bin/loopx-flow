@@ -45,6 +45,10 @@ done
 wf_init_paths "$CLI_REGISTRY"
 # 兼容别名：PROJECT_ROOT 统一指向目标仓库根（EFFECTIVE_ROOT），静态脚本/技能资产统一走 WORKFLOW_ROOT。
 PROJECT_ROOT="$EFFECTIVE_ROOT"
+# Goal 创建必须绑定 canonical 项目根（linked worktree 的主 checkout）；
+# 代码分支/胶囊仍使用当前 checkout 的 PROJECT_ROOT。
+GOAL_PROJECT_ROOT="$(wf_canonical_project_root "$PROJECT_ROOT" 2>/dev/null || true)"
+[[ -n "$GOAL_PROJECT_ROOT" ]] || GOAL_PROJECT_ROOT="$PROJECT_ROOT"
 REGISTRY_FLAG="$(wf_registry_display_flag)"
 export LOOPX_TMP_DIR
 
@@ -276,10 +280,11 @@ try{const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.w
 ' "$registry_for_root" 2>/dev/null)"
     if [[ ! -f "$LOOPX_REGISTRY_PATH" ]]; then
         if [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 0 ]] && wf_is_linked_worktree "$PROJECT_ROOT"; then
-            local hint=""
-            hint="$(wf_main_checkout_registry_hint "$PROJECT_ROOT" || true)"
-            echo -e "${YELLOW}[WARN] 当前附属 worktree 缺少 LoopX registry: $LOOPX_REGISTRY_PATH${NC}"
-            echo -e "       🛠️ 修复: loopx bootstrap --project \"$PROJECT_ROOT\" 或显式指定 --registry \"${hint:-<主 checkout>/.loopx/registry.json}\""
+            local main_root=""
+            main_root="$(wf_main_checkout_root "$PROJECT_ROOT" 2>/dev/null || true)"
+            echo -e "${YELLOW}[WARN] 项目 registry 缺失: $LOOPX_REGISTRY_PATH${NC}"
+            echo -e "       🛠️ 修复: 在主 checkout 执行 loopx bootstrap --project \"${main_root:-<主 checkout>}\" --goal-id <goal>"
+            echo -e "       或在当前 worktree 显式导出 LOOPX_REGISTRY=<主 checkout>/.loopx/registry.json"
             fail=1
         elif [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 1 ]]; then
             # 显式指定却不存在时不得再探询 LoopX 自报：否则 doctor 会打印绿色「生效 registry」，
@@ -297,6 +302,13 @@ try{const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.w
                 echo -e "       🛠️ 修复: loopx bootstrap --project \"$PROJECT_ROOT\"，或确认 loopx status 能解析出 registry"
                 fail=1
             fi
+        fi
+    fi
+    if wf_is_linked_worktree "$PROJECT_ROOT" && [[ -f "$PROJECT_ROOT/.loopx/registry.json" ]]; then
+        if ! [[ "$PROJECT_ROOT/.loopx/registry.json" -ef "$LOOPX_REGISTRY_PATH" ]]; then
+            echo -e "${YELLOW}[WARN] 检测到 worktree 本地 registry 影子: $PROJECT_ROOT/.loopx/registry.json${NC}"
+            echo -e "       🛠️ 修复: 删除该影子文件，统一使用主 checkout 项目 registry；不要用 mv 隐藏问题"
+            fail=1
         fi
     fi
     if [[ -n "$runtime_root" && -n "$declared_root" && "$runtime_root" != "$declared_root" ]]; then
@@ -560,7 +572,7 @@ cmd_init() {
     echo -e "${GREEN}[✓] 项目本地临时沙箱已就绪: .loopx/tmp (已 gitignore，可用 LOOPX_TMP_DIR 覆盖)${NC}"
     if command -v loopx >/dev/null 2>&1; then
         echo -e "${BLUE}==> 正在连接 LoopX 本地项目状态...${NC}"
-        if ! loopx bootstrap --project "$PROJECT_ROOT"; then
+        if ! run_loopx bootstrap --project "$GOAL_PROJECT_ROOT"; then
             echo -e "${RED}[-] [FAIL-CLOSED] LoopX 本地项目状态初始化失败！${NC}" >&2
             exit 1
         fi
@@ -711,18 +723,18 @@ EVIEEOF
     echo -e "    ${GREEN}[✓] 已生成自包含资产包: specs/features/$feature/${NC}"
 
     echo -e "${BLUE}==> [3/3] 注册 LoopX Goal 实体与持久化状态 (Capsule State Bound)...${NC}"
-    local state_file=".loopx/goals/${goal_id}/ACTIVE_GOAL_STATE.md" # loopx-allow: repo-relative path passed to --project "$PROJECT_ROOT"
+    local state_file=".loopx/goals/${goal_id}/ACTIVE_GOAL_STATE.md" # loopx-allow: repo-relative path passed to --project "$GOAL_PROJECT_ROOT"
 
     if command -v loopx >/dev/null 2>&1; then
         # LoopX 2.0 只有在 --state-file 不存在时才会创建 canonical authority；
         # 因此这里严禁在 bootstrap 前预创建 state_file（issue #17 / ADR-0008 归 LoopX runtime）。
-        if ! run_loopx bootstrap --project "$PROJECT_ROOT" --goal-id "$goal_id" --display-name "Feature: $feature" --state-file "$state_file"; then
+        if ! run_loopx bootstrap --project "$GOAL_PROJECT_ROOT" --goal-id "$goal_id" --display-name "Feature: $feature" --state-file "$state_file"; then
             echo -e "${RED}[-] [FAIL-CLOSED] 注册 LoopX Goal $goal_id 失败，流程已阻断！${NC}" >&2
             echo -e "💡 为什么阻断？目标实体注册失败将导致任务无法被正确追踪与审计。" >&2
             echo -e "🛠️ 修复指令: 运行 loopx doctor 排查本地注册表健康状态。" >&2
             exit 1
         fi
-        if [[ ! -f "$PROJECT_ROOT/$state_file" ]]; then
+        if [[ ! -f "$GOAL_PROJECT_ROOT/$state_file" ]]; then
             echo -e "${YELLOW}[!] loopx bootstrap 成功但未生成 state_file: $state_file${NC}" >&2
         fi
         if ! sync_global_required "$goal_id"; then
@@ -730,9 +742,9 @@ EVIEEOF
             exit 1
         fi
     else
-        if [[ ! -f "$PROJECT_ROOT/$state_file" ]]; then
-            mkdir -p "$(dirname "$PROJECT_ROOT/$state_file")"
-            cat << STATEEOF > "$PROJECT_ROOT/$state_file"
+        if [[ ! -f "$GOAL_PROJECT_ROOT/$state_file" ]]; then
+            mkdir -p "$(dirname "$GOAL_PROJECT_ROOT/$state_file")"
+            cat << STATEEOF > "$GOAL_PROJECT_ROOT/$state_file"
 # Active Goal State: $goal_id
 - **Feature**: $feature
 - **Created At**: $(date "+%Y-%m-%d %H:%M:%S")
@@ -750,7 +762,13 @@ STATEEOF
     echo -e "  ${BOLD}${BLUE}loopx-flow approve contract $feature${NC}\n"
 }
 
-auth_config_path() { printf '%s\n' "$PROJECT_ROOT/loopx-workflow.config.json"; }
+auth_config_path() {
+    if [[ -n "${LOOPX_WORKFLOW_CONFIG:-}" ]]; then
+        printf '%s\n' "$LOOPX_WORKFLOW_CONFIG"
+    else
+        printf '%s\n' "$PROJECT_ROOT/loopx-workflow.config.json"
+    fi
+}
 
 auth_require_config() {
     local f
@@ -4695,6 +4713,7 @@ cmd_issue() {
 
     # 解析 Agent 观察量与 Issue 修复管线参数
     local repro="missing" scope="uncertain" goal_id="" project_root="$PROJECT_ROOT"
+    local goal_project_root="$GOAL_PROJECT_ROOT"
     local impact="" base_branch="main" issue_branch="" execute="false" init_goal="false"
     local repro_label="" validation_label="" comment_value="none" context_json=""
     while [[ $# -gt 0 ]]; do
@@ -4722,7 +4741,7 @@ cmd_issue() {
                 goal_id="$2"; shift 2 ;;
             --project)
                 [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --project 需要取值${NC}" >&2; exit 1; }
-                project_root="$2"; shift 2 ;;
+                project_root="$2"; goal_project_root="$2"; shift 2 ;;
             --impact)
                 [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --impact 需要取值 R0|R1|R2${NC}" >&2; exit 1; }
                 impact="$2"; shift 2 ;;
@@ -4890,7 +4909,7 @@ process.stdout.write(codes.map((code) => String(code)).join(", "));
             fi
             if [[ "$init_goal" == "true" ]]; then
                 [[ -n "$goal_id" ]] || goal_id="issue-$issue_id-goal"
-                issue_ensure_goal "$goal_id" "$issue_title" "$project_root" || exit 1
+                issue_ensure_goal "$goal_id" "$issue_title" "$goal_project_root" || exit 1
             fi
             if [[ "$execute" == "true" && -z "$goal_id" ]]; then
                 echo -e "${RED}[-] [FAIL-CLOSED] --execute 需要 --goal-id <gid> 或 --init-goal：Issue 修复必须绑定每 Issue Goal。${NC}" >&2
@@ -4900,9 +4919,9 @@ process.stdout.write(codes.map((code) => String(code)).join(", "));
             # 显式 --goal-id 也必须已登记且启用 change-quality：否则问题要推迟到 check 才暴露，
             # 而 --execute 已经建了分支、写了 domain state（Review 21）。
             if [[ "$execute" == "true" && "$init_goal" != "true" ]]; then
-                if ! issue_goal_registered "$goal_id" "$project_root"; then
+                if ! issue_goal_registered "$goal_id" "$goal_project_root"; then
                     echo -e "${RED}[-] [FAIL-CLOSED] --execute 绑定的 Goal '$goal_id' 尚未登记。${NC}" >&2
-                    echo -e "    💡 修复: loopx-flow issue $issue_id --init-goal（bootstrap + configure-goal），或先 loopx bootstrap --project \"$project_root\" --goal-id $goal_id${NC}" >&2
+                    echo -e "    💡 修复: loopx-flow issue $issue_id --init-goal（bootstrap + configure-goal），或先 loopx bootstrap --project \"$goal_project_root\" --goal-id $goal_id${NC}" >&2
                     exit 1
                 fi
                 if ! preflight_change_quality_qualification "$goal_id" issue; then
