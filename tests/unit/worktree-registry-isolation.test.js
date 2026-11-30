@@ -13,6 +13,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const HELP_PRELUDE = require('./helpers/capability-stub').HELP_PRELUDE;
+const h = require('./helpers/m0-sandbox');
 
 function makeRepo(root) {
   fs.mkdirSync(root, { recursive: true });
@@ -61,5 +62,44 @@ exit 0
       'worktree 不得生成第二份 registry');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('doctor 报告 linked worktree 的本地 registry 影子', () => {
+  const mainRepo = h.makeSandbox('wt-shadow-');
+  const wtRepo = `${mainRepo}-linked-wt`;
+  try {
+    const mainReg = path.join(mainRepo, '.loopx', 'registry.json');
+    execFileSync('git', ['worktree', 'add', '-q', '-b', 'wt-shadow-branch', wtRepo], { cwd: mainRepo });
+    fs.mkdirSync(path.join(wtRepo, '.loopx'), { recursive: true });
+    fs.writeFileSync(path.join(wtRepo, '.loopx', 'registry.json'), JSON.stringify({
+      schema_version: '0.1',
+      goals: []
+    }, null, 2));
+    fs.writeFileSync(path.join(mainRepo, 'scripts/preflight-check.sh'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
+    h.mockLoopx(mainRepo, [
+      'if [[ "$*" == *"--format json status"* ]]; then',
+      `  printf '%s' '{"projection_envelope":{"schema_version":"loopx_projection_envelope_v0"},"registry":"${mainReg}","runtime_root":"${mainRepo}/.loopx-runtime"}'`,
+      '  exit 0',
+      'fi',
+      'exit 0',
+    ].join('\n'));
+
+    const env = {
+      ...process.env,
+      PATH: `${path.join(mainRepo, '.mockbin')}:${process.env.PATH || ''}`,
+      HOME: path.join(mainRepo, '.home'),
+      LOOPX_REGISTRY: '',
+    };
+    const result = spawnSync(path.join(mainRepo, 'bin/loopx-flow'), ['doctor'], {
+      cwd: wtRepo,
+      env,
+      encoding: 'utf8',
+      timeout: 60000,
+    });
+    assert.match(result.stdout + result.stderr, /检测到 worktree 本地 registry 影子/);
+  } finally {
+    try { execFileSync('git', ['worktree', 'remove', '--force', wtRepo], { cwd: mainRepo, stdio: 'ignore' }); } catch (_) {}
+    h.cleanup(mainRepo);
   }
 });
