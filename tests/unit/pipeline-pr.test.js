@@ -192,9 +192,12 @@ test('PR Pipeline End-to-End Simulation: Feature -> Approval -> Review -> Merge 
   if (fs.existsSync(archiveDir)) fs.rmSync(archiveDir, { recursive: true, force: true });
   try { execSync("git branch -D feature/" + featureName, { stdio: "ignore" }); } catch (_) {}
 
-  const currentHeadSha = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
-  const reviewCacheFile = path.join(PROJECT_ROOT, '.loopx/cache/reviews', `101@${currentHeadSha}.json`);
+  // 胶囊夹具会以一次提交进入临时分支（check 要求干净工作区），HEAD 因此后移：
+  // currentHeadSha 在提交后更新并重灌 gh 替身，避免 review 阶段误报 HEAD 漂移。
+  let currentHeadSha = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
+  let reviewCacheFile = path.join(PROJECT_ROOT, '.loopx/cache/reviews', `101@${currentHeadSha}.json`);
   const hadReviewCache = fs.existsSync(reviewCacheFile);
+  const initialReviewCacheFile = reviewCacheFile;
   setupMockGh(currentHeadSha);
   setupMockLoopx();
 
@@ -252,10 +255,30 @@ test('PR Pipeline End-to-End Simulation: Feature -> Approval -> Review -> Merge 
       }]
     }));
     console.log('[Test E2E] 3. Running loopx-flow check...');
+    // check 要求工作区干净（凭据只绑定已提交 HEAD）：先把本用例的胶囊夹具提交到临时分支，
+    // 否则夹具自身就会让 check fail-closed。
+    // 先 add 再按 pathspec 提交：只提交本用例的胶囊夹具，避免把开发者已暂存的其它改动一并提交。
+    const capsuleRel = path.posix.join('specs/features', featureName);
+    execSync('git add -- ' + JSON.stringify(capsuleRel), { stdio: 'ignore' });
+    execSync('git -c user.email=test@example.com -c user.name=loopx-test commit -qm "test: e2e capsule fixture" --no-verify -- ' +
+      JSON.stringify(capsuleRel), { stdio: 'ignore' });
+    // 夹具提交后 HEAD 改变：刷新替身与缓存路径，否则 review 会以 HEAD 漂移 fail-closed。
+    currentHeadSha = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
+    reviewCacheFile = path.join(PROJECT_ROOT, '.loopx/cache/reviews', `101@${currentHeadSha}.json`);
+    setupMockGh(currentHeadSha);
+    // 开发机上宿主工作区的其余改动不属于本用例：脏树时 check 必须 fail-closed，
+    // 这里只验证这条守卫，完整链路由干净检出（CI）覆盖。
+    const worktreeDirty = execSync('git status --porcelain', { encoding: 'utf8' }).trim() !== '';
     const checkRes = spawnSync(LOOPX_FLOW, ['check', featureName], {
       encoding: 'utf8',
       env: testEnv
     });
+    if (worktreeDirty) {
+      assert.strictEqual(checkRes.status, 1, '工作区不干净时 check 必须阻断');
+      assert.match(checkRes.stdout + checkRes.stderr, /工作区不干净/);
+      t.diagnostic('宿主工作区不干净：已校验 check 的 fail-closed 守卫，跳过后续链路（干净检出下由 CI 覆盖）');
+      return;
+    }
     assert.strictEqual(checkRes.status, 0, `Check must succeed: ${checkRes.stderr}`);
     assert.strictEqual(fs.existsSync(path.join(featureDir, '05-evidence.md')), true);
 
@@ -286,7 +309,9 @@ test('PR Pipeline End-to-End Simulation: Feature -> Approval -> Review -> Merge 
     console.log('[Test E2E] 6. End-to-end PR Review & Merge pipeline simulation completed successfully!');
   } finally {
     cleanupMockGh();
-    if (!hadReviewCache && fs.existsSync(reviewCacheFile)) fs.unlinkSync(reviewCacheFile);
+    if (!hadReviewCache && fs.existsSync(initialReviewCacheFile)) fs.unlinkSync(initialReviewCacheFile);
+    // 夹具提交后的新 head 缓存是本次运行产生的工件，直接清理。
+    if (fs.existsSync(reviewCacheFile) && reviewCacheFile !== initialReviewCacheFile) fs.unlinkSync(reviewCacheFile);
     if (fs.existsSync(featureDir)) fs.rmSync(featureDir, { recursive: true, force: true });
     if (fs.existsSync(archiveDir)) fs.rmSync(archiveDir, { recursive: true, force: true });
     // Restore the developer's original branch: `loopx-flow feature` switches branches as a side effect

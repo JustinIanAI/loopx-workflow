@@ -43,7 +43,7 @@ flowchart LR
   loopx -->|route_lease_receipt_lock| flow
 ```
 
-编排器是 `bin/loopx-flow`（bash），Conductor 以 Skill + Agent 指令 + 少量确定性脚本实现；Conductor 只读回状态、计算下一步、路由领域 Skill、校验产物并在 Gate 停，不拥有权威状态。编排器在仓库根解析 `.loopx/registry.json`，存在则给 LoopX 命令加上 `--registry`。事实来源分三类：Git（规格/决策）、LoopX（执行控制）、GitHub/CI（交付/审批）。`review` 与 PR 正文调用 `skills/code-review/scripts/authentic-review.js`。`respond` 调用 `skills/code-review/scripts/respond-report.js`。质量收据适配在 `skills/code-review/scripts/ingest-to-loopx-quality.js`。
+编排器是 `bin/loopx-flow`（bash），Conductor 以 Skill + Agent 指令 + 少量确定性脚本实现；Conductor 只读回状态、计算下一步、路由领域 Skill、校验产物并在 Gate 停，不拥有权威状态。编排器在仓库根解析 `.loopx/registry.json`，存在则给 LoopX 命令加上 `--registry`；本地不存在时向 LoopX 探询其运行时 registry（`loopx --format json status` 的 `registry` 字段）再传 `--registry`，探询失败保持 fail-closed（[ADR-0024](../adr/0024-resolve-runtime-registry-from-loopx.md)）。事实来源分三类：Git（规格/决策）、LoopX（执行控制）、GitHub/CI（交付/审批）。`review` 与 PR 正文调用 `skills/code-review/scripts/authentic-review.js`。`respond` 调用 `skills/code-review/scripts/respond-report.js`。质量收据适配在 `skills/code-review/scripts/ingest-to-loopx-quality.js`。
 
 ## 3. 命令与需求
 
@@ -56,7 +56,7 @@ flowchart LR
 | `feature <name>` | `cmd_feature` | `REQ-FAILCLOSED-2`、`REQ-CAPSULE-1` | 分支创建或切换失败则退出，不写胶囊 |
 | `approve contract <feature>` | `cmd_approve` | `REQ-CHECKPOINT-1`、`REQ-GATE1-AUTH-1`、`REQ-AUTH-MODE-1`、`REQ-PR-LIFECYCLE-1` | 缺配置/规格不完整/未授权（默认校验 `accepted_by` 的 GitHub `gate=1` 评论；`--prepare` 打印模板；`--interactive` 回退 TTY）/规格包未跟踪或未推送/无 PR/`presentation=pending`/`configure-goal`/`user_gate` 写入失败均非 0；先核验发布前置与规格完整性，再锁最终内容 SHA256，成功后才原子写入批准标记 |
 | `gate verify decisions\|contract` | `cmd_gate` | `REQ-GATE-DECISIONS-1`、`REQ-CONTRACT-LOCK-1`、`REQ-GATE1-AUTH-1` | 见第 5 节：SHA + user_gate 授权记录 + evidence 串；没有 `pr` 这个 stage |
-| `check [feature] [--goal-id] [--with-ocr]` | `cmd_check` | `REQ-GATE-1`、`REQ-QUALITY-1`、`REQ-QUALITY-3`、`REQ-EVIDENCE-1`、`REQ-CHECK-IDENTITY-1`、`REQ-FAILCLOSED-1` | 无 feature 且无 `--goal-id` 则非 0；有胶囊时先 `gate verify contract`；前置解析真实远程基线并诊断 Goal 资格；四门禁后必须收据 `ok=true` 才打印成功 |
+| `check [feature] [--goal-id] [--with-ocr]` | `cmd_check` | `REQ-GATE-1`、`REQ-QUALITY-1`、`REQ-QUALITY-3`、`REQ-EVIDENCE-1`、`REQ-CHECK-IDENTITY-1`、`REQ-FAILCLOSED-1` | 无 feature 且无 `--goal-id` 则非 0；有胶囊时先 `gate verify contract`；工作区必须干净（`.loopx/` 运行态除外；未提交改动无法被凭据覆盖，脏树 fail-closed）；前置解析真实远程基线并诊断 Goal 资格；四门禁后必须收据 `ok=true` 才打印成功 |
 | `todo list\|claim\|done` | `cmd_todo` | `REQ-NATIVE-1`、`REQ-LEASE-1`、`REQ-CAPABILITY-1` | 没有 `loopx` 或三层能力/`schema_version` 探针不通过则退出。`claim` 先按 `next_cursor` 完整分页读完 `agent-directory` 解析已注册 owner（缺失、歧义、游标异常或 `LOOPX_AGENT_ID` 未注册时非 0 且不申领），随后直接委托受管 `loopx --format json todo claim --goal-id --todo-id --agent-id --claimed-by`，将 `claim_operation_id` 与五元组（`goal_id`/`todo_id`/`agent_id`/`registry_path`/`handoff_mode`）缓存至 `$LOOPX_TMP_DIR/claims/<gid>--<tid>.json`（透明适配 `hard_lease`/`soft_claim`）。`done` 委托 `loopx --format json todo complete` 原子完成并释放租约，执行 Q1 双分流停机恢复：缓存缺失或五元组不匹配时仅在租约有效且同 Owner 自动补领 receipt；已过期（`lease_state=expired`）/已释放/已转让/`deferred` 一律 Fail-Closed 非 0 停机并原样透出 LoopX `recovery` 指引，严禁静默重 `claim`（见 ADR-0015） |
 | `issue <id>` | `cmd_issue` | `REQ-NATIVE-1`、`REQ-ISSUE-PIPELINE-1`、`REQ-FAILCLOSED-1` | 读取 `decision.route`；`fix_pr` 走同一 Goal/Evidence/Gate2；不得直推 main |
 | `integrate [--execute\|--status]` | `cmd_integrate` | `REQ-NATIVE-1` | 默认 preview，不落盘。`--execute` 才 sync 落盘 |
@@ -253,11 +253,17 @@ squash 不可回滚，merge 只做前向补偿；补偿以 PR/Goal/目录的可�
 `cmd_issue`：
 
 1. 要求本机有 `loopx` 和 `gh`。
-2. 可选 `--reproduction`、`--scope`，默认 `missing` 与 `uncertain`。
-3. `gh issue view` 取标题，`gh repo view` 取 `nameWithOwner`。
-4. 调用 `loopx issue-fix feasibility --format json`，读 `decision.route`（不是顶层 `route`）。
+2. 解析 `--goal-id`、`--project`、`--impact R0|R1|R2`、`--base-branch`、`--issue-branch`、`--execute`、`--init-goal`；保留 `--reproduction`、`--scope`，默认 `missing` 与 `uncertain`。
+3. `gh issue view` 取 number/title/state/body/labels；从 body 的 `Impact:` 或 `<!-- loopx-impact: {...} -->` 读影响级别，缺省 R1，非法值非 0。`gh repo view` 取 `nameWithOwner`。
+4. 调用 `loopx issue-fix feasibility --format json`，读 `decision.route` 与 `decision.reason_codes[]`（不是 `decision.rationale`）。
 5. 只接受 `fix_pr`、`comment_only`、`triage_only`。空路由或其他值退出。
-6. `fix_pr` 走与 Feature 相同的 Goal/Todo/Evidence/Gate2：先 red test，再修复、`check`、PR、Review、Gate2、`merge`；Fast Path 不得绕过 Gate2；`scripts/fast-fix-push.sh` 不得直推 `main`（改为分支+PR 或显式受控操作）。
+6. `fix_pr`：
+   - 默认 dry-run：调 `issue-fix workflow-plan --repo-path <root> --base-branch <base> --issue-branch fix/issue-<id> --no-write-domain-state --format json`；无 Goal 时省略 `--goal-id`，只打印 `branch_plan`/`validation_plan`/`next_safe_action`/`ordered_loopx_todo_writeback_preview` 与下一步命令，不建分支、不写 domain state。
+   - `--init-goal` / `--execute` 共享同一个工作区守卫，且守卫排在首次 LoopX 写入之前：`--init-goal` 先要求工作区干净（`.loopx/` 运行态除外），再做 `loopx bootstrap --goal-id issue-<id>-goal --project <root> --display-name ... --state-file .loopx/goals/issue-<id>-goal/ACTIVE_GOAL_STATE.md` 与 `loopx configure-goal --goal-id ... --change-quality-enabled --change-quality-strict-receipt --execute`；已存在幂等跳过。脏树不得留下已登记的 Goal。
+   - `--execute`：要求 `--goal-id` 或 `--init-goal`；沿用同一守卫（守卫已先于 `--init-goal` 执行），显式 `--goal-id` 还必须已登记并启用 change-quality（否则 `--init-goal` 指引后退出）；随后调 `issue-fix caller-repo-branch --repo-path <root> --issue-branch fix/issue-<id> --validation-command "npm run test" --execute --format json`，建/领分支。
+   - `ordered_loopx_todo_writeback_preview` 是 preview-only（`would_write=false`），不得直接当 Todo 写入。
+7. `comment_only` / `triage_only` 只打印响应建议，不建 Goal/分支。
+8. R0/R1/R2：R0 纯文档 0 Goal、不跑 `check`（仍需在 `fix/issue-<id>` 分支开 PR 并走 Gate2，禁止直推 `main`）；R1/R2 绑定每 Issue Goal，先 red test，再修复、`loopx-flow check --goal-id`、`pr create --issue`、`review`、Gate2、`merge --goal-id`。Issue 路径不写 `05-evidence.md`。R2 留在 Issue 管线；只有 `contract_impact=changed` 才要求 Accepted ADR，且该义务与影响级别正交（R1 标记声明 `changed` 同样受检；R0 断言的 `contract_impact` 必须是 `none`，否则 `INVALID`），被本 PR 新增/修改的 ADR 还需外部主体的 `adr-accepted: <path>` + `head=<oid>` 授权评论（`single_owner` 为 `accepted_by`，`independent` 为绑定 head 的非作者 approver；自证无效，`release-approve --prepare` 两种模式都打印模板）。受检 ADR 集合 = `adrs[]` ∪ diff 中的 `docs/adr/*.md`（漏报不算数，`pr update --adr` 只做并集；声明的 ADR 无一随本 PR 变更时需 `contract_rationale` 说明相关性，否则 `ADR_NOT_IN_DIFF`），Accepted 只认状态字段行。`merge` 解析 PR body 时按分支 Issue 编号选取 `loopx-impact` 标记（Issue 正文自带标记不参与判定），issue 字段与分支不一致 fail-closed；`loopx-meta`/`loopx-impact` 都只认 HTML 注释标记（围栏与行内 code 里的示例、正文任意位置的 `"goal_id": "..."` 文本都不算声明），同一 Issue 的 `loopx-impact` 必须唯一，重复标记在 `merge` 与 `pr update --issue` 都 fail-closed（追加弱标记不能覆盖 ADR/回滚义务），正文读取失败一律 fail-closed，不回落默认值；impact 校验对**带标记的任意分支**生效，改分支名不能绕过，Goal 门与 impact 校验共用同一份标记解析；`pr update --issue` 未显式传参时继承现有 `loopx-meta.goal_id` 与标记的 level/contract_impact/adrs/regression/rollback/contract_rationale（避免一次改标题就把权威 Goal 重绑）；非 `fix/*` 分支但 `loopx-meta.goal_id` 为 `issue-<id>-goal` 时同样按 Issue 交付校验；`regression[]` 必须是测试文件（`tests/` 下或无前缀的 `*.test.*`/`*.spec.*`），否则 `REGRESSION_NOT_TEST` 阻断；R2 且 `contract_impact=none` 必须有 `contract_rationale`，否则 `CONTRACT_RATIONALE_MISSING` 阻断；`pr create` 的显式 `--impact` 覆盖 Issue 声明时告警；`issue --impact` 与 `pr update --issue` 同样只允许上调（Issue 声明是下限而非上限，显式值高于声明是合法上调），`pr update` 还校验目标 PR 的 head 分支属于同一 Issue（读取 head 分支失败一律 fail-closed，不把「读不到」当成不冲突；head 非 `fix/issue-<id>` 时必须已有 `loopx-meta` 绑定 `issue-<id>-goal` 或正文已声明 `issue:<id>`）；`merge` 回读 Issue 正文，标记低于声明即阻断（读不到或声明值不可解析——如 `R7`、`R2x`——同样 fail-closed，不能按较低标记放行），`--rollback` 可写明具体回滚动作（显式值覆盖标记继承）；`impact:R0` 不写 `loopx-meta`；`feature/*` 分支上未声明 `issue` 的标记按 Feature PR 处理。合入后的 Goal 停机/退役只对本次交付的 Goal 执行（显式 `--goal-id`、Issue 交付、`feature/*` 分支或有本地胶囊的 Feature）；正文里无关的 `loopx-meta` Goal 只告警不补偿。Fast Path 不得绕过 Gate2；`scripts/fast-fix-push.sh` 不得直推 `main`。
 
 AGENTS 管线 B 的规程必须在 `REQ-ISSUE-PIPELINE-1` 内执行，不能把 Fast-Path 当作绕过 Gate2 的例外。`fix_pr` 进入 Review 时，审查输入遵循 §8：大 Diff 落在运行沙箱并以只读路径传给审查者，stdin 超限或宿主截断标记一律 Fail-Closed，不在本管线内联大 Diff。
 
