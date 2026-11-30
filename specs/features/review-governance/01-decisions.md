@@ -1,5 +1,5 @@
 # Architecture Decisions: review-governance
-- **Status**: PROPOSED (Pending Contract Approval)
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-11-30 11:39:53)
 - **Feature**: review-governance
 - **关联 ADR**: [ADR-0026](../../../docs/adr/0026-review-governance.md)（文档静态分流、上轮 findings 继承、同主题单在途、三轮上限与终局汇总）
 

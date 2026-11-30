@@ -1,6 +1,6 @@
 # Feature Contract & Tasks: review-governance
 
-- **Contract-Status**: DRAFT (Pending Approval)
+- **Contract-Status**: FROZEN & APPROVED
 - **Feature Branch**: feature/review-governance
 - **LoopX Goal**: review-governance-goal
 - **References**: `REQ-DOCS-DELIVERY-1`、`REQ-REVIEW-3`、`REQ-REVIEW-4`、`REQ-PR-TOPIC-1`、ADR-0026

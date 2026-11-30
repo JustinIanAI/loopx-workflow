@@ -4,8 +4,8 @@
 - **Feature Name**: `review-governance`
 - **Branch**: `feature/review-governance`
 - **LoopX Goal**: `review-governance-goal`
-- **Current Status**: `IN_PROGRESS (Stage 5 Implementation)`
-- **Contract Status**: `DRAFT (Pending Approval)`
+- **Current Status**: APPROVED (Stage 5 TDD Ready)
+- **Contract Status**: FROZEN & APPROVED
 - **ADR**: [ADR-0026](../../../docs/adr/0026-review-governance.md)
 - **Supersedes**: PR #129（复审上限的纯文档版本；本胶囊将其升级为机器强制）
 
