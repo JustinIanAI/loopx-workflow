@@ -2,8 +2,8 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-11-29T07:06:17.080Z",
-  "scope_fingerprint": "a6929a4e214a983a2ff88631a886aea739514f89dd381de8ae2e7b5dc39b187b",
+  "generated_at": "2026-11-30T03:22:49.261Z",
+  "scope_fingerprint": "6df0fb7bafcc0c3914aa2172bd7f9d23852b684e7905c1afb07dbe7f6dd4d6e6",
   "source_dirty": false,
   "contract_revision": "9058f94255a4a8d34555f1c705d1fd7ba9361e142854b0425f2aefb91cb6fdfc",
   "overall_status": "passed",
@@ -46,9 +46,11 @@
       "status": "passed",
       "real_vs_mock": "real+contract_fake",
       "observations": [
+        "single_owner headless authorize: missing comment and non-accepted_by author both failed closed; accepted_by gate=1 comment locked golden SHA-256 c251991ee4103d85... (exit=0, no TTY)",
+        "independent second-principal gate=1 comment locked the same golden SHA (exit=0)",
         "locked bytes === golden fixture; registry contract_revision === on-disk SHA-256 c251991ee4103d85... (exit=0)",
         "gate verify contract passed (exit=0) when intact and blocked with CONTRACT_TAMPERED (exit!=0) after 1-line edit",
-        "audited 6 cross-process gh CLI invocations"
+        "audited 18 cross-process gh CLI invocations"
       ]
     },
     {
@@ -63,7 +65,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-ZUsnMk",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-wKmv4J",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
