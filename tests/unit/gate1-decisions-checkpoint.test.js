@@ -294,7 +294,9 @@ const GATE_CASES = [
   ['approved 待修订', '- **Status**: APPROVED (needs revision)\n', false],
   // 保留语检查只作用于非落款形态的括注：`(operator@timestamp)` 是命令自己的落款，
   // 操作者账号里含 pending 之类的词不得被误杀（#109 复审）。
-  ['落款形态操作者含保留词', '- **Status**: APPROVED BY HUMAN (pending@2026-11-28)\n', true],
+  ['落款形态操作者含保留词（真实时间戳）', '- **Status**: APPROVED BY HUMAN (pending@2026-11-28 10:00:00)\n', true],
+  ['落款形态操作者含 legal（真实时间戳）', '- **Status**: APPROVED BY HUMAN (legal@2026-11-29 14:04:51)\n', true],
+  ['无时间戳的伪落款不算 stamp', '- **Status**: APPROVED BY HUMAN (pending@2026-11-28)\n', false],
   // 一致性（#109 复审第 11 轮）：同一文件多个状态值必须**全部**是批准，
   // 否则一个 approved 就能掩护另一个 proposed/保留值。
   ['APPROVED 与 PROPOSED 并存', '# Decisions\n\n- **Status**: APPROVED\n- **方案状态**: PROPOSED\n', false],

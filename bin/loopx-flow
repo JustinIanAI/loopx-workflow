@@ -1354,7 +1354,7 @@ decisions_is_vetoed() {
 DECISIONS_APPROVED_VALUE_RE='^approved([[:space:]]+by([[:space:]]+human)?)?[[:space:]]*(\([^)]*\))?[[:space:]]*$'
 # 本命令自己写的落款形态：`(operator@timestamp)`。操作者/时间可能包含任意词（如 legal@…），
 # 必须先认出这一形态，不能再拿保留语去误杀（#109 复审）。
-DECISIONS_STAMP_NOTE_RE='^\([^()[:space:]]+@[^()[:space:]]+\)$'
+DECISIONS_STAMP_NOTE_RE='^\([^()[:space:]]+@[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}\)$'
 # 非落款形态的括注才做保留/失效语义检查：`APPROVED (pending legal)`、`APPROVED (superseded)` 不放行。
 DECISIONS_APPROVED_NEGATION_RE='(pending|superseded|supersede|legal|reject|denied|deferred|hold|draft|proposed|needs|revision|否决|驳回|挂起|撤回|撤销|过期|未生效|待)'
 # 否决 ≠ 尚未批准：脚手架默认写 `DRAFT (Pending Human Approval)`，把 pending/待/needs
