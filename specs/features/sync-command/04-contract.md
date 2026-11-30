@@ -1,6 +1,6 @@
 # sync-command 契约
 
-- **Contract-Status**: DRAFT (Pending Approval)
+- **Contract-Status**: FROZEN & APPROVED
 - 引用：REQ-FACADE-1、REQ-FACADE-2、REQ-FAILCLOSED-1；ADR-0003、ADR-0007、ADR-0009。
 
 ## 拟冻结 TypeScript 签名与断言不变量
