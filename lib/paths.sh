@@ -38,15 +38,16 @@ wf_resolve_repo_root() {
 }
 
 wf_main_checkout_root() {
-    local root="${1:-$REPO_ROOT}" is_bare="" common_dir=""
+    local root="${1:-$REPO_ROOT}" is_bare="" first="" wt_list=""
     [[ -n "$root" ]] || return 1
     is_bare="$(git -C "$root" rev-parse --is-bare-repository 2>/dev/null || echo "true")"
     [[ "$is_bare" == "false" ]] || return 1
-    common_dir="$(git -C "$root" rev-parse --git-common-dir 2>/dev/null || true)"
-    [[ -n "$common_dir" ]] || return 1
-    common_dir="$(cd "$root" && cd "$common_dir" && pwd -P)" || return 1
-    [[ "$(basename "$common_dir")" == ".git" ]] || return 1
-    (cd "$(dirname "$common_dir")" && pwd -P)
+    # worktree list 的第一项是主 checkout；它不依赖 .git 目录名，兼容
+    # --separate-git-dir 与自定义 git dir。bare 仓库没有可用的主 checkout。
+    wt_list="$(git -C "$root" worktree list --porcelain 2>/dev/null)" || return 1
+    first="$(printf '%s\n' "$wt_list" | sed -n '1s/^worktree //p')"
+    [[ -n "$first" && -d "$first" ]] || return 1
+    (cd "$first" && pwd -P)
 }
 
 # linked worktree 的 canonical 项目根是主 checkout；独立 clone 的 canonical 根是自身。
@@ -126,18 +127,6 @@ wf_is_linked_worktree() {
     git_dir="$(cd "$root" && cd "$git_dir" && pwd -P)"
     common_dir="$(cd "$root" && cd "$common_dir" && pwd -P)"
     [[ "$git_dir" != "$common_dir" ]]
-}
-
-wf_main_checkout_registry_hint() {
-    local root="${1:-$REPO_ROOT}" main_root=""
-    [[ -n "$root" ]] || return 1
-    main_root="$(wf_main_checkout_root "$root" 2>/dev/null || true)"
-    [[ -n "$main_root" ]] || return 1
-    if [[ -f "$main_root/.loopx/registry.json" ]]; then
-        printf '%s' "$main_root/.loopx/registry.json"
-        return 0
-    fi
-    return 1
 }
 
 # ADR-0024：向 LoopX 索取它自己解析出的 registry 路径。

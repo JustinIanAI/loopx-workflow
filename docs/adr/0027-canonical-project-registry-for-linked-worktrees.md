@@ -25,7 +25,8 @@ ADR-0007 D1 要求附属 worktree 缺 `.loopx/registry.json` 时 fail-closed；A
 4. **Goal 创建绑定 canonical 项目根**：`feature` / `issue` / `init` 的 `loopx bootstrap --project` 使用主 checkout；worktree 只承载代码与胶囊，不写项目 Goal route。
 5. **canonical registry 缺失时 fail-closed**：linked worktree 不回落本地影子文件；需在主 checkout bootstrap 或显式指定 registry。创建新 Goal 时，`bootstrap --registry <main>/.loopx/registry.json` 可在主 checkout 创建该文件。
 6. **禁止用 `mv` 管理 registry**：`doctor` 检测 worktree 本地 registry 影子并提示删除；旧 Goal 不做自动迁移。
-7. **测试完全隔离**：写 registry 的测试使用 `LOOPX_REGISTRY` 临时文件；配置隔离使用 `LOOPX_WORKFLOW_CONFIG` 指向不存在的临时路径；测试不得重命名真实项目文件，断言真实文件“未被修改”而不是“必须不存在”。
+7. **测试完全隔离**：写 registry 的测试使用 `LOOPX_REGISTRY` 临时文件；配置隔离使用 `LOOPX_WORKFLOW_CONFIG` 指向不存在的临时路径，且该变量**只在 `NODE_TEST_CONTEXT` 存在的测试进程内生效**；生产环境忽略它，防止缺失路径旁路 Gate2。测试不得重命名真实项目文件，断言真实文件“未被修改”而不是“必须不存在”。
+8. **旧 Goal 可见性诊断**：项目 registry 可能是运行时 registry 的子集；`doctor` 对 `common_runtime_root/registry.global.json` 中属于本仓库、但不在项目 registry 的 Goal 给出 WARN 与 `--registry` 修复指引，不自动迁移。
 
 ## 否决
 

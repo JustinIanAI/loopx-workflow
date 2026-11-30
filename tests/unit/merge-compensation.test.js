@@ -169,6 +169,22 @@ test('7. OPEN without APPROVED: fail before merge', () => {
   } finally { cleanup(feature); }
 });
 
+test('7b. 生产环境不能用 LOOPX_WORKFLOW_CONFIG 缺失路径旁路 Gate2 授权', () => {
+  const feature = 'merge-comp-test-p1';
+  cleanup(feature); setupMocks(); makeFeature(feature);
+  try {
+    const r = runMerge(515, feature, {
+      PR_STATE: 'OPEN',
+      PR_DECISION: 'APPROVED',
+      LOOPX_WORKFLOW_CONFIG: '/nonexistent/loopx-workflow.config.json',
+      NODE_TEST_CONTEXT: '',
+    });
+    assert.notStrictEqual(r.status, 0, '配置重定向缺失不得退回 legacy merge');
+    assert.doesNotMatch(r.stdout + r.stderr, /GitHub 审查决议确认: APPROVED/,
+      '生产路径不得跳过 authorization_mode 校验');
+  } finally { cleanup(feature); }
+});
+
 test('8. P0-B：真实 git-sync 归档先 pull main 再 git mv，远端拦截直推 main 时自动建 chore/archive PR 且不留双份目录', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-p0b-archive-'));
   const remote = path.join(root, 'remote.git');

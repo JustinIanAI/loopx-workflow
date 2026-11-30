@@ -14,6 +14,7 @@ const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const HELP_PRELUDE = require('./helpers/capability-stub').HELP_PRELUDE;
 const h = require('./helpers/m0-sandbox');
+const LOOPX_AVAILABLE = spawnSync('loopx', ['--version'], { encoding: 'utf8' }).status === 0;
 
 function makeRepo(root) {
   fs.mkdirSync(root, { recursive: true });
@@ -101,5 +102,35 @@ test('doctor 报告 linked worktree 的本地 registry 影子', () => {
   } finally {
     try { execFileSync('git', ['worktree', 'remove', '--force', wtRepo], { cwd: mainRepo, stdio: 'ignore' }); } catch (_) {}
     h.cleanup(mainRepo);
+  }
+});
+
+test('真实 loopx bootstrap 在主 checkout 创建 registry，worktree 不生成 registry', {
+  skip: LOOPX_AVAILABLE ? false : 'real loopx CLI not available',
+}, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-wt-real-'));
+  const mainRepo = path.join(root, 'main');
+  const wtRepo = path.join(root, 'linked-wt');
+  try {
+    makeRepo(mainRepo);
+    execFileSync('git', ['worktree', 'add', '-q', '-b', 'feature/real-wt', wtRepo], { cwd: mainRepo });
+    const env = {
+      ...process.env,
+      HOME: path.join(root, 'home'),
+      LOOPX_REGISTRY: '',
+    };
+    const result = spawnSync(LOOPX_FLOW, ['feature', 'real-wt'], {
+      cwd: wtRepo,
+      env,
+      encoding: 'utf8',
+      timeout: 120000,
+    });
+    assert.strictEqual(result.status, 0, result.stdout + result.stderr);
+    assert.strictEqual(fs.existsSync(path.join(mainRepo, '.loopx', 'registry.json')), true,
+      '真实 bootstrap 必须在主 checkout 创建项目 registry');
+    assert.strictEqual(fs.existsSync(path.join(wtRepo, '.loopx', 'registry.json')), false,
+      '真实 bootstrap 不得在 worktree 创建第二份 registry');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
