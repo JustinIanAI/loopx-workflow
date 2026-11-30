@@ -112,6 +112,28 @@ test('summary blocks unresolved P0-P2, ignores fixed/obsolete and P3', () => {
   assert.match(clean.body, /可进入 Gate2/);
 });
 
+test('summary dedupes by stable finding key and accepts declined with reason', () => {
+  const reports = [
+    { head: 'aaaaaaa', verdict: 'REQUEST_CHANGES', findings: [
+      { id: 'R1-F1', severity: 'P2', file: 'a.md', line: 3, summary: 'same issue' },
+    ], p3: [] },
+    { head: 'bbbbbbb', verdict: 'REQUEST_CHANGES', findings: [
+      { id: 'R2-F9', severity: 'P2', file: 'a.md', line: 3, summary: 'same issue', status: 'declined', evidence: 'accepted risk: follow-up #200' },
+    ], p3: [] },
+  ];
+  const r = rg.buildSummary({ pr: 131, head: 'bbbbbbb', reports, evidence: ['check ok'] });
+  assert.strictEqual(r.ok, true, JSON.stringify(r.blockers));
+  assert.match(r.body, /declined/);
+
+  const noReason = rg.buildSummary({
+    pr: 131, head: 'bbbbbbb', evidence: [],
+    reports: [{ head: 'aaaaaaa', verdict: 'REQUEST_CHANGES', findings: [
+      { id: 'R1-F1', severity: 'P1', file: 'a.md', line: 3, summary: 'x', status: 'declined' },
+    ], p3: [] }],
+  });
+  assert.strictEqual(noReason.ok, false);
+});
+
 test('verdict parsing and marker presence', () => {
   assert.strictEqual(rg.verdictFromBody('x\nEnglish verdict: APPROVE\n'), 'APPROVE');
   assert.strictEqual(rg.hasMarker(['a <!-- loopx-flow:docs-static:1@abc -->'], '<!-- loopx-flow:docs-static:1@abc -->'), true);

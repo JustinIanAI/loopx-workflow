@@ -313,6 +313,7 @@ PR 正文的逐文件说明来自真实 diff hunk/符号或模型输出；无法
 - **P3**：不进入 carryover、不改变 verdict；P3-only 时 verdict 为 `APPROVE`，只在正文“非阻塞建议（仅记录一次）”出现。
 - **终局汇总**：第 3 轮修复后的唯一出口是 `review --summary`。summary 不产生新 finding，输出轮次总览、findings 账本（处置/证据）、修复核验与结论；有未闭环 P0–P2 时非 0 且不发布；成功时发布 `<!-- loopx-flow:review-summary:<pr>@<head> -->` 并写 `结论: 可进入 Gate2`。
 - **合入门禁**：复审 ≥2 轮时，`merge` 要求当前 head 存在 `English verdict: APPROVE` 的 review 报告或 summary 标记。
+- **信任根**：`docs-static`/`review`/`review-summary` 标记只信任 PR 作者或 `accepted_by` 发布的评论；代码 PR 的 summary 必须通过 `loopx change-quality verify --goal-id` 严格收据，`--evidence` 只作补充；人工账本（`--ledger`）必须覆盖全部 review head，`declined` 必须带理由。
 
 ### 8.2 证据契约与新鲜度 (ADR-0011)
 

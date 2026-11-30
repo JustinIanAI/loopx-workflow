@@ -47,6 +47,7 @@ PR #129 曾试图用一行 `AGENTS.md` 规则解决第 4 点，但它在自述�
 - summary 有未闭环 P0–P2 时退出码 1，不发布；成功时发布 `<!-- loopx-flow:review-summary:<pr>@<head> -->`，正文含 `结论: 可进入 Gate2`。
 - 复审 ≥2 轮时，`merge` 要求当前 head 存在 APPROVE 报告或 summary 标记；否则 fail-closed。
 - 历史 PR（标记协议之前）允许一次 `--summary --legacy`：只做账本整理，prompt 禁止新增 finding，且必须覆盖每一轮 head。
+- **信任根**：`docs-static` / `review` / `review-summary` 标记只信任 **PR 作者或 `accepted_by`** 发布的评论；代码 PR 的 summary 必须通过 `loopx change-quality verify --goal-id` 的严格收据，`--evidence` 只作补充。人工账本（`--ledger`）必须覆盖 GitHub 上全部 review head，可把 P2 标为 `declined + 理由`。
 
 ## 否决
 
