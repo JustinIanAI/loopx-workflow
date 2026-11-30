@@ -51,6 +51,7 @@ GOAL_PROJECT_ROOT="$(wf_canonical_project_root "$PROJECT_ROOT" 2>/dev/null || tr
 [[ -n "$GOAL_PROJECT_ROOT" ]] || GOAL_PROJECT_ROOT="$PROJECT_ROOT"
 REGISTRY_FLAG="$(wf_registry_display_flag)"
 export LOOPX_TMP_DIR
+_WF_TEST_CONFIG_NOTICE=0
 
 # 安全数组调用 loopx，完整保留含空格的 registry 路径（R15）。
 run_loopx() {
@@ -58,6 +59,22 @@ run_loopx() {
         loopx "${REGISTRY_ARGS[@]}" "$@"
     else
         loopx "$@"
+    fi
+}
+
+run_loopx_bootstrap() {
+    if [[ "${#REGISTRY_ARGS[@]}" -gt 0 ]]; then
+        loopx "${REGISTRY_ARGS[@]}" "$@"
+    elif [[ "${#REGISTRY_BOOTSTRAP_ARGS[@]}" -gt 0 ]]; then
+        loopx "${REGISTRY_BOOTSTRAP_ARGS[@]}" "$@"
+    else
+        loopx "$@"
+    fi
+}
+
+wf_bind_registry_path() {
+    if [[ -f "$LOOPX_REGISTRY_PATH" ]]; then
+        REGISTRY_ARGS=(--registry "$LOOPX_REGISTRY_PATH")
     fi
 }
 
@@ -342,7 +359,7 @@ process.stdout.write(missing.length?missing.length+":"+missing.slice(0,5).map(g=
 ' "$LOOPX_REGISTRY_PATH" "$runtime_registry" "$PROJECT_ROOT" 2>/dev/null || true)"
         if [[ "$registry_gap" =~ ^[1-9][0-9]*: ]]; then
             echo -e "${YELLOW}[WARN] 项目 registry 缺少本仓库 Goal: ${registry_gap#*:} 等（共 ${registry_gap%%:*} 个）${NC}"
-            echo -e "       🛠️ 修复: 旧 Goal 可继续用 --registry \"$runtime_registry\" 访问；如需纳入项目 registry，请按 ADR-0027 做显式迁移"
+            echo -e "       🛠️ 修复: 旧 Goal 可继续用 --registry \"$runtime_registry\" 访问；如需纳入项目 registry，需另立 ADR/Issue 做显式迁移"
             fail=1
         fi
     fi
@@ -607,7 +624,7 @@ cmd_init() {
     echo -e "${GREEN}[✓] 项目本地临时沙箱已就绪: .loopx/tmp (已 gitignore，可用 LOOPX_TMP_DIR 覆盖)${NC}"
     if command -v loopx >/dev/null 2>&1; then
         echo -e "${BLUE}==> 正在连接 LoopX 本地项目状态...${NC}"
-        if ! run_loopx bootstrap --project "$GOAL_PROJECT_ROOT"; then
+        if ! run_loopx_bootstrap bootstrap --project "$GOAL_PROJECT_ROOT"; then
             echo -e "${RED}[-] [FAIL-CLOSED] LoopX 本地项目状态初始化失败！${NC}" >&2
             exit 1
         fi
@@ -763,12 +780,13 @@ EVIEEOF
     if command -v loopx >/dev/null 2>&1; then
         # LoopX 2.0 只有在 --state-file 不存在时才会创建 canonical authority；
         # 因此这里严禁在 bootstrap 前预创建 state_file（issue #17 / ADR-0008 归 LoopX runtime）。
-        if ! run_loopx bootstrap --project "$GOAL_PROJECT_ROOT" --goal-id "$goal_id" --display-name "Feature: $feature" --state-file "$state_file"; then
+        if ! run_loopx_bootstrap bootstrap --project "$GOAL_PROJECT_ROOT" --goal-id "$goal_id" --display-name "Feature: $feature" --state-file "$state_file"; then
             echo -e "${RED}[-] [FAIL-CLOSED] 注册 LoopX Goal $goal_id 失败，流程已阻断！${NC}" >&2
             echo -e "💡 为什么阻断？目标实体注册失败将导致任务无法被正确追踪与审计。" >&2
             echo -e "🛠️ 修复指令: 运行 loopx doctor 排查本地注册表健康状态。" >&2
             exit 1
         fi
+        wf_bind_registry_path
         if [[ ! -f "$GOAL_PROJECT_ROOT/$state_file" ]]; then
             echo -e "${YELLOW}[!] loopx bootstrap 成功但未生成 state_file: $state_file${NC}" >&2
         fi
@@ -801,6 +819,10 @@ auth_config_path() {
     # 仅测试进程可重定向配置路径；生产环境即使设置该变量也继续读项目配置，
     # 防止“指向缺失文件”把 Gate2 静默降级为 legacy reviewDecision 路径。
     if [[ -n "${LOOPX_WORKFLOW_CONFIG:-}" && -n "${NODE_TEST_CONTEXT:-}" ]]; then
+        if [[ "$_WF_TEST_CONFIG_NOTICE" -eq 0 ]]; then
+            echo "[TEST] LOOPX_WORKFLOW_CONFIG 生效；该重定向仅用于测试夹具" >&2
+            _WF_TEST_CONFIG_NOTICE=1
+        fi
         printf '%s\n' "$LOOPX_WORKFLOW_CONFIG"
     else
         printf '%s\n' "$PROJECT_ROOT/loopx-workflow.config.json"
@@ -4686,7 +4708,7 @@ issue_ensure_goal() {
         echo -e "${BLUE}==> 初始化每 Issue Goal: ${gid}${NC}"
         local state_file
         state_file=".loopx/goals/${gid}/ACTIVE_GOAL_STATE.md" # loopx-allow: repo-relative path passed to --project <project_root>
-        if ! run_loopx bootstrap \
+        if ! run_loopx_bootstrap bootstrap \
             --project "$project_root" \
             --goal-id "$gid" \
             --display-name "Issue fix: ${title:-$gid}" \
@@ -4694,6 +4716,7 @@ issue_ensure_goal() {
             echo -e "${RED}[-] [FAIL-CLOSED] Goal bootstrap 失败: ${gid}${NC}" >&2
             return 1
         fi
+        wf_bind_registry_path
     fi
     if ! run_loopx configure-goal \
         --goal-id "$gid" \

@@ -19,6 +19,7 @@ IS_GIT_REPO=0
 LOOPX_REGISTRY_PATH=""
 LOOPX_REGISTRY_EXPLICIT=0
 REGISTRY_ARGS=()
+REGISTRY_BOOTSTRAP_ARGS=()
 WF_CANONICAL_PROJECT_ROOT=""
 WF_RUN_DIR=""
 _WF_CLEANUP_FILES=()
@@ -38,14 +39,25 @@ wf_resolve_repo_root() {
 }
 
 wf_main_checkout_root() {
-    local root="${1:-$REPO_ROOT}" is_bare="" first="" wt_list=""
+    local root="${1:-$REPO_ROOT}" is_bare="" first="" wt_list="" cur="" bare=0 line=""
     [[ -n "$root" ]] || return 1
     is_bare="$(git -C "$root" rev-parse --is-bare-repository 2>/dev/null || echo "true")"
     [[ "$is_bare" == "false" ]] || return 1
-    # worktree list 的第一项是主 checkout；它不依赖 .git 目录名，兼容
-    # --separate-git-dir 与自定义 git dir。bare 仓库没有可用的主 checkout。
+    # worktree list 的第一个非 bare checkout 是主 checkout；它不依赖 .git 目录名，
+    # 兼容 --separate-git-dir 与自定义 git dir。bare 条目不能作为项目根。
     wt_list="$(git -C "$root" worktree list --porcelain 2>/dev/null)" || return 1
-    first="$(printf '%s\n' "$wt_list" | sed -n '1s/^worktree //p')"
+    while IFS= read -r line; do
+        case "$line" in
+            "worktree "*) cur="${line#worktree }"; bare=0 ;;
+            bare) bare=1 ;;
+            HEAD\ *)
+                if [[ "$bare" -eq 0 && -n "$cur" && -d "$cur" ]]; then
+                    first="$cur"
+                    break
+                fi
+                ;;
+        esac
+    done <<< "$wt_list"
     [[ -n "$first" && -d "$first" ]] || return 1
     (cd "$first" && pwd -P)
 }
@@ -94,12 +106,14 @@ wf_init_paths() {
     fi
 
     REGISTRY_ARGS=()
-    # 显式路径即使尚不存在也要传给 bootstrap，避免它静默落到当前 worktree。
-    # linked worktree 的 canonical 项目 registry 同样必须绑定，bootstrap 可在主 checkout 建它。
-    if [[ -f "$LOOPX_REGISTRY_PATH" ]] \
-        || [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 1 ]] \
-        || [[ -n "$WF_CANONICAL_PROJECT_ROOT" && "$WF_CANONICAL_PROJECT_ROOT" != "$EFFECTIVE_ROOT" ]]; then
+    REGISTRY_BOOTSTRAP_ARGS=()
+    if [[ -f "$LOOPX_REGISTRY_PATH" ]]; then
         REGISTRY_ARGS=(--registry "$LOOPX_REGISTRY_PATH")
+    elif [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 1 ]] \
+        || [[ -n "$WF_CANONICAL_PROJECT_ROOT" && "$WF_CANONICAL_PROJECT_ROOT" != "$EFFECTIVE_ROOT" ]]; then
+        # 仅 bootstrap 允许创建尚不存在的目标；status/pr/release-approve 等只读命令
+        # 不得因此丢失原有的运行时 registry 回退。
+        REGISTRY_BOOTSTRAP_ARGS=(--registry "$LOOPX_REGISTRY_PATH")
     fi
 }
 

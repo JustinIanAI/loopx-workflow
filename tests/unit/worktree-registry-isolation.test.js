@@ -134,3 +134,35 @@ test('真实 loopx bootstrap 在主 checkout 创建 registry，worktree 不生�
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('linked worktree 主 registry 缺失时，只读 status 仍保留运行时回落', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-wt-status-'));
+  const mainRepo = path.join(root, 'main');
+  const wtRepo = path.join(root, 'linked-wt');
+  const mockBin = path.join(root, 'mock-bin');
+  try {
+    makeRepo(mainRepo);
+    execFileSync('git', ['worktree', 'add', '-q', '-b', 'wt-status', wtRepo], { cwd: mainRepo });
+    fs.mkdirSync(mockBin, { recursive: true });
+    fs.writeFileSync(path.join(mockBin, 'loopx'), `#!/usr/bin/env bash
+set -u
+if [[ "$*" == *"--registry"* ]]; then
+  echo "must not pass a missing canonical registry to status" >&2
+  exit 1
+fi
+if [[ "$1" == "status" ]]; then echo "STATUS_OK"; exit 0; fi
+exit 0
+`, { mode: 0o755 });
+    const env = {
+      ...process.env,
+      PATH: `${mockBin}:${process.env.PATH || ''}`,
+      HOME: path.join(root, 'home'),
+      LOOPX_REGISTRY: '',
+    };
+    const result = spawnSync(LOOPX_FLOW, ['status'], { cwd: wtRepo, env, encoding: 'utf8' });
+    assert.strictEqual(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout + result.stderr, /STATUS_OK/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
