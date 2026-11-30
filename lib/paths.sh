@@ -110,6 +110,29 @@ wf_main_checkout_registry_hint() {
     return 1
 }
 
+# ADR-0024：向 LoopX 索取它自己解析出的 registry 路径。
+# D1 迁移后权威 registry 位于 runtime_root（默认 ~/.loopx/registry.global.json），
+# <repo>/.loopx/registry.json 只是旧的 per-project 位置。编排器不猜路径、也不拼兜底：
+# `loopx --format json status` 回显当前生效的 registry。取不到（loopx 缺失、JSON 不可解析、
+# 路径不存在）时返回 1，调用方保持原有 fail-closed 语义。
+wf_loopx_default_registry() {
+    local json="" resolved=""
+    command -v loopx >/dev/null 2>&1 || return 1
+    # `loopx status` 在 `ok:false`（如 registry 内存在既有契约错误）时仍输出含 `registry`
+    # 的合法 JSON，但退出码为 1——因此只看输出能否解析，不看退出码。
+    json="$(loopx --format json status 2>/dev/null || true)"
+    [[ -n "$json" ]] || return 1
+    # 唯一入口 + schema_version 白名单：先经 `assert-schema` 校验（含前后缀容忍的第一段 JSON
+    # 提取），再把 `registry` 字段作为结果。旧契约载荷不得被当成功解析后传给 check/merge
+    # （REQ-CAPABILITY-1②，#111 复审 Finding 2）。
+    if ! resolved="$(printf '%s' "$json" | node "$WORKFLOW_ROOT/lib/capability-probe.js" assert-schema --consumer status --field registry 2>/dev/null)"; then
+        echo "[-] [FAIL-CLOSED] loopx status 载荷不可解析、schema_version 不在白名单或缺 registry 字段，拒绝按成功解析（REQ-CAPABILITY-1②）。" >&2
+        return 1
+    fi
+    [[ -n "$resolved" && -f "$resolved" ]] || return 1
+    printf '%s' "$resolved"
+}
+
 # D1: 强制校验 LoopX registry 存在；附属 worktree 缺 registry 一律 fail-closed，
 # 只提示主 checkout 候选路径，绝不自动回指。
 wf_require_registry() {
@@ -128,6 +151,23 @@ wf_require_registry() {
         else
             echo "          (2) 显式指定 --registry <主 checkout>/.loopx/registry.json 或导出 LOOPX_REGISTRY" >&2
         fi
+        exit 1
+    fi
+    # ADR-0024：非附属 worktree 且未显式指定时，改用 LoopX 自报的运行时 registry。
+    # 这不是放松 fail-closed —— 只有 LoopX 报出一个真实存在的 registry 才放行；
+    # 解析不出就落到下面的原有阻断。
+    if [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 0 ]]; then
+        local resolved=""
+        if resolved="$(wf_loopx_default_registry)" && [[ -n "$resolved" ]]; then
+            LOOPX_REGISTRY_PATH="$resolved"
+            REGISTRY_ARGS=(--registry "$resolved")
+            echo "[i] 本地 .loopx/registry.json 缺失，改用 LoopX 运行时 registry: $resolved" >&2
+            return 0
+        fi
+    fi
+    if [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 1 ]]; then
+        echo "[-] [FAIL-CLOSED] 显式指定的 LoopX registry 不存在: $LOOPX_REGISTRY_PATH" >&2
+        echo "    修复指令: 检查 --registry / LOOPX_REGISTRY 指向的路径是否正确（显式路径错误时不要改用 bootstrap——那会覆盖你写错的路径）" >&2
         exit 1
     fi
     echo "[-] [FAIL-CLOSED] 本地 LoopX registry 缺失: $LOOPX_REGISTRY_PATH" >&2
@@ -167,13 +207,21 @@ wf_register_temp_file() {
 # 与 authentic-review.js#isolatedGateEnv 同一思路，不另起机制。
 gate_child_env() {
     local -a strip=()
+    local -a locale_norm=()
     local name
     while IFS= read -r name; do
         case "$name" in
             LOOPX_TMP_DIR|LOOPX_REGISTRY|REVIEW_*) strip+=(-u "$name") ;;
         esac
     done < <(compgen -e 2>/dev/null || true)
-    env ${strip[@]+"${strip[@]}"} "$@"
+    # macOS 没有 C.UTF-8：bash 的 setlocale 警告会污染捕获的 JSON（fastpath-protection）。
+    # 与 authentic-review.js#isolatedGateEnv 同一口径，在门禁子进程里归一到 valid locale。
+    if [[ "$(uname -s 2>/dev/null || echo)" == "Darwin" ]]; then
+        [[ "${LC_ALL:-}" == "C.UTF-8" ]] && locale_norm+=("LC_ALL=en_US.UTF-8")
+        [[ "${LANG:-}" == "C.UTF-8" ]] && locale_norm+=("LANG=en_US.UTF-8")
+        [[ "${LC_CTYPE:-}" == "C.UTF-8" ]] && locale_norm+=("LC_CTYPE=en_US.UTF-8")
+    fi
+    env ${strip[@]+"${strip[@]}"} ${locale_norm[@]+"${locale_norm[@]}"} "$@"
 }
 
 wf_unregister_temp_file() {
