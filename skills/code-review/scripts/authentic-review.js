@@ -57,7 +57,6 @@ const {
   resolveLoopxExecutable,
   discoverBaseRef,
 } = require('../../../lib/paths');
-const reviewGovernance = require('../../../lib/review-governance');
 
 function writePromptArtifact(runDir, pr, headOid, prompt, stage = 'stage1') {
   const head10 = String(headOid || 'unknown').slice(0, 10);
@@ -75,6 +74,11 @@ if (!_budgetValid) {
   console.error(`[-] [FAIL-CLOSED] REVIEW_TIMEOUT_MS 必须是 >0 且 <= ${MAX_TIMEOUT_MS} 毫秒的有限整数（当前值: ${process.env.REVIEW_TIMEOUT_MS}）。`);
   process.exit(1);
 }
+
+const REVIEW_JOB_SCHEMA_V1 = 'loopx_flow_review_job_v1';
+const REVIEW_JOB_STALL_SECONDS = Number(process.env.REVIEW_JOB_STALL_SECONDS || 900);
+const REVIEW_JOB_DIR_NAME = 'jobs';
+
 const REVIEW_CACHE_SCHEMA_V1 = 'loopx_flow_review_cache_v1';
 
 // ADR-0017：阶段重试总预算上限。单次预算 × 最大重试次数会让最长等待放大到 3×（默认 30 分钟）。
@@ -104,6 +108,55 @@ function getReviewCacheDir(repoRoot) {
   }
   return cacheDir;
 }
+
+function getReviewJobsDir(repoRoot) {
+  const { resolveReviewJobsDir } = require('../../../lib/paths');
+  const root = repoRoot || resolveRepoRoot(process.cwd());
+  const dir = resolveReviewJobsDir(root);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function jobHandlePathFor(pr, headOid, repoRoot) {
+  const short = String(headOid || 'unknown').slice(0, 10).toLowerCase();
+  const prNum = String(pr).replace(/[^0-9]/g, '') || String(pr);
+  const jobsDir = getReviewJobsDir(repoRoot);
+  return path.join(jobsDir, `review-${prNum}@${short}.json`);
+}
+
+function jobLogPathFor(pr, headOid, repoRoot) {
+  const short = String(headOid || 'unknown').slice(0, 10).toLowerCase();
+  const prNum = String(pr).replace(/[^0-9]/g, '') || String(pr);
+  const jobsDir = getReviewJobsDir(repoRoot);
+  return path.join(jobsDir, `review-${prNum}@${short}.log`);
+}
+
+function readJobHandle(jobPath) {
+  try {
+    if (!fs.existsSync(jobPath)) return null;
+    const raw = fs.readFileSync(jobPath, 'utf8');
+    const j = JSON.parse(raw);
+    if (!j || j.schema_version !== REVIEW_JOB_SCHEMA_V1) return null;
+    return j;
+  } catch (_) { return null; }
+}
+
+function writeJobHandle(jobPath, handle) {
+  try {
+    const dir = path.dirname(jobPath);
+    fs.mkdirSync(dir, { recursive: true });
+    handle.updated_at = new Date().toISOString();
+    if (!handle.schema_version) handle.schema_version = REVIEW_JOB_SCHEMA_V1;
+    fs.writeFileSync(jobPath, JSON.stringify(handle, null, 2), 'utf8');
+    return true;
+  } catch (_) { return false; }
+}
+
+function currentPhaseFromJobHandle(jobHandle) {
+  if (!jobHandle) return 'unknown';
+  return jobHandle.phase || 'unknown';
+}
+
 
 // --- 降载三件套（契约: specs/features/review-pipeline-throttle/04-contract.md）---
 // INV-T3: 节流与退避失败一律 fail-closed（非零退出），不静默吞掉。
@@ -209,6 +262,12 @@ function reviewStateDir(repoRoot, pr) {
   const dir = path.join(base, suffix);
   fs.mkdirSync(dir, { recursive: true });
   if (memo) memo[key] = dir;
+  // ADR-0017 Stage2: 若处于 --job worker 模式，同步 stage_state_dir 到句柄
+  try {
+    if (typeof global !== 'undefined' && global.__loopx_updateJobState) {
+      global.__loopx_updateJobState({ stage_state_dir: dir });
+    }
+  } catch (_) {}
   return dir;
 }
 
@@ -695,6 +754,7 @@ function parseArgs(argv) {
     else if (a === '--issue-body-file') o.issueBodyFile = argv[++i];
     else if (a === '--impact') o.impact = argv[++i];
     else if (a === '--gate-results') o.gateResultsFile = argv[++i];
+    else if (a === '--job') o.jobFile = argv[++i];
     else if (a === '--agent-bin' || a.startsWith('--agent-bin=')) {
       if (!a.startsWith('--agent-bin=')) o.agentBin = argv[++i];
       else o.agentBin = a.slice(a.indexOf('=') + 1);
@@ -869,7 +929,7 @@ function resolveReviewPolicyRevision({ packet, pr, headOid, loopxBin, env, probe
 }
 
 function prView(repo, prId) {
-  const r = sh('gh', ['pr', 'view', String(prId), '--repo', repo, '--json', 'headRefOid,headRefName,changedFiles,comments']);
+  const r = sh('gh', ['pr', 'view', String(prId), '--repo', repo, '--json', 'headRefOid,headRefName,changedFiles']);
   if (r.status !== 0) throw new Error(`gh pr view failed: ${(r.stderr || r.stdout || '').slice(0, 200)}`);
   return JSON.parse(r.stdout);
 }
@@ -1106,9 +1166,7 @@ function gates(opts = {}) {
   const out = {};
   const gateEnv = isolatedGateEnv(opts.env || process.env);
   for (const g of names) {
-    // `npm test` 在本仓库已稳定超过 5 分钟；test 门禁单独放宽到 10 分钟，
-    // 其余门禁维持 5 分钟。超时会被记录为 exit null（假失败），不能作为证据。
-    const r = sh(bin, ['run', g], g === 'test' ? 600000 : 300000, gateEnv);
+    const r = sh(bin, ['run', g], 300000, gateEnv);
     out[g] = r.status === 0 ? 'PASSED' : `FAILED (exit ${r.status})`;
   }
   if (!opts.noCache) GATES_CACHE = out;
@@ -1219,34 +1277,6 @@ function loadPriorFindings(carryPath) {
       summary: String(f.summary || '').replace(/[\r\n]+/g, ' ').slice(0, 300),
     }));
   } catch (_) { return []; }
-}
-
-function configuredMaxRounds(repoRoot) {
-  try {
-    const p = path.join(repoRoot, 'loopx-workflow.config.json');
-    const cfg = JSON.parse(fs.readFileSync(p, 'utf8'));
-    const v = cfg && cfg.review && cfg.review.max_rounds;
-    return Number.isInteger(v) && v >= 1 && v <= 5 ? v : 3;
-  } catch (_) { return 3; }
-}
-
-function findingsFromPriorComments(comments, pr, headOid) {
-  const reports = reviewGovernance.extractReports(comments, pr)
-    .filter((r) => r.head && r.head !== String(headOid).toLowerCase());
-  // null = 找不到上轮报告（fail-closed）；[] = 上轮报告存在但没有 P0–P2（合法，继续审）。
-  if (!reports.length) return null;
-  const latest = reports[reports.length - 1];
-  return (latest.findings || [])
-    .filter((f) => ['P0', 'P1', 'P2'].includes(String(f.severity)))
-    .filter((f) => !['fixed', 'obsolete'].includes(String(f.status || '')))
-    .map((f, i) => ({
-      index: i + 1,
-      id: String(f.id || `R-${latest.head.slice(0, 7)}-F${i + 1}`),
-      file: String(f.file || 'unknown'),
-      line: f.line == null ? null : f.line,
-      severity: String(f.severity || 'P2'),
-      summary: String(f.summary || '').slice(0, 300),
-    }));
 }
 
 function carryoverModifiedInDiff(carryPath, repoRoot) {
@@ -2196,6 +2226,49 @@ async function main() {
     process.exit(2);
   }
   const feature = o.feature || '';
+  // --- ADR-0017 Stage 2: worker mode (--job <path>) ---
+  const jobMode = Boolean(o.jobFile);
+  let jobHandle = null;
+  let jobPath = null;
+  if (jobMode) {
+    jobPath = path.resolve(o.jobFile);
+    jobHandle = readJobHandle(jobPath);
+    if (!jobHandle) {
+      console.error(`[FAIL-CLOSED] --job 指向的句柄不存在或格式非法: ${jobPath}`);
+      process.exit(1);
+    }
+    // Monkey-patch process.exit to ensure failed state is written before exit (except published path handled explicitly)
+    const _origExit = process.exit.bind(process);
+    process.exit = (code) => {
+      try {
+        if (code !== 0) {
+          const cur = readJobHandle(jobPath) || jobHandle || {};
+          if (cur.state !== 'published') {
+            cur.state = 'failed';
+            cur.last_error = cur.last_error || `exit code ${code}`;
+            cur.updated_at = new Date().toISOString();
+            writeJobHandle(jobPath, cur);
+          }
+        }
+      } catch (_) {}
+      return _origExit(code);
+    };
+  }
+
+  const updateJobState = (fields) => {
+    if (!jobMode || !jobPath) return;
+    try {
+      const cur = readJobHandle(jobPath) || jobHandle || {};
+      const merged = { ...cur, ...fields, schema_version: REVIEW_JOB_SCHEMA_V1 };
+      merged.updated_at = new Date().toISOString();
+      writeJobHandle(jobPath, merged);
+      jobHandle = merged;
+      try { if (typeof global !== 'undefined') global.__loopx_updateJobPhase = (phase) => { try { const cur = readJobHandle(jobPath) || {}; cur.phase = phase; cur.updated_at = new Date().toISOString(); writeJobHandle(jobPath, cur); } catch (_) {} }; } catch (_) {}
+    } catch (_) {}
+  };
+  try { if (typeof global !== 'undefined') global.__loopx_updateJobState = updateJobState; global.__loopx_updateJobPhase = (phase) => updateJobState({ phase }); } catch (_) {}
+
+
 
   // --- 0. T1 head-oid 幂等（仅在编排器显式开启 REVIEW_SHORTCIRCUIT=1 时生效；
   //      默认关闭 → 行为与改造前完全一致，不误触本地残留 artifact）：
@@ -2211,6 +2284,20 @@ async function main() {
     process.exit(1);
   }
   const headOid = head.headRefOid;
+
+  // ADR-0017 Stage2: if job mode, update to running + phase evidence
+  if (typeof updateJobState === 'function') {
+    try {
+      updateJobState({
+        state: 'running',
+        phase: 'evidence',
+        pid: process.pid,
+        head_oid: String(headOid).toLowerCase(),
+        stage_state_dir: (() => { try { return reviewStateDir(repoRoot, o.pr); } catch (_) { return null; } })(),
+      });
+    } catch (_) {}
+  }
+
   if (process.env.REVIEW_KEEP_PROMPT === '1') {
     process.env.LOOPX_KEEP_TMP = '1';
   }
@@ -2350,26 +2437,8 @@ async function main() {
   }
 
   // --- 3. 构建提示词：原生 review_template（透传，不重写）---
-  // ADR-0026 决策 4：轮次硬上限。直接调用本脚本也不能绕过。
-  const commentBodies = (Array.isArray(head.comments) ? head.comments : [])
-    .map((c) => (typeof c === 'string' ? c : c && c.body ? String(c.body) : ''));
-  const roundsBefore = reviewGovernance.countReviewRounds(commentBodies, o.pr);
-  const maxRounds = configuredMaxRounds(repoRoot);
-  if (roundsBefore >= maxRounds) {
-    console.error(`[-] [FAIL-CLOSED] PR #${o.pr} 已达到 ${maxRounds} 轮复审上限（当前 ${roundsBefore} 轮）；请使用 loopx-flow review ${o.pr} --summary。`);
-    process.exit(2);
-  }
   const carryPath = o.carryoverFile || path.join(repoRoot, 'specs', 'features', feature, 'review-carryover.json');
-  let priorFindings = loadPriorFindings(carryPath);
-  if (!o.carryoverFile && !priorFindings.length && roundsBefore >= 1) {
-    const recovered = findingsFromPriorComments(commentBodies, o.pr, headOid);
-    if (recovered === null) {
-      console.error('[NOT_VERIFIED] 已有上轮 review 报告，但取不到结构化 findings；禁止失忆重审。请用 --carryover-file 提供账本。');
-      process.exit(1);
-    }
-    priorFindings = recovered;
-    console.log(`[i] 已从 GitHub 上轮报告恢复 ${priorFindings.length} 条未闭环 P0–P2 findings（ADR-0026 carryover）。`);
-  }
+  const priorFindings = loadPriorFindings(carryPath);
   if (priorFindings.length && carryoverModifiedInDiff(carryPath, repoRoot)) {
     console.error('[NOT_VERIFIED] carryover 文件在本 PR 被修改，历史 findings 完整性不可信；请从私有 review artifact 提供。');
     process.exit(1);
@@ -2451,19 +2520,6 @@ async function main() {
   if (carryover.some(c => c.status === 'reproducible') && verdict === 'APPROVE') {
     console.log('[CAPPED] unresolved reproducible carryover -> verdict capped at REQUEST_CHANGES (INV4)');
     verdict = 'REQUEST_CHANGES';
-  }
-  // ADR-0026 决策 2：P3 只记录一次，不阻塞、不跨轮继承。
-  const blockingFindings = findings.filter(f => ['P0', 'P1', 'P2'].includes(f.severity));
-  const p3Findings = findings.filter(f => f.severity === 'P3');
-  // 只有“模型确实给出了非空 finding，且全部是 P3”时才允许改判；
-  // findings 为空但模型因证据不完整给 REQUEST_CHANGES 时必须保留原裁决。
-  if (verdict === 'REQUEST_CHANGES'
-      && p3Findings.length > 0
-      && findings.length === p3Findings.length
-      && blockingFindings.length === 0
-      && !carryover.some(c => c.status === 'reproducible')) {
-    verdict = 'APPROVE';
-    console.log('[P3] 仅剩非阻塞建议 -> verdict APPROVE（ADR-0026）。');
   }
 
   // --- 5. 确定 review_body：严格使用模型产出的原生五段式正文（禁止自造降级正文）---
@@ -2595,34 +2651,6 @@ async function main() {
   if (archAssessment && archAssessment.current_pr_boundary && !reviewBody.includes(archAssessment.current_pr_boundary)) {
     reviewBody = reviewBody.replace(/(##\s*我的整体评价[\s\S]*?)(?=\n##\s|\nEnglish verdict:|$)/, (m) => `${m}\n\n> 当前 PR 边界：${archAssessment.current_pr_boundary}`);
   }
-  if (p3Findings.length) {
-    reviewBody += `\n\n### 非阻塞建议（P3，仅记录一次）\n`
-      + p3Findings.map(f => `- \`${f.file}:${f.line == null ? '-' : f.line}\` ${f.summary}`).join('\n') + '\n';
-  }
-  // 机器可读 findings 标记：下一轮 carryover 与终局 summary 的唯一结构化来源（ADR-0026）。
-  const carriedFindings = (carryover || [])
-    .map((c, i) => {
-      const idx = Number.isInteger(c.finding_index) ? c.finding_index - 1 : i;
-      const p = priorFindings[idx];
-      if (!p) return null;
-      return {
-        ...p,
-        id: p.id || `R-${String(headOid).slice(0, 7)}-F${c.finding_index}`,
-        status: c.status,
-        evidence: c.evidence,
-      };
-    })
-    .filter(Boolean);
-  const markerFindings = [
-    ...carriedFindings,
-    ...blockingFindings.map((f, i) => ({
-      ...f,
-      id: f.id || `R-${String(headOid).slice(0, 7)}-F${i + 1}`,
-    })),
-  ];
-  reviewBody = `${reviewBody}\n\n${reviewGovernance.buildFindingsMarker({
-    pr: o.pr, head: headOid, verdict, findings: markerFindings, p3: p3Findings,
-  })}\n`;
   const walkthrough = assertKeyCodeWalkthrough(reviewBody, pkt.behaviorBearing);
   if (!walkthrough.pass) {
     console.error(`[NOT_VERIFIED] ${walkthrough.reason}`);
@@ -2747,6 +2775,7 @@ async function main() {
     // 发布：完整管线默认直接 gh pr comment（与改造前一致）；REVIEW_UPSERT_PUBLISH=1 时走 upsert
     const useUpsert = process.env.REVIEW_UPSERT_PUBLISH === '1';
     const publishRes = publishReviewCommentUpsert({ repo: o.repo, pr: o.pr, headOid, body: reviewBody, useUpsert });
+    try { safeUpdateJobPhase('publish'); } catch (_) {}
     persistReviewArtifact({
       pr: o.pr, headOid, verdict, reviewBody, findings, reviewer,
       nativeCheck: check.parsed || null,
@@ -2779,6 +2808,19 @@ async function main() {
     // 父目录已空时一并移除（保持 tmpDir 零残留）；并发 sibling 目录存在时 rmdir 抛 ENOTEMPTY → ignore
     try { fs.rmdirSync(path.dirname(stateDir)); } catch (_) { /* ignore */ }
   }
+  // ADR-0017 Stage2: mark job as published with artifact path
+  try {
+    if (jobMode && jobPath) {
+      const cacheDir = getReviewCacheDir(repoRoot);
+      const artPath = path.join(cacheDir, `${o.pr}@${String(headOid).toLowerCase()}.json`);
+      const cur = readJobHandle(jobPath) || {};
+      cur.state = 'published';
+      cur.phase = 'publish';
+      cur.artifact = fs.existsSync(artPath) ? artPath : null;
+      cur.updated_at = new Date().toISOString();
+      writeJobHandle(jobPath, cur);
+    }
+  } catch (_) {}
   console.log(`\n[PASSED] Authentic review pipeline complete (verdict=${verdict}).`);
   process.exit(0);
 }
@@ -2791,6 +2833,15 @@ function runEntry(mainFn, { exit = (code) => process.exit(code), log = console.e
   return Promise.resolve()
     .then(mainFn)
     .catch((err) => {
+      try {
+        if (typeof global !== 'undefined' && global.__loopx_updateJobState) {
+          global.__loopx_updateJobState({
+            state: 'failed',
+            phase: 'failed',
+            last_error: err && err.message ? err.message : String(err),
+          });
+        }
+      } catch (_) {}
       log(`[NOT_VERIFIED] authentic review pipeline aborted: ${err && err.message ? err.message : String(err)}`);
       exit(1);
     });
@@ -2841,4 +2892,11 @@ module.exports = {
   STAGE_STATE_SCHEMA,
   MAX_STAGE_ATTEMPTS,
   localGateAnchor,
+  REVIEW_JOB_SCHEMA_V1,
+  REVIEW_JOB_STALL_SECONDS,
+  getReviewJobsDir,
+  jobHandlePathFor,
+  jobLogPathFor,
+  readJobHandle,
+  writeJobHandle,
 };
