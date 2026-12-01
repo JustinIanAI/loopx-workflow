@@ -45,6 +45,16 @@ done
 wf_init_paths "$CLI_REGISTRY"
 # 兼容别名：PROJECT_ROOT 统一指向目标仓库根（EFFECTIVE_ROOT），静态脚本/技能资产统一走 WORKFLOW_ROOT。
 PROJECT_ROOT="$EFFECTIVE_ROOT"
+# Goal 创建必须绑定 canonical 项目根（linked worktree 的主 checkout）；
+# 代码分支/胶囊仍使用当前 checkout 的 PROJECT_ROOT。
+GOAL_PROJECT_ROOT="$(wf_canonical_project_root "$PROJECT_ROOT" 2>/dev/null || true)"
+GOAL_PROJECT_ROOT_UNRESOLVED=0
+if [[ -z "$GOAL_PROJECT_ROOT" ]]; then
+    if wf_is_linked_worktree "$PROJECT_ROOT"; then
+        GOAL_PROJECT_ROOT_UNRESOLVED=1
+    fi
+    GOAL_PROJECT_ROOT="$PROJECT_ROOT"
+fi
 REGISTRY_FLAG="$(wf_registry_display_flag)"
 export LOOPX_TMP_DIR
 
@@ -54,6 +64,34 @@ run_loopx() {
         loopx "${REGISTRY_ARGS[@]}" "$@"
     else
         loopx "$@"
+    fi
+}
+
+run_loopx_bootstrap() {
+    if [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 1 && ! -f "$LOOPX_REGISTRY_PATH" ]]; then
+        echo "[-] [FAIL-CLOSED] 显式指定的 LoopX registry 不存在，拒绝用 bootstrap 静默创建: $LOOPX_REGISTRY_PATH" >&2
+        return 1
+    fi
+    if [[ "${#REGISTRY_ARGS[@]}" -gt 0 ]]; then
+        loopx "${REGISTRY_ARGS[@]}" "$@"
+    elif [[ "${#REGISTRY_BOOTSTRAP_ARGS[@]}" -gt 0 ]]; then
+        loopx "${REGISTRY_BOOTSTRAP_ARGS[@]}" "$@"
+    else
+        loopx "$@"
+    fi
+}
+
+wf_bind_registry_path() {
+    if [[ -f "$LOOPX_REGISTRY_PATH" ]]; then
+        REGISTRY_ARGS=(--registry "$LOOPX_REGISTRY_PATH")
+    fi
+}
+
+require_goal_project_root() {
+    if [[ "${GOAL_PROJECT_ROOT_UNRESOLVED:-0}" -eq 1 ]]; then
+        echo "[-] [FAIL-CLOSED] 无法解析 linked worktree 的 canonical 主 checkout；拒绝把 Goal 写回 worktree。" >&2
+        echo "🛠️ 修复: 检查主 checkout 是否被删除/改名，或先修复 git worktree 拓扑。" >&2
+        return 1
     fi
 }
 
@@ -276,10 +314,11 @@ try{const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.w
 ' "$registry_for_root" 2>/dev/null)"
     if [[ ! -f "$LOOPX_REGISTRY_PATH" ]]; then
         if [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 0 ]] && wf_is_linked_worktree "$PROJECT_ROOT"; then
-            local hint=""
-            hint="$(wf_main_checkout_registry_hint "$PROJECT_ROOT" || true)"
-            echo -e "${YELLOW}[WARN] 当前附属 worktree 缺少 LoopX registry: $LOOPX_REGISTRY_PATH${NC}"
-            echo -e "       🛠️ 修复: loopx bootstrap --project \"$PROJECT_ROOT\" 或显式指定 --registry \"${hint:-<主 checkout>/.loopx/registry.json}\""
+            local main_root=""
+            main_root="$(wf_main_checkout_root "$PROJECT_ROOT" 2>/dev/null || true)"
+            echo -e "${YELLOW}[WARN] 项目 registry 缺失: $LOOPX_REGISTRY_PATH${NC}"
+            echo -e "       🛠️ 修复: 在主 checkout 执行 loopx bootstrap --project \"${main_root:-<主 checkout>}\" --goal-id <goal>"
+            echo -e "       或在当前 worktree 显式导出 LOOPX_REGISTRY=<主 checkout>/.loopx/registry.json"
             fail=1
         elif [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 1 ]]; then
             # 显式指定却不存在时不得再探询 LoopX 自报：否则 doctor 会打印绿色「生效 registry」，
@@ -297,6 +336,46 @@ try{const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.w
                 echo -e "       🛠️ 修复: loopx bootstrap --project \"$PROJECT_ROOT\"，或确认 loopx status 能解析出 registry"
                 fail=1
             fi
+        fi
+    fi
+    if wf_is_linked_worktree "$PROJECT_ROOT" && [[ -f "$PROJECT_ROOT/.loopx/registry.json" ]]; then
+        if ! [[ "$PROJECT_ROOT/.loopx/registry.json" -ef "$LOOPX_REGISTRY_PATH" ]]; then
+            echo -e "${YELLOW}[WARN] 检测到 worktree 本地 registry 影子: $PROJECT_ROOT/.loopx/registry.json${NC}"
+            echo -e "       🛠️ 修复: 先确认其中 Goal 已在主 registry 或显式 --registry 下可见，再删除影子文件；不要用 mv 隐藏问题"
+        fi
+    fi
+    # 项目 registry 可能是运行时 registry 的子集：默认视图会看不到只存在于运行时
+    # registry 的旧 Goal。doctor 必须提示，而不是让人误以为 Goal 已消失。
+    local runtime_registry="" registry_gap=""
+    runtime_registry="$(node -e '
+const fs=require("fs");
+try{
+  const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
+  const root=String(d.common_runtime_root||"");
+  if(root) process.stdout.write(root.replace(/\/+$/,"")+"/registry.global.json");
+}catch(_){}
+' "$LOOPX_REGISTRY_PATH" 2>/dev/null || true)"
+    if [[ -z "$runtime_registry" ]]; then
+        runtime_registry="$HOME/.loopx/registry.global.json"
+    fi
+    if [[ -f "$LOOPX_REGISTRY_PATH" && -f "$runtime_registry" ]] \
+        && ! [[ "$LOOPX_REGISTRY_PATH" -ef "$runtime_registry" ]]; then
+        registry_gap="$(node -e '
+const fs=require("fs");
+const [localPath, runtimePath, project] = process.argv.slice(1);
+const read=(p)=>{try{return JSON.parse(fs.readFileSync(p,"utf8"));}catch(_){return {};}};
+const local=new Set((read(localPath).goals||[]).map(g=>g&&g.id).filter(Boolean));
+const missing=(read(runtimePath).goals||[]).filter(g=>{
+  if(!g||!g.id||local.has(g.id))return false;
+  const repo=String(g.repo||"");
+  const src=String(g.source_registry||"");
+  return repo===project || src.startsWith(project+"/");
+});
+process.stdout.write(missing.length?missing.length+":"+missing.slice(0,5).map(g=>g.id).join(","):"0");
+' "$LOOPX_REGISTRY_PATH" "$runtime_registry" "${GOAL_PROJECT_ROOT:-$PROJECT_ROOT}" 2>/dev/null || true)"
+        if [[ "$registry_gap" =~ ^[1-9][0-9]*: ]]; then
+            echo -e "${YELLOW}[WARN] 项目 registry 缺少本仓库 Goal: ${registry_gap#*:} 等（共 ${registry_gap%%:*} 个）${NC}"
+            echo -e "       🛠️ 修复: 旧 Goal 可继续用 --registry \"$runtime_registry\" 访问；如需纳入项目 registry，需另立 ADR/Issue 做显式迁移"
         fi
     fi
     if [[ -n "$runtime_root" && -n "$declared_root" && "$runtime_root" != "$declared_root" ]]; then
@@ -553,6 +632,7 @@ cmd_gc() {
 }
 
 cmd_init() {
+    require_goal_project_root || exit 1
     init_authorization_config
     echo -e "${BLUE}==> 正在初始化 LoopX 工作流环境...${NC}"
     "$WORKFLOW_ROOT/scripts/workflow-init.sh"
@@ -560,7 +640,7 @@ cmd_init() {
     echo -e "${GREEN}[✓] 项目本地临时沙箱已就绪: .loopx/tmp (已 gitignore，可用 LOOPX_TMP_DIR 覆盖)${NC}"
     if command -v loopx >/dev/null 2>&1; then
         echo -e "${BLUE}==> 正在连接 LoopX 本地项目状态...${NC}"
-        if ! loopx bootstrap --project "$PROJECT_ROOT"; then
+        if ! run_loopx_bootstrap bootstrap --project "$GOAL_PROJECT_ROOT"; then
             echo -e "${RED}[-] [FAIL-CLOSED] LoopX 本地项目状态初始化失败！${NC}" >&2
             exit 1
         fi
@@ -588,6 +668,7 @@ sync_global_required() {
 }
 
 cmd_feature() {
+    require_goal_project_root || exit 1
     local feature="${1:-}"
     if [[ -z "$feature" ]]; then
         echo -e "${RED}[-] 错误: 请指定特性名称，例如: loopx-flow feature user-auth${NC}" >&2
@@ -711,18 +792,19 @@ EVIEEOF
     echo -e "    ${GREEN}[✓] 已生成自包含资产包: specs/features/$feature/${NC}"
 
     echo -e "${BLUE}==> [3/3] 注册 LoopX Goal 实体与持久化状态 (Capsule State Bound)...${NC}"
-    local state_file=".loopx/goals/${goal_id}/ACTIVE_GOAL_STATE.md" # loopx-allow: repo-relative path passed to --project "$PROJECT_ROOT"
+    local state_file=".loopx/goals/${goal_id}/ACTIVE_GOAL_STATE.md" # loopx-allow: repo-relative path passed to --project "$GOAL_PROJECT_ROOT"
 
     if command -v loopx >/dev/null 2>&1; then
         # LoopX 2.0 只有在 --state-file 不存在时才会创建 canonical authority；
         # 因此这里严禁在 bootstrap 前预创建 state_file（issue #17 / ADR-0008 归 LoopX runtime）。
-        if ! run_loopx bootstrap --project "$PROJECT_ROOT" --goal-id "$goal_id" --display-name "Feature: $feature" --state-file "$state_file"; then
+        if ! run_loopx_bootstrap bootstrap --project "$GOAL_PROJECT_ROOT" --goal-id "$goal_id" --display-name "Feature: $feature" --state-file "$state_file"; then
             echo -e "${RED}[-] [FAIL-CLOSED] 注册 LoopX Goal $goal_id 失败，流程已阻断！${NC}" >&2
             echo -e "💡 为什么阻断？目标实体注册失败将导致任务无法被正确追踪与审计。" >&2
             echo -e "🛠️ 修复指令: 运行 loopx doctor 排查本地注册表健康状态。" >&2
             exit 1
         fi
-        if [[ ! -f "$PROJECT_ROOT/$state_file" ]]; then
+        wf_bind_registry_path
+        if [[ ! -f "$GOAL_PROJECT_ROOT/$state_file" ]]; then
             echo -e "${YELLOW}[!] loopx bootstrap 成功但未生成 state_file: $state_file${NC}" >&2
         fi
         if ! sync_global_required "$goal_id"; then
@@ -730,9 +812,9 @@ EVIEEOF
             exit 1
         fi
     else
-        if [[ ! -f "$PROJECT_ROOT/$state_file" ]]; then
-            mkdir -p "$(dirname "$PROJECT_ROOT/$state_file")"
-            cat << STATEEOF > "$PROJECT_ROOT/$state_file"
+        if [[ ! -f "$GOAL_PROJECT_ROOT/$state_file" ]]; then
+            mkdir -p "$(dirname "$GOAL_PROJECT_ROOT/$state_file")"
+            cat << STATEEOF > "$GOAL_PROJECT_ROOT/$state_file"
 # Active Goal State: $goal_id
 - **Feature**: $feature
 - **Created At**: $(date "+%Y-%m-%d %H:%M:%S")
@@ -750,7 +832,9 @@ STATEEOF
     echo -e "  ${BOLD}${BLUE}loopx-flow approve contract $feature${NC}\n"
 }
 
-auth_config_path() { printf '%s\n' "$PROJECT_ROOT/loopx-workflow.config.json"; }
+auth_config_path() {
+    printf '%s\n' "$PROJECT_ROOT/loopx-workflow.config.json"
+}
 
 auth_require_config() {
     local f
@@ -802,13 +886,6 @@ sha256_file() {
     else
         LC_ALL=C shasum -a 256 "$1" | awk '{print $1}'
     fi
-}
-
-gate1_decisions_approved() {
-    local feature="$1" file="$PROJECT_ROOT/specs/features/$feature/01-decisions.md"
-    [[ -f "$file" ]] || file="$PROJECT_ROOT/specs/archive/$feature/01-decisions.md"
-    [[ -f "$file" ]] || return 1
-    grep -Eq '^(status:[[:space:]]*APPROVED([[:space:]]|$)|[-*][[:space:]]*\*\*(Status|方案状态)\*\*(:|：).*APPROVED)' "$file"
 }
 
 gate1_spec_complete() {
@@ -1431,6 +1508,131 @@ branch_protection_ok() {
     return 1
 }
 
+# 决策文件状态解析：唯一口径（ADR-0025）。`cmd_approve` 与 `cmd_gate` 共用，禁止再写第二套正则。
+# 本仓真实出现过三种载体：YAML frontmatter `status:`、`- **Status**:`、`- **方案状态**：`；
+# ADR 通用写法 `- **状态**：` / `- **决策状态**：` 同样被胶囊沿用，漏掉即 fail-open（#109 复审）。
+decisions_status_lines() {
+    # 行首允许 Markdown 引用块前缀 `>`（否决常被写成 `> **方案状态**：已否决`）；
+    # 表格等仍未列举的载体不在此匹配，由 decisions_is_vetoed 的「零状态行」分支 fail-closed 兜住
+    # （#109 复审 P2：窄口径不得变成否决的静默 fail-open）。
+    grep -i -E '^[[:space:]]*(>[[:space:]]*)*(status[[:space:]]*:|([-*][[:space:]]*)?\*\*(Status|方案状态|状态|决策状态)\*\*[[:space:]]*[:：])' "$1" 2>/dev/null || true
+}
+
+# 否决/未知状态：状态值必须落在白名单内，任何一行不在白名单即阻断。
+# 黑名单会漏掉中文载体（`已否决`/`挂起`/`驳回`）与未知状态，白名单天然 Fail-Closed（#109 复审）。
+# 英文状态必须是完整词：`APPROVED FOR REVIEW` / `APPROVED PENDING` 之类的保留语不得被前缀
+# 放行（否则落款会把「有保留的批准」升级成 APPROVED BY HUMAN，#109 复审）。允许 `APPROVED`
+# 后接 `(by human)` 与括注（操作者/时间）。
+DECISIONS_STATUS_WHITELIST_RE='^((proposed|draft)([[:space:]]*[（(].*)?$|approved([[:space:]]+by([[:space:]]+human)?)?[[:space:]]*([（(].*)?$|(待评审|草案|提议|已批准|进行中)[[:space:]]*$)'
+# 状态值归一化：载体解析、白名单判定、批准判定共用这一份切分与去装饰逻辑。
+# 每行输出一个「值」（已去首尾空白/反引号/加粗、剥掉内嵌 `Status:` 标签、转小写）。
+decisions_status_values() {
+    local line value head_half head_full
+    while IFS= read -r line; do
+        [[ -z "${line//[[:space:]]/}" ]] && continue
+        # 按「最先出现的冒号」切分（半角/全角都算）：值本身可能含全角冒号
+        # （`APPROVED（人工复核：通过）`），若整行含全角冒号就一律按全角切，会把值从内部
+        # 切断成残值、落不到白名单而被误判为否决（#109 复审 minor）。
+        head_half="${line%%:*}"
+        head_full="${line%%：*}"
+        if [[ "$line" != *:* ]]; then
+            value="${line#*：}"
+        elif [[ "$line" != *：* ]]; then
+            value="${line#*:}"
+        elif (( ${#head_half} <= ${#head_full} )); then
+            value="${line#*:}"
+        else
+            value="${line#*：}"
+        fi
+        # 值可能带反引号/加粗符号，旧胶囊甚至会写 `方案状态：\`Status: APPROVED BY HUMAN\``；
+        # 去掉装饰与内嵌标签后再做判定（硬熔断胶囊 hard-guard 即此形态）。
+        printf '%s\n' "$(printf '%s' "$value" \
+            | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/[`*"]//g' \
+                  -e 's/^[Ss][Tt][Aa][Tt][Uu][Ss][[:space:]]*:[[:space:]]*//' \
+                  -e 's/（/(/g' -e 's/）/)/g' \
+            | tr '[:upper:]' '[:lower:]')"
+    done < <(decisions_status_lines "$1")
+}
+
+# 未列举但形如「状态声明」的行（表格 `| 状态 | REJECTED |`、`### 状态：`、`+ **Status**:` 等）。
+# 解析到的状态行是它的子集；只要多出一行未解析的状态样式，就不能证明「未否决」（#109 复审 P1：
+# 已识别 PROPOSED 与未识别 REJECTED 并存的混合载体）。
+DECISIONS_STATUS_LIKE_RE='^[[:space:]>|#*+~-]*\*{0,2}(状态|status)\*{0,2}[[:space:]]*[:：|]'
+decisions_is_vetoed() {
+    local value line_count=0 like_count=0
+    # 零个可识别状态行时：若文件仍含「状态/status」字样，说明状态写在未列举载体里（如表格
+    # `| 状态 | REJECTED |`），无法证明未否决 → Fail-Closed（#109 复审 P2）。
+    # 完全不含状态字样（如只在 frontmatter 写 title 的旧胶囊）保持原行为，不凭空阻断。
+    line_count="$(decisions_status_lines "$1" | grep -c . || true)"
+    like_count="$(grep -i -E "$DECISIONS_STATUS_LIKE_RE" "$1" 2>/dev/null | grep -c . || true)"
+    if [[ "${like_count:-0}" -gt "${line_count:-0}" ]]; then
+        # 混合载体：可识别行之外还有未解析的状态样式行（如表格里的 REJECTED），否决优先。
+        return 0
+    fi
+    if [[ "${line_count:-0}" -eq 0 ]]; then
+        if grep -q -i -E '状态|status' "$1" 2>/dev/null; then
+            return 0
+        fi
+        return 1
+    fi
+    while IFS= read -r value; do
+        grep -q -E "$DECISIONS_STATUS_WHITELIST_RE" <<< "$value" || return 0
+        # proposed/draft 的括注同样可能写否决：`PROPOSED (rejected)` / `DRAFT (已否决)`
+        # 若只看前缀就会被当成「未否决」，approve 会覆盖人类否决（#109 复审）。
+        if [[ "$value" =~ ^(proposed|draft)[[:space:]]*\((.*)\)$ ]]; then
+            if grep -q -E "$DECISIONS_EXPLICIT_VETO_RE" <<< "${BASH_REMATCH[2]}"; then
+                return 0
+            fi
+        fi
+    done < <(decisions_status_values "$1")
+    return 1
+}
+
+# 已批准：对「值」做完整匹配，而不是对整行 grep APPROVED 子串（#109 复审 P0）。
+# 整行子串匹配会把 `PROPOSED (previously APPROVED)` / `APPROVED (superseded)` 判成批准——
+# 值必须以 approved( by human)? 开头，括注里不允许出现「未生效」语义。
+# 全角括号已在 decisions_status_values 里归一成半角（BSD grep 的括号表达式不按字符匹配全角）。
+DECISIONS_APPROVED_VALUE_RE='^approved([[:space:]]+by([[:space:]]+human)?)?[[:space:]]*(\([^)]*\))?[[:space:]]*$'
+# 本命令自己写的落款形态：`(operator@timestamp)`。操作者/时间可能包含任意词（如 legal@…），
+# 必须先认出这一形态，不能再拿保留语去误杀（#109 复审）。
+DECISIONS_STAMP_NOTE_RE='^\([^()[:space:]]+@[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}\)$'
+# 非落款形态的括注才做保留/失效语义检查：`APPROVED (pending legal)`、`APPROVED (superseded)` 不放行。
+DECISIONS_APPROVED_NEGATION_RE='(pending|superseded|supersede|legal|reject|denied|deferred|hold|draft|proposed|needs|revision|否决|驳回|挂起|撤回|撤销|过期|未生效|待)'
+# 否决 ≠ 尚未批准：脚手架默认写 `DRAFT (Pending Human Approval)`，把 pending/待/needs
+# 当否决会让每个新胶囊在 approve 第一步就被拒（#109 复审第 12 轮 P1）。
+DECISIONS_EXPLICIT_VETO_RE='(reject|denied|deferred|supersed|否决|驳回|挂起|撤回|撤销|过期|未生效)'
+decisions_is_approved() {
+    local value note seen=0
+    while IFS= read -r value; do
+        seen=1
+        # 任何一个状态值不是批准，整体就不是批准：同一文件 `APPROVED` + `PROPOSED`
+        # 并存时，只要有一个 approved 就 PASS 是错的（#109 复审：所有状态必须一致）。
+        grep -q -E "$DECISIONS_APPROVED_VALUE_RE" <<< "$value" || return 1
+        if [[ "$value" == *"("*")"* ]]; then
+            note="${value#*(}"
+            note="${note%)*}"
+            if ! printf '(%s)' "$note" | grep -q -E "$DECISIONS_STAMP_NOTE_RE"; then
+                if grep -q -E "$DECISIONS_APPROVED_NEGATION_RE" <<< "$note"; then
+                    return 1
+                fi
+            fi
+        fi
+    done < <(decisions_status_values "$1")
+    [[ "$seen" -eq 1 ]]
+}
+
+# 「可审阅」= 除标题/分隔线外至少有一行正文；0 字节或只有标题的文件不得进入 Gate1 批准。
+decisions_has_content() {
+    # frontmatter 是元数据，不是「正文」：只有 `---` 块（如只写 status/title）而正文为空的
+    # 决策文件仍不得进入 Gate1 批准（#109 复审）。
+    awk '
+        NR==1 && $0 ~ /^---[[:space:]\r]*$/ { fm=1; next }
+        fm==1 { if ($0 ~ /^---[[:space:]\r]*$/) fm=0; next }
+        $0 !~ /^[[:space:]]*#/ && $0 !~ /^[[:space:]]*(---|===)[[:space:]]*$/ && NF { found=1; exit 0 }
+        END { if (!found) exit 1 }
+    ' "$1" 2>/dev/null
+}
+
 cmd_approve() {
     local target="${1:-}" feature="${2:-}" yes=false prepare=false interactive=false arg
     for arg in "$@"; do
@@ -1466,8 +1668,34 @@ cmd_approve() {
     local mode
     mode="$(auth_mode)"
     [[ -n "$mode" ]] || { echo "[-] [FAIL-CLOSED] 无法读取 authorization_mode" >&2; exit 1; }
-    if ! gate1_decisions_approved "$feature"; then
-        echo "[-] [FAIL-CLOSED] 01-decisions.md 未标记 APPROVED" >&2; exit 1
+    # 01-decisions 的 APPROVED 落款由本命令在人工授权通过后写入（见下方 decision_file 段），
+    # 因此这里只能校验「决策文件存在、可审阅、且未被否决」。历史上这里要求文件已 APPROVED，
+    # 等于把本命令自己的输出当成前置条件：新胶囊（status: PROPOSED）永远无法进入 Gate1，
+    # 连 --prepare 都拿不到签名模板。Issue #75/#85 即卡死于此（ADR-0025）。
+    #
+    # 注意：契约文件在第 1297 行已要求位于 specs/features/<feature>/，归档胶囊在此之前就会退出，
+    # 因此不再保留 specs/archive 分支（不可达代码，见 #109 评审）。
+    if [[ ! -f "$decision_file" ]]; then
+        echo "[-] [FAIL-CLOSED] 未找到 01-decisions.md: $decision_file" >&2; exit 1
+    fi
+    local decision_source="$decision_file"
+    # 「可审阅」是机器义务，不是文档措辞：0 字节/只有标题的决策文件不得被冻结成批准。
+    if ! decisions_has_content "$decision_source"; then
+        echo "[-] [FAIL-CLOSED] 01-decisions 没有可审阅正文（仅空白/标题）: ${decision_source}" >&2
+        echo "    修复指令: 先写下本胶囊的实现取舍与关联 ADR，再重跑 approve。" >&2
+        exit 1
+    fi
+    # 显式否决/挂起必须阻断：放行会让本次批准覆盖人类已表达的 REJECTED。
+    if decisions_is_vetoed "$decision_source"; then
+        if decisions_status_lines "$decision_source" | grep -q .; then
+            echo "[-] [FAIL-CLOSED] 01-decisions 含否决/挂起状态，不得进入 Gate1 批准: ${decision_source}" >&2
+            decisions_status_lines "$decision_source" >&2
+        else
+            echo "[-] [FAIL-CLOSED] 01-decisions 的状态写在未列举载体里，无法证明未否决，不得进入 Gate1 批准: ${decision_source}" >&2
+            echo "    支持载体: status: / **Status** / **方案状态** / **状态** / **决策状态**（行首可有 > 引用前缀）；请改用其中之一并明确写 APPROVED / 否决。" >&2
+        fi
+        echo "    修复指令: 先由人类改回 PROPOSED 并写明原因，再重跑 approve（ADR-0025）。" >&2
+        exit 1
     fi
     if ! gate1_spec_complete "$feature"; then
         echo "[-] [FAIL-CLOSED] 规格不完整: 04-contract 需含 AC/Scope/Verification Plan/依赖顺序/REQ或ADR，且每个 story id 在 AC 矩阵中有一行" >&2; exit 1
@@ -1638,12 +1866,46 @@ fs.writeFileSync(dst, text);
     wf_unregister_temp_file "$temp_contract"
 
     if [[ -f "$decision_file" ]]; then
-        node -e '
+        # 落款写失败必须停下：否则会出现「契约已冻结、user_gate 已写、决策未落款」的半成品，
+        # gate verify decisions 会把它当未批准（见 #109 评审）。
+        if ! node -e '
 const fs=require("fs");const file=process.argv[1],op=process.argv[2],ts=process.argv[3];
-let text=fs.readFileSync(file,"utf8");const line="- **Status**: APPROVED BY HUMAN ("+op+"@"+ts+")";
-if (/^- \*\*Status\*\*: .*$/m.test(text)) text=text.replace(/^- \*\*Status\*\*: .*$/m,line); else text=line+"\n"+text;
+const stamp="APPROVED BY HUMAN ("+op+"@"+ts+")";
+let text=fs.readFileSync(file,"utf8");
+// 落款必须覆盖解析器认识的**全部载体**（与 decisions_status_lines 同一集合），否则
+// `**Status**: PROPOSED` / `- **方案状态**：PROPOSED` / `> **状态**：PROPOSED` 会各自
+// 留下旧 PROPOSED，与新落款并存（#109 复审 P0：同一文件两种状态）。
+// 裸 `status:` 也算载体（解析器认它），与加粗载体同一遍替换，避免只改加粗行。
+const carrier=/^([ \t]*(?:>[ \t]*)*)(?:[-*][ \t]*)?(?:\*\*(Status|方案状态|状态|决策状态)\*\*[ \t]*[:：]|status[ \t]*:)[^\r\n]*/gim;
+let hitCount=0;
+text=text.replace(carrier,(m,prefix,label)=>{hitCount++;return prefix+(label?"- **Status**: ":"status: ")+stamp;});
+// frontmatter 胶囊（`---` 开头）必须在块内替换/新增 status 键；贴在 `---` 之前会写坏 YAML（#109 复审）。
+// 首行必须是 `---` 才算 frontmatter：正文里的成对 `---` 分隔线不是 YAML 块（#109 复审 P2）。
+const hasFrontmatter=/^---[ \t]*\r?\n/.test(text);
+const fm=hasFrontmatter?/^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?=\r?\n|$)/m.exec(text):null;
+if (fm) {
+  const nl=fm[0].includes("\r\n")?"\r\n":"\n";
+  const body=fm[1].replace(/\r?\n$/,"");
+  const lines=body?body.split(/\r?\n/):[];
+  const idx=lines.findIndex((l)=>/^status[ \t]*:/i.test(l));
+  if (idx>=0) {
+    // 同一文件同时含 frontmatter status 与项目符号状态时，两处都必须是新落款，
+    // 否则会留一个陈旧值、形成同一文件两种状态（#109 复审 P3）。
+    lines[idx]="status: "+stamp;
+    text="---"+nl+lines.join(nl)+nl+"---"+text.slice(fm[0].length);
+  } else if (hitCount===0) {
+    lines.unshift("status: "+stamp);
+    text="---"+nl+lines.join(nl)+nl+"---"+text.slice(fm[0].length);
+  }
+} else if (hitCount===0) {
+  text="- **Status**: "+stamp+"\n"+text;
+}
 fs.writeFileSync(file,text);
-' "$decision_file" "$principal" "$timestamp"
+' "$decision_file" "$principal" "$timestamp"; then
+            echo "[-] [FAIL-CLOSED] 契约与 user_gate 已写入，但决策落款写失败（${decision_file}）。" >&2
+            echo "    恢复: 修好该文件权限/路径后重跑 loopx-flow approve contract <feature>（幂等）。" >&2
+            exit 1
+        fi
     fi
     if [[ -f "$index_file" ]]; then
         node -e '
@@ -1860,6 +2122,124 @@ process.stdout.write(d.ok === true ? "true" : "false");
     fi
     echo -e "${GREEN}======================================================================${NC}"
 }
+# ==============================================================================
+# ADR-0026 审查治理：文档静态分流 / 轮次 / carryover / 同主题检测
+# 纯逻辑在 lib/review-governance.js；本段只做 GitHub 读取与编排。
+# ==============================================================================
+review_governance_lib() { node "$WORKFLOW_ROOT/lib/review-governance.js" "$@"; }
+
+review_max_rounds() {
+    local cfg raw
+    cfg="$(auth_config_path)"
+    raw="$(node -e 'try{const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const v=d&&d.review&&d.review.max_rounds;if(Number.isInteger(v)&&v>=1&&v<=5)process.stdout.write(String(v));}catch(e){}' "$cfg" 2>/dev/null || true)"
+    [[ "$raw" =~ ^[1-5]$ ]] && { printf '%s\n' "$raw"; return 0; }
+    printf '3\n'
+}
+
+pr_files_text() { gh pr view "$1" --json files --jq '.files[].path' 2>/dev/null || true; }
+pr_comments_bodies_json() {
+    local raw
+    raw="$(gh pr view "$1" --json comments --jq '[.comments[].body]' 2>/dev/null || true)"
+    if [[ "$raw" =~ ^[[:space:]]*\[ ]]; then
+        printf '%s\n' "$raw"
+    else
+        printf '[]\n'
+    fi
+}
+
+pr_is_docs_only() {
+    local pr="$1" files
+    files="$(pr_files_text "$pr")"
+    [[ -n "$files" ]] || return 1
+    # 用文本匹配解析，避免在只桩 node 的测试环境把空输出误判为 true。
+    printf '%s\n' "$files" | review_governance_lib classify --files - | grep -q '"docsOnly":true'
+}
+
+pr_has_marker() {
+    local pr="$1" marker="$2"
+    pr_comments_bodies_json "$pr" | review_governance_lib has-marker --comments - --marker "$marker" >/dev/null 2>&1
+}
+
+# 标记评论的作者必须是 PR 作者或 accepted_by；单纯正文子串匹配可被任何评论者伪造（ADR-0026 复审）。
+pr_marker_author_ok() {
+    local pr="$1" marker="$2" allowed="$3"
+    gh pr view "$pr" --json comments,author --jq '.' 2>/dev/null | node -e '
+let s="";
+process.stdin.on("data", c => { s += c; }).on("end", () => {
+  let d;
+  try { d = JSON.parse(s); } catch (_) { process.exit(1); }
+  const marker = process.argv[1];
+  const allowed = new Set(String(process.argv[2] || "").split(",").filter(Boolean));
+  const author = d.author && d.author.login;
+  if (author) allowed.add(author);
+  const hit = (d.comments || []).some((c) => String(c.body || "").includes(marker)
+    && allowed.has(String((c.author || {}).login || "")));
+  process.exit(hit ? 0 : 1);
+});
+' "$marker" "$allowed"
+}
+
+pr_review_rounds() {
+    local pr="$1" raw n
+    raw="$(pr_comments_bodies_json "$pr")"
+    # 纯 bash 计数：不依赖 node，避免测试桩/环境缺失把轮次误判为 0。
+    n="$(printf '%s' "$raw" \
+        | grep -o "loopx-flow:review:${pr}@[0-9a-fA-F]\\{7,40\\}" \
+        | sed 's/.*@//' | tr 'A-F' 'a-f' | sort -u | wc -l | tr -d ' ')"
+    if [[ "$n" =~ ^[0-9]+$ ]]; then
+        printf '%s\n' "$n"
+    else
+        printf 'ERR\n'
+    fi
+}
+
+pr_latest_verdict() {
+    local pr="$1" head="$2"
+    pr_comments_bodies_json "$pr" \
+        | review_governance_lib latest-verdict --comments - --pr "$pr" --head "$head" \
+        | sed -n 's/.*"verdict":"\([^"]*\)".*/\1/p' | head -1 || printf '\n'
+}
+
+pr_adr_accepted_paths() {
+    local pr="$1" head="$2"
+    pr_comments_bodies_json "$pr" \
+        | review_governance_lib adr-accepted --comments - --head "$head" \
+        | sed -n 's/.*"paths":\[\([^]]*\)\].*/\1/p' | tr -d '"' | head -1 || printf '\n'
+}
+
+# Mode B 的审查证据门（取代裸 agent_comment_ok）：
+# - 纯文档 PR：当前 head 的 docs-static 标记即可；
+# - 代码 PR：review / review-summary 标记；
+# - 复审 >=2 轮时，当前 head 还必须是 APPROVE 或已有 summary（ADR-0026 决策 4）。
+review_gate_ok() {
+    local pr="$1" head="$2" rounds verdict accepted docs_marker summary_marker review_marker
+    accepted="$(auth_accepted_by)"
+    [[ -n "$accepted" ]] || return 1
+    docs_marker="<!-- loopx-flow:docs-static:${pr}@${head} -->"
+    summary_marker="<!-- loopx-flow:review-summary:${pr}@${head} -->"
+    review_marker="<!-- loopx-flow:review:${pr}@${head} -->"
+    if pr_is_docs_only "$pr" && pr_has_marker "$pr" "$docs_marker"; then
+        pr_marker_author_ok "$pr" "$docs_marker" "$accepted"
+        return $?
+    fi
+    if pr_has_marker "$pr" "$summary_marker"; then
+        pr_marker_author_ok "$pr" "$summary_marker" "$accepted"
+        return $?
+    fi
+    # 复用既有两条发布通道（formal review COMMENTED 或 review issue comment 标记）
+    agent_comment_ok "$pr" "$head" || return 1
+    if pr_has_marker "$pr" "$review_marker"; then
+        pr_marker_author_ok "$pr" "$review_marker" "$accepted" || return 1
+    fi
+    rounds="$(pr_review_rounds "$pr")"
+    if [[ ! "$rounds" =~ ^[0-9]+$ ]]; then
+        return 1
+    fi
+    (( rounds < 2 )) && return 0
+    verdict="$(pr_latest_verdict "$pr" "$head")"
+    [[ "$verdict" == "APPROVE" ]]
+}
+
 # review 的本地参数校验（唯一实现，review #73 P0）：
 # 只判定不依赖外部 CLI 的非法输入（缺 PR 号；--model / --reasoning-effort / --agent-bin
 # 的缺失值、空值、换行/空白/控制字符与非法 reasoning-effort 枚举）。
@@ -1912,6 +2292,131 @@ review_parse_local_args() {
     done
 }
 
+review_run_docs_static() {
+    local pr="$1" head="$2" base_ref merge_base accepted out rc marker body
+    base_ref="$(gh pr view "$pr" --json baseRefName --jq .baseRefName 2>/dev/null || echo main)"
+    git fetch -q origin "$base_ref" >/dev/null 2>&1 || true
+    git fetch -q origin "pull/$pr/head" >/dev/null 2>&1 || true
+    merge_base="$(git merge-base "origin/$base_ref" "$head" 2>/dev/null || git merge-base "$base_ref" "$head" 2>/dev/null || true)"
+    if [[ -z "$merge_base" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 无法计算 $base_ref 与 $head 的 merge-base${NC}" >&2
+        return 1
+    fi
+    accepted="$(pr_adr_accepted_paths "$pr" "$head")"
+    local -a extra=()
+    [[ -n "$accepted" ]] && extra=(--adr-accepted "$accepted")
+    set +e
+    out="$(node "$WORKFLOW_ROOT/scripts/docs-static-check.js" --repo "$PROJECT_ROOT" --base "$merge_base" --head "$head" ${extra[@]+"${extra[@]}"} 2>&1)"
+    rc=$?
+    set -e
+    if (( rc == 3 )); then
+        echo -e "${YELLOW}[i] 文件集已不是纯文档，改走完整审查。${NC}" >&2
+        return 3
+    fi
+    marker="<!-- loopx-flow:docs-static:${pr}@$(printf '%s' "$head" | tr 'A-Z' 'a-z') -->"
+    if (( rc == 0 )); then
+        body="$(printf '%s\n\n%s\n' "$out" "$marker")"
+        printf '%s' "$body" | gh pr comment "$pr" --body-file - >/dev/null || return 1
+        echo -e "${GREEN}[✓] 文档静态三项通过，已发布 docs-static 报告。${NC}"
+    else
+        printf '%s\n' "$out" >&2
+        echo -e "${RED}[-] 文档静态三项失败，未发布可放行标记。${NC}" >&2
+    fi
+    return "$rc"
+}
+
+review_emit_summary() {
+    local pr="$1" head="$2" docs_only="$3" evidence_file="$4" reports_file="$5" goal_id="$6"
+    local reports_json tmp_reports tmp_evidence out rc result ok body count feature=""
+    if [[ "$(git branch --show-current 2>/dev/null || true)" =~ ^feature/(.+) ]]; then
+        feature="${BASH_REMATCH[1]}"
+    fi
+    if [[ -n "$reports_file" ]]; then
+        [[ -f "$reports_file" ]] || { echo -e "${RED}[-] --reports-file 不存在: $reports_file${NC}" >&2; return 1; }
+        reports_json="$(cat "$reports_file")"
+    else
+        reports_json="$(pr_comments_bodies_json "$pr" | review_governance_lib reports --comments - --pr "$pr")"
+    fi
+    count="$(printf '%s' "$reports_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).reports.length' 2>/dev/null || echo 0)"
+    if [[ "$count" == "0" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 没有可汇总的结构化 findings（报告可能早于 ADR-0026）。请用 --reports-file 提供账本。${NC}" >&2
+        return 1
+    fi
+    # 人工账本必须覆盖 GitHub 上全部 review head，不能只挑对自己有利的轮次。
+    if [[ -n "$reports_file" ]]; then
+        local marker_heads report_heads missing_heads
+        marker_heads="$(pr_comments_bodies_json "$pr" | review_governance_lib heads --comments - --pr "$pr" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).heads.join("\n")' 2>/dev/null || true)"
+        report_heads="$(printf '%s' "$reports_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).reports.map(r=>String(r.head||"").toLowerCase()).join("\n")' 2>/dev/null || true)"
+        missing_heads="$(comm -23 <(printf '%s\n' "$marker_heads" | sed '/^$/d' | sort -u) <(printf '%s\n' "$report_heads" | sed '/^$/d' | sort -u) || true)"
+        if [[ -n "$missing_heads" ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 账本未覆盖全部 review head，缺少: $(printf '%s' "$missing_heads" | tr '\n' ' ')${NC}" >&2
+            return 1
+        fi
+    fi
+    mkdir -p "$LOOPX_TMP_DIR"
+    tmp_reports="$LOOPX_TMP_DIR/review-summary-reports-$$-$(date +%s).json"
+    tmp_evidence="$LOOPX_TMP_DIR/review-summary-evidence-$$-$(date +%s).txt"
+    printf '%s' "$reports_json" > "$tmp_reports"
+    if [[ "$docs_only" != "true" ]]; then
+        # 代码 PR 的 summary 信任根是 LoopX 严格收据，不是任意本地 evidence 文件。
+        local gid="${goal_id}"
+        [[ -n "$gid" ]] || gid="${feature}-goal"
+        if [[ -z "$feature" && -z "$goal_id" ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 无法解析 feature/Goal；请显式传 --goal-id。${NC}" >&2
+            return 1
+        fi
+        command -v loopx >/dev/null 2>&1 || { echo -e "${RED}[-] [FAIL-CLOSED] summary 需要 loopx 核验严格收据。${NC}" >&2; return 1; }
+        local verify_out verify_ok
+        if ! verify_out="$(run_loopx change-quality verify --goal-id "$gid" --format json 2>&1)"; then
+            echo -e "${RED}[-] [FAIL-CLOSED] change-quality verify 失败（goal=$gid）：${verify_out}${NC}" >&2
+            return 1
+        fi
+        verify_ok="$(printf '%s' "$verify_out" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).ok))}catch(_){process.stdout.write("false")}})' 2>/dev/null || echo false)"
+        [[ "$verify_ok" == "true" ]] || { echo -e "${RED}[-] [FAIL-CLOSED] 严格收据未通过（ok=${verify_ok:-false}, goal=$gid）。${NC}" >&2; return 1; }
+        printf 'head=%s\nchange-quality verify ok=true (goal=%s)\n' "$head" "$gid" > "$tmp_evidence"
+    fi
+    if [[ -n "$evidence_file" ]]; then
+        [[ -f "$evidence_file" ]] || { echo -e "${RED}[-] --evidence 不存在: $evidence_file${NC}" >&2; return 1; }
+        if ! grep -qi -- "$head" "$evidence_file"; then
+            echo -e "${RED}[-] [FAIL-CLOSED] --evidence 未包含当前 head ${head}；拒绝用陈旧/无锚证据生成 summary。${NC}" >&2
+            return 1
+        fi
+        if [[ "$docs_only" == "true" ]]; then
+            cat "$evidence_file" > "$tmp_evidence"
+        else
+            cat "$evidence_file" >> "$tmp_evidence"
+        fi
+    elif [[ "$docs_only" == "true" ]]; then
+        local base_ref merge_base accepted
+        base_ref="$(gh pr view "$pr" --json baseRefName --jq .baseRefName 2>/dev/null || echo main)"
+        git fetch -q origin "pull/$pr/head" >/dev/null 2>&1 || true
+        merge_base="$(git merge-base "origin/$base_ref" "$head" 2>/dev/null || git merge-base "$base_ref" "$head" 2>/dev/null || true)"
+        accepted="$(pr_adr_accepted_paths "$pr" "$head")"
+        local -a extra=()
+        [[ -n "$accepted" ]] && extra=(--adr-accepted "$accepted")
+        set +e
+        out="$(node "$WORKFLOW_ROOT/scripts/docs-static-check.js" --repo "$PROJECT_ROOT" --base "$merge_base" --head "$head" ${extra[@]+"${extra[@]}"} 2>&1)"
+        rc=$?
+        set -e
+        (( rc == 0 )) || { printf '%s\n' "$out" >&2; echo -e "${RED}[-] 文档静态检查未通过，拒绝生成 summary${NC}" >&2; return 1; }
+        printf 'head=%s\n%s\n' "$head" "$out" > "$tmp_evidence"
+    fi
+    set +e
+    result="$(review_governance_lib summary --reports "$tmp_reports" --pr "$pr" --head "$head" --evidence "$tmp_evidence")"
+    rc=$?
+    set -e
+    ok="$(printf '%s' "$result" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).ok' 2>/dev/null || echo false)"
+    body="$(printf '%s' "$result" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const d=JSON.parse(s);process.stdout.write(d.body||"")})' 2>/dev/null || true)"
+    if [[ "$ok" != "true" ]]; then
+        printf '%s\n' "$body" >&2
+        echo -e "${RED}[-] [FAIL-CLOSED] 仍有未闭环 P0–P2，拒绝发布终局汇总。${NC}" >&2
+        return 1
+    fi
+    printf '%s' "$body" | gh pr comment "$pr" --body-file - >/dev/null || return 1
+    echo -e "${GREEN}[✓] 终局汇总已发布（review-summary）。${NC}"
+    return 0
+}
+
 cmd_review() {
     local pr_id="${1:-}"
     if [[ "$pr_id" == "--help" || "$pr_id" == "-h" ]]; then
@@ -1928,15 +2433,41 @@ cmd_review() {
   --cross-validate               用另一 runtime 交叉核验
   --rebuild-body                 用胶囊重建 PR body
   --force-recheck                跳过同 head 短路
+  --docs                         强制文档静态路径（仅 docs/** 或 specs/** 纯 Markdown）
+  --full-review                  纯文档 PR 也强制完整模型审查
+  --summary                      生成终局账本（ADR-0026 三轮上限后的唯一出口）
+  --evidence <file>              summary 的修复核验证据（代码 PR 未提供时需已有 check 收据）
+  --reports-file <json>          summary 使用人工整理的 reports 账本（须带 --ledger 或 --legacy）
+  --ledger                       结构化 PR 的人工账本（须覆盖全部 review head，可含 declined + 理由）
+  --legacy                       只与 --reports-file 一起用于 ADR-0026 之前的历史 PR
+  --goal-id <gid>                summary 核验严格收据的 Goal（缺省 <feature>-goal）
 
 空值、换行/空白/控制字符、非法 reasoning-effort 一律 Fail-Closed，不静默忽略。
 传给 CLI 的是原始模型 ID；declared_model 只发布产品家族名，不携带 router/gateway/endpoint。
+文档静态路径、carryover、3 轮上限与 summary 见 ADR-0026。
 HELPTXT
         exit 0
     fi
+    shift || true
+    local summary_mode="false" docs_mode="auto" evidence_file="" reports_file="" legacy="false"
+    local summary_goal="" ledger="false"
+    local -a remaining=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --summary) summary_mode="true"; shift ;;
+            --docs) docs_mode="force"; shift ;;
+            --full-review) docs_mode="full"; shift ;;
+            --evidence) evidence_file="${2:-}"; shift 2 ;;
+            --reports-file) reports_file="${2:-}"; shift 2 ;;
+            --legacy) legacy="true"; shift ;;
+            --ledger) ledger="true"; shift ;;
+            --goal-id) summary_goal="${2:-}"; shift 2 ;;
+            *) remaining+=("$1"); shift ;;
+        esac
+    done
     # 与 dispatch 前的本地校验复用同一实现（review #73 P0），此处只负责填充透传参数；
     # 判定失败时以同一诊断信息退出。
-    review_parse_local_args "$@" || exit 1
+    review_parse_local_args "$pr_id" ${remaining[@]+"${remaining[@]}"} || exit 1
     local -a pass=()
     [[ ${#REVIEW_PASS_ARGS[@]} -gt 0 ]] && pass=("${REVIEW_PASS_ARGS[@]}")
 
@@ -1958,6 +2489,57 @@ HELPTXT
     if [[ "$review_draft" == "true" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] PR #$pr_id 仍是 Draft：先 loopx-flow pr ready，再发布 formal review。${NC}" >&2
         exit 1
+    fi
+
+    local head_oid docs_only="false" rounds max_rounds static_rc
+    head_oid="$(gh pr view "$pr_id" --json headRefOid --jq .headRefOid 2>/dev/null || true)"
+    if [[ -z "$head_oid" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的精确 head${NC}" >&2
+        exit 1
+    fi
+    pr_is_docs_only "$pr_id" && docs_only="true" || true
+
+    if [[ "$summary_mode" == "true" ]]; then
+        if [[ -n "$reports_file" && "$legacy" != "true" && "$ledger" != "true" ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] --reports-file 只允许与 --ledger（结构化 PR 账本）或 --legacy（历史 PR）一起使用。${NC}" >&2
+            exit 1
+        fi
+        if [[ -n "$reports_file" && "$legacy" == "true" ]]; then
+            local existing_count
+            existing_count="$(pr_comments_bodies_json "$pr_id" | review_governance_lib reports --comments - --pr "$pr_id" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).reports.length' 2>/dev/null || echo ERR)"
+            if [[ "$existing_count" != "0" ]]; then
+                echo -e "${RED}[-] [FAIL-CLOSED] 该 PR 已有结构化 findings 报告，--legacy/--reports-file 不再适用；请直接运行 --summary。${NC}" >&2
+                exit 1
+            fi
+        fi
+        review_emit_summary "$pr_id" "$head_oid" "$docs_only" "$evidence_file" "$reports_file" "$summary_goal" "$ledger"
+        exit $?
+    fi
+
+    if [[ "$docs_mode" == "force" && "$docs_only" != "true" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] --docs 只适用于 docs/** 或 specs/** 的纯 Markdown PR；当前文件集含代码/指令面。${NC}" >&2
+        exit 1
+    fi
+    if [[ "$docs_only" == "true" && "$docs_mode" != "full" ]]; then
+        set +e
+        review_run_docs_static "$pr_id" "$head_oid"
+        static_rc=$?
+        set -e
+        if (( static_rc != 3 )); then
+            exit "$static_rc"
+        fi
+    fi
+
+    rounds="$(pr_review_rounds "$pr_id")"
+    if [[ ! "$rounds" =~ ^[0-9]+$ ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的复审轮次（gh 或 review-governance.js 失败）。${NC}" >&2
+        exit 1
+    fi
+    max_rounds="$(review_max_rounds)"
+    if (( rounds >= max_rounds )); then
+        echo -e "${RED}[-] [FAIL-CLOSED] PR #$pr_id 已达到 ${max_rounds} 轮复审上限（当前 ${rounds} 轮）。${NC}" >&2
+        echo -e "    🛠️ 修复后运行: loopx-flow review $pr_id --summary" >&2
+        exit 2
     fi
 
     # Infer target feature from current branch (feature/<name>) for capsule evidence
@@ -2146,6 +2728,8 @@ cmd_pr() {
 用法:
   loopx-flow pr create [feature] [--title "feat(...)"] [--base "main"] [--draft]
   loopx-flow pr create --issue <id> [--goal-id <gid>] [--impact R0|R1|R2]
+  loopx-flow pr create ... [--stack-on <pr>]   声明堆叠父 PR（仅当父 head 是当前 HEAD 祖先）
+  loopx-flow pr supersede <pr> [--reason "..."] 同作者关闭旧 PR 并声明被后续交付取代
   loopx-flow pr preview [feature]
   loopx-flow pr update <pr_id> [feature]
   loopx-flow pr ready <pr_id>
@@ -2188,6 +2772,7 @@ HELPTXT
             local base="main"
             local draft="false"
             local issue_id="" goal_id="" impact="" impact_explicit="false" contract_rationale="" rollback_note=""
+            local stack_on=""
             local -a regressions=()
             local contract_impact="none"
             local -a adrs=()
@@ -2249,6 +2834,11 @@ HELPTXT
                         draft="true"; shift ;;
                     --no-draft)
                         draft="false"; shift ;;
+                    --stack-on)
+                        [[ -n "${2:-}" && "${2:-}" =~ ^[0-9]+$ ]] || { echo -e "${RED}[-] 错误: --stack-on 需要 PR 编号${NC}" >&2; exit 2; }
+                        stack_on="$2"
+                        shift 2
+                        ;;
                     *)
                         if [[ -z "$feature" && -z "$issue_id" ]]; then
                             feature="$1"
@@ -2273,6 +2863,41 @@ HELPTXT
             if [[ -z "$issue_id" && -z "$feature" && -n "$create_branch_issue" ]]; then
                 issue_id="$create_branch_issue"
                 echo -e "    ${YELLOW}[i] 检测到分支 ${current_branch}：按 Issue #${issue_id} 生成 PR 正文（等价 --issue ${issue_id}）。${NC}" >&2
+            fi
+
+            # ADR-0026 决策 3：同一主题只允许一条在途 PR（authority roots 重叠）。
+            # 必须在生成正文/创建 PR 之前完成，避免冲突时产生半成品。
+            local changed_files conflict_json topic_marker stack_head
+            changed_files="$(git diff --name-only "origin/${base}...HEAD" 2>/dev/null || git diff --name-only "${base}...HEAD" 2>/dev/null || true)"
+            if [[ -z "$changed_files" ]]; then
+                # 新仓库/单提交分支没有可用的 base：退化为 HEAD 提交的文件集。
+                changed_files="$(git show --pretty=format: --name-only HEAD 2>/dev/null || true)"
+            fi
+            if [[ -z "$changed_files" ]]; then
+                echo -e "${YELLOW}[WARN] 无法计算变更文件集；本次跳过同主题检查。${NC}" >&2
+            fi
+            wf_run_dir pr-topic
+            printf '%s\n' "$changed_files" | review_governance_lib candidate --files - --stack-parent "${stack_on:-0}" --issue "${issue_id:-0}" > "$WF_RUN_DIR/candidate.json"
+            gh pr list --state open --json number,body,files --limit 100 > "$WF_RUN_DIR/open.json" 2>/dev/null || printf '[]\n' > "$WF_RUN_DIR/open.json"
+            [[ -s "$WF_RUN_DIR/open.json" ]] || printf '[]\n' > "$WF_RUN_DIR/open.json"
+            if ! grep -Eq '^[[:space:]]*\[' "$WF_RUN_DIR/open.json" 2>/dev/null; then
+                echo -e "${YELLOW}[WARN] 无法解析 open PR 列表（gh 输出非 JSON）；本次跳过同主题检查。${NC}" >&2
+                printf '[]\n' > "$WF_RUN_DIR/open.json"
+            fi
+            review_governance_lib index-open --json "$WF_RUN_DIR/open.json" > "$WF_RUN_DIR/open-index.json"
+            conflict_json="$(review_governance_lib conflict --candidate "$WF_RUN_DIR/candidate.json" --open "$WF_RUN_DIR/open-index.json")"
+            if [[ "$(printf '%s' "$conflict_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).conflict')" == "true" ]]; then
+                echo -e "${RED}[-] [FAIL-CLOSED] 同一主题已有在途 PR：$(printf '%s' "$conflict_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).with.map(n=>"#"+n).join(", ")')${NC}" >&2
+                echo -e "    共享 authority roots: $(printf '%s' "$conflict_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).shared.join(", ")')" >&2
+                echo -e "    🛠️ 如属堆叠，使用 --stack-on <pr>；如属替代，先运行 loopx-flow pr supersede <old_pr>" >&2
+                exit 2
+            fi
+            if [[ -n "$stack_on" ]]; then
+                stack_head="$(gh pr view "$stack_on" --json headRefOid --jq .headRefOid 2>/dev/null || true)"
+                if [[ -z "$stack_head" ]] || ! git merge-base --is-ancestor "$stack_head" HEAD; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] --stack-on #$stack_on 的 head 不是当前 HEAD 的祖先，拒绝伪造堆叠。${NC}" >&2
+                    exit 2
+                fi
             fi
             if [[ -n "$issue_id" ]]; then
                 # Issue 修复模式：不要求 Feature 胶囊，PR body 从 Issue 正文生成并写入机器标记。
@@ -2410,6 +3035,11 @@ ${meta_marker}<!-- loopx-impact: ${impact_marker_json} -->"
             else
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature")"
             fi
+
+            topic_marker="$(review_governance_lib topic-marker --candidate "$WF_RUN_DIR/candidate.json")"
+            pr_body="${pr_body}
+
+${topic_marker}"
 
             echo -e "${BLUE}==> [PR 提交] 正在通过 GitHub CLI 创建 PR (对齐 PR #7545 双语 4-Part 体系)...${NC}"
             local pr_url pr_err_file pr_err marker="" draft_hint=""
@@ -2719,6 +3349,17 @@ ${upd_meta_marker}<!-- loopx-impact: ${upd_marker_json} -->"
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature")"
             fi
 
+            # ADR-0026：pr update 必须刷新 loopx-topic，否则文件集变化后冲突判定使用过期 roots。
+            local upd_base upd_changed upd_topic
+            wf_run_dir pr-update
+            upd_base="$(gh pr view "$pr_id" --json baseRefName --jq .baseRefName 2>/dev/null || echo main)"
+            upd_changed="$(git diff --name-only "origin/${upd_base}...HEAD" 2>/dev/null || git show --pretty=format: --name-only HEAD 2>/dev/null || true)"
+            printf '%s\n' "$upd_changed" | review_governance_lib candidate --files - > "$WF_RUN_DIR/candidate.json"
+            upd_topic="$(review_governance_lib topic-marker --candidate "$WF_RUN_DIR/candidate.json")"
+            pr_body="${pr_body}
+
+${upd_topic}"
+
             echo -e "${BLUE}==> [PR 更新] 正在更新 PR #${pr_id} 描述 (对齐 PR #7545 双语 4-Part 体系)...${NC}"
             local -a edit_args=(--body-file -)
             if [[ -n "$upd_title" ]]; then edit_args+=(--title "$upd_title"); fi
@@ -2728,6 +3369,45 @@ ${upd_meta_marker}<!-- loopx-impact: ${upd_marker_json} -->"
                 echo -e "${RED}[-] PR 更新失败。${NC}" >&2
                 exit 1
             fi
+            ;;
+        supersede)
+            local old_pr="${1:-}" reason="manual supersede" me author
+            shift || true
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --reason) reason="${2:-manual supersede}"; shift 2 ;;
+                    *) shift ;;
+                esac
+            done
+            if [[ ! "$old_pr" =~ ^[0-9]+$ ]]; then
+                echo -e "${RED}[-] 错误: 请指定要关闭的 PR 编号，例如: loopx-flow pr supersede 129${NC}" >&2
+                exit 2
+            fi
+            me="$(gh api user --jq .login 2>/dev/null || true)"
+            author="$(gh pr view "$old_pr" --json author --jq .author.login 2>/dev/null || true)"
+            if [[ -z "$me" || -z "$author" ]]; then
+                echo -e "${RED}[-] [FAIL-CLOSED] 无法确认当前用户或 PR 作者，拒绝关闭。${NC}" >&2
+                exit 1
+            fi
+            if [[ "$me" != "$author" ]]; then
+                echo -e "${RED}[-] [FAIL-CLOSED] 只能关闭自己创建的 PR（当前 ${me}，作者 ${author}）。${NC}" >&2
+                exit 1
+            fi
+            # ADR-0026：旧 PR 的 body 也要留下 topic 标记，按 body 审计的自动化才不会漏。
+            wf_run_dir pr-supersede
+            local old_body old_files old_topic
+            old_body="$(gh pr view "$old_pr" --json body --jq '.body // ""' 2>/dev/null || true)"
+            old_files="$(pr_files_text "$old_pr")"
+            printf '%s\n' "$old_files" | review_governance_lib candidate --files - > "$WF_RUN_DIR/supersede-candidate.json"
+            old_topic="$(review_governance_lib topic-marker --candidate "$WF_RUN_DIR/supersede-candidate.json")"
+            if ! printf '%s\n\n%s\n' "$old_body" "$old_topic" | gh pr edit "$old_pr" --body-file - >/dev/null; then
+                echo -e "${RED}[-] [FAIL-CLOSED] 无法把 loopx-topic 写入旧 PR body，未关闭 PR #$old_pr。${NC}" >&2
+                exit 1
+            fi
+            printf '本 PR 由后续交付取代：%s\n\n<!-- loopx-superseded-by -->\n' "$reason" \
+                | gh pr comment "$old_pr" --body-file - >/dev/null
+            gh pr close "$old_pr" >/dev/null
+            echo -e "${GREEN}[✓] PR #$old_pr 已标记 superseded 并关闭。${NC}"
             ;;
         ready)
             pr_id="${1:-}"
@@ -2753,7 +3433,7 @@ ${upd_meta_marker}<!-- loopx-impact: ${upd_marker_json} -->"
             echo -e "${GREEN}[✓] PR #$pr_id 已转为 Ready（不代表合并授权；Gate2 仍须 Mode A/B 授权）。${NC}"
             ;;
         *)
-            echo -e "${RED}[-] 未知操作: ${sub}。可用操作: create, preview, update, ready${NC}" >&2
+            echo -e "${RED}[-] 未知操作: ${sub}。可用操作: create, preview, update, ready, supersede${NC}" >&2
             exit 1
             ;;
     esac
@@ -3546,7 +4226,7 @@ cmd_merge() {
                 echo -e "${RED}[-] [FAIL-CLOSED] Mode B 缺少 release-authorization 评论，或 head/contract_sha/principal/risk_acceptance 与当前 PR 不一致${NC}" >&2
                 exit 1
             fi
-            if ! agent_comment_ok "$pr_id" "$head_oid"; then
+            if ! review_gate_ok "$pr_id" "$head_oid"; then
                 echo -e "${RED}[-] [FAIL-CLOSED] Mode B 当前 head 上缺少 Agent 的 COMMENT review（先 loopx-flow review <pr>）。${NC}" >&2
                 exit 1
             fi
@@ -3830,12 +4510,18 @@ cmd_gate() {
                 echo -e "${RED}[-] [GATE FAIL] 未找到决策文件: $decision_file${NC}" >&2
                 exit 1
             fi
-            if ! grep -Eq '^(status:[[:space:]]*APPROVED([[:space:]]|$)|[-*][[:space:]]*\*\*(Status|方案状态)\*\*(:|：).*APPROVED)' "$decision_file"; then
-                echo -e "${RED}[-] [GATE FAIL] 阶段 1 架构决策未标记 APPROVED: $decision_file${NC}" >&2
-                echo -e "💡 修复指令: 由人类决策者在 decisions frontmatter 落款 'status: APPROVED'（或 '- **Status**: APPROVED'）。" >&2
+            # 与 approve 同一口径：否决/挂起优先于 APPROVED，混合状态必须失败（ADR-0025）。
+            if decisions_is_vetoed "$decision_file"; then
+                echo -e "${RED}[-] [GATE FAIL] 阶段 1 架构决策含否决/挂起状态，不得视为已批准: $decision_file${NC}" >&2
+                decisions_status_lines "$decision_file" >&2
                 exit 1
             fi
-            echo -e "${GREEN}[✓] [GATE PASS] 阶段 1 架构决策签名通过: $decision_file${NC}"
+            if ! decisions_is_approved "$decision_file"; then
+                echo -e "${RED}[-] [GATE FAIL] 阶段 1 架构决策未标记 APPROVED: $decision_file${NC}" >&2
+                echo -e "💡 修复指令: 先完成 Gate1 人工授权，再执行 loopx-flow approve contract <feature> 由命令落款；手工改写 'status: APPROVED' 会绕过 gate=1 评论与 user_gate 授权记录（ADR-0025）。" >&2
+                exit 1
+            fi
+            echo -e "${GREEN}[✓] [GATE PASS] 阶段 1 架构决策签名通过（文本校验；权威授权事实是 gate=1 评论 + user_gate）: $decision_file${NC}"
             ;;
         contract)
             local contract_file="$PROJECT_ROOT/specs/features/$feature/04-contract.md"
@@ -4050,13 +4736,14 @@ process.exit(1);
 # 为 Issue 修复创建（或幂等复用）每 Issue Goal，并启用 change-quality 严格收据。
 issue_ensure_goal() {
     local gid="$1" title="$2" project_root="${3:-$PROJECT_ROOT}"
+    require_goal_project_root || return 1
     if issue_goal_registered "$gid" "$project_root"; then
         echo -e "    ${YELLOW}[i] Goal ${gid} 已登记，跳过 bootstrap${NC}"
     else
         echo -e "${BLUE}==> 初始化每 Issue Goal: ${gid}${NC}"
         local state_file
         state_file=".loopx/goals/${gid}/ACTIVE_GOAL_STATE.md" # loopx-allow: repo-relative path passed to --project <project_root>
-        if ! run_loopx bootstrap \
+        if ! run_loopx_bootstrap bootstrap \
             --project "$project_root" \
             --goal-id "$gid" \
             --display-name "Issue fix: ${title:-$gid}" \
@@ -4064,6 +4751,7 @@ issue_ensure_goal() {
             echo -e "${RED}[-] [FAIL-CLOSED] Goal bootstrap 失败: ${gid}${NC}" >&2
             return 1
         fi
+        wf_bind_registry_path
     fi
     if ! run_loopx configure-goal \
         --goal-id "$gid" \
@@ -4120,6 +4808,7 @@ cmd_issue() {
 
     # 解析 Agent 观察量与 Issue 修复管线参数
     local repro="missing" scope="uncertain" goal_id="" project_root="$PROJECT_ROOT"
+    local goal_project_root="$GOAL_PROJECT_ROOT"
     local impact="" base_branch="main" issue_branch="" execute="false" init_goal="false"
     local repro_label="" validation_label="" comment_value="none" context_json=""
     while [[ $# -gt 0 ]]; do
@@ -4147,7 +4836,7 @@ cmd_issue() {
                 goal_id="$2"; shift 2 ;;
             --project)
                 [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --project 需要取值${NC}" >&2; exit 1; }
-                project_root="$2"; shift 2 ;;
+                project_root="$2"; goal_project_root="$2"; shift 2 ;;
             --impact)
                 [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --impact 需要取值 R0|R1|R2${NC}" >&2; exit 1; }
                 impact="$2"; shift 2 ;;
@@ -4315,7 +5004,7 @@ process.stdout.write(codes.map((code) => String(code)).join(", "));
             fi
             if [[ "$init_goal" == "true" ]]; then
                 [[ -n "$goal_id" ]] || goal_id="issue-$issue_id-goal"
-                issue_ensure_goal "$goal_id" "$issue_title" "$project_root" || exit 1
+                issue_ensure_goal "$goal_id" "$issue_title" "$goal_project_root" || exit 1
             fi
             if [[ "$execute" == "true" && -z "$goal_id" ]]; then
                 echo -e "${RED}[-] [FAIL-CLOSED] --execute 需要 --goal-id <gid> 或 --init-goal：Issue 修复必须绑定每 Issue Goal。${NC}" >&2
@@ -4325,9 +5014,9 @@ process.stdout.write(codes.map((code) => String(code)).join(", "));
             # 显式 --goal-id 也必须已登记且启用 change-quality：否则问题要推迟到 check 才暴露，
             # 而 --execute 已经建了分支、写了 domain state（Review 21）。
             if [[ "$execute" == "true" && "$init_goal" != "true" ]]; then
-                if ! issue_goal_registered "$goal_id" "$project_root"; then
+                if ! issue_goal_registered "$goal_id" "$goal_project_root"; then
                     echo -e "${RED}[-] [FAIL-CLOSED] --execute 绑定的 Goal '$goal_id' 尚未登记。${NC}" >&2
-                    echo -e "    💡 修复: loopx-flow issue $issue_id --init-goal（bootstrap + configure-goal），或先 loopx bootstrap --project \"$project_root\" --goal-id $goal_id${NC}" >&2
+                    echo -e "    💡 修复: loopx-flow issue $issue_id --init-goal（bootstrap + configure-goal），或先 loopx bootstrap --project \"$goal_project_root\" --goal-id $goal_id${NC}" >&2
                     exit 1
                 fi
                 if ! preflight_change_quality_qualification "$goal_id" issue; then

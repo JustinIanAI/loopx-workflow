@@ -5,14 +5,15 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
+const { createHermeticRepo } = require('./helpers/hermetic-repo');
 
-const PROJECT_ROOT = path.resolve(__dirname, '../..');
+const sandbox = createHermeticRepo({ prefix: 'fc-hardening-' });
+const PROJECT_ROOT = sandbox.root;
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
-const REG_PATH = path.join(PROJECT_ROOT, '.loopx/registry.json');
+const TEST_REG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-hardening-reg-'));
+const REG_PATH = path.join(TEST_REG_DIR, 'registry.json');
 const CONFIG_PATH = path.join(PROJECT_ROOT, 'loopx-workflow.config.json');
-
-let hadOriginalReg = false;
-let originalRegContent = null;
+let originalRegistryEnv;
 
 function ensureRegistryFixture() {
   const contractFile = fs.existsSync(path.join(PROJECT_ROOT, 'specs/features/fail-closed-hardening/04-contract.md'))
@@ -21,45 +22,39 @@ function ensureRegistryFixture() {
   const contractSha = crypto.createHash('sha256').update(fs.readFileSync(contractFile)).digest('hex');
 
   fs.mkdirSync(path.dirname(REG_PATH), { recursive: true });
-  let reg = { goals: [] };
-  if (fs.existsSync(REG_PATH)) {
-    try { reg = JSON.parse(fs.readFileSync(REG_PATH, 'utf8')); } catch (_) {}
-  }
-  if (!Array.isArray(reg.goals)) reg.goals = [];
-  let g = reg.goals.find(item => item.id === 'fail-closed-hardening-goal' || item.goal_id === 'fail-closed-hardening-goal');
-  if (!g) {
-    g = {
-      id: 'fail-closed-hardening-goal',
-      control_plane: { progress_review: { contract_revision: contractSha } }
-    };
-    reg.goals.push(g);
-  } else {
-    if (!g.control_plane) g.control_plane = {};
-    if (!g.control_plane.progress_review) g.control_plane.progress_review = {};
-    g.control_plane.progress_review.contract_revision = contractSha;
-  }
+  const reg = { goals: [] };
+  reg.goals.push({
+    id: 'fail-closed-hardening-goal',
+    control_plane: { progress_review: { contract_revision: contractSha } }
+  });
   fs.writeFileSync(REG_PATH, JSON.stringify(reg, null, 2));
 }
 
 test.before(() => {
-  hadOriginalReg = fs.existsSync(REG_PATH);
-  if (hadOriginalReg) {
-    try { originalRegContent = fs.readFileSync(REG_PATH, 'utf8'); } catch (_) {}
-  }
+  originalRegistryEnv = process.env.LOOPX_REGISTRY;
+  process.env.LOOPX_REGISTRY = REG_PATH;
   ensureRegistryFixture();
 });
 
 test.after(() => {
-  if (hadOriginalReg && originalRegContent !== null) {
-    fs.writeFileSync(REG_PATH, originalRegContent);
-  } else if (!hadOriginalReg && fs.existsSync(REG_PATH)) {
-    fs.unlinkSync(REG_PATH);
+  if (originalRegistryEnv === undefined) {
+    delete process.env.LOOPX_REGISTRY;
+  } else {
+    process.env.LOOPX_REGISTRY = originalRegistryEnv;
   }
+  fs.rmSync(TEST_REG_DIR, { recursive: true, force: true });
+  sandbox.cleanup();
 });
+
+function flowEnv(extra = {}) {
+  return { ...sandbox.env, LOOPX_REGISTRY: REG_PATH, ...extra };
+}
 
 test('1. ADR-003: gate verify pr is retired and must be rejected', () => {
   const res = spawnSync(LOOPX_FLOW, ['gate', 'verify', 'pr', 'fail-closed-hardening'], {
-    encoding: 'utf8'
+    encoding: 'utf8',
+    cwd: PROJECT_ROOT,
+    env: flowEnv(),
   });
   assert.strictEqual(res.status, 1, 'Calling retired pr gate must exit with code 1');
   assert.match(res.stderr + res.stdout, /未知守卫阶段|可选: decisions, contract/, 'Must show decisions or contract as valid stages');
@@ -91,7 +86,8 @@ test('2. ADR-002: Double-anchored Contract Gate: passes on matching SHA256', () 
   try {
     const res = spawnSync(LOOPX_FLOW, ['gate', 'verify', 'contract', 'fail-closed-hardening'], {
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${tmpDir}:${process.env.PATH}` },
+      cwd: PROJECT_ROOT,
+      env: flowEnv({ PATH: `${tmpDir}:${process.env.PATH}` }),
     });
     assert.strictEqual(res.status, 0, `Matching contract SHA256 and approved marker must pass: ${res.stderr}`);
     assert.match(res.stdout, /阶段 4 契约冻结签名通过|契约双重锚定核验通过/, 'Must confirm contract gate pass');
@@ -110,7 +106,9 @@ test('3. ADR-002: Double-anchored Contract Gate: fails closed on tampered contra
     fs.writeFileSync(contractFile, originalContent + "\n<!-- Tampered modification -->");
 
     const res = spawnSync(LOOPX_FLOW, ['gate', 'verify', 'contract', 'fail-closed-hardening'], {
-      encoding: 'utf8'
+      encoding: 'utf8',
+      cwd: PROJECT_ROOT,
+      env: flowEnv(),
     });
     assert.strictEqual(res.status, 1, 'Tampered contract must fail gate check');
     assert.match(res.stderr + res.stdout, /契约已被篡改|CONTRACT_TAMPERED|指纹不一致/, 'Must alert contract tampering');
@@ -138,7 +136,9 @@ test("5. ADR-002: Double-anchored Contract Gate: fails closed when contract_revi
     fs.writeFileSync(REG_PATH, JSON.stringify(reg, null, 2));
 
     const res = spawnSync(LOOPX_FLOW, ["gate", "verify", "contract", "fail-closed-hardening"], {
-      encoding: "utf8"
+      encoding: "utf8",
+      cwd: PROJECT_ROOT,
+      env: flowEnv(),
     });
     assert.strictEqual(res.status, 1, "Must fail gate check when contract_revision is empty in registry");
     assert.match(res.stderr + res.stdout, /MISSING_LOCKED_CONTRACT_REVISION|尚未在 LoopX 控制面锁定指纹/, "Must output missing revision error");

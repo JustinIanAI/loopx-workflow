@@ -25,7 +25,7 @@
    - 规则来源是 `docs/adr/0001-product-source-of-truth.md`。**ADR 准入矩阵**：仅改变权威所有者/默认行为/非纯增量状态或 Schema/不可逆迁移/共享契约才立 ADR；普通 Feature/Bug/测试/文档不立，引用既有 `REQ-*`/ADR。`approve`/`gate verify contract` 已按 `REQ-TRACE-2` 检查契约至少引用一条 REQ/ADR；完整追溯按 `REQ-TRACE-3` 分级执行。
 3. **断点 1 契约冻结与审批先行 (Contract Freeze & Checkpoint 1 Approval)**：
    - 在 `specs/features/<feature>/04-contract.md` 顶部必须冻结不可变 TypeScript 接口签名与断言不变量。
-   - Gate1 = **Specification Authorization**：`loopx-flow approve contract <feature>` 读取 `loopx-workflow.config.json` 的 `authorization_mode`；`single_owner` 默认核验 `accepted_by` 的 GitHub `gate=1` 评论（`--prepare` 打印模板，`--interactive` 回退 TTY）+ 风险接受，`independent` 需 Draft PR 上另一 GitHub 账号的 `gate=1` 评论；核对 01-decisions APPROVED、04-contract 的 AC/Scope/Verification Plan/依赖顺序、每个 story id 在契约 AC 矩阵中的一行、至少一条 REQ/ADR；锁定 04-contract SHA256（`configure-goal --progress-review-contract-revision`）并写 `user_gate` 授权记录后，才写 `Contract-Status: FROZEN & APPROVED`。任一步失败非 0，不得留批准标记。
+   - Gate1 = **Specification Authorization**：`loopx-flow approve contract <feature>` 读取 `loopx-workflow.config.json` 的 `authorization_mode`；`single_owner` 默认核验 `accepted_by` 的 GitHub `gate=1` 评论（`--prepare` 打印模板，`--interactive` 回退 TTY）+ 风险接受，`independent` 需 Draft PR 上另一 GitHub 账号的 `gate=1` 评论；核对 01-decisions 存在、内容可审阅且**未被否决**（状态值须落在白名单内，口径见 design §5；其 `APPROVED BY HUMAN` 落款由本命令在人工授权通过后写入，**不作前置**——要求自己尚未产生的输出会死锁）、04-contract 的 AC/Scope/Verification Plan/依赖顺序、每个 story id 在契约 AC 矩阵中的一行、至少一条 REQ/ADR；锁定 04-contract SHA256（`configure-goal --progress-review-contract-revision`）并写 `user_gate` 授权记录后，才写 `Contract-Status: FROZEN & APPROVED`。任一步失败非 0，不得留批准标记。
 4. **多 Agent 任务排他锁与反熵增 (Multi-Agent Concurrency & Anti-Entropy)**：
    - 并行工作时，必须先通过 `loopx-flow todo claim <todo-id> --goal-id <gid>` 锁定租约（内部完成 register-agent + task-lease acquire --owner --idempotency-key），严禁争抢同一任务。
    - 多特性分支开发时，合并前必须通过 `loopx integration-branch` 在本地隔离 worktree 提前探测并解决冲突。
@@ -48,6 +48,10 @@
    - 当 loopx-flow 场景封装缺少能力时，允许**受控降级**到 LoopX 原生 `loopx` CLI，但必须在交付报告与 PR 评论中披露：(a) 实际命令与结果；(b) 能力缺口与绕过原因；且**不得绕过 Goal/Gate/Receipt/Review/Merge 权威约束**。`issue-fix.feasibility`/`integration-branch` 缺失时 `issue`/`integrate` 直接非 0，不得降级为静默成功。
    - 降级是临时手段而非终点：一旦确认能力缺口，必须在同一次交付中补上 `loopx-flow` 场景化命令或登记该缺口，逐步收敛降级路径（anti-entropy）。
    - 评审报告格式以 LoopX `pr-review` 返回的 `review_template`（动机 / 改动思路 / 具体改动 / 对主干的风险 / 我的整体评价）为唯一权威，严禁任何自造 Block 模板；代码类变更必须在「具体改动」下提供 `### 关键代码讲解`。`loopx-flow review` 与 `loopx-flow respond` 均复用该原生格式。
+   - **文档 PR 静态路径 (Docs-only Static Path)**：只有完整文件集全部是 `docs/**/*.md` 或 `specs/**/*.md` 的 PR 豁免模型审查，改跑 `scripts/docs-static-check.js` 的三项（ADR 元数据 / 交叉引用 / Markdown）；通过后发布 `docs-static` 标记，`merge` 接受该标记。`AGENTS.md`、`README.md`、`skills/**/*.md`、`.github/**` 是行为指令/模板面，**不属于**纯文档路径。
+   - **复审继承与 P3 (Carryover & P3)**：每份审查报告必须写入 `loopx-review-findings` 结构化标记；下一轮自动继承上一条不同 head 的 P0–P2 并逐条裁决 `fixed`/`reproducible`/`obsolete`，取不到上轮证据时 fail-closed。P3 只记录一次、不跨轮继承、不改变 verdict。
+   - **复审上限与终局汇总 (Review Cap = 3 & Consolidation)**：同一 PR 的模型复审最多 **3 轮**（`review.max_rounds`，默认 3），按 head 绑定的 `loopx-flow review` 报告去重计数；第 4 轮直接非 0，唯一出口是 `loopx-flow review <pr> --summary --goal-id <gid>`。summary 必须逐条列出历次问题、处置（fixed / declined + 理由 / deferred + owner）、类型（缺陷 / 文档口径 / 测试缺口 / 风格）、等级（P0–P3）、对 `main` 的影响与风险；有未闭环 P0–P2 时非 0 且不发布。**信任根**：代码 PR 的 summary 必须通过 `loopx change-quality verify` 严格收据；人工账本（`--ledger`）必须覆盖全部 review head；`docs-static`/`review`/`review-summary` 标记评论作者必须是 PR 作者或 `accepted_by`。复审 ≥2 轮时 `merge` 要求当前 head 存在 APPROVE 报告或 summary 标记。
+   - **同主题单在途 PR (Single In-flight Topic)**：`pr create` 按真实文件集计算主题键：同一 `capsule` → capsule；否则同一 ADR；否则同一 Issue；否则产品根组合（`agents`/`prd`/`design`/`guide`）。主题键相同即非 0；纯代码文件重叠（如都改 `bin/loopx-flow`）只作提示，不单独阻断。确属堆叠用 `--stack-on <pr>`（父 head 必须是当前 HEAD 祖先），确属替代先执行 `loopx-flow pr supersede <pr>`（仅同作者）。
    - PR 准入对齐 LoopX 原生「**结果锚定 + 证据核验 + 边界声明**」范式：明确可观察的 `before -> after`、逐条标注 `implemented`/`deferred`/`out_of_scope`（杜绝 `not_met`）、禁止按代码行数（LOC）拒绝有效 PR 或为减小行数切碎代码；增量 PR 必须显式声明剩余 gap、下一 owner 与独立可测性；测试文件超过 500 行仅作人工 Review Prompt，绝非自动阻断门禁。
 
 ---
@@ -55,10 +59,9 @@
 ## 管线 A: Feature 研发管线 (8 阶段场景化闭环)
 
 > **生效状态说明（2026-11-25）**：本文件管线规程**当前生效**（由 Agent / 人工按此执行，Gate1 / Gate2 必须显式人工触发）；以下能力处于**规划中、尚未落地**，文中涉及处均按目标态描述：
-> - **Conductor 自动化调度** `skills/workflow-conductor`（W7 `#45`，未解锁）——落地前由本文件管线规程承担；
-> - **实现期五维验证** `skills/verification-harness`（W5 `#43`，未解锁）——落地前由 TDD 与 `code-review` 既有流程承担。
+> - **Conductor 自动化调度** `skills/workflow-conductor`（W7 `#45`，未解锁）——落地前由本文件管线规程承担。
 >
-> 其余引用的 `loopx-flow` 命令与 `skills/` 下 10 项技能均已存在并生效。技能 `description` 常驻于 Agent 上下文（**非 0 Token**），正文与脚本按需加载——"不调用即占 0 Token"的说法不成立。
+> 其余引用的 `loopx-flow` 命令与 `skills/` 下 11 项技能均已存在并生效（含 `skills/verification-harness`，W5 `#43` 已落地）。技能 `description` 常驻于 Agent 上下文（**非 0 Token**），正文与脚本按需加载——"不调用即占 0 Token"的说法不成立。
 
 - **阶段 0：前置体检** ➔ 运行 `loopx-flow doctor` 确保 Git、CLI、认证、四大门禁与目录就绪；首次接入由 `loopx-flow init` 确认 `authorization_mode`（`independent`/`single_owner`）与风险接受，`doctor` 校验配置。
 - **阶段 1：方案研讨** ➔ 调用 `design-grill` 排除事实疑问。产品级取舍写入 `docs/adr/` 并修订 `docs/prd/loopx-workflow.md` 与必要时的详细设计。`specs/features/<feature>/01-decisions.md` 只记录本胶囊的实现取舍并链接该 ADR。

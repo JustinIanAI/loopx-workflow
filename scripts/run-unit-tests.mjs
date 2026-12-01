@@ -6,6 +6,10 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const hermetic = require('../tests/unit/helpers/hermetic-repo.js');
 
 export function defaultUnitRoot() {
   return fileURLToPath(new URL('../tests/unit/', import.meta.url));
@@ -90,6 +94,7 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
   // `npm test` from inside an already-running `node --test`. Stripping the
   // variable starts an independent suite, which discovers those tests again
   // and re-enters `npm test`.
+  const realProjectBefore = hermetic.snapshotRealProject();
   const result = spawnSync(process.execPath, [
     '--test',
     '--test-concurrency=1',
@@ -102,6 +107,13 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
     env: options.env,
   });
 
+  let guardError = null;
+  try {
+    hermetic.assertRealProjectUnchanged(realProjectBefore);
+  } catch (error) {
+    guardError = error;
+  }
+
   if (result.error) {
     stderr.write(`run-unit-tests: failed to spawn node --test: ${result.error.message}\n`);
     return 1;
@@ -109,6 +121,10 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
   if (result.status === null) {
     stderr.write(`run-unit-tests: node --test terminated by signal ${result.signal || 'unknown'}\n`);
     return 1;
+  }
+  if (guardError) {
+    stderr.write(`run-unit-tests: ${guardError.message}\n`);
+    if (result.status === 0) return 1;
   }
   return result.status;
 }

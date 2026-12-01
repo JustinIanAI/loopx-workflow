@@ -19,6 +19,7 @@ const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const INGEST = path.join(PROJECT_ROOT, 'skills/code-review/scripts/ingest-to-loopx-quality.js');
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const { isRuntimeArtifact, committedScopeFiles } = require(INGEST);
+const { goalsMissingStateFile } = require('./helpers/registry-audit');
 
 function git(args) {
   return execFileSync('git', args, { cwd: PROJECT_ROOT, encoding: 'utf8' }).trim();
@@ -137,17 +138,38 @@ describe('doctor 控制面与 API 预算检查契约（REQ-ENV-1/2）', () => {
   });
 });
 
-describe('真实项目 registry 完整性（INV-ENV-6：测试不得污染控制面）', () => {
-  test('项目 registry 中不存在缺 state_file 的 goal 记录', () => {
-    const regPath = path.join(PROJECT_ROOT, '.loopx/registry.json');
-    if (!fs.existsSync(regPath)) return; // 未 bootstrap 的干净仓库
-    const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
-    const bad = (reg.goals || [])
-      .filter((g) => g && g.id && !g.state_file)
-      .map((g) => g.id);
-    assert.deepStrictEqual(bad, [],
-      `registry 存在缺 state_file 的 orphan goal（会阻塞 loopx migrate-local-state；` +
-      `测试必须用 LOOPX_REGISTRY 隔离）：${bad.join(', ')}`);
+describe('registry goal 完整性规则（sandbox fixture）', () => {
+  test('带 state_file 的 goal 视为完整', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'env-governance-registry-'));
+    const registryFile = path.join(dir, 'registry.json');
+    try {
+      fs.writeFileSync(registryFile, JSON.stringify({
+        schema_version: '0.1',
+        goals: [{
+          id: 'valid-goal',
+          state_file: '.loopx/goals/valid-goal/ACTIVE_GOAL_STATE.md'
+        }]
+      }, null, 2));
+      const registry = JSON.parse(fs.readFileSync(registryFile, 'utf8'));
+      assert.deepStrictEqual(goalsMissingStateFile(registry), []);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('缺 state_file 的 orphan goal 会被规则识别', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'env-governance-registry-'));
+    const registryFile = path.join(dir, 'registry.json');
+    try {
+      fs.writeFileSync(registryFile, JSON.stringify({
+        schema_version: '0.1',
+        goals: [{ id: 'orphan-goal' }]
+      }, null, 2));
+      const registry = JSON.parse(fs.readFileSync(registryFile, 'utf8'));
+      assert.deepStrictEqual(goalsMissingStateFile(registry), ['orphan-goal']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

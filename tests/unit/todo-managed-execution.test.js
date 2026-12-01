@@ -3,14 +3,26 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
+const PROJECT_REGISTRY = path.join(PROJECT_ROOT, '.loopx', 'registry.json');
+const HOST_REGISTRY = path.join(os.homedir(), '.loopx', 'registry.json');
 const LOOPX_BIN = process.env.LOOPX_BIN || 'loopx';
 const probe = spawnSync(LOOPX_BIN, ['--version'], { encoding: 'utf8' });
 const LOOPX_AVAILABLE = probe.status === 0 && /^loopx\s+2\.3\.\d+/.test(`${probe.stdout}${probe.stderr}`.trim());
 const SKIP = LOOPX_AVAILABLE ? false : 'real loopx 2.3.x CLI not available (set LOOPX_BIN or PATH)';
+
+function fileDigest(file) {
+  return fs.existsSync(file)
+    ? crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+    : 'missing';
+}
+
+const PROJECT_REGISTRY_DIGEST = fileDigest(PROJECT_REGISTRY);
+const HOST_REGISTRY_DIGEST = fileDigest(HOST_REGISTRY);
 
 const sandboxes = [];
 after(() => {
@@ -161,7 +173,7 @@ test('managed execution: hard_lease claim caches the five-tuple receipt and done
   assert.strictEqual(donePayload.status, 'done');
   assert.strictEqual(fs.existsSync(cachePath(sb, todoId)), false, 'successful done must remove the cache');
   assert.strictEqual(readTodo(sb, todoId).status, 'done');
-  assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, '.loopx', 'registry.json')), false, 'main repo registry must stay untouched');
+  assert.strictEqual(fileDigest(PROJECT_REGISTRY), PROJECT_REGISTRY_DIGEST, 'main repo registry must stay untouched');
 });
 
 test('managed execution: soft_claim works through the same managed claim/complete delegation', { skip: SKIP }, () => {
@@ -278,6 +290,6 @@ test('T4 five-tuple guard: tampered or corrupt cache is never reused directly', 
 });
 
 test('canary leaves the main repo and host registry clean', { skip: SKIP }, () => {
-  assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, '.loopx', 'registry.json')), false);
-  assert.strictEqual(fs.existsSync(path.join(os.homedir(), '.loopx', 'registry.json')), false);
+  assert.strictEqual(fileDigest(PROJECT_REGISTRY), PROJECT_REGISTRY_DIGEST, 'main repo registry must stay untouched');
+  assert.strictEqual(fileDigest(HOST_REGISTRY), HOST_REGISTRY_DIGEST, 'host registry must stay untouched');
 });

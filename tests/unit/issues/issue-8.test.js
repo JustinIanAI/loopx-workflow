@@ -288,7 +288,7 @@ exit 0
   }
 });
 
-test('7. D1 附属 worktree 缺 registry 强制 fail-closed 且支持含空格 --registry 显式指定', () => {
+test('7. linked worktree 默认使用主 checkout 项目 registry；主 registry 缺失才 fail-closed', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx wt '));
   const mainRepo = path.join(root, 'main checkout');
   const wtRepo = path.join(root, 'linked wt');
@@ -317,12 +317,21 @@ exit 0
 `, { mode: 0o755 });
     const env = { ...process.env, PATH: `${mockBin}:${process.env.PATH || ''}` };
 
+    const autoRes = spawnSync(LOOPX_FLOW, ['todo', 'list'], { cwd: wtRepo, env, encoding: 'utf8' });
+    assert.strictEqual(autoRes.status, 0, `linked worktree 必须默认使用主 registry: ${autoRes.stdout}\n${autoRes.stderr}`);
+    const autoArgs = fs.readFileSync(regLog, 'utf8').trim().split('\n');
+    assert.strictEqual(autoArgs[0], '--registry');
+    assert.strictEqual(autoArgs[1], fs.realpathSync(mainReg), 'worktree 默认必须指向主 checkout 的项目 registry');
+
+    fs.rmSync(mainReg, { force: true });
+    fs.rmSync(regLog, { force: true });
     const failRes = spawnSync(LOOPX_FLOW, ['todo', 'list'], { cwd: wtRepo, env, encoding: 'utf8' });
-    assert.notStrictEqual(failRes.status, 0, '附属 worktree 缺 registry 必须 fail-closed');
-    assert.match(failRes.stderr, /当前 worktree 无 LoopX registry/, '必须明确提示 worktree 缺 registry');
-    assert.ok(failRes.stderr.includes('main checkout/.loopx/registry.json'), '应提示主 checkout 候选路径');
+    assert.notStrictEqual(failRes.status, 0, '主项目 registry 缺失时必须 fail-closed');
+    assert.match(failRes.stderr, /项目 registry 缺失/, '必须明确提示主项目 registry 缺失');
     assert.strictEqual(fs.existsSync(regLog), false, 'fail-closed 时不得调用 loopx');
 
+    fs.mkdirSync(path.dirname(mainReg), { recursive: true });
+    fs.writeFileSync(mainReg, JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
     const okRes = spawnSync(LOOPX_FLOW, ['--registry', mainReg, 'todo', 'list'], { cwd: wtRepo, env, encoding: 'utf8' });
     assert.strictEqual(okRes.status, 0, `显式 --registry 必须成功: ${okRes.stdout}\n${okRes.stderr}`);
     const loggedArgs = fs.readFileSync(regLog, 'utf8').trim().split('\n');

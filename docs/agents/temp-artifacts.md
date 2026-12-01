@@ -15,6 +15,20 @@ LoopX 治理约定（issue #8 / ADR-0007）：仓库内所有业务脚本与测�
 4. **回归守卫**：`tests/unit/issues/issue-8.test.js` 静态扫描 `bin/`、`scripts/`、`skills/`，
    并校验 `.loopx/tmp/` 被 gitignore、临时路径并行唯一。
 
+## Hermetic 测试仓库（Issue #139）
+
+- 需要切换分支、写 config / registry、写 Goal state 或 review cache 的测试，必须使用
+  `tests/unit/helpers/hermetic-repo.js` 的 `createHermeticRepo()`；禁止对真实 checkout
+  执行 `mv` / `rename` 来制造 fixture。
+- helper 从当前 `HEAD` clone，应用工作区 diff 与非忽略的未跟踪生产文件；`origin` 指向
+  临时 bare repo，`HOME` / `CODEX_HOME` / `LOOPX_RUNTIME_ROOT` / `LOOPX_REGISTRY` /
+  `LOOPX_TMP_DIR` 全部隔离，测试不得 push 到真实仓库。
+- `scripts/run-unit-tests.mjs` 在测试前后对真实 registry、config、当前分支、
+  `.loopx/goals`、`.loopx/cache/reviews` 与关键 tracked 文件做快照；任何变化即 fail-closed，
+  不自动 restore 真实文件。
+- 真实 registry 的只读审计独立放在 `tests/unit/env-governance-real-registry.test.js`；
+  通用规则测试使用 sandbox fixture，只读审计不得写真实控制面。
+
 ## 适用范围
 
 `bin/loopx-flow`、`scripts/**/*.sh`、`skills/**/*.{js,sh}` 以及新增测试。平台差异
