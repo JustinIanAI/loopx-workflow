@@ -68,17 +68,37 @@ test('Mock T4: ordinary Git repo without local/default registry fails without sy
   assert.equal(fs.existsSync(s.registry), false);
 }));
 
-test('Mock T4: linked worktree without registry never falls back to main/global registry', () => sandbox(s => {
+test('Mock T4: linked worktree with canonical main registry syncs through the main registry', () => sandbox(s => {
   const linked = path.join(s.dir, 'linked');
   execFileSync('git', ['worktree', 'add', '-qb', 'linked-test', linked], { cwd: s.dir, stdio: 'pipe' });
   const before = snapshot(s.globalRegistry);
   const mainBefore = snapshot(s.registry);
   const r = s.run([], linked);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /同步完成/);
+  const syncs = s.calls().filter(a => a.includes('sync-global'));
+  assert.equal(syncs.length, 1, JSON.stringify(s.calls()));
+  const at = syncs[0].indexOf('--registry');
+  assert.notEqual(at, -1, 'sync-global must receive --registry: ' + JSON.stringify(syncs[0]));
+  assert.equal(fs.realpathSync(syncs[0][at + 1]), fs.realpathSync(s.registry), 'linked worktree must bind the main checkout registry');
+  assert.equal(s.calls().filter(a => a.includes('bootstrap')).length, 0);
+  assert.equal(fs.existsSync(path.join(linked, '.loopx/registry.json')), false, 'no worktree shadow registry');
+  assert.equal(snapshot(s.registry), mainBefore, 'main registry is only read');
+  assert.equal(snapshot(s.globalRegistry), before, 'host/sandbox global registry untouched by mock');
+}));
+
+test('Mock T4: linked worktree fails closed when canonical main registry is missing', () => sandbox(s => {
+  const linked = path.join(s.dir, 'linked');
+  execFileSync('git', ['worktree', 'add', '-qb', 'linked-missing', linked], { cwd: s.dir, stdio: 'pipe' });
+  fs.unlinkSync(s.registry);
+  const before = snapshot(s.globalRegistry);
+  const r = s.run([], linked);
   assertBlocked(r, s.calls(), s.globalRegistry, before);
-  assert.match(r.stderr, /worktree/);
+  assert.match(r.stderr, /FAIL-CLOSED/);
+  assert.match(r.stderr, /项目 registry 缺失/);
   assert.equal(s.calls().length, 0, 'do not probe defaults in a linked worktree');
-  assert.equal(fs.existsSync(path.join(linked, '.loopx')), false);
-  assert.equal(snapshot(s.registry), mainBefore);
+  assert.equal(fs.existsSync(path.join(linked, '.loopx/registry.json')), false, 'no worktree shadow registry');
+  assert.equal(snapshot(s.registry), null, 'main registry must not be created');
 }));
 
 test('Mock T4: non-Git directory fails without native calls or registry creation', () => sandbox(s => {
@@ -161,27 +181,54 @@ for (const explicit of [false, true]) {
   }, true));
 }
 
-for (const context of ['linked worktree', 'non-Git directory']) {
-  test(`Real T4: ${context} is blocked and cannot bootstrap or modify registries`, { skip: realSkip }, () => sandbox(s => {
-    let cwd;
-    if (context === 'linked worktree') {
-      cwd = path.join(s.dir, 'linked');
-      execFileSync('git', ['worktree', 'add', '-qb', 'real-linked-test', cwd], { cwd: s.dir, stdio: 'pipe' });
-    } else {
-      cwd = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sync-real-non-git-'));
-    }
-    try {
-      const sourceBefore = snapshot(s.registry);
-      const targetBefore = snapshot(s.globalRegistry);
-      const r = s.run([], cwd);
-      assert.equal(r.status, 1, r.stdout + r.stderr);
-      assert.match(r.stderr, context === 'linked worktree' ? /worktree/ : /不是 Git 仓库/);
-      assert.doesNotMatch(r.stdout, /同步完成/);
-      assert.equal(snapshot(s.registry), sourceBefore);
-      assert.equal(snapshot(s.globalRegistry), targetBefore);
-      assert.equal(fs.existsSync(path.join(cwd, '.loopx')), false);
-    } finally {
-      if (context === 'non-Git directory') fs.rmSync(cwd, { recursive: true, force: true });
-    }
-  }, true));
-}
+test('Real T4: linked worktree syncs from the canonical main registry', { skip: realSkip }, () => sandbox(s => {
+  const source = seedReal(s);
+  const linked = path.join(s.dir, 'linked');
+  execFileSync('git', ['worktree', 'add', '-qb', 'real-linked-ok', linked], { cwd: s.dir, stdio: 'pipe' });
+  const before = snapshot(s.registry);
+  const r = s.run([], linked);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /同步完成/);
+  const target = JSON.parse(snapshot(s.globalRegistry));
+  assert.deepEqual(target.goals.map(g => g.id).sort(), ['sync-real-a', 'sync-real-b']);
+  for (const goal of target.goals) {
+    const original = source.goals.find(g => g.id === goal.id);
+    assert.equal(goal.state_file, original.state_file);
+    assert.equal(goal.project_id, original.project_id);
+    assert.equal(fs.realpathSync(goal.source_registry), fs.realpathSync(s.registry));
+    assert.ok(fs.existsSync(path.resolve(s.dir, goal.state_file)), JSON.stringify(goal));
+  }
+  assert.equal(snapshot(s.registry), before, 'source registry remains unchanged');
+  assert.equal(fs.existsSync(path.join(linked, '.loopx/registry.json')), false, 'no worktree shadow registry');
+}, true));
+
+test('Real T4: linked worktree fails closed when canonical main registry is missing', { skip: realSkip }, () => sandbox(s => {
+  seedReal(s);
+  const linked = path.join(s.dir, 'linked');
+  execFileSync('git', ['worktree', 'add', '-qb', 'real-linked-missing', linked], { cwd: s.dir, stdio: 'pipe' });
+  fs.unlinkSync(s.registry);
+  const before = snapshot(s.globalRegistry);
+  const r = s.run([], linked);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /FAIL-CLOSED/);
+  assert.match(r.stderr, /项目 registry 缺失/);
+  assert.doesNotMatch(r.stdout, /同步完成/);
+  assert.equal(snapshot(s.registry), null, 'main registry must not be created');
+  assert.equal(fs.existsSync(path.join(linked, '.loopx/registry.json')), false, 'no worktree shadow registry');
+  assert.equal(snapshot(s.globalRegistry), before, 'global target receives zero writes');
+}, true));
+
+test('Real T4: non-Git directory is blocked and cannot bootstrap or modify registries', { skip: realSkip }, () => sandbox(s => {
+  const cwd = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sync-real-non-git-'));
+  try {
+    const sourceBefore = snapshot(s.registry);
+    const targetBefore = snapshot(s.globalRegistry);
+    const r = s.run([], cwd);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /不是 Git 仓库/);
+    assert.doesNotMatch(r.stdout, /同步完成/);
+    assert.equal(snapshot(s.registry), sourceBefore);
+    assert.equal(snapshot(s.globalRegistry), targetBefore);
+    assert.equal(fs.existsSync(path.join(cwd, '.loopx')), false);
+  } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+}, true));
