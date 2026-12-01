@@ -85,6 +85,16 @@ README 不再重复管线细则。`docs/guides/loopx-workflow-architecture.html`
 
 ---
 
+## 独立同步全局 registry
+
+```bash
+./bin/loopx-flow sync                       # 同步所选源 registry 的全部 Goal
+./bin/loopx-flow sync --goal-id order-pay-goal
+./bin/loopx-flow --registry "path with spaces/registry.json" sync
+```
+
+未指定 Goal 时不从当前分支推断。入口复用现有 `sync-global` 同步与三次尝试；成功退出 0，缺少 LoopX/registry 或持续同步失败退出 1，并给出修复与重跑指引。参数缺值、重复或未知参数退出 2，不发起同步。`sync --help` 无需 LoopX 或 registry。此命令不执行 feature、审批或合入流程。
+
 ## 📂 Feature 资产胶囊结构与审阅看板
 
 每个特性的执行资产仍在 `specs/features/<feature-name>/`。产品需求不在这些文件里。
@@ -115,3 +125,5 @@ README 不再重复管线细则。`docs/guides/loopx-workflow-architecture.html`
 - **[LoopX](https://github.com/loopx-project/loopx)**：长程自主研发底座与原生能力引擎（提供 `change-quality`, `pr-review`, `task-lease` 等生产级 Capabilities）。
 - **[Aegis](https://github.com/GanyuanRan/Aegis)**：第一性原理复杂度治理与防熵增方法论（提供 `delete-first`、复杂度极小化与四重实测思想）。
 - **[Open Code Review](https://github.com/alibaba/open-code-review)**：阿里巴巴开源的跨模型深度代码审查与静态审计引擎（阿里 OCR CLI）。
+
+独立 `loopx-flow sync` 仅在原生 `ok=true`、非 `skipped`、目标列表有效且包含所请求 Goal 时打印同步完成（无参允许空列表）；原生 `skipped=true` 明确提示未执行同步并返回 1，不重试。stdout 单独解析 JSON，stderr 警告保留且不污染成功/skipped 判定。默认 registry 解析保持 ADR-0024；该判定不改变 feature/approve/merge 的共享同步行为。
