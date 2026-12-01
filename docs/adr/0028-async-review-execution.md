@@ -32,7 +32,7 @@ Stage 1 实现先于本 ADR 合入的时序是治理例外，单列见「治理�
 
 ### 决策 3：完成标记与发布判据
 
-- 「完成」只有一种判据：`.loopx/cache/reviews/<pr>@<head>.json` 存在，且 `cache.schema_version === "loopx_flow_review_cache_v1"`、`native_check.ok === true`、`result_payload.schema_version === "pull_request_review_result_v1"`。其中 `loopx_flow_review_cache_v1` 与 `authentic-review.js:118` 的缓存读取前置校验对齐，缺该字段的旧 v0 缓存一律视为 cache miss。句柄 `artifact` 在 `published` 时指向该绝对路径，未完成时为 `null`。
+- 「完成」只有一种判据：`.loopx/cache/reviews/<pr>@<head>.json` 存在，且 `cache.schema_version === "loopx_flow_review_cache_v1"`、`native_check.ok === true`、`result_payload.schema_version === "pull_request_review_result_v1"`。其中 `loopx_flow_review_cache_v1` 与 `loadReviewArtifact`（`authentic-review.js:132`）的缓存读取前置校验对齐（常量在 `authentic-review.js:78`），缺该字段的旧 v0 缓存一律视为 cache miss。句柄 `artifact` 在 `published` 时指向该绝对路径，未完成时为 `null`。
 - `published` 只允许出现在 `persistReviewArtifact` 成功之后；任何失败路径不得写 `published`，也不得发布评论。
 
 **完成标记读取约定（供调用方/外部轮询使用）**：
@@ -92,7 +92,7 @@ Stage 1 实现先于本 ADR 合入的时序是治理例外，单列见「治理�
 
 1. **设计同步**：`docs/design/loopx-workflow-design.md` §3.1 补 `--async/--status/--resume` 语义，新增 §8.4（标注 Stage 2 为目标态），§9 资产补 `.loopx/jobs/`，§10 失败矩阵补异步作业行。
 2. **REQ 回写**：`docs/prd/loopx-workflow.md` 的 `REQ-REVIEW-5` 承接异步作业契约与完成判据。
-3. **完成判据恢复**：补回 `cache.schema_version === "loopx_flow_review_cache_v1"`，与 `authentic-review.js:118` 对齐。
+3. **完成判据恢复**：补回 `cache.schema_version === "loopx_flow_review_cache_v1"`，与 `loadReviewArtifact`（`authentic-review.js:132`）对齐。
 4. **编号归位**：本 ADR 使用 `0028`，不复用已被可靠性 ADR 占用的 `0017`。
 5. **Owner 签核**：ADR 状态为 `Accepted`，由 Owner 在 PR 上发布 `adr-accepted: docs/adr/0028-async-review-execution.md` + 新 head 的授权评论，并在 Gate2 一并签核本例外。
 
@@ -101,6 +101,7 @@ Stage 1 实现先于本 ADR 合入的时序是治理例外，单列见「治理�
 - 本例外的范围**仅限 Stage 1**。Stage 2（`--async/--status/--resume`、作业句柄、detach）不得援引本节先行，必须按正常顺序落地：本 ADR Accepted → 设计 §8.4 定稿 → PR #137 实现并合入。
 - 本 ADR **不据此追认后续同类例外**：任何新的「实现先于决策」都必须走正常顺序（ADR → PRD/设计 → 实现），不得引用本节作为先例。
 - 本节不改变 ADR-0017（可靠性，Proposed）的效力，也不把其提案项追认为已实现。
+- **#137 收口约束**：PR #137 合入前必须 rebase 于本 ADR 之上，删除其分支内的 `docs/adr/0017-async-review-execution.md` 与 `docs/adr/0027-async-review-job.md`，并把 design/PRD 指针改指 ADR-0028。
 
 ## 否决
 
