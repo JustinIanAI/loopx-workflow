@@ -93,7 +93,7 @@
 6. `loopx-flow pr create --issue <id> --goal-id issue-<id>-goal` 生成带 `loopx-meta` 与 `loopx-impact` 的 PR；按 `authorization_mode` 走 Gate2（Mode A 非作者 Approve / Mode B `release-approve`）后，由 `loopx-flow merge <pr_id> --goal-id issue-<id>-goal` 合并核销。
 7. 禁止网页合入后补账；已网页合入只做审计告警，不宣称 `loopx-flow merge` 已执行。
 
-`scripts/fast-fix-push.sh` 仅保留为受控的分支+PR 快捷方式，不得直推 `main`、不得绕过 Gate2/Receipt；Fast-Path 不再是独立管线。
+`scripts/fast-fix-push.sh` 仅保留为受控的分支+PR 快捷方式，不得直推 `main`、不得绕过 Gate2/Receipt；Fast-Path 不再是独立管线。其 `fast-fix/issue-<id>` 分支与 `fix/issue-<id>` 同口径：`check`/`merge`/`pr update --issue` 都识别该前缀，脚本产物缺 `loopx-impact` 或严格收据时 merge fail-closed。
 
 ---
 

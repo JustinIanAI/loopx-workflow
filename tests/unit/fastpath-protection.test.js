@@ -145,6 +145,7 @@ test('1. fast-fix-push.sh 不得直推 main，也不得自动合并', () => {
   assert.strictEqual(content.includes('gh pr merge'), false, '不得包含 gh pr merge');
   assert.strictEqual(content.includes('--auto'), false, '不得包含 --auto');
   assert.strictEqual(content.includes('gh pr create'), true, '必须通过 gh pr create 创建 PR');
+  assert.strictEqual(content.includes('loopx-flow pr update'), true, '必须提示补齐 loopx-impact 标记，避免 fast-fix 分支绕过 Issue 交付义务');
 });
 
 test('2. setup-branch-protection.sh 存在、可执行且无 eval', () => {
