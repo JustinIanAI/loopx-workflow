@@ -647,6 +647,14 @@ function setupCliWorkspace(sandboxRoot) {
   execFileSync('git', ['push', '-q', '-u', 'origin', 'main'], { cwd: repoDir });
   execFileSync('git', ['remote', 'set-head', 'origin', '-a'], { cwd: repoDir });
 
+  const registryPath = path.join(repoDir, '.loopx', 'registry.json');
+  fs.mkdirSync(path.dirname(registryPath), { recursive: true });
+  fs.writeFileSync(registryPath, JSON.stringify({
+    schema_version: '0.1',
+    common_runtime_root: path.join(repoDir, '.loopx-runtime'),
+    goals: [],
+  }, null, 2) + '\n');
+
   return {
     repoDir,
     mockBinDir,
@@ -656,7 +664,7 @@ function setupCliWorkspace(sandboxRoot) {
     ghPrViewFile,
     ghCallsLog,
     loopxCallsLog,
-    registryPath: path.join(repoDir, '.loopx', 'registry.json'),
+    registryPath,
   };
 }
 

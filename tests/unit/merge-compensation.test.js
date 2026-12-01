@@ -5,14 +5,17 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execSync } = require('node:child_process');
-const { withoutRepoConfig } = require('./helpers/repo-isolation');
+const { createHermeticRepo } = require('./helpers/hermetic-repo');
 
-const PROJECT_ROOT = path.resolve(__dirname, '../..');
+const sandbox = createHermeticRepo({ prefix: 'merge-comp-', config: 'none' });
+const PROJECT_ROOT = sandbox.root;
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const MOCK_BIN = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-mock-bin-merge-comp-'));
 process.on('exit', () => { try { fs.rmSync(MOCK_BIN, { recursive: true, force: true }); } catch (_) {} });
 const CALLS = path.join(MOCK_BIN, 'calls.log');
 const TEST_REGISTRY = path.join(MOCK_BIN, 'registry.json');
+
+test.after(() => sandbox.cleanup());
 
 function setupMocks() {
   fs.rmSync(MOCK_BIN, { recursive: true, force: true });
@@ -60,7 +63,7 @@ function cleanup(feature) {
 
 function runMerge(pr, feature, envExtra = {}) {
   const env = {
-    ...process.env,
+    ...sandbox.env,
     PATH: `${MOCK_BIN}:${process.env.PATH}`,
     CALLS,
     LOOPX_REGISTRY: TEST_REGISTRY,
@@ -102,7 +105,7 @@ test('2. OPEN + APPROVED: normal merge then archive', () => {
   const feature = 'merge-comp-test-b';
   cleanup(feature); setupMocks(); makeFeature(feature);
   try {
-    const r = withoutRepoConfig(() => runMerge(502, feature, { PR_STATE: 'OPEN', PR_DECISION: 'APPROVED' }));
+    const r = runMerge(502, feature, { PR_STATE: 'OPEN', PR_DECISION: 'APPROVED' });
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     const calls = fs.readFileSync(CALLS, 'utf8');
     assert.match(calls, /pr merge/);
@@ -161,12 +164,34 @@ test('7. OPEN without APPROVED: fail before merge', () => {
   const feature = 'merge-comp-test-g';
   cleanup(feature); setupMocks(); makeFeature(feature);
   try {
-    const r = withoutRepoConfig(() => runMerge(507, feature, { PR_STATE: 'OPEN', PR_DECISION: 'CHANGES_REQUESTED' }));
+    const r = runMerge(507, feature, { PR_STATE: 'OPEN', PR_DECISION: 'CHANGES_REQUESTED' });
     assert.strictEqual(r.status, 1, r.stdout + r.stderr);
     assert.match(r.stderr + r.stdout, /尚未在 GitHub 获得人类 APPROVED/);
     const calls = fs.readFileSync(CALLS, 'utf8');
     assert.doesNotMatch(calls, /pr merge/);
   } finally { cleanup(feature); }
+});
+
+test('7b. 生产环境不能用 LOOPX_WORKFLOW_CONFIG 缺失路径旁路 Gate2 授权', () => {
+  const feature = 'merge-comp-test-p1';
+  cleanup(feature); setupMocks(); makeFeature(feature);
+  const cfg = path.join(PROJECT_ROOT, 'loopx-workflow.config.json');
+  fs.writeFileSync(cfg, JSON.stringify({
+    schema_version: 'loopx_workflow_config_v0',
+    authorization_mode: 'single_owner',
+    single_owner_risk_acceptance: { accepted_by: 'owner', accepted_at: '2026-01-01T00:00:00Z' },
+  }, null, 2));
+  try {
+    const r = runMerge(515, feature, {
+      PR_STATE: 'OPEN',
+      PR_DECISION: 'APPROVED',
+      LOOPX_WORKFLOW_CONFIG: '/nonexistent/loopx-workflow.config.json',
+      NODE_TEST_CONTEXT: '',
+    });
+    assert.notStrictEqual(r.status, 0, '配置重定向缺失不得退回 legacy merge');
+    assert.doesNotMatch(r.stdout + r.stderr, /GitHub 审查决议确认: APPROVED/,
+      '生产路径不得跳过 authorization_mode 校验');
+  } finally { cleanup(feature); fs.rmSync(cfg, { force: true }); }
 });
 
 test('8. P0-B：真实 git-sync 归档先 pull main 再 git mv，远端拦截直推 main 时自动建 chore/archive PR 且不留双份目录', () => {

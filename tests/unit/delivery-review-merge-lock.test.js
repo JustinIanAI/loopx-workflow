@@ -4,14 +4,16 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execSync } = require('node:child_process');
+const { createHermeticRepo } = require('./helpers/hermetic-repo');
 
-const PROJECT_ROOT = path.resolve(__dirname, '../..');
+const sandbox = createHermeticRepo({ prefix: 'review-lock-' });
+const PROJECT_ROOT = sandbox.root;
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 // issue #8：测试临时工件必须隔离在 os.tmpdir()+mkdtemp，禁止共享 /tmp 固定文件名。
 const TEST_TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-review-lock-'));
 const MOCK_BIN_DIR = path.join(TEST_TMP_DIR, 'mock-bin');
 const MOCK_COMMENT_LOG = path.join(TEST_TMP_DIR, 'last-mock-pr-comment.txt');
-after(() => fs.rmSync(TEST_TMP_DIR, { recursive: true, force: true }));
+after(() => { fs.rmSync(TEST_TMP_DIR, { recursive: true, force: true }); sandbox.cleanup(); });
 
 function setupMockGh(options = {}) {
   if (!fs.existsSync(MOCK_BIN_DIR)) {
@@ -125,7 +127,7 @@ test('1. Native Five-Section Review: loopx-flow review must render loopx pr-revi
   setupMockGh({ reviewDecision: 'APPROVED' });
 
   const testEnv = {
-    ...process.env,
+    ...sandbox.env,
     PATH: `${MOCK_BIN_DIR}:${process.env.PATH}`
   };
 
