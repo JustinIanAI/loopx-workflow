@@ -1,5 +1,7 @@
 # ADR
 
+- **日期**：2026-12-01
+
 产品行为的增量只放这里。一份 ADR 修订 [产品 PRD](../prd/loopx-workflow.md) 里的 `REQ-*`；若命令、失败条件或不变量变了，同时修订 [详细设计](../design/loopx-workflow-design.md)。
 
 Feature 胶囊的 `01-decisions.md` 只记录该胶囊怎么实现，并链接到相关 ADR。不要在胶囊里新写一套产品决策。
@@ -12,6 +14,11 @@ Feature 胶囊的 `01-decisions.md` 只记录该胶囊怎么实现，并链接�
 
 ```markdown
 # ADR-NNNN：标题
+
+- **状态**：Proposed | Accepted | Superseded by ADR-MMMM
+- **日期**：YYYY-MM-DD
+
+## 背景
 
 - **状态**：Proposed | Accepted | Superseded by ADR-MMMM
 - **日期**：YYYY-MM-DD
