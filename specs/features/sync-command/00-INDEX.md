@@ -6,6 +6,7 @@
 - Goal：`sync-command-goal`；范围仍为 GitHub #6 第 4 项。
 - 历史 Gate1：Owner 评论绑定 c221adc / d80a1e…76fb6；7ae9c19 记录正式审批。历史记录保留；新契约 DRAFT，待重新授权。
 - 按用户要求：修复验证后正常提交推送、验证 CI、发布新 prepare；不代签、不自动批准、不合并。
+- 2026-12-01：AC-4 / T4 按 `REQ-CONTRACT-LOCK-1` + ADR-0027 修订——linked worktree 绑定 canonical 主 checkout registry，canonical 存在则正常同步、缺失才 fail-closed；契约实质变更需 Owner 重签 Gate1，当前 head 与 SHA 以 PR 最新准备评论为准。
 
 ## 审阅顺序
 

@@ -25,3 +25,9 @@
 ## 2026-12-01 结果校验修订（待 Owner）
 
 仅 cmd_sync 校验非空白字符串且唯一的目标 ID 列表，并核对指定 Goal 的精确成员关系；无参可返回空列表。stdout JSON 与 stderr 诊断分离，带警告的 skipped 不重试。503 测试用 t.after 清理 repo/sandbox。按用户授权提交推送后重新 prepare，不复用旧批准。
+
+## 2026-12-01 linked worktree registry 对齐（待 Owner 重签）
+
+取舍：接受主干口径，不给 `sync` 开例外。`REQ-CONTRACT-LOCK-1` 已把 registry 求值写死为四级顺序并点名 [ADR-0027](../../../docs/adr/0027-canonical-project-registry-for-linked-worktrees.md)（决策 2/5：「linked worktree 使用 canonical 主 checkout 的项目 registry；canonical 文件缺失时直接 fail-closed」）。该文本随 PR #134 于 2026-12-01T07:12Z 合入 `main`，**晚于**本胶囊 Gate1 签署（06:30Z），因此原 AC-4 / T4 的「linked worktree 必须 exit 1」断言被主干产品需求取代。改为「canonical 存在则正常同步、缺失才 fail-closed」，`sync` 与 feature/approve/merge 同源。
+
+否决「在 `cmd_sync` 里对 linked worktree 提前 fail-closed」：那会让 `sync` 成为唯一不遵守 ADR-0027 的命令，属于堆砌第 4 套兜底层。本次不改 `lib/paths.sh`、不改 ADR-0027 状态（治理缺口见 GitHub #148）；契约实质变更需新的 Gate1，旧授权仅覆盖旧版本。

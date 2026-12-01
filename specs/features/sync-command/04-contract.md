@@ -2,7 +2,16 @@
 
 - **Contract-Status**: DRAFT (Reapproval Required)
 - 历史授权保留：Owner 的 gate=1 绑定 `c221adc0028a9f8671ad230c2861d4f454c0b304` / `d80a1e64e97730f058ecf867b50d92332d0d1ba21671d2858beadd4e42676fb6`；`7ae9c19` 落盘旧审批。本次新修订未获授权，不清除旧评论或 user_gate。
-- 引用：REQ-FACADE-1、REQ-FACADE-2、REQ-FAILCLOSED-1；ADR-0003、ADR-0007、ADR-0009。
+- 引用：REQ-FACADE-1、REQ-FACADE-2、REQ-FAILCLOSED-1、REQ-CONTRACT-LOCK-1；ADR-0003、ADR-0007、ADR-0009、ADR-0024、ADR-0027。
+
+## 2026-12-01 修订：linked worktree registry 对齐主干（待 Owner 重签）
+
+本胶囊原 AC-4 / T4 断言「linked worktree 缺本地 registry 即 exit 1」，那是 Gate1 签署（2026-12-01T06:30Z）时的正确行为。此后 `REQ-CONTRACT-LOCK-1` 与 [ADR-0027](../../../docs/adr/0027-canonical-project-registry-for-linked-worktrees.md)（决策 2/5）已随 PR #134 于 2026-12-01T07:12Z 合入 `main`，把 registry 求值固化为四级顺序，并点名 linked worktree 使用 canonical 主 checkout 的项目 registry、canonical 缺失才 fail-closed。主干产品需求晚于签署时间，故本契约随之修订：`sync` 与其它命令同源，不设例外。
+
+- linked worktree 绑定 canonical 主 checkout 的 `<main>/.loopx/registry.json`；
+- canonical registry 存在 → 正常同步，argv 必须带 `--registry <main>/.loopx/registry.json`，不得在 worktree 内生成 `.loopx/registry.json` 影子，不得 bootstrap；
+- canonical registry 缺失 → exit 1，零 `sync-global`、零 `bootstrap`，不新建任何 registry（含 worktree 影子与全局）；
+- 显式 `--registry` / `LOOPX_REGISTRY` 仍最优先；普通非 linked 仓库保持 ADR-0024 运行时回退。
 
 ## 拟冻结 TypeScript 签名与断言不变量
 
@@ -45,7 +54,7 @@ interface SyncCommandContract {
 - `sync --goal-id <gid>`：仅接受一次分离形式；非空、非全空白、不得以 `-` 开头。其他合法字符串整体传递，存在性由 LoopX 裁决。
 - 独立 `sync --help` 或 `sync -h`：exit 0，不要求 registry/loopx，不调用底层。与其他参数混用视为错误。
 - 缺值、空值、重复 --goal-id、未知参数（含 --goal-id=...）、位置参数、多余参数：stderr 给原因和 usage，exit 2，不同步。
-- 缺 loopx、非 Git 目录、显式 registry 不存在、linked worktree 无本地且无显式 registry：exit 1，无同步或 bootstrap。普通 Git 仓库默认缺本地 registry 时保留 ADR-0024 原生运行时回退；回退不可用则 exit 1。
+- 缺 loopx、非 Git 目录、显式 registry 不存在、linked worktree 的 canonical registry 缺失：exit 1，无同步或 bootstrap。registry 求值遵循 REQ-CONTRACT-LOCK-1 的四级顺序（ADR-0024 / ADR-0027）：① 显式 `--registry` / `LOOPX_REGISTRY` 最优先（路径不存在即非 0，不再回退）；② linked worktree 绑定 canonical 主 checkout 的 `<main>/.loopx/registry.json`，与其它命令同源，`sync` 不允许存在例外，canonical 存在即正常同步、缺失直接 fail-closed；③ 本地 `.loopx/registry.json`；④ 非 linked worktree 本地缺失时保留 ADR-0024 原生运行时回退，回退不可用则 exit 1。
 - `--registry <path>` / LOOPX_REGISTRY 遵循已有优先级，经 run_loopx 数组传递；含空格路径保持一个参数。
 - 原生 skipped=true：exit 1，stderr 明确未执行同步并保留原生原因，无完成摘要，不重试、不回滚。
 - 原生 exit 0 但结果无效（含 ok=false、非数组目标列表、非字符串/空白 ID、重复 ID，或指定 Goal 未出现在列表）：按失败处理；不允许空输出假成功。
@@ -58,7 +67,7 @@ interface SyncCommandContract {
 | Story-1 | AC-1 | 无参仅调用 sync-global，不猜测 Goal | T1 |
 | Story-1 | AC-2 | 显式 Goal 与 registry argv 精确且不拆空格 | T2 |
 | Story-1 | AC-3 | 错参 exit 2，零底层调用，help exit 0 | T3 |
-| Story-1 | AC-4 | 缺 CLI、无可解析 registry、linked worktree 缺 registry、非 Git：exit 1，零同步，无 bootstrap；默认解析沿用 ADR-0024 | T4 |
+| Story-1 | AC-4 | 缺 CLI、无可解析 registry、linked worktree 的 canonical registry 缺失、非 Git：exit 1，零同步，无 bootstrap；linked worktree 绑定 canonical 主 registry（REQ-CONTRACT-LOCK-1 / ADR-0027），canonical 存在则正常同步且不产生 worktree 影子 registry；普通非 linked 仓库默认解析沿用 ADR-0024 | T4 |
 | Story-1 | AC-5 | 首败后成功 exit 0；连续三败 exit 1，保留诊断，无成功提示 | T5 |
 | Story-1 | AC-6 | 文档、usage 一致，生命周期/审批旧流程回归通过 | T6 |
 | Story-1 | AC-7 | 默认/CLI/环境指定全局源及其他原生 skipped：exit 1，明确未同步和原因，无完成摘要，仅一次调用；无效列表或指定 Goal 缺失不得假成功，警告不污染 JSON | T7 |
@@ -69,7 +78,7 @@ interface SyncCommandContract {
 - T1：隔离 Git 仓库中运行真实 bin/loopx-flow，在 feature 与普通分支分别无参执行；记录 mock loopx argv，断言无 Goal 及无额外控制命令。
 - T2：指定 Goal、带空格 registry、LOOPX_REGISTRY、显式覆盖环境；逐元素比较 argv。使用 helper 的唯一临时目录并 finally 清理，隔离 HOME/global registry，验证宿主指纹未改。
 - T3：缺值、空/全空白值、后接 flag、重复（相同/不同值）、未知/多余/位置参数/等号形式、help 混用的参数矩阵；独立 -h/--help 在无 registry/loopx 时通过。错误所有 mock 调用为零。
-- T4：无 loopx 的受控 PATH；普通 Git 仓库清空 LOOPX_REGISTRY 且本地/运行时 registry 不存在；真实 git worktree add 创建附属 worktree（主仓有 registry）而不设置显式路径；仓库外非 Git 目录。断言 exit 1、零 sync-global/零 bootstrap、无新 registry，主仓/目标不变。
+- T4：无 loopx 的受控 PATH；普通 Git 仓库清空 LOOPX_REGISTRY 且本地/运行时 registry 不存在；仓库外非 Git 目录：断言 exit 1、零 sync-global/零 bootstrap、无新 registry，主仓/目标不变。真实 `git worktree add` 创建附属 worktree 且不设显式路径，按 ADR-0027 分两支：(a) canonical `<main>/.loopx/registry.json` 存在 → exit 0，`sync-global` 恰好一次且 argv 的 `--registry` 指向主仓 `.loopx/registry.json`，零 `bootstrap`，worktree 内不生成 `.loopx/registry.json` 影子，主 registry 与宿主 global 指纹不变（Real 分支另核对目标内容的 Goal ID / `state_file` / `project_id` / `source_registry`）；(b) canonical registry 缺失 → exit 1、零 `sync-global`/零 `bootstrap`，worktree 与主仓都不新建 registry，Real 分支核对全局目标零写入。依据 REQ-CONTRACT-LOCK-1 与 ADR-0027 决策 2/5：本胶囊原「linked worktree 必须 exit 1」的断言已被 2026-12-01 合入 `main` 的主干需求取代，`sync` 不保留例外。
 - T5：mock 跨进程记录尝试：首败后二次成功、第三次成功、三次全败；诊断含最后输出，最终失败无完成摘要。不把底层 exit 7 承诺为门面 exit 7，门面统一 exit 1。
 - T6：既有 fail-closed-remediation / merge-compensation / workflow / path 隔离测试 + 全量 `npm run typecheck && npm run lint && npm run build && npm run test`。仅有 mock 通过不能声称真实跨 registry 验证；真实 canary 若执行须用隔离 HOME/registry 并清理，不能碰宿主全局 registry。
 
