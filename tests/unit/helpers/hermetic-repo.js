@@ -79,6 +79,19 @@ function createHermeticRepo(options = {}) {
       // Local clones can omit origin/HEAD; tests that need it set their own
       // explicit base refs, so this is best-effort.
     }
+    try {
+      const remoteRefs = execFileSync('git', [
+        '-C', root, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin',
+      ], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
+      const preferred = remoteRefs.find((ref) => ref === 'refs/remotes/origin/main')
+        || remoteRefs.find((ref) => ref === 'refs/remotes/origin/master')
+        || remoteRefs[0];
+      if (preferred) {
+        execFileSync('git', ['-C', root, 'symbolic-ref', 'refs/remotes/origin/HEAD', preferred], { stdio: 'ignore' });
+      }
+    } catch (_) {
+      // The test can still pass an explicit base ref when no remote refs exist.
+    }
     const branch = options.branch || `test/hermetic-${process.pid}-${sequence}`;
     execFileSync('git', ['-C', root, 'checkout', '-q', '-B', branch, head], { stdio: 'ignore' });
     execFileSync('git', ['-C', root, 'config', 'user.email', 'hermetic@example.com'], { stdio: 'ignore' });
