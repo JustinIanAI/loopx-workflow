@@ -18,10 +18,13 @@
  *   4. Negative fail-closed behavior: missing `--output-dir`, unknown arguments,
  *      `--output-dir` inside the disposable sandbox, and a dirty source workspace
  *      all exit non-zero without leaving sandbox residue.
- *   5. Proof binding (ADR-0011 decision 5): `scope_fingerprint` / `source_dirty` /
- *      `contract_revision` are present (content-addressed, stable across
- *      squash/merge), and `overall_status` is derived from steps (missing
- *      `loopx 2.3.x` can never report `passed`).
+ *   5. Proof binding (ADR-0011 decision 5): `scope_fingerprint` / `bound_head` /
+ *      `bound_tree` / `source_dirty` / `contract_revision` are present
+ *      (content-addressed, stable across squash/merge), and `overall_status` is
+ *      derived from steps (missing `loopx 2.3.x` can never report `passed`).
+ *      The freshness guard is tree-bound (`test 7`) with `contract_revision` as a
+ *      hard red criterion, and `npm run prove:freshness` is the delivery-time
+ *      command (TRE-174 SCOPE-WIDE layered gate).
  *   6. Coverage split (PR #75 R8): the Gate 1 steps (3/4) run on the Contract
  *      Fake and must stay `passed` even when the host has no real loopx; only
  *      the real-loopx canary may degrade. An ad-hoc in-repo `--output-dir` is
@@ -38,6 +41,7 @@ const { spawnSync } = require('node:child_process');
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const HARNESS_DIR = path.join(PROJECT_ROOT, 'skills/verification-harness');
 const PROVE_SCRIPT = path.join(HARNESS_DIR, 'scripts/prove-cli-surface.js');
+const FRESHNESS_SCRIPT = path.join(PROJECT_ROOT, 'scripts/prove-freshness.js');
 const PROVE_MODULE = require(PROVE_SCRIPT);
 // Archive-aware proof locations: `loopx-flow merge` moves the capsule from
 // specs/features/<feature> to specs/archive/<feature>. Both are hard-coded
@@ -115,16 +119,20 @@ function outsideProofDirtyCount() {
 // tree (e.g. a PR head and its squash/merge result) yield an identical fingerprint,
 // while any real source change yields a different one (B1).
 //
+// `rev` defaults to HEAD but is parameterized (TRE-174) so the tree-bound
+// freshness guard can recompute a Proof's recorded `bound_head` tree instead of
+// the current working tree.
+//
 // H2 semantics are hard-coded here too (never imported from the module under
 // test): the fingerprint scope excludes the proof artifacts directory, everything
 // under `docs/**`, and every Markdown file. The contract `04-contract.md` is
 // bound separately by `contract_revision`, so a pure docs/non-contract-md change
 // must NOT invalidate code evidence.
-function independentScopeFingerprint(root) {
+function independentScopeFingerprint(root, rev = 'HEAD') {
   const emptyTree = spawnSync('git', ['-C', root, 'hash-object', '-t', 'tree', '/dev/null'], { encoding: 'utf8' });
   assert.strictEqual(emptyTree.status, 0, `git hash-object empty tree failed: ${emptyTree.stderr}`);
   const emptyTreeSha = emptyTree.stdout.trim();
-  const diffRes = spawnSync('git', ['-C', root, 'diff', '--no-color', '--binary', emptyTreeSha, 'HEAD', '--', '.', ...PROOF_ARTIFACTS_DIRS.map((rel) => `:(exclude)${rel}`), ':(exclude)docs/**', ':(exclude)*.md'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const diffRes = spawnSync('git', ['-C', root, 'diff', '--no-color', '--binary', emptyTreeSha, rev, '--', '.', ...PROOF_ARTIFACTS_DIRS.map((rel) => `:(exclude)${rel}`), ':(exclude)docs/**', ':(exclude)*.md'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   assert.strictEqual(diffRes.status, 0, 'independent git diff must succeed');
   return crypto.createHash('sha256').update(diffRes.stdout, 'utf8').digest('hex');
 }
@@ -482,6 +490,14 @@ test('6. Dirty source workspace fails closed; source binding matches the exact c
   const proof = JSON.parse(fs.readFileSync(path.join(cleanOut, 'cli-surface-proof.json'), 'utf8'));
   assert.ok(isHex64(proof.scope_fingerprint), 'Clean source copy Proof must bind a content-addressed scope_fingerprint');
   assert.strictEqual(proof.scope_fingerprint, PROVE_MODULE.sourceScopeFingerprint(sourceRoot), 'scope_fingerprint must bind the content-addressed source scope');
+  // D1 (TRE-174): the Proof records the exact commit whose tree it projects, so
+  // freshness is judged against that tree rather than whatever HEAD becomes.
+  assert.match(
+    typeof proof.bound_head === 'string' ? proof.bound_head : '',
+    /^[0-9a-f]{40,64}$/,
+    'Clean source copy Proof must record a full bound_head commit SHA'
+  );
+  assert.strictEqual(proof.bound_head, git(sourceRoot, ['rev-parse', 'HEAD']), 'bound_head must be the commit Prove ran on');
   assert.strictEqual(proof.source_dirty, false);
 
   const loopxFlowPath = path.join(sourceRoot, 'bin/loopx-flow');
@@ -500,7 +516,7 @@ test('6. Dirty source workspace fails closed; source binding matches the exact c
   assert.deepStrictEqual(residue, [], 'Dirty workspace rejection must not create sandbox residue');
 });
 
-test('7. Freshness guard: committed Proof binds to the content-addressed scope_fingerprint (independent Oracle)', (t) => {
+test('7. Freshness guard: committed Proof is tree-bound self-consistent (independent Oracle) and contract-bound (hard red)', (t) => {
   const proofPath = path.join(PROJECT_ROOT, PROOF_ARTIFACTS_DIR, 'cli-surface-proof.json');
   assert.strictEqual(fs.existsSync(proofPath), true, 'Committed Proof JSON must exist');
 
@@ -520,18 +536,56 @@ test('7. Freshness guard: committed Proof binds to the content-addressed scope_f
 
   const committed = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
 
-  // Independent Oracle (P4): recompute the content-addressed scope_fingerprint
-  // with raw `git` + `crypto` (empty-tree baseline), WITHOUT going through
-  // PROVE_MODULE.sourceScopeFingerprint. If the production binding definition
-  // were wrong (wrong pathspec, wrong baseline), this independent recomputation
-  // would disagree with the committed Proof and redden the guard.
-  const fingerprint = independentScopeFingerprint(PROJECT_ROOT);
+  // D1/D2 (TRE-174 SCOPE-WIDE layered gate): the Proof records `bound_head`, the
+  // exact commit it projects. The guard recomputes THAT tree — not the current
+  // working tree — so an unrelated non-Markdown source commit landing on `main`
+  // after the Proof was generated can no longer redden the shared test suite.
+  // A missing or malformed binding stays fail-closed (never a silent pass).
+  assert.match(
+    typeof committed.bound_head === 'string' ? committed.bound_head : '',
+    /^[0-9a-f]{40,64}$/,
+    'committed Proof must record a full bound_head commit SHA; rerun prove-cli-surface and commit the new artifact'
+  );
+  assert.match(
+    typeof committed.bound_tree === 'string' ? committed.bound_tree : '',
+    /^[0-9a-f]{40,64}$/,
+    'committed Proof must record the content-addressed bound_tree that survives squash merges'
+  );
+  // The recorded projection must resolve to a tree. `bound_head` is preferred; a
+  // squash merge discards the PR commits while keeping their tree identical, so
+  // `bound_tree` is the durable fallback that keeps `main` green after a merge.
+  // Neither resolving is fail-closed (never a silent pass).
+  const binding = PROVE_MODULE.resolveProofBindingTree(PROJECT_ROOT, committed);
+  assert.ok(
+    binding,
+    `committed Proof binding must resolve (bound_head=${committed.bound_head}, bound_tree=${committed.bound_tree}); an unresolvable binding cannot be judged fresh`
+  );
+
+  // Independent Oracle (P4): recompute the content-addressed scope_fingerprint of
+  // the RECORDED tree with raw `git` + `crypto` (empty-tree baseline), WITHOUT
+  // going through PROVE_MODULE.sourceScopeFingerprint. This is a real
+  // recomputation, not a field comparison: an edited `scope_fingerprint`
+  // (mutation A), a `bound_head` pointing at a different source tree (mutation C),
+  // or a wrong pathspec/baseline in the production definition all disagree here.
+  const fingerprint = independentScopeFingerprint(PROJECT_ROOT, binding.treeish);
 
   const contractPath = path.join(capsuleDirFor(PROJECT_ROOT), '04-contract.md');
   const contractRevision = crypto.createHash('sha256').update(fs.readFileSync(contractPath)).digest('hex');
 
-  assert.strictEqual(committed.scope_fingerprint, fingerprint, 'committed Proof scope_fingerprint is stale (independent Oracle mismatch); rerun prove-cli-surface and commit the new artifact');
-  assert.strictEqual(committed.contract_revision, contractRevision, 'committed Proof contract_revision is stale (independent Oracle mismatch); rerun prove-cli-surface and commit the new artifact');
+  assert.strictEqual(
+    committed.scope_fingerprint,
+    fingerprint,
+    'committed Proof scope_fingerprint does not match its own bound_head tree (tampered, or projected from a different tree); rerun prove-cli-surface and commit the new artifact'
+  );
+  // HARD RED (never softened by tree-bound self-consistency): the Proof must bind
+  // the CURRENT contract bytes. The contract lives in the repository, so this
+  // comparison is deterministic and independent of unrelated source drift. Archive
+  // dual resolution is already applied by capsuleDirFor().
+  assert.strictEqual(
+    committed.contract_revision,
+    contractRevision,
+    'committed Proof contract_revision is stale (independent Oracle mismatch); rerun prove-cli-surface and commit the new artifact'
+  );
 });
 
 test('8. Installed-but-unsupported loopx version reports verified_unreachable (never "not installed")', (t) => {
@@ -591,7 +645,13 @@ test('10. Ad-hoc in-repo --output-dir re-run is idempotent (untracked Proof neve
   }
 
   const scratchRoot = makeScratch('vh-prove-adhoc-');
-  const adHocOutDir = path.join(PROJECT_ROOT, 'specs/features/verification-harness', `.adhoc-proof-${process.pid}-${Date.now()}`);
+  // D7 (TRE-174): the old hard-coded `specs/features/verification-harness/.adhoc-proof-*`
+  // location pointed at a capsule directory that no longer exists on `main` (the
+  // capsule is archived). Keep the in-repo premise under test (that is the
+  // PR #75 risk-4 behavior), but allocate a unique disposable directory with
+  // mkdtempSync and always remove it in the `finally` below.
+  const adHocOutDir = fs.mkdtempSync(path.join(PROJECT_ROOT, '.adhoc-proof-'));
+  tempDirs.push(adHocOutDir);
   const env = {
     ...process.env,
     LOOPX_TMP_DIR: path.join(scratchRoot, 'loopx-tmp'),
@@ -623,7 +683,7 @@ test('10. Ad-hoc in-repo --output-dir re-run is idempotent (untracked Proof neve
   assert.strictEqual(fs.existsSync(adHocOutDir), false, 'ad-hoc output dir must be cleaned up by the test');
 });
 
-test('9. Freshness guard survives squash/merge (content-addressed scope_fingerprint, no false positive)', () => {
+test('9. Freshness guard survives squash/merge and unrelated source drift (tree-bound binding, no false positive)', () => {
   const scratchRoot = makeScratch('vh-prove-squash-');
   const sourceRoot = prepareSourceCopy(scratchRoot);
   const sourceScript = path.join(sourceRoot, 'skills/verification-harness/scripts/prove-cli-surface.js');
@@ -667,6 +727,27 @@ test('9. Freshness guard survives squash/merge (content-addressed scope_fingerpr
     committedFingerprint,
     'scope_fingerprint must be stable across squash/merge (content-addressed, not commit-SHA)'
   );
+
+  // 4. SCOPE-WIDE layered gate (TRE-174): an UNRELATED source commit landing after
+  //    the Proof was generated must NOT redden the tree-bound guard either. The
+  //    Proof still describes its own `bound_head` tree, so recomputing THAT tree
+  //    stays identical; the current HEAD tree genuinely drifted, which is exactly
+  //    what `npm run prove:freshness` reports as [STALE] at delivery time.
+  const boundHead = proof.bound_head;
+  assert.match(typeof boundHead === 'string' ? boundHead : '', /^[0-9a-f]{40,64}$/, 'Proof must record bound_head');
+  fs.appendFileSync(path.join(sourceRoot, 'lib/paths.js'), '\n// unrelated source drift after Prove\n');
+  commitAll(sourceRoot, 'feat: unrelated source change after Prove');
+  assert.strictEqual(
+    independentScopeFingerprint(sourceRoot, boundHead),
+    committedFingerprint,
+    'the Proof must stay self-consistent with its own bound_head tree after unrelated drift'
+  );
+  assert.notStrictEqual(
+    independentScopeFingerprint(sourceRoot),
+    committedFingerprint,
+    'the current HEAD tree must really differ, otherwise the drift regression above is vacuous'
+  );
+  assert.notStrictEqual(git(sourceRoot, ['rev-parse', 'HEAD']), boundHead, 'the drift commit must not be the bound_head');
 });
 
 // ── Stage A-R9 regressions ──────────────────────────────────────────────────
@@ -910,3 +991,89 @@ test('18. Step 4 covers ADR-0019 headless single_owner gate=1 authorization (no 
   assert.match(text, /independent/u, 'step 4 must keep the independent second-principal path');
 });
 
+// D3 (TRE-174 SCOPE-WIDE layered gate): `npm run prove:freshness` is the
+// delivery-time / scheduled-main freshness gate. It recomputes BOTH sides with
+// bare git — the recorded `scope_fingerprint` field is never trusted on its own —
+// and maps the outcome to exit 0 (fresh) / 1 ([STALE] + both heads) / 2
+// (indeterminate, fail-closed). An unset or tampered binding must never read fresh.
+test('19. prove:freshness: fresh=0, stale=1 (+[STALE] +both heads), missing/tampered/unresolvable binding=2', () => {
+  const scratchRoot = makeScratch('vh-prove-freshness-');
+  const repo = path.join(scratchRoot, 'repo');
+  const proofsDir = path.join(repo, 'specs/archive/verification-harness/proofs');
+  fs.mkdirSync(path.join(repo, 'lib'), { recursive: true });
+  fs.mkdirSync(proofsDir, { recursive: true });
+  fs.writeFileSync(path.join(repo, 'lib/paths.js'), 'module.exports = 1;\n');
+  fs.writeFileSync(path.join(repo, 'specs/archive/verification-harness/04-contract.md'), '# Contract: fixture\n');
+  git(repo, ['init', '-q', '-b', 'main']);
+  git(repo, ['config', 'user.email', 'prove-freshness@example.com']);
+  git(repo, ['config', 'user.name', 'prove-freshness']);
+  git(repo, ['config', 'commit.gpgsign', 'false']);
+  const headA = commitAll(repo, 'chore: freshness fixture baseline');
+  const baselineTree = git(repo, ['rev-parse', 'HEAD^{tree}']);
+
+  const proofPath = path.join(proofsDir, 'cli-surface-proof.json');
+  const writeProof = (overrides = {}) => {
+    const proof = {
+      schema_version: 'loopx_verification_harness_proof_v1',
+      bound_head: headA,
+      bound_tree: baselineTree,
+      scope_fingerprint: independentScopeFingerprint(repo, headA),
+      contract_revision: '0'.repeat(64),
+      ...overrides,
+    };
+    fs.writeFileSync(proofPath, `${JSON.stringify(proof, null, 2)}\n`);
+  };
+  const run = () => spawnSync(process.execPath, [FRESHNESS_SCRIPT], { cwd: repo, encoding: 'utf8', timeout: 60000 });
+
+  // 1. Fresh: the recorded tree and HEAD are the same tree.
+  writeProof();
+  const fresh = run();
+  assert.strictEqual(fresh.status, 0, `fresh Proof must exit 0 (status=${fresh.status}):\n${fresh.stdout}\n${fresh.stderr}`);
+  assert.match(fresh.stdout, /\[FRESH\]/, 'fresh run must report [FRESH]');
+  assert.ok(fresh.stdout.includes(headA), 'fresh run must print the bound/current head');
+
+  // 2. Tampered recorded fingerprint: not "stale", indeterminate (exit 2).
+  writeProof({ scope_fingerprint: 'f'.repeat(64) });
+  const tampered = run();
+  assert.strictEqual(tampered.status, 2, `a tampered scope_fingerprint must fail closed (status=${tampered.status})`);
+  assert.match(tampered.stderr, /\[FAIL-CLOSED\].*scope_fingerprint/i, 'tampered binding must be named explicitly');
+
+  // 3. Missing bound_head: the old Proof schema has no usable binding.
+  writeProof({ bound_head: undefined });
+  const missing = run();
+  assert.strictEqual(missing.status, 2, `a Proof without bound_head must fail closed (status=${missing.status})`);
+  assert.match(missing.stderr, /\[FAIL-CLOSED\].*bound_head/i, 'missing bound_head must be named explicitly');
+
+  // 4. Unresolvable binding (e.g. shallow clone with no durable companion):
+  //    fail closed, never fresh.
+  writeProof({ bound_head: 'a'.repeat(40), bound_tree: undefined });
+  const unresolvable = run();
+  assert.strictEqual(unresolvable.status, 2, `an unresolvable binding must fail closed (status=${unresolvable.status})`);
+
+  // 4b. Squash-merge survival: the PR commit is gone but its tree is byte-identical
+  //     in the squash commit, so the content-addressed bound_tree keeps the Proof
+  //     judgeable (fresh here) instead of reddening main forever.
+  writeProof({ bound_head: 'a'.repeat(40) });
+  const squashSurvived = run();
+  assert.strictEqual(squashSurvived.status, 0, `a squash-merged Proof must stay judgeable via bound_tree (status=${squashSurvived.status}):\n${squashSurvived.stdout}\n${squashSurvived.stderr}`);
+  assert.match(squashSurvived.stdout, /\[FRESH\]/, 'tree-fallback verdict must still be reported as fresh');
+  assert.match(squashSurvived.stdout, /\(tree\)/, 'tree-fallback freshness must disclose it used bound_tree');
+
+  // 5. Stale: an unrelated source commit moved the current tree; both sides are
+  //    recomputed for real, so the verdict is [STALE] with both heads printed.
+  writeProof();
+  fs.appendFileSync(path.join(repo, 'lib/paths.js'), '\n// unrelated source drift\n');
+  const headB = commitAll(repo, 'feat: unrelated source drift');
+  const stale = run();
+  assert.strictEqual(stale.status, 1, `drifted source must exit 1 (status=${stale.status}):\n${stale.stdout}\n${stale.stderr}`);
+  assert.match(stale.stdout, /\[STALE\]/, 'stale run must print [STALE]');
+  assert.ok(stale.stdout.includes(headA), 'stale run must print the recorded head');
+  assert.ok(stale.stdout.includes(headB), 'stale run must print the current head');
+  assert.match(stale.stdout, /prove-cli-surface\.js/, 'stale run must print the regeneration command');
+
+  // 6. No committed Proof at all: fail closed.
+  fs.rmSync(proofPath);
+  const absent = run();
+  assert.strictEqual(absent.status, 2, `a missing Proof must fail closed (status=${absent.status})`);
+  assert.match(absent.stderr, /\[FAIL-CLOSED\].*Proof not found/i, 'missing Proof must be named explicitly');
+});
