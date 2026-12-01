@@ -2408,6 +2408,18 @@ cmd_review() {
         cat << 'HELPTXT'
 用法: loopx-flow review <pr_id> [options]
 
+执行模式（互斥，默认同步）:
+  (默认)                         同步执行审查管线，完成后发布 formal review
+  --async                        异步模式：同步完成便宜前置校验（gh 可用、owner/repo 可解析、PR 合法），
+                                 落 queued 句柄 .loopx/jobs/review-<pr>@<head10>.json 后 fork detached worker 并立即返回，退出 0；
+                                 前置校验失败不落句柄且非 0。句柄字段见 ADR-0017。
+  --status                       查询模式：纯读，不触发模型；聚合句柄 + stage_state_dir 的 *.state.json +
+                                 pipeline.log 尾部 + 完成标记；stalled 由 running && now-updated_at>900 派生；
+                                 句柄 failed 时非 0，句柄缺失非 0
+  --resume                       续跑模式：仅当句柄 resumable===true、阶段1产物已落盘且远端 head 与句柄 head_oid
+                                 大小写不敏感相等时 re-fork 从 resume_from 续跑；否则 fail-closed（含 HEAD DRIFT），
+                                 不得重跑阶段1冒充续跑；日志可证明未重跑 stage1
+
 可选参数（default-off：未传且未设置对应环境变量时，不向 codex/claude 附加模型参数）:
   --agent-bin <codex|claude>     审查执行器，默认 codex（或 REVIEW_AGENT_BIN）
   --model <id>                   透传模型。优先级: 该参数 > REVIEW_MODEL > runtime 默认
@@ -2427,9 +2439,23 @@ cmd_review() {
   --legacy                       只与 --reports-file 一起用于 ADR-0026 之前的历史 PR
   --goal-id <gid>                summary 核验严格收据的 Goal（缺省 <feature>-goal）
 
+环境边界（ADR-0017 决策4）:
+  detached+unref 本机 POSIX 可靠：spawn({detached:true, stdio:["ignore",logFd,logFd]}) + unref，
+  父进程立即退出，worker stdout/stderr 全量落 log_file，不得使用 pipe。
+  容器、沙箱与受管进程组可能回收 detached 子进程；这些环境应把审查本身当作 CI job，
+  不得依赖仓库内 detached 后台存活。
+
+完成标记读取约定（ADR-0017 决策3）:
+  路径: .loopx/cache/reviews/<pr>@<head>.json（<head> 为远端 headRefOid 全量小写）
+  完成判据: 文件存在 && JSON 解析成功 && native_check.ok===true
+            && result_payload.schema_version==="pull_request_review_result_v1"
+  句柄 .loopx/jobs/review-<pr>@<head10>.json 的 artifact 在 published 时指向上述完成标记绝对路径，
+  未完成时为 null；调用方不得仅以句柄 state=published 或 artifact 非空作为完成依据，须额外核验完成标记内容。
+  完成标记为可丢弃缓存但为唯一完成权威，不得以句柄/stage_state_dir/日志替代 check-result 语义。
+
 空值、换行/空白/控制字符、非法 reasoning-effort 一律 Fail-Closed，不静默忽略。
 传给 CLI 的是原始模型 ID；declared_model 只发布产品家族名，不携带 router/gateway/endpoint。
-文档静态路径、carryover、3 轮上限与 summary 见 ADR-0026。
+文档静态路径、carryover、3 轮上限与 summary 见 ADR-0026。异步作业句柄、状态机与完成标记见 ADR-0017。
 HELPTXT
         exit 0
     fi
