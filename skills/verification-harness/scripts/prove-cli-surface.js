@@ -220,18 +220,6 @@ function sourceScopeFingerprint(root, proofsRel, rev = 'HEAD') {
   return sha256Text(res.stdout);
 }
 
-// Resolve a revision (typically a Proof's `bound_head`) to a full commit SHA
-// using bare git only. Returns null (fail-closed upstream) when the object is
-// missing from the local object database — e.g. a shallow clone that never
-// fetched the recorded head, or a squash merge that discarded the PR commits.
-function resolveCommitSha(root, rev) {
-  if (typeof rev !== 'string' || rev.trim() === '') return null;
-  const res = gitText(root, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`]);
-  if (res.status !== 0) return null;
-  const sha = res.stdout.trim();
-  return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
-}
-
 // Resolve a Proof's recorded projection to a tree-ish that `git diff` accepts.
 //
 // `bound_head` is the human-auditable commit the Proof was generated on and is
@@ -1479,7 +1467,6 @@ module.exports = {
   capsuleRelCandidates,
   sourceScopePaths,
   sourceScopeFingerprint,
-  resolveCommitSha,
   resolveProofBindingTree,
   classifyLoopx23,
 };

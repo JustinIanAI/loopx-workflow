@@ -18,10 +18,13 @@
  *   4. Negative fail-closed behavior: missing `--output-dir`, unknown arguments,
  *      `--output-dir` inside the disposable sandbox, and a dirty source workspace
  *      all exit non-zero without leaving sandbox residue.
- *   5. Proof binding (ADR-0011 decision 5): `scope_fingerprint` / `source_dirty` /
- *      `contract_revision` are present (content-addressed, stable across
- *      squash/merge), and `overall_status` is derived from steps (missing
- *      `loopx 2.3.x` can never report `passed`).
+ *   5. Proof binding (ADR-0011 decision 5): `scope_fingerprint` / `bound_head` /
+ *      `bound_tree` / `source_dirty` / `contract_revision` are present
+ *      (content-addressed, stable across squash/merge), and `overall_status` is
+ *      derived from steps (missing `loopx 2.3.x` can never report `passed`).
+ *      The freshness guard is tree-bound (`test 7`) with `contract_revision` as a
+ *      hard red criterion, and `npm run prove:freshness` is the delivery-time
+ *      command (TRE-174 SCOPE-WIDE layered gate).
  *   6. Coverage split (PR #75 R8): the Gate 1 steps (3/4) run on the Contract
  *      Fake and must stay `passed` even when the host has no real loopx; only
  *      the real-loopx canary may degrade. An ad-hoc in-repo `--output-dir` is
@@ -537,7 +540,7 @@ test('7. Freshness guard: committed Proof is tree-bound self-consistent (indepen
   // exact commit it projects. The guard recomputes THAT tree — not the current
   // working tree — so an unrelated non-Markdown source commit landing on `main`
   // after the Proof was generated can no longer redden the shared test suite.
-  // A missing or unresolvable `bound_head` stays fail-closed (never a silent pass).
+  // A missing or malformed binding stays fail-closed (never a silent pass).
   assert.match(
     typeof committed.bound_head === 'string' ? committed.bound_head : '',
     /^[0-9a-f]{40,64}$/,
