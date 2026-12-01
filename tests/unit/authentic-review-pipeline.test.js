@@ -19,7 +19,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-review.js');
@@ -238,12 +238,10 @@ function run(sbx, args, envExtra) {
   delete env.REVIEW_MODEL;
   delete env.REVIEW_REASONING_EFFORT;
   if (envExtra) Object.assign(env, envExtra);
-  try {
-    const out = execFileSync('node', [SCRIPT, ...args], { env, encoding: 'utf8', cwd: PROJECT_ROOT, timeout: 120000 });
-    return { code: 0, out };
-  } catch (err) {
-    return { code: err.status ?? 1, out: `${err.stdout || ''}${err.stderr || ''}` };
-  }
+  // Capture expected fixture warnings; assertions retain full diagnostics on failure.
+  const r = spawnSync('node', [SCRIPT, ...args], { env, encoding: 'utf8', cwd: PROJECT_ROOT, timeout: 120000 });
+  return { code: r.status ?? 1,
+    out: `[TEST FIXTURE: mock PR SHA/CLIs; temporary cwd may have no Git HEAD]\n${r.stdout || ''}${r.stderr || ''}${r.error || ''}` };
 }
 
 const FEATURE = 'native-dispatch-deep-integration';

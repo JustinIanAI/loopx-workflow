@@ -8,12 +8,16 @@
 
 | 决策点 | 建议与依据 | 否决方案 |
 | --- | --- | --- |
-| 同步所有者 | `cmd_sync` 只调用既有 `sync_global_required`，由 run_loopx 透传 registry | 复制同步算法、另建 registry 或状态机 |
+| 同步所有者 | 原审批版调用 `sync_global_required`；本次待批准修订仅在 cmd_sync 判定原生 skipped/JSON，由 run_loopx 透传 registry，保留共享 helper | 复制同步算法、另建 registry 或状态机 |
 | 未指定 Goal | 不从 feature 分支猜测，不传 --goal-id，让原生命令同步所选源 registry | 隐式限定到当前 feature |
 | 参数 | 只支持无参数、一次 `--goal-id <gid>`、独立 `--help/-h`；缺值、空白值、重复、未知或多余参数 exit 2 | 静默吞参或开放 replace-state/dry-run |
-| 失败 | 复用三次尝试和既有诊断，最终 exit 1；同步不触发 bootstrap/approve/merge/归档 | 无限重试、静默成功、失败回滚 LoopX 状态 |
+| 失败 | cmd_sync 保留最多三次尝试；skipped 不重试、exit 1；完整诊断；同步不触发 bootstrap/approve/merge/归档 | 无限重试、静默成功、失败回滚 LoopX 状态 |
 | 既有流程 | feature/approve/merge 保持现状，独立入口不成为新的隐式回调 | 借机重构生命周期 |
 
-复杂度：新增一个薄 shell 函数、usage 和路由；复用 lib/paths.sh，不改共享契约或默认行为。纯增量门面，依 ADR 准入矩阵不新立 ADR；产品命令清单及详细设计在实施时同步补齐。无旧实现待退役。
+复杂度：新增一个薄 shell 函数、usage 和路由；复用 lib/paths.sh，不改共享 helper 与默认路径解析。本次修订改变 cmd_sync 的 skipped 结果映射，需重新授权。初版为纯增量门面，依 ADR 准入矩阵不新立 ADR；产品命令清单及详细设计在实施时同步补齐。无旧实现待退役。
 
-本次方案共识已获确认；只有正式 Gate1 通过后才推进实现。
+历史初版方案共识已获确认；本次依用户明确指令仅本地修订和验证，发布仍待新 Gate1。
+
+## 2026-11-30 本地修订（待 Owner 重新授权）
+
+上述 APPROVED 落款是旧版本历史，未删除或代签新批准。本次按 TRE-144 指令补充 skipped 非成功语义（exit 1，明确未执行、不重试）及 T4/T7/T8，引用 REQ-FAILCLOSED-1、ADR-0024；不修改路径解析链。新行为/契约需新 prepare 和 Owner 确认，旧 gate=1 不覆盖本次修订。

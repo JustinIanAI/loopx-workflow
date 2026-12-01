@@ -250,3 +250,5 @@ LoopX 提供 `change-quality`、`pr-review`、`task-lease`、`integration-branch
 - 不接企业 IM 作为第三个人类断点。LoopX可以对接IM，跟进Goal执行过程。
 - 不把 9 个历史胶囊合并成一个目录，也不为“写这份 PRD”再开一个 feature 胶囊。
 - 不在本变更里修改 `docs/guides/loopx-workflow-architecture.html`。该文件是展示页。
+
+独立 `loopx-flow sync` 仅在原生 `ok=true` 且非 `skipped` 时打印同步完成；原生 `skipped=true` 明确提示未执行同步并返回 1，不重试。默认 registry 解析保持 ADR-0024；该判定不改变 feature/approve/merge 的共享同步行为。

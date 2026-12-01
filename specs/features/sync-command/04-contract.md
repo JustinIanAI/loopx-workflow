@@ -1,6 +1,7 @@
 # sync-command 契约
 
-- **Contract-Status**: FROZEN & APPROVED
+- **Contract-Status**: DRAFT (Reapproval Required)
+- 历史授权保留：Owner 的 gate=1 绑定 `c221adc0028a9f8671ad230c2861d4f454c0b304` / `d80a1e64e97730f058ecf867b50d92332d0d1ba21671d2858beadd4e42676fb6`；`7ae9c19` 落盘旧审批。本次新修订未获授权，不清除旧评论或 user_gate。
 - 引用：REQ-FACADE-1、REQ-FACADE-2、REQ-FAILCLOSED-1；ADR-0003、ADR-0007、ADR-0009。
 
 ## 拟冻结 TypeScript 签名与断言不变量
@@ -16,20 +17,20 @@ interface SyncCommandContract {
 }
 ```
 
-不变量：无 goalId 时不发送 --goal-id；显式值以单个 argv 元素传递；不自行验证 Goal 存在性或重写 LoopX 结果；只同步所选 registry；最多三次同步尝试（沿用 helper 的 1 秒等待）；耗尽失败 exit 1。错误参数在任何原生调用之前退出。无新 schema、审批、Goal、租约或生命周期副作用。
+不变量：无 goalId 时不发送 --goal-id；显式值以单个 argv 元素传递；不自行验证 Goal 存在性；只同步所选 registry；cmd_sync 验证原生 JSON 的 ok、skipped、synced_goal_ids，skipped=true 明确“未执行同步”并 exit 1、不重试；实际同步成功才 exit 0。最多三次同步尝试，失败间等待 1 秒；耗尽失败 exit 1。错误参数在任何原生调用之前退出。无新 schema、审批、Goal、租约或生命周期副作用。
 
 ## Scope / 文件清单
 
 | 文件 | 实施时改动 |
 | --- | --- |
-| `bin/loopx-flow` | usage、cmd_sync、sync 路由；解析成功后检查 loopx、调用 wf_require_registry，再委托 sync_global_required；成功才打印完成 |
+| `bin/loopx-flow` | usage、cmd_sync、sync 路由；解析成功后检查 loopx、调用 wf_require_registry，在 cmd_sync 内调用 run_loopx 并判定原生结果；仅非 skipped 成功打印完成 |
 | `tests/unit/sync-command.test.js`（新增） | 真实入口的隔离行为测试，argv 与尝试次数断言，复用 m0-sandbox 模式 |
 | `README.md` | 新入口示例、失败及重跑指引 |
 | `docs/prd/loopx-workflow.md` | REQ-FACADE-1 命令表加入 sync，REQ-FAILCLOSED-1 明确新入口同等失败语义 |
 | `docs/design/loopx-workflow-design.md` | 命令表、依赖、输出及失败矩阵与追溯 |
 | `specs/features/sync-command/*` | 授权状态、实际证据；05-evidence 的实施结果由 ingest 生成 |
 
-不修改 lib/paths.sh、原生 LoopX、feature/approve/merge 的现有调用，不开放 --replace-state/--dry-run，不处理 Issue #6 其他条目。共享 helper 原样复用，成功的底层输出目前被 helper 捕获，因此本入口只给完成摘要，不承诺转发原生 stdout/JSON。
+不修改 lib/paths.sh、原生 LoopX、feature/approve/merge 的现有调用，不开放 --replace-state/--dry-run，不处理 Issue #6 其他条目。共享 sync_global_required 保持不变（feature/approve 仍复用它）；cmd_sync 独立处理原生结果与相同的有界重试，不复制同步算法。本入口只给完成摘要或完整失败/跳过诊断，不承诺转发成功 JSON。
 
 ## 参数与错误边界
 
@@ -37,9 +38,11 @@ interface SyncCommandContract {
 - `sync --goal-id <gid>`：仅接受一次分离形式；非空、非全空白、不得以 `-` 开头。其他合法字符串整体传递，存在性由 LoopX 裁决。
 - 独立 `sync --help` 或 `sync -h`：exit 0，不要求 registry/loopx，不调用底层。与其他参数混用视为错误。
 - 缺值、空值、重复 --goal-id、未知参数（含 --goal-id=...）、位置参数、多余参数：stderr 给原因和 usage，exit 2，不同步。
-- 缺 loopx 或 registry：stderr 给失败原因及修复步骤，exit 1；不自动 bootstrap、不回指其他 worktree。
+- 缺 loopx、非 Git 目录、显式 registry 不存在、linked worktree 无本地且无显式 registry：exit 1，无同步或 bootstrap。普通 Git 仓库默认缺本地 registry 时保留 ADR-0024 原生运行时回退；回退不可用则 exit 1。
 - `--registry <path>` / LOOPX_REGISTRY 遵循已有优先级，经 run_loopx 数组传递；含空格路径保持一个参数。
-- 持续失败（含未知 Goal、锁或路由冲突）：helper 三次尝试后原有 FAIL-CLOSED 与最后输出，exit 1；不打印完成。保留 helper 原生修复指引，并给 `loopx-flow [--registry <path>] sync [--goal-id <gid>]` 重跑说明。不能把 source/global 文件已部分变化解释为未发生副作用，不回滚原生写入。
+- 原生 skipped=true：exit 1，stderr 明确未执行同步并保留原生原因，无完成摘要，不重试、不回滚。
+- 原生 exit 0 但结果无效（含 ok=false）：按失败处理；不允许空输出假成功。
+- 持续失败（含未知 Goal、锁或路由冲突）：cmd_sync 最多三次尝试后 FAIL-CLOSED，保留各次输出，exit 1；不打印完成。给 `loopx-flow [--registry <path>] sync [--goal-id <gid>]` 重跑说明。不能把 source/global 文件已部分变化解释为未发生副作用，不回滚原生写入。
 
 ## AC 矩阵 / Acceptance Criteria
 
@@ -48,19 +51,24 @@ interface SyncCommandContract {
 | Story-1 | AC-1 | 无参仅调用 sync-global，不猜测 Goal | T1 |
 | Story-1 | AC-2 | 显式 Goal 与 registry argv 精确且不拆空格 | T2 |
 | Story-1 | AC-3 | 错参 exit 2，零底层调用，help exit 0 | T3 |
-| Story-1 | AC-4 | 缺 CLI/registry exit 1，零同步，无隐式环境修复 | T4 |
+| Story-1 | AC-4 | 缺 CLI、无可解析 registry、linked worktree 缺 registry、非 Git：exit 1，零同步，无 bootstrap；默认解析沿用 ADR-0024 | T4 |
 | Story-1 | AC-5 | 首败后成功 exit 0；连续三败 exit 1，保留诊断，无成功提示 | T5 |
 | Story-1 | AC-6 | 文档、usage 一致，生命周期/审批旧流程回归通过 | T6 |
+| Story-1 | AC-7 | 默认/CLI/环境指定全局源及其他原生 skipped：exit 1，明确未同步和原因，无完成摘要，仅一次调用；无效结果不得假成功 | T7 |
+| Story-1 | AC-8 | 隔离真实 LoopX：全部/指定 Goal 同步，核对目标 ID、state_file、project_id、source_registry 与源/宿主指纹 | T8 |
 
 ## Verification Plan
 
 - T1：隔离 Git 仓库中运行真实 bin/loopx-flow，在 feature 与普通分支分别无参执行；记录 mock loopx argv，断言无 Goal 及无额外控制命令。
 - T2：指定 Goal、带空格 registry、LOOPX_REGISTRY、显式覆盖环境；逐元素比较 argv。使用 helper 的唯一临时目录并 finally 清理，隔离 HOME/global registry，验证宿主指纹未改。
 - T3：缺值、空/全空白值、后接 flag、重复（相同/不同值）、未知/多余/位置参数/等号形式、help 混用的参数矩阵；独立 -h/--help 在无 registry/loopx 时通过。错误所有 mock 调用为零。
-- T4：无 loopx 的受控 PATH；无 registry 普通仓库与 linked worktree；非 Git 目录。不得同步或落盘。
+- T4：无 loopx 的受控 PATH；普通 Git 仓库清空 LOOPX_REGISTRY 且本地/运行时 registry 不存在；真实 git worktree add 创建附属 worktree（主仓有 registry）而不设置显式路径；仓库外非 Git 目录。断言 exit 1、零 sync-global/零 bootstrap、无新 registry，主仓/目标不变。
 - T5：mock 跨进程记录尝试：首败后二次成功、第三次成功、三次全败；诊断含最后输出，最终失败无完成摘要。不把底层 exit 7 承诺为门面 exit 7，门面统一 exit 1。
 - T6：既有 fail-closed-remediation / merge-compensation / workflow / path 隔离测试 + 全量 `npm run typecheck && npm run lint && npm run build && npm run test`。仅有 mock 通过不能声称真实跨 registry 验证；真实 canary 若执行须用隔离 HOME/registry 并清理，不能碰宿主全局 registry。
 
+- T7：原生 skipped、默认/显式全局源、畸形/拒绝 JSON；Mock 精确计数与原因断言，Real 核对目标内容未变。
+- T8：真实 LoopX 2.3.x，隔离 HOME、runtime、registry；bootstrap 两个 Goal 后清空沙箱目标，分别同步全部/单个 Goal 并读取实际目标内容；未安装 CLI 时显式 SKIP，不等同已验证。
+
 ## Dependency Order / 任务图
 
-人类确认 01-decisions → 提交 clean specs → TTY 正式 Gate1（锁最终契约 SHA + user_gate）→ gate verify → claim 实施 todo → T1–T5 先红 → 薄入口实现 → T1–T6 及四门禁 → check/审查/集成 → Gate2。PR #73/#76 仅存在文件重叠，实施前重核 main，无必须等待其合入的功能依赖。
+本次按用户明确授权在本地修复与测试，不提交/推送。后续获准提交并推送新规格 → 在 PR head clean worktree 执行 --prepare → Owner 审阅新 contract_sha/spec_commit 并确认 → 正式 Gate1 / gate verify → 新 HEAD 严格 Receipt / 审查 → Gate2。旧授权仅覆盖旧版本。

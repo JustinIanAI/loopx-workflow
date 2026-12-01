@@ -12,11 +12,12 @@ function fixture(body) {
   h.mock(dir, 'loopx', `node -e 'const fs=require("fs");fs.appendFileSync(process.env.SYNC_CALLS,JSON.stringify(process.argv.slice(1))+"\\n")' -- "$@"
 n=$(wc -l < "$SYNC_CALLS" | tr -d ' ')
 if [[ "$n" -le "$SYNC_FAILS" ]]; then echo "sync failure $n" >&2; exit 7; fi
+printf '%s\\n' "$SYNC_RESULT"
 exit 0`);
   const registry = path.join(dir, '.loopx/registry.json');
   const before = fs.readFileSync(registry, 'utf8');
   const run = (args, env = {}) => h.run(dir, args, {
-    SYNC_CALLS: log, SYNC_FAILS: '0', LOOPX_TMP_DIR: path.join(dir, '.loopx/tmp'), ...env
+    SYNC_CALLS: log, SYNC_FAILS: '0', SYNC_RESULT: JSON.stringify({ ok: true, skipped: false, synced_goal_ids: [], actions: [] }), LOOPX_TMP_DIR: path.join(dir, '.loopx/tmp'), ...env
   });
   const calls = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
   try {
@@ -29,14 +30,14 @@ test('sync without arguments passes no goal, even on a feature branch', () => fi
   execFileSync('git', ['checkout', '-qb', 'feature/unrelated'], { cwd: dir });
   const r = run(['sync']);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(calls(), [['--registry', registry, 'sync-global']]);
+  assert.deepEqual(calls(), [['--registry', registry, '--format', 'json', 'sync-global']]);
   assert.match(r.stdout, /同步完成/);
 }));
 
 test('sync forwards a goal as one argv value', () => fixture(({ registry, run, calls }) => {
   const r = run(['sync', '--goal-id', 'valid-goal']);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(calls(), [['--registry', registry, 'sync-global', '--goal-id', 'valid-goal']]);
+  assert.deepEqual(calls(), [['--registry', registry, '--format', 'json', 'sync-global', '--goal-id', 'valid-goal']]);
 }));
 
 test('sync preserves spaced registry paths and explicit registry precedence', () => fixture(({ dir, registry, run, calls }) => {
@@ -45,8 +46,8 @@ test('sync preserves spaced registry paths and explicit registry precedence', ()
   assert.equal(run(['--registry', explicit, 'sync', '--goal-id', 'goal value']).status, 0);
   assert.equal(run(['sync'], { LOOPX_REGISTRY: explicit }).status, 0);
   assert.deepEqual(calls(), [
-    ['--registry', explicit, 'sync-global', '--goal-id', 'goal value'],
-    ['--registry', explicit, 'sync-global']
+    ['--registry', explicit, '--format', 'json', 'sync-global', '--goal-id', 'goal value'],
+    ['--registry', explicit, '--format', 'json', 'sync-global']
   ]);
 }));
 
@@ -113,3 +114,28 @@ test('sync exhausts three attempts, preserves final error and gives a facade ret
   assert.doesNotMatch(r.stdout, /同步完成/);
   assert.equal(fs.existsSync(path.join(dir, 'specs/features/sync-command')), false);
 }));
+
+for (const result of [
+  { ok: true, skipped: true, reason: 'source registry is already the global registry', synced_goal_ids: [], actions: [] },
+  { ok: true, skipped: true, reason: 'other native skip', synced_goal_ids: [], actions: [] }
+]) {
+  test(`Mock: native skipped is not synchronization: ${result.reason}`, () => fixture(({ run, calls }) => {
+    const r = run(['sync'], { SYNC_RESULT: JSON.stringify(result) });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /未执行同步/);
+    assert.ok(r.stderr.includes(result.reason));
+    assert.doesNotMatch(r.stdout, /同步完成/);
+    assert.equal(calls().length, 1, 'a skip must not be retried');
+  }));
+}
+
+for (const payload of ['not json', '{}', '{"ok":false,"error":"native rejection"}']) {
+  test(`Mock: malformed or rejected native result fails closed: ${payload}`, () => fixture(({ run, calls }) => {
+    const r = run(['sync'], { SYNC_RESULT: payload });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.doesNotMatch(r.stdout, /同步完成/);
+    assert.match(r.stderr, /FAIL-CLOSED/);
+    assert.ok(r.stderr.includes(payload));
+    assert.equal(calls().length, 3);
+  }));
+}
