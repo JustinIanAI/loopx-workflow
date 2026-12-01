@@ -353,9 +353,11 @@ describe('T3 客户端节流', () => {
   });
 });
 
-test('Mock fixture HTTP 503: diagnostic names the actual injected code and retries successfully', () => {
+test('Mock fixture HTTP 503: diagnostic names the actual injected code and retries successfully', (t) => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'throttle-repo-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
   const sbx = makeSandbox({ apiFailFirst: true, apiFailureCode: 503 });
+  t.after(() => fs.rmSync(sbx.dir, { recursive: true, force: true }));
   const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE],
     { REVIEW_UPSERT_PUBLISH: '1', REVIEW_BACKOFF_BASE_MS: '10' }, repo, 0);
   assert.strictEqual(r.code, 0, r.out);

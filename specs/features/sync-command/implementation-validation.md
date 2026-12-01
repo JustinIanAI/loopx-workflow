@@ -57,3 +57,12 @@ baseline exit 1，2 tests / 0 pass / 2 fail，复现相同两处断言。对照�
 未为绕过检查而启用资格、改授权账号、写 FROZEN 标记或伪造质量凭据。前次正式 approve 已实测因 `lhkkk` 与配置 `JustinIanAI` 不一致被拒绝。本次仅交付本地实现与验证，不宣称 Gate1/质量 Receipt/交付门禁已通过。
 
 LoopX 原生降级披露：仅运行 `loopx workflow-skills --install` 与 `loopx slash-commands --install` 修复当前技能安装，二者 exit 0；门面无该安装入口。未绕过任何实际检查。
+
+
+## 2026-12-01 结果校验与警告隔离修订
+
+基线 PR HEAD `b8f3a0b` / main `db659b7`。真实门面子进程反例初次执行 26 项：17 通过、9 失败、0 skipped，复现无效列表元素/重复、请求 Goal 缺失、stderr 警告污染 JSON。修复只在 cmd_sync：stdout 单独解析，stderr 原样保留；ID 列表要求非空白字符串且唯一；非 skipped 的指定 Goal 必须精确包含在列表中；无参允许空列表。
+
+修复后相关测试 `node --test tests/unit/sync-command.test.js tests/unit/sync-command-environments.test.js tests/unit/review-pipeline-throttle.test.js`：45/45 通过、0 失败、0 skipped（sync 37、限流 8）。既有断言未删除或弱化；合法成功夹具按请求返回对应 ID。503 测试以 t.after 清理自己的 repo/sandbox，包含断言失败路径。
+
+四门禁与 CI 将绑定提交后的最终 HEAD 单独核验，最终结果、确切 SHA、Gate1 prepare 由 PR 最新准备评论与 Multica 附件交付。此段仅记录已执行专项，不冒充后续全量/CI/正式 QA 或 Receipt。旧批准不覆盖修订。

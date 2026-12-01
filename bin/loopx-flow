@@ -622,22 +622,26 @@ cmd_sync() {
     # 在参数解析后校验，保证错参 exit 2、help 无需 registry。
     wf_require_registry
     # sync-global 的成功退出也可能是 skipped；仅本入口消费结果，保持共享 helper 不变。
-    # 原生结果没有独立 schema_version：在此核验 ok/skipped 与同步 ID 的实际结构。
+    # stderr 原样保留为诊断；只从 stdout 解析 JSON，避免警告污染结果。
+    # 原生结果没有独立 schema_version：核验目标列表并确认指定 Goal 实际包含在结果中。
     local -a args=(--format json sync-global)
     [[ -z "$goal_id" ]] || args+=(--goal-id "$goal_id")
     local attempt out status verdict
     for attempt in 1 2 3; do
         status=0
-        out="$(run_loopx "${args[@]}" 2>&1)" || status=$?
+        out="$(run_loopx "${args[@]}")" || status=$?
         if [[ "$status" -eq 0 ]]; then
             verdict="$(printf '%s' "$out" | node -e '
 let raw="";process.stdin.on("data",c=>raw+=c).on("end",()=>{
   try {
     const p=JSON.parse(raw);
     if(p.ok!==true || (p.skipped!==undefined && typeof p.skipped!=="boolean") || !Array.isArray(p.synced_goal_ids)) process.exit(1);
+    if(p.synced_goal_ids.some(id=>typeof id!=="string" || !id.trim()) || new Set(p.synced_goal_ids).size!==p.synced_goal_ids.length) process.exit(1);
+    const requested=process.argv[1];
+    if(p.skipped!==true && requested && !p.synced_goal_ids.includes(requested)) process.exit(1);
     process.stdout.write(p.skipped===true ? "skipped" : "synced");
   } catch (_) { process.exit(1); }
-})')" || status=1
+})' "$goal_id")" || status=1
             if [[ "$status" -eq 0 && "$verdict" == "skipped" ]]; then
                 printf '%s\n' "[-] 未执行同步：原生 LoopX 返回 skipped=true。请核对所选源 registry。" "$out" >&2
                 return 1

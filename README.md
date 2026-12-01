@@ -126,4 +126,4 @@ README 不再重复管线细则。`docs/guides/loopx-workflow-architecture.html`
 - **[Aegis](https://github.com/GanyuanRan/Aegis)**：第一性原理复杂度治理与防熵增方法论（提供 `delete-first`、复杂度极小化与四重实测思想）。
 - **[Open Code Review](https://github.com/alibaba/open-code-review)**：阿里巴巴开源的跨模型深度代码审查与静态审计引擎（阿里 OCR CLI）。
 
-独立 `loopx-flow sync` 仅在原生 `ok=true` 且非 `skipped` 时打印同步完成；原生 `skipped=true` 明确提示未执行同步并返回 1，不重试。默认 registry 解析保持 ADR-0024；该判定不改变 feature/approve/merge 的共享同步行为。
+独立 `loopx-flow sync` 仅在原生 `ok=true`、非 `skipped`、目标列表有效且包含所请求 Goal 时打印同步完成（无参允许空列表）；原生 `skipped=true` 明确提示未执行同步并返回 1，不重试。stdout 单独解析 JSON，stderr 警告保留且不污染成功/skipped 判定。默认 registry 解析保持 ADR-0024；该判定不改变 feature/approve/merge 的共享同步行为。

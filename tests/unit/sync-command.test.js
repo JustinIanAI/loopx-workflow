@@ -12,12 +12,13 @@ function fixture(body) {
   h.mock(dir, 'loopx', `node -e 'const fs=require("fs");fs.appendFileSync(process.env.SYNC_CALLS,JSON.stringify(process.argv.slice(1))+"\\n")' -- "$@"
 n=$(wc -l < "$SYNC_CALLS" | tr -d ' ')
 if [[ "$n" -le "$SYNC_FAILS" ]]; then echo "sync failure $n" >&2; exit 7; fi
+[[ -z "$SYNC_WARNING" ]] || printf '%s\\n' "$SYNC_WARNING" >&2
 printf '%s\\n' "$SYNC_RESULT"
 exit 0`);
   const registry = path.join(dir, '.loopx/registry.json');
   const before = fs.readFileSync(registry, 'utf8');
   const run = (args, env = {}) => h.run(dir, args, {
-    SYNC_CALLS: log, SYNC_FAILS: '0', SYNC_RESULT: JSON.stringify({ ok: true, skipped: false, synced_goal_ids: [], actions: [] }), LOOPX_TMP_DIR: path.join(dir, '.loopx/tmp'), ...env
+    SYNC_CALLS: log, SYNC_FAILS: '0', SYNC_RESULT: JSON.stringify({ ok: true, skipped: false, synced_goal_ids: args.includes('--goal-id') ? [args[args.indexOf('--goal-id') + 1]] : [], actions: [] }), SYNC_WARNING: '', LOOPX_TMP_DIR: path.join(dir, '.loopx/tmp'), ...env
   });
   const calls = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
   try {
@@ -139,3 +140,46 @@ for (const payload of ['not json', '{}', '{"ok":false,"error":"native rejection"
     assert.equal(calls().length, 3);
   }));
 }
+
+for (const ids of [null, 'valid-goal', [null], [42], [''], ['   '], ['valid-goal', 'valid-goal']]) {
+  test(`Mock: invalid synchronized target list fails closed: ${JSON.stringify(ids)}`, () => fixture(({ run, calls }) => {
+    const r = run(['sync'], { SYNC_RESULT: JSON.stringify({ ok: true, skipped: false, synced_goal_ids: ids }) });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.equal(calls().length, 3);
+    assert.doesNotMatch(r.stdout, /同步完成/);
+    assert.match(r.stderr, /FAIL-CLOSED/);
+  }));
+}
+
+for (const ids of [[], ['other-goal']]) {
+  test(`Mock: requested goal absent from result fails closed: ${JSON.stringify(ids)}`, () => fixture(({ run, calls }) => {
+    const r = run(['sync', '--goal-id', 'valid-goal'], {
+      SYNC_RESULT: JSON.stringify({ ok: true, skipped: false, synced_goal_ids: ids })
+    });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.equal(calls().length, 3);
+    assert.doesNotMatch(r.stdout, /同步完成/);
+  }));
+}
+
+test('Mock: successful JSON with stderr warning succeeds once and preserves warning', () => fixture(({ run, calls }) => {
+  const r = run(['sync', '--goal-id', 'valid-goal'], { SYNC_WARNING: 'native warning: diagnostic only' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(calls().length, 1);
+  assert.match(r.stdout, /同步完成/);
+  assert.match(r.stderr, /native warning: diagnostic only/);
+  assert.doesNotMatch(r.stdout, /native warning/);
+}));
+
+test('Mock: skipped JSON with stderr warning fails once without retry', () => fixture(({ run, calls }) => {
+  const r = run(['sync', '--goal-id', 'valid-goal'], {
+    SYNC_WARNING: 'native warning: diagnostic only',
+    SYNC_RESULT: JSON.stringify({ ok: true, skipped: true, synced_goal_ids: [], reason: 'no synchronization' })
+  });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.equal(calls().length, 1);
+  assert.match(r.stderr, /未执行同步/);
+  assert.match(r.stderr, /no synchronization/);
+  assert.match(r.stderr, /native warning: diagnostic only/);
+  assert.doesNotMatch(r.stdout, /同步完成|native warning/);
+}));
