@@ -40,3 +40,14 @@ Feature 胶囊的 `01-decisions.md` 只记录该胶囊怎么实现，并链接�
 ```
 
 Accepted 之前，不要把对应行为写进契约并开始实现。
+
+## 已落库 ADR 索引（节选，非全量，由各 PR 增量追加）
+
+| 编号 | 文件 | 标题 | 状态 |
+|------|------|------|------|
+| 0001 | [0001-product-source-of-truth.md](0001-product-source-of-truth.md) | 产品正文唯一与 Feature 胶囊边界 | Accepted |
+| 0017 | [0017-async-review-execution.md](0017-async-review-execution.md) | 审查管线异步执行（后台作业、状态机、完成标记） | Accepted |
+| 0016 | 预留 | `0016-todo-sync-and-write-scope-boundary.md` 由 W9 #47 预留，本仓未占用 | Reserved |
+
+> 说明：本表仅为 TRE-156 落库校验所需的索引增量，遵循“文件名与编号必须是 0017，0016 不得占用”约束；其余 ADR 以 `docs/adr/*.md` 文件系统为准。
+
