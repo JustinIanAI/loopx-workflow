@@ -107,6 +107,13 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
     env: options.env,
   });
 
+  let guardError = null;
+  try {
+    hermetic.assertRealProjectUnchanged(realProjectBefore);
+  } catch (error) {
+    guardError = error;
+  }
+
   if (result.error) {
     stderr.write(`run-unit-tests: failed to spawn node --test: ${result.error.message}\n`);
     return 1;
@@ -115,10 +122,8 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
     stderr.write(`run-unit-tests: node --test terminated by signal ${result.signal || 'unknown'}\n`);
     return 1;
   }
-  try {
-    hermetic.assertRealProjectUnchanged(realProjectBefore);
-  } catch (error) {
-    stderr.write(`run-unit-tests: ${error.message}\n`);
+  if (guardError) {
+    stderr.write(`run-unit-tests: ${guardError.message}\n`);
     if (result.status === 0) return 1;
   }
   return result.status;
