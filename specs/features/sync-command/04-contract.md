@@ -30,6 +30,7 @@ interface SyncCommandContract {
 | `tests/unit/authentic-review-pipeline.test.js`、`tests/unit/respond-report.test.js` | 既有日志夹具成功时捕获输出，失败保留完整诊断 |
 | `tests/unit/review-pipeline-throttle.test.js` | 429/503 注入断言与新增 503 测试的 repo/sandbox 清理 |
 | `tests/unit/native-dispatch.test.js` | 缺 Goal 子场景隔离至 clean Git 夹具，保留原失败断言 |
+| `skills/verification-harness/features/cli-surface.md` | sync 结果边界与反例维护说明 |
 | `specs/archive/verification-harness/proofs/cli-surface-proof.json`、同目录 `.md` | 按官方 prove-cli-surface 重新生成，匹配新增源码范围 |
 | `README.md` | 新入口示例、失败及重跑指引 |
 | `docs/prd/loopx-workflow.md` | REQ-FACADE-1 命令表加入 sync，REQ-FAILCLOSED-1 明确新入口同等失败语义 |
