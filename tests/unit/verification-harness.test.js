@@ -1146,7 +1146,7 @@ test('19. prove:freshness: fresh=0, stale=1 (+[STALE] +both heads), missing/tamp
       bound_tree: baselineTree,
       scope_fingerprint: independentScopeFingerprint(repo, headA),
       scope_manifest: manifestA,
-      contract_revision: '0'.repeat(64),
+      contract_revision: sha256File(path.join(repo, 'specs/archive/verification-harness/04-contract.md')),
       ...overrides,
     };
     fs.writeFileSync(proofPath, `${JSON.stringify(proof, null, 2)}\n`);
@@ -1300,6 +1300,14 @@ test('20. F1 regression: squash-merged Proof is judged from scope_manifest alone
   assert.strictEqual(removed.status, 2, `a Proof without scope_manifest must fail closed (status=${removed.status})`);
   assert.match(removed.stderr, /scope_manifest/i, 'the fail-closed diagnostic must name scope_manifest');
   assert.doesNotMatch(removed.stderr, /undefined/, 'the fail-closed diagnostic must not print `undefined`');
+  restoreProof();
+
+  // Mutation 4: tampered contract_revision → exit 2 (test 7 also keeps it hard
+  // red; prove:freshness must not claim fresh for a Proof that binds other bytes).
+  writeProof({ ...committed, contract_revision: 'e'.repeat(64) });
+  const tamperedContract = runFreshness();
+  assert.strictEqual(tamperedContract.status, 2, `a tampered contract_revision must fail closed (status=${tamperedContract.status})`);
+  assert.match(tamperedContract.stderr, /contract_revision/i, 'contract drift must be named explicitly');
   restoreProof();
 
   // Restored: green again (the mutations above touched only the working tree).

@@ -35,9 +35,10 @@
  *                  names are gone locally (never reported fresh)
  *   2  INDETERMINATE / FAIL-CLOSED
  *                  no Proof, unusable/tampered `scope_manifest`, a manifest that
- *                  disagrees with a resolvable `bound_head`, a recorded
- *                  `scope_fingerprint` that does not match its own manifest, or
- *                  an incomplete repository. Never reported fresh.
+ *                  disagrees with a resolvable `bound_head`, a `contract_revision`
+ *                  that does not match this repository's `04-contract.md`, a
+ *                  recorded `scope_fingerprint` that does not match its own
+ *                  manifest, or an incomplete repository. Never reported fresh.
  *
  * The two gates this command complements (D2, `tests/unit/verification-harness.test.js`):
  *   - test 7 = self-consistency of the committed Proof against its own
@@ -50,6 +51,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { resolveRepoRoot } = require('../lib/paths');
 const {
@@ -73,7 +75,7 @@ const HELP_TEXT = [
   'Exit codes:',
   '  0  fresh          the committed Proof still describes HEAD',
   '  1  stale          the source scope drifted; regenerate and commit the Proof',
-  '  2  indeterminate  missing/unusable Proof or scope_manifest (fail-closed)',
+  '  2  indeterminate  missing/malformed Proof binding (fail-closed)',
 ].join('\n');
 
 const EXIT_FRESH = 0;
@@ -196,6 +198,22 @@ function evaluate(root, feature) {
   const recorded = resolveRecordedScope(root, proof, proofsRels);
   if (!recorded.ok) {
     return { exitCode: fail(recorded.error) };
+  }
+
+  // Binding self-consistency #2: the Proof also binds the contract bytes. That
+  // `contract_revision` is test 7's HARD red criterion; here it is a fail-closed
+  // consistency check, so a Proof whose contract binding does not match this
+  // repository is never reported fresh (it must be regenerated in the round that
+  // changes the contract).
+  const contractPath = capsuleRelCandidates(feature)
+    .map((rel) => path.join(root, rel, '04-contract.md'))
+    .find((candidate) => fs.existsSync(candidate));
+  if (!contractPath) {
+    return { exitCode: fail(`no 04-contract.md found for feature ${feature} (looked in ${capsuleRelCandidates(feature).join(' and ')}); the committed Proof cannot be judged fresh.`) };
+  }
+  const currentContractRevision = crypto.createHash('sha256').update(fs.readFileSync(contractPath)).digest('hex');
+  if (typeof proof.contract_revision !== 'string' || proof.contract_revision !== currentContractRevision) {
+    return { exitCode: fail(`committed Proof contract_revision ${JSON.stringify(proof.contract_revision)} does not match the current ${path.relative(root, contractPath)} (${currentContractRevision}); regenerate and commit the Proof in the same round as the contract change.`) };
   }
 
   // Recorded side #2: rebuild the scope-only tree from the manifest and
