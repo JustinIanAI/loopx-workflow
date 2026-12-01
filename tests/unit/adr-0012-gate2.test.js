@@ -1313,3 +1313,100 @@ exit 0
     assert.strictEqual(r.status, 0, 'CLI --no-goal-acceptance 应覆盖 config 启用并放行: ' + r.stdout + '\nSTDERR:' + r.stderr);
   } finally { h.cleanup(dir); }
 });
+
+test('W11b 审查修复：acceptance_assessed=false 即使无 gaps 也必须 fail-closed 阻断', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'feature/gate2' });
+  writeGoalAcceptanceConfig(dir, true);
+  const stub = require('./helpers/capability-stub');
+  // acceptance_assessed: false, acceptance_gaps: []
+  const payload = JSON.stringify({
+    schema_version: 'goal_acceptance_verification_result_v0',
+    acceptance_assessed: false,
+    acceptance_gaps: []
+  });
+  const fullMock = `#!/usr/bin/env bash
+set -u
+echo "$*" >> "${path.join(dir, 'loopx-calls.log')}"
+if [[ "$*" == *"goal-acceptance verify"* ]]; then echo '${payload}'; exit 0; fi
+if [[ "$*" == *"check-merge-readiness"* ]]; then cat "${path.join(dir, 'readiness.json')}"; exit 0; fi
+if [[ "$*" == *"change-quality verify"* ]]; then cat "${path.join(dir, 'receipt.json')}"; exit 0; fi
+${stub.HELP_PRELUDE}
+exit 0
+`;
+  fs.writeFileSync(path.join(dir, '.mockbin/loopx'), fullMock, { mode: 0o755 });
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, 'acceptance_assessed=false 必须阻断合入');
+    assert.match(r.stderr, /acceptance_assessed=false/i);
+  } finally { h.cleanup(dir); }
+});
+
+test('W11b 审查修复：未知 verdict (如 pending) 必须 fail-closed 阻断', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'feature/gate2' });
+  writeGoalAcceptanceConfig(dir, true);
+  const stub = require('./helpers/capability-stub');
+  const payload = JSON.stringify({
+    schema_version: 'goal_acceptance_verification_result_v0',
+    verdict: 'pending'
+  });
+  const fullMock = `#!/usr/bin/env bash
+set -u
+echo "$*" >> "${path.join(dir, 'loopx-calls.log')}"
+if [[ "$*" == *"goal-acceptance verify"* ]]; then echo '${payload}'; exit 0; fi
+if [[ "$*" == *"check-merge-readiness"* ]]; then cat "${path.join(dir, 'readiness.json')}"; exit 0; fi
+if [[ "$*" == *"change-quality verify"* ]]; then cat "${path.join(dir, 'receipt.json')}"; exit 0; fi
+${stub.HELP_PRELUDE}
+exit 0
+`;
+  fs.writeFileSync(path.join(dir, '.mockbin/loopx'), fullMock, { mode: 0o755 });
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, '未知 verdict 必须阻断合入');
+    assert.match(r.stderr, /non-passing verdict/i);
+  } finally { h.cleanup(dir); }
+});
+
+test('W11b 审查修复：capability probe 状态非 PASS (如 WARN) 必须 fail-closed 阻断', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'feature/gate2' });
+  writeGoalAcceptanceConfig(dir, true);
+  const stub = require('./helpers/capability-stub');
+  // 针对 goal-acceptance --help 返回缺少 --goal-id 的帮助文本，使得 goal.acceptance 探针判定为 WARN
+  const helpPrelude = `args="$*"
+if [[ "$args" == "--version" ]]; then echo "loopx 2.3.0"; exit 0; fi
+if [[ "$args" == *"goal-acceptance"* && "$args" == *"--help"* ]]; then
+  echo "usage: loopx goal-acceptance {inspect,prepare,configure,verify} --format {markdown,json}"
+  exit 0
+fi
+if [[ "$args" == *"--help" ]]; then
+cat <<'LOOPX_CAPABILITY_HELP'
+${stub.HELP_SIGNATURE}
+LOOPX_CAPABILITY_HELP
+exit 0
+fi
+`;
+  const fullMock = `#!/usr/bin/env bash
+set -u
+echo "$*" >> "${path.join(dir, 'loopx-calls.log')}"
+if [[ "$*" == *"check-merge-readiness"* ]]; then cat "${path.join(dir, 'readiness.json')}"; exit 0; fi
+if [[ "$*" == *"change-quality verify"* ]]; then cat "${path.join(dir, 'receipt.json')}"; exit 0; fi
+${helpPrelude}
+exit 0
+`;
+  fs.writeFileSync(path.join(dir, '.mockbin/loopx'), fullMock, { mode: 0o755 });
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, 'probe status WARN 必须阻断合入');
+    assert.match(r.stderr, /status=WARN|capability unavailable/i);
+  } finally { h.cleanup(dir); }
+});
+
+test('W11b 审查修复：observation_projection 不再属于 verify 白名单', () => {
+  const { SCHEMA_WHITELIST } = require('../../lib/capability-probe');
+  assert.ok(SCHEMA_WHITELIST['goal-acceptance.verify'], 'verify probe 应配置白名单');
+  assert.deepStrictEqual(
+    SCHEMA_WHITELIST['goal-acceptance.verify'].allowed,
+    ['goal_acceptance_verification_result_v0', 'goal_acceptance_verify_result_v0'],
+    '白名单不得包含 observation_projection'
+  );
+});
+

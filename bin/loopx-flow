@@ -1587,12 +1587,8 @@ try { d=JSON.parse(process.argv[1]); } catch(e) {
   console.error("goal-acceptance JSON 解析失败");
   process.exit(1);
 }
-// 成功路径：ok !== false 且没有致命 error，且（如有）acceptance_gaps 空或 verified
+// 1. 显式失败条件检查（Fail-Closed）
 if (d.ok === false) {
-  // No executable checks 视为：开关已启用但目标无验收项
-  // 按 gate 语义：若 error 提示无 checks，返回可配置策略 -- 现阶段按 fail-closed 阻断并给出明确提示
-  // 但允许 error message 含 "No executable checks" 时按 skip 处理（空验收项语义）需显式配置
-  // 当前实现：No executable checks 也视为阻断（fail-closed），由调用方打印 blocking_reasons
   const msg = String(d.error || d.message || "");
   console.error("blocking_reasons: goal-acceptance verification failed: " + msg);
   process.exit(1);
@@ -1601,31 +1597,44 @@ if (d.error) {
   console.error("blocking_reasons: goal-acceptance verification error: " + String(d.error));
   process.exit(1);
 }
-// 若返回包含 acceptance observation：acceptance_assessed=false 或 acceptance_gaps 非空则失败
-if (typeof d.acceptance_assessed === "boolean" && d.acceptance_assessed === false && Array.isArray(d.acceptance_gaps) && d.acceptance_gaps.length > 0) {
-  console.error("blocking_reasons: goal-acceptance gaps: " + JSON.stringify(d.acceptance_gaps).slice(0,400));
+if (d.verified === false) {
+  console.error("blocking_reasons: goal-acceptance verified=false");
+  process.exit(1);
+}
+if (typeof d.acceptance_assessed === "boolean" && d.acceptance_assessed === false) {
+  console.error("blocking_reasons: goal-acceptance unassessed (acceptance_assessed=false)");
   process.exit(1);
 }
 if (Array.isArray(d.acceptance_gaps) && d.acceptance_gaps.length > 0) {
   console.error("blocking_reasons: goal-acceptance gaps: " + JSON.stringify(d.acceptance_gaps).slice(0,400));
   process.exit(1);
 }
-// 含 verdict/status 字段时的通用判定
-if (d.verdict && String(d.verdict).toLowerCase() !== "pass" && String(d.verdict).toLowerCase() !== "verified" && String(d.verdict).toLowerCase() !== "ok") {
-  if (d.verdict === true || d.verified === true) { process.exit(0); }
-  // 如果 verdict 明确是 fail
-  if (["fail","failed","blocked"].includes(String(d.verdict).toLowerCase())) {
-    console.error("blocking_reasons: goal-acceptance verdict=" + String(d.verdict));
+
+// 2. verdict 字段校验：必须是受支持的成功值
+if (d.verdict !== undefined && d.verdict !== null) {
+  const v = String(d.verdict).toLowerCase();
+  const validPass = (d.verdict === true || ["pass", "verified", "ok"].includes(v));
+  if (!validPass) {
+    console.error("blocking_reasons: goal-acceptance non-passing verdict: " + String(d.verdict));
     process.exit(1);
   }
 }
-if (d.verified === false) {
-  console.error("blocking_reasons: goal-acceptance verified=false");
+
+// 3. 显式成功谓词：必须至少具备一项肯定的成功证据
+const hasExplicitSuccess = (
+  d.ok === true ||
+  d.verified === true ||
+  (d.verdict !== undefined && (d.verdict === true || ["pass", "verified", "ok"].includes(String(d.verdict).toLowerCase()))) ||
+  (d.acceptance_assessed === true && (!Array.isArray(d.acceptance_gaps) || d.acceptance_gaps.length === 0))
+);
+
+if (!hasExplicitSuccess) {
+  console.error("blocking_reasons: goal-acceptance verification did not confirm success: " + JSON.stringify(d).slice(0, 400));
   process.exit(1);
 }
-// 默认通过
+
 process.exit(0);
-' "$parsed" 2>&1 || return 1
+' "$parsed" || return 1
     echo -e "    ${GREEN}[✓] goal-acceptance 校验通过: Goal $goal_id${NC}"
     return 0
 
@@ -4285,12 +4294,11 @@ cmd_merge() {
                     echo -e "    blocking_reasons: goal-acceptance enabled but goal_id unresolved" >&2
                     exit 1
                 fi
-                # 三层探针：goal.acceptance 能力（WARN 档，启用时按契约核验）
-                # 未启用时探针本身已 WARN 披露；启用时若能力缺失则 fail-closed
+                # 三层探针：goal.acceptance 能力（默认 WARN 档；启用时若探针未明确 PASS 或能力缺失则 fail-closed）
                 local _ga_matrix _ga_status
                 _ga_matrix="$(probe_loopx_capabilities --scope doctor --format json 2>/dev/null || true)"
-                _ga_status="$(node -e 'let d={};try{d=JSON.parse(process.argv[1])}catch(_){}let e=(d.entries||[]).find(x=>x.id==="goal.acceptance");if(e){process.stdout.write(e.status||"PASS")}else{process.stdout.write("PASS")}' "$_ga_matrix" 2>/dev/null || echo "PASS")"
-                if [[ "$_ga_status" == "BLOCK" ]]; then
+                _ga_status="$(node -e 'let d={};try{d=JSON.parse(process.argv[1])}catch(_){}let e=(d.entries||[]).find(x=>x.id==="goal.acceptance");if(e&&e.status==="PASS"){process.stdout.write("PASS")}else{process.stdout.write(e?e.status||"FAIL":"FAIL")}' "$_ga_matrix" 2>/dev/null || echo "FAIL")"
+                if [[ "$_ga_status" != "PASS" ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] goal-acceptance 已启用但能力探针未通过: status=$_ga_status${NC}" >&2
                     echo -e "    blocking_reasons: goal-acceptance capability unavailable (status=$_ga_status)" >&2
                     exit 1
