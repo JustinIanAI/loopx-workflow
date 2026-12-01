@@ -92,6 +92,13 @@ function createHermeticRepo(options = {}) {
     } catch (_) {
       // The test can still pass an explicit base ref when no remote refs exist.
     }
+    try {
+      const headSha = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+      execFileSync('git', ['-C', root, 'update-ref', 'refs/remotes/origin/main', headSha], { stdio: 'ignore' });
+      execFileSync('git', ['-C', root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'], { stdio: 'ignore' });
+    } catch (_) {
+      // Base-ref discovery will fail closed if the fixture cannot provide one.
+    }
     const branch = options.branch || `test/hermetic-${process.pid}-${sequence}`;
     execFileSync('git', ['-C', root, 'checkout', '-q', '-B', branch, head], { stdio: 'ignore' });
     execFileSync('git', ['-C', root, 'config', 'user.email', 'hermetic@example.com'], { stdio: 'ignore' });
