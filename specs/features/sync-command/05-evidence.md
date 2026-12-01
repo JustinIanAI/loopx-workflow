@@ -1,4 +1,6 @@
 > 历史本地记录（2026-11-30）。下文 613/613 与未提交/禁止发布说明仅适用于当时版本，不能视为当前 PR HEAD 的证据。2026-12-01 的后续修复、四门禁、CI 与 prepare 按 PR 最新准备评论及 Multica 附件核对。当前无新严格 Receipt；本文件未冒充 ingest 生成的新收据。
+>
+> **2026-12-01 状态（待 Stage B）**：当前 head 的四门禁已在本机独立干净 worktree 实测 exit 0（660 项：659 通过 / 0 失败 / 1 条件跳过，明细见 PR 正文与 TRE-198 回帖）。本环境没有可解析的项目 Goal registry（`.loopx` 下无 `registry.json`），无法运行 `loopx-flow check`，故**待 Stage B 在 Goal 环境生成严格 Receipt 并由 ingest 重写本文件**；在此之前不得手工把任何行填成 `passed`。
 
 # 当前本地验证证据（2026-11-30）
 
