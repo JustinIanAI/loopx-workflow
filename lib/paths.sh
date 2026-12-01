@@ -59,6 +59,9 @@ wf_main_checkout_root() {
         esac
     done <<< "$wt_list"
     [[ -n "$first" && -d "$first" ]] || return 1
+    # 主 checkout 已删除/改名时，首个非 bare 条目可能是另一个 linked worktree；
+    # 它不能充当 canonical 项目根，否则会把 Goal 写回附属工作区。
+    wf_is_linked_worktree "$first" && return 1
     (cd "$first" && pwd -P)
 }
 

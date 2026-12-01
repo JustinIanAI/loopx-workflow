@@ -28,6 +28,23 @@ ADR-0007 D1 要求附属 worktree 缺 `.loopx/registry.json` 时 fail-closed；A
 7. **测试隔离**：写 registry 的测试使用 `LOOPX_REGISTRY` 临时文件；不提供任何生产可设置的环境变量来选择授权配置路径（防止缺失路径旁路 Gate2）。需要“无配置”断言的旧测试仍临时移开真实配置，但必须在 `finally` 恢复；registry 不再移动，真实文件断言“未被修改”而不是“必须不存在”。
 8. **旧 Goal 可见性诊断**：项目 registry 可能是运行时 registry 的子集；`doctor` 对 `common_runtime_root/registry.global.json` 中属于本仓库、但不在项目 registry 的 Goal 给出 WARN 与 `--registry` 修复指引，不自动迁移。
 
+## Registry 解析矩阵
+
+`loopx-flow` 只负责把上下文映射到 LoopX 的 `--registry`，不重写 LoopX registry 内容。
+
+| 场景 | 解析结果 | 是否允许 bootstrap 创建 | 只读命令 | 写 Goal 命令 |
+|---|---|---|---|---|
+| main，项目 registry 存在 | `<main>/.loopx/registry.json` | 否 | 正常 | 正常 |
+| main，项目 registry 缺失 | 同上 | 仅 `feature` / `init` / `issue --init-goal` | 正常 | 可创建 |
+| linked worktree，主 registry 存在 | 主 checkout 项目 registry | 否 | 正常 | 正常 |
+| linked worktree，主 registry 缺失 | 主 checkout 项目 registry | 仅 Goal 创建命令 | 正常 | 可创建 |
+| linked worktree，主 checkout 不可解析 | 无 | 禁止 | `doctor/status/help` 可运行 | fail-closed |
+| independent clone，本地存在 | 本地 `.loopx/registry.json` | 否 | 正常 | 正常 |
+| independent clone，本地缺失 | LoopX 自报运行时 registry | 否 | 正常 | fail-closed |
+| 显式 `--registry` 存在 | 显式路径 | 否 | 正常 | 正常 |
+| 显式 `--registry` 不存在 | 无 | **禁止创建** | 非 0 | 非 0 |
+| 测试 / canary | `LOOPX_REGISTRY` 临时文件 | 仅沙箱 | 不碰项目根 | 不碰项目根 |
+
 ## 否决
 
 - **每个 worktree 一份项目 registry**：把同一逻辑项目拆成 N 个 Goal 源，route 随 worktree 删除而丢失。

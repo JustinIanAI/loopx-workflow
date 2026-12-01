@@ -48,10 +48,10 @@ PROJECT_ROOT="$EFFECTIVE_ROOT"
 # Goal 创建必须绑定 canonical 项目根（linked worktree 的主 checkout）；
 # 代码分支/胶囊仍使用当前 checkout 的 PROJECT_ROOT。
 GOAL_PROJECT_ROOT="$(wf_canonical_project_root "$PROJECT_ROOT" 2>/dev/null || true)"
+GOAL_PROJECT_ROOT_UNRESOLVED=0
 if [[ -z "$GOAL_PROJECT_ROOT" ]]; then
     if wf_is_linked_worktree "$PROJECT_ROOT"; then
-        echo "[-] [FAIL-CLOSED] 无法解析 linked worktree 的 canonical 主 checkout，拒绝回落到 worktree 本地 registry。" >&2
-        exit 1
+        GOAL_PROJECT_ROOT_UNRESOLVED=1
     fi
     GOAL_PROJECT_ROOT="$PROJECT_ROOT"
 fi
@@ -84,6 +84,14 @@ run_loopx_bootstrap() {
 wf_bind_registry_path() {
     if [[ -f "$LOOPX_REGISTRY_PATH" ]]; then
         REGISTRY_ARGS=(--registry "$LOOPX_REGISTRY_PATH")
+    fi
+}
+
+require_goal_project_root() {
+    if [[ "${GOAL_PROJECT_ROOT_UNRESOLVED:-0}" -eq 1 ]]; then
+        echo "[-] [FAIL-CLOSED] 无法解析 linked worktree 的 canonical 主 checkout；拒绝把 Goal 写回 worktree。" >&2
+        echo "🛠️ 修复: 检查主 checkout 是否被删除/改名，或先修复 git worktree 拓扑。" >&2
+        return 1
     fi
 }
 
@@ -624,6 +632,7 @@ cmd_gc() {
 }
 
 cmd_init() {
+    require_goal_project_root || exit 1
     init_authorization_config
     echo -e "${BLUE}==> 正在初始化 LoopX 工作流环境...${NC}"
     "$WORKFLOW_ROOT/scripts/workflow-init.sh"
@@ -659,6 +668,7 @@ sync_global_required() {
 }
 
 cmd_feature() {
+    require_goal_project_root || exit 1
     local feature="${1:-}"
     if [[ -z "$feature" ]]; then
         echo -e "${RED}[-] 错误: 请指定特性名称，例如: loopx-flow feature user-auth${NC}" >&2
@@ -4699,6 +4709,7 @@ process.exit(1);
 # 为 Issue 修复创建（或幂等复用）每 Issue Goal，并启用 change-quality 严格收据。
 issue_ensure_goal() {
     local gid="$1" title="$2" project_root="${3:-$PROJECT_ROOT}"
+    require_goal_project_root || return 1
     if issue_goal_registered "$gid" "$project_root"; then
         echo -e "    ${YELLOW}[i] Goal ${gid} 已登记，跳过 bootstrap${NC}"
     else
