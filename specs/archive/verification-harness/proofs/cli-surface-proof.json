@@ -2,8 +2,8 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-01T06:43:16.712Z",
-  "scope_fingerprint": "bf77a2ca0baabcec0e69445ae3f39050a95d84cdf6aec0481058727f0dbaa5ec",
+  "generated_at": "2026-12-01T08:00:32.356Z",
+  "scope_fingerprint": "2fd6acde8e61da713d4e39c21aac1e2b06f42637435342e0807aee7e60142d20",
   "source_dirty": false,
   "contract_revision": "9058f94255a4a8d34555f1c705d1fd7ba9361e142854b0425f2aefb91cb6fdfc",
   "overall_status": "passed",
@@ -65,7 +65,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-ADxYLG",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-6lOyYJ",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
@@ -77,7 +77,7 @@
     "host_global_registry_unchanged": true,
     "caller_repo_git_status_unchanged": true,
     "caller_repo_loopx_manifest_unchanged": true,
-    "caller_repo_loopx_file_count": 66
+    "caller_repo_loopx_file_count": 70
   },
   "triage": {
     "outcome": "clean",

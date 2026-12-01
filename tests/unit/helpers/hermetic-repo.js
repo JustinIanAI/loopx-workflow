@@ -2,7 +2,9 @@
 /**
  * Hermetic test repository:
  * - clone the current committed HEAD into a temp independent repo;
+ * - point origin at a temp bare repo so tests cannot push to the real checkout;
  * - apply the current working-tree diff so local uncommitted fixes are tested;
+ * - copy non-ignored untracked production files so local new files are visible;
  * - never point tests at the developer's real checkout.
  */
 const fs = require('node:fs');
@@ -12,6 +14,13 @@ const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
 const REAL_PROJECT_ROOT = path.resolve(__dirname, '../../..');
+const TRACKED_SNAPSHOT_FILES = [
+  'bin/loopx-flow',
+  'lib/paths.js',
+  'lib/paths.sh',
+  'scripts/run-unit-tests.mjs',
+  'package.json',
+];
 let sequence = 0;
 const activeRoots = new Set();
 
@@ -44,6 +53,27 @@ function filesUnder(dir) {
   return out.sort();
 }
 
+function copyUntrackedProductionFiles(targetRoot) {
+  let output;
+  try {
+    output = execFileSync('git', [
+      '-C', REAL_PROJECT_ROOT, 'ls-files', '--others', '--exclude-standard', '-z',
+    ], { encoding: 'buffer' });
+  } catch (_) {
+    return;
+  }
+  for (const rel of output.toString('utf8').split('\0').filter(Boolean)) {
+    if (!/^(bin|lib|scripts|skills)\//.test(rel)) continue;
+    const source = path.join(REAL_PROJECT_ROOT, rel);
+    let stat;
+    try { stat = fs.lstatSync(source); } catch (_) { continue; }
+    if (!stat.isFile()) continue;
+    const target = path.join(targetRoot, rel);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(source, target);
+  }
+}
+
 function snapshotRealProject() {
   const registry = path.join(REAL_PROJECT_ROOT, '.loopx/registry.json');
   const config = path.join(REAL_PROJECT_ROOT, 'loopx-workflow.config.json');
@@ -54,12 +84,21 @@ function snapshotRealProject() {
     branch,
     goals: filesUnder(path.join(REAL_PROJECT_ROOT, '.loopx/goals')),
     reviews: filesUnder(path.join(REAL_PROJECT_ROOT, '.loopx/cache/reviews')),
+    tracked: Object.fromEntries(TRACKED_SNAPSHOT_FILES.map((rel) => [
+      rel,
+      digest(path.join(REAL_PROJECT_ROOT, rel)),
+    ])),
   };
+}
+
+function diffSnapshots(before, after) {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...keys].filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
 }
 
 function assertRealProjectUnchanged(before) {
   const after = snapshotRealProject();
-  const changed = Object.keys(before).filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
+  const changed = diffSnapshots(before, after);
   if (changed.length) {
     throw new Error(`真实项目根被测试修改: ${changed.join(', ')}`);
   }
@@ -73,32 +112,17 @@ function createHermeticRepo(options = {}) {
   try {
     const head = execFileSync('git', ['-C', REAL_PROJECT_ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     execFileSync('git', ['clone', '--no-hardlinks', '--quiet', REAL_PROJECT_ROOT, root], { stdio: 'ignore' });
-    try {
-      execFileSync('git', ['-C', root, 'remote', 'set-head', 'origin', '-a'], { stdio: 'ignore' });
-    } catch (_) {
-      // Local clones can omit origin/HEAD; tests that need it set their own
-      // explicit base refs, so this is best-effort.
-    }
-    try {
-      const remoteRefs = execFileSync('git', [
-        '-C', root, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin',
-      ], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
-      const preferred = remoteRefs.find((ref) => ref === 'refs/remotes/origin/main')
-        || remoteRefs.find((ref) => ref === 'refs/remotes/origin/master')
-        || remoteRefs[0];
-      if (preferred) {
-        execFileSync('git', ['-C', root, 'symbolic-ref', 'refs/remotes/origin/HEAD', preferred], { stdio: 'ignore' });
-      }
-    } catch (_) {
-      // The test can still pass an explicit base ref when no remote refs exist.
-    }
-    try {
-      const headSha = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-      execFileSync('git', ['-C', root, 'update-ref', 'refs/remotes/origin/main', headSha], { stdio: 'ignore' });
-      execFileSync('git', ['-C', root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'], { stdio: 'ignore' });
-    } catch (_) {
-      // Base-ref discovery will fail closed if the fixture cannot provide one.
-    }
+    const bareOrigin = path.join(root, '.git', 'hermetic-origin.git');
+    execFileSync('git', ['init', '--bare', '--quiet', bareOrigin], { stdio: 'ignore' });
+    execFileSync('git', ['-C', root, 'remote', 'set-url', 'origin', bareOrigin], { stdio: 'ignore' });
+    execFileSync('git', [
+      '-C', root, 'push', '--quiet', 'origin',
+      `${head}:refs/heads/main`, `${head}:refs/heads/master`,
+    ], { stdio: 'ignore' });
+    execFileSync('git', ['-C', root, 'fetch', '--quiet', 'origin'], { stdio: 'ignore' });
+    execFileSync('git', [
+      '-C', root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main',
+    ], { stdio: 'ignore' });
     const branch = options.branch || `test/hermetic-${process.pid}-${sequence}`;
     execFileSync('git', ['-C', root, 'checkout', '-q', '-B', branch, head], { stdio: 'ignore' });
     execFileSync('git', ['-C', root, 'config', 'user.email', 'hermetic@example.com'], { stdio: 'ignore' });
@@ -109,6 +133,7 @@ function createHermeticRepo(options = {}) {
     if (diff.trim()) {
       execFileSync('git', ['-C', root, 'apply', '--binary', '-'], { input: diff, stdio: ['pipe', 'ignore', 'pipe'] });
     }
+    copyUntrackedProductionFiles(root);
 
     const runtime = path.join(root, '.loopx-runtime');
     const home = path.join(root, '.home');
@@ -164,5 +189,6 @@ module.exports = {
   REAL_PROJECT_ROOT,
   createHermeticRepo,
   snapshotRealProject,
+  diffSnapshots,
   assertRealProjectUnchanged,
 };
