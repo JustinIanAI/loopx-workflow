@@ -20,8 +20,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
+const { createHermeticRepo } = require('./helpers/hermetic-repo');
 
-const PROJECT_ROOT = path.resolve(__dirname, '../..');
+const sandbox = createHermeticRepo({ prefix: 'auth-review-project-' });
+const PROJECT_ROOT = sandbox.root;
 const SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-review.js');
 
 const HEAD = '1111111111111111111111111111111111111111';

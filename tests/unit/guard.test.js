@@ -5,11 +5,15 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
+const { createHermeticRepo } = require('./helpers/hermetic-repo');
 
-const PROJECT_ROOT = path.resolve(__dirname, '../..');
+const sandbox = createHermeticRepo({ prefix: 'guard-' });
+const PROJECT_ROOT = sandbox.root;
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const HOOK_SCRIPT = path.join(PROJECT_ROOT, 'scripts/git-hooks/pre-commit');
 const CONFIG_PATH = path.join(PROJECT_ROOT, 'loopx-workflow.config.json');
+
+test.after(() => sandbox.cleanup());
 
 test('1. Stage Signature Gate: decisions check in specs/features/<feat>/01-decisions.md', () => {
   // Test non-existent feature

@@ -4,11 +4,15 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createHermeticRepo } = require('./helpers/hermetic-repo');
 
-const PROJECT_ROOT = path.resolve(__dirname, '../..');
+const sandbox = createHermeticRepo({ prefix: 'fastpath-' });
+const PROJECT_ROOT = sandbox.root;
 const FAST_FIX_SCRIPT = path.join(PROJECT_ROOT, 'scripts/fast-fix-push.sh');
 const SETUP_SCRIPT = path.join(PROJECT_ROOT, 'scripts/setup-branch-protection.sh');
 const CONFIG_PATH = path.join(PROJECT_ROOT, 'loopx-workflow.config.json');
+
+test.after(() => sandbox.cleanup());
 
 const INDEPENDENT_PROTECTION = {
   required_status_checks: { strict: true, contexts: ['Four Gates'] },
@@ -110,7 +114,7 @@ function createPathWithoutGh() {
 }
 
 function runCheck(options) {
-  const env = Object.assign({}, process.env);
+  const env = Object.assign({}, sandbox.env);
   // 宿主的 C.UTF-8 在缺少 locale 的机器上会让 bash 向 stderr 打 warning，
   // 被脚本的 `2>&1` 捕进保护 JSON。测试固定 C locale，避免把环境噪声当响应体。
   env.LC_ALL = 'C';
