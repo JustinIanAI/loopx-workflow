@@ -1,89 +1,87 @@
 # Architecture Decisions: review-async-job
+
 - **Status**: PROPOSED
 - **Feature**: review-async-job
-- **ADR Refs**: ADR-0017 (review pipeline async execution / reliability), ADR-0013 (review arch with LoopX philosophy), ADR-0011 (evidence traceability), ADR-0014 (temp artifact path), ADR-0010 (command contracts)
-- **PRD Refs**: REQ-REVIEW-1/2/3/4, REQ-FACADE-1/2, REQ-CAPABILITY-1, REQ-FAILCLOSED-*, REQ-CHECKPOINT-1
+- **ADR Refs**: [ADR-0027](../../../docs/adr/0027-async-review-job.md)（异步作业：句柄、状态机、detach 边界——产品级决策正文）, ADR-0017（审查管线可靠性 D1–D5 复用）, ADR-0013（审查架构与两阶段解耦）, ADR-0011（证据追溯）, ADR-0014（临时工件沙箱）, ADR-0010（命令契约）
+- **PRD Refs**: REQ-REVIEW-1/2/5, REQ-FACADE-1/2, REQ-CAPABILITY-1, REQ-FAILCLOSED-1, REQ-CHECKPOINT-1, REQ-CAPSULE-1, REQ-PR-BODY-1
 
-## 1. 问题与承重假设（it-depends 消除）
+> 产品行为（句柄 schema、状态机、完成标记、detach 边界、命令语义、GC 规则）的唯一正文在 ADR-0027 与 PRD `REQ-REVIEW-5` / 设计 §8.4。本文件只记录**本胶囊怎么实现**这些行为。
 
-**问题**：`bin/loopx-flow review` 同步阻塞调用方生命周期，无作业句柄、无状态查询、无续跑，模型慢推理绑死调用方。需要 `--async/--status/--resume` + 作业句柄 `.loopx/jobs/review-<pr>@<head10>.json` + detach/stdio 重定向 + 聚合既有 `<stage>.state.json` & `pipeline.log` + gc 清理。
+## 1. 实现范围（对应 ADR-0027 的落点）
 
-**承重假设**：
-- H1: 既有 `<stage>.state.json` 契约稳定（来自 PR #73），`reviewStateDir` / `reviewStateDirForResume` / `runStageWithState` / `REVIEW_TIMEOUT_MS/_MAX` / `pipeline.log` 可复用，句柄只聚合不复制第二套状态机。来源：ADR-0017 D3。
-- H2: POSIX `detached:true + unref + stdio ['ignore', logFd, logFd]` 本机可靠存活，容器/沙箱无效需诚实写入 help。来源：ADR-0017 实现边界 2/5。
-- H3: 完成标记 `.loopx/cache/reviews/<pr>@<head>.json` 判据与 `loadReviewArtifact` 一致 (`native_check.ok && result_payload.schema_version == pull_request_review_result_v1`)，`published` 时句柄 artifact 指向它。来源：ADR-0017 完成标记。
-- H4: `stalled` 不持久化，由读取方派生 `running && now-updated_at > REVIEW_JOB_STALL_SECONDS(900)`。来源：ADR-0017 状态机。
-- H5: `--status` 纯读不触发模型；`--resume` 需 resumable 且 stage1 产物已落盘，HEAD漂移 case-insensitive 拒绝；worker crash 不发布评论，全输出落 log_file。
-- H6: 命令治理边界：只在 `bin/loopx-flow` 与 `authentic-review.js` / `lib/paths.js` 实现，零外部平台 CLI/API/env，仓库只提供句柄、完成标记与轮询节奏。
+- `bin/loopx-flow review`：新增 `--async` / `--status` / `--resume` 分支；默认同步路径保持不变。
+- `skills/code-review/scripts/authentic-review.js`：新增内部 `--job <handle>` worker 模式，复用既有 `main()`、`reviewStateDir`、`runStageWithState`，只在关键节点写句柄 phase/state。
+- `lib/paths.js`：新增 `resolveReviewJobsDir` / `gcReviewJobs`，并扩展 `gcWorkspaceArtifacts` 的 jobs 报告。
+- `--help`：Modes 与 POSIX detach 边界文案；`REVIEW_ASYNC_MODE` 仅作为 test-only 短路。
+- 单测 + E2E（fake `gh`/`loopx`/`codex`）+ 四门禁。
 
-## 2. 方案对比（≥2 选项，代价/风险/寿命/可逆性/证据与测试方向）
+## 2. 方案对比（实现路径，≥2 选项）
 
-### 选项 A: 文件句柄 + fork detached 子进程 + 内部 --job worker 模式（推荐）
+### 选项 A: 文件句柄 + fork detached 子进程 + 内部 `--job` worker 模式（推荐）
 
-- **设计**: `bin/loopx-flow review` 的 `--async` 分支同步做便宜的 fail-closed 校验（gh、owner/repo、PR非异常），落 queued 句柄 `loopx_flow_review_job_v1`，fork 子进程执行 `node authentic-review.js --pr --repo --job <handle> --model ...`，stdio 重定向到 log_file，父进程立即 exit 0 返回句柄。worker 复用同一套 `main()`，仅在关键节点写句柄 phase/state。`--status` 聚合 `*.state.json` + `pipeline.log` tail。`--resume` 校验 resumable + 产物，re-fork。lib/paths.js 新增 `resolveReviewJobsDir` / `gcReviewJobs`，gc 仅清 terminal+expired。
-- **代价**: 需处理 logFd 打开、spawn_script 临时文件、child.unref 时机、process.exit 猴子补丁、job handle 原子写、spawn 失败回退 path。
-- **风险**: detach 在容器/沙箱无效（需 help 边界说明）；并发重入需同 head 去重；logFd 泄漏导致父挂起（必须 `['ignore', logFd, logFd]` 而非 pipe）。
-- **寿命/可逆**: 逆向仅删 jobs 目录与新增分支，不影响既有同步链路；契约稳定，handle schema v1 可扩展。
-- **证据/测试**: 单测验证 schema/load/save/resumable/stall 判定；E2E 用 fake gh/loopx/codex 验证 async 秒级返回、parent退出worker继续、status含stage细节、resume不重跑stage1、crash不发布、stdout全落log、gc清理。
+- **设计**：`--async` 分支同步做便宜的 fail-closed 校验，落 `queued` 句柄，fork 子进程执行 `node authentic-review.js --pr --repo --job <handle> ...`，stdio 重定向到 `log_file`，父进程立即退出。worker 复用同一套 `main()`。`--status` 聚合 `*.state.json` 与 `pipeline.log` 尾部。`--resume` 校验 resumable + 产物后 re-fork。
+- **代价**：需处理 logFd 打开、spawn 脚本临时文件、`child.unref()` 时机、`process.exit` 猴子补丁、句柄原子写、spawn 失败回退。
+- **风险**：detach 在容器/沙箱无效（`--help` 披露）；同 head 并发重入需去重；logFd 若用 pipe 会拖住父进程（必须 `['ignore', logFd, logFd]`）。
+- **寿命/可逆**：逆向只需删 jobs 目录与新增分支，不影响同步链路；句柄 schema 可追加字段。
+- **证据/测试**：单测 schema/load/save/resumable/stall 判定；E2E 验证 async 秒级返回、父退出 worker 继续、status 聚合 stage 细节、resume 不重跑 stage1、crash 不发布、stdout 全落 log、gc 清理。
 
 ### 选项 B: 队列 + 后台常驻 runner + 文件锁（备选，不推荐）
 
-- **设计**: 引入独立 runner 进程轮询 `.loopx/jobs/queue/*.json`，用文件锁抢占，worker 由 runner spawn。
-- **代价**: 需常驻进程生命周期管理、锁竞争、队列清理、心跳超期策略，引入第二套状态机与 runner 契约。
-- **风险**: 违反 ADR-0017 D6 零外部依赖 + 不新建第二套阶段状态；runner 崩溃导致 queue 堆积；与原生 `pr_review_queue` target key 去重语义冲突；单进程锁在 NFS/容器下不可靠。
-- **证据**: 需额外 runner 存活与锁正确性证据，复杂度高于 A 且无收益。
-- **结论**: 排除。
+- **设计**：引入独立 runner 轮询 `.loopx/jobs/queue/*.json`，文件锁抢占，worker 由 runner spawn。
+- **代价**：常驻进程生命周期、锁竞争、队列清理、心跳超期策略，等于引入第二套状态机与 runner 契约。
+- **风险**：违反 ADR-0027 决策 6 的「不建第二套」与零外部依赖；runner 崩溃导致队列堆积；单进程锁在 NFS/容器下不可靠。
+- **结论**：排除。
 
-### 选项 C: 直接把整个 review 放到 CI job / Task 系统异步（备选，禁止）
+### 选项 C: 把整个 review 放进 CI job / 外部任务系统（禁止）
 
-- 违反约束：不允许引用/感知任何上层编排或项目管理工具，仓库只依赖 node/gh/loopx + fs/OS 原语。本选项禁止。
+- 违反 ADR-0027 决策 4 的零平台依赖边界；仓库不得引用或感知上层编排/项目管理工具。排除。
 
-## 3. 推荐方案与取舍
+## 3. 推荐方案与实现取舍
 
-选择 **A**。理由：
-- 与 ADR-0017 D1-D6 精确对齐：复用既有 `<stage>.state.json` + `REVIEW_TIMEOUT_MS/_MAX` + completion marker，不建第二套状态机。
-- POSIX detached 边界已在 ADR 明确，help 自含说明，诚实不伪装全环境通用。
-- 实现边界最小：三文件改动 `bin/loopx-flow` (branch) + `authentic-review.js` (internal --job) + `lib/paths.js` (jobs dir + gc)，符合 delete-first 反熵增。
-- 与 PR #73 / 现有 main 已合入的 stage state 能力兼容（`reviewStateDirForResume` discovery）。
+选择 **A**：
+
+- 与 ADR-0027 决策 1–7 精确对齐：复用既有阶段状态、预算与完成标记，句柄只聚合。
+- 实现边界最小：三文件改动（`bin/loopx-flow` 分支 + `authentic-review.js` 内部 `--job` + `lib/paths.js` jobs/gc），符合 delete-first 反熵增。
+- 与 PR #73 已合入 main 的 stage state 能力兼容（`reviewStateDirForResume` 发现既有目录）。
 
 ## 4. 契约影响（Contract Impact）
 
-- `bin/loopx-flow` 新增 `review --async/--status/--resume` 分支，`--help` 扩展 Modes 与 POSIX 边界，`REVIEW_ASYNC_MODE` 环境变量（test-only）：command 契约变化，已在 ADR-0017 预览，AC 覆盖。
-- `authentic-review.js` 新增内部 `--job <path>` worker 模式（内部 flag，非用户公开）：扩展但不破坏原有 CLI。
-- `lib/paths.js` 新增 `resolveReviewJobsDir` / `gcReviewJobs` + gc report 扩展：public API 新增，不破坏旧调用。
-- 无持久化状态机第二套、无外部平台引用、无新超时规则（沿用 REVIEW_TIMEOUT）。
+- `bin/loopx-flow` 新增 `review --async/--status/--resume` 分支，`--help` 扩展 Modes 与 POSIX 边界。
+- `authentic-review.js` 新增内部 `--job <path>` worker 模式（非用户公开 flag）。
+- `lib/paths.js` 新增 `resolveReviewJobsDir` / `gcReviewJobs`，扩展 gc report。
+- 不新增持久化状态机、不引用外部平台、不新增超时规则。
 
 ## 5. 验证计划
 
-- 单测：`resolveReviewJobsDir` / `gcReviewJobs` / job schema 读写/stall/resumable。
-- 本地 4 门禁：typecheck/lint/build/unit 全绿。
-- E2E（capability-probe 风格 fake gh/loopx/codex）：async 秒级返回句柄 + parent退出worker继续 + status聚合stage细节 + resume不重跑stage1 + crash不发布 + stdout全落log_file。
-- Gate1/2 人工授权：本阶段 Gate1 `loopx-flow approve contract review-async-job` 按 `single_owner` 验 `accepted_by=JustinIanAI` gate=1 评论 + SHA256 锁 + user_gate。
+- 单测：`resolveReviewJobsDir` / `gcReviewJobs` / job schema 读写 / stall 派生 / resumable 判定 / artifact 指向完成标记。
+- 本地四门禁：`npm run typecheck/lint/build/test` 全绿。
+- E2E（fake `gh`/`loopx`/`codex`）：async 秒级返回句柄 + 父退出 worker 继续 + status 聚合 stage 细节 + resume 不重跑 stage1 + crash 不发布 + stdout 全落 `log_file`。
+- Gate1：`loopx-flow approve contract review-async-job` 按 `single_owner` 校验 `accepted_by` 的 gate=1 评论 + SHA256 锁 + `user_gate`。
 
 ## 6. 风险与缓解
 
 | 风险 | 缓解 |
 |---|---|
-| detached 在容器/沙箱无效 | help 写入环境边界，不假装通用；E2E 本机验证 |
+| detached 在容器/沙箱无效 | `--help` 写明边界，不宣称通用；E2E 只在本机 POSIX 验证 |
 | logFd 未重定向导致父挂起 | 强制 `['ignore', logFd, logFd]`，code-review 检查项 |
-| head_oid 提取解析错误导致 handle 文件名 JSON 污染 | gh pr view `--jq .headRefOid` plain 返回，失败回退 gh JSON + jq 分离；单测覆盖 |
-| 并发重入同 head | status 发现 running 未 expired 时拒接新 async 或提示 resume |
-| spawn_script 裸 mktemp 触发 lint 门禁 | 用 `$LOOPX_TMP_DIR/...` 前缀 |
+| head_oid 解析错误污染句柄文件名 | `gh pr view --jq .headRefOid` plain 返回，失败回退 gh JSON + 独立 jq；单测覆盖 |
+| 同 head 并发重入 | `--status` 发现 running 未过期时拒绝新 `--async`，提示 `--resume` |
+| spawn 脚本裸 mktemp 触发 lint | 使用 `$LOOPX_TMP_DIR` 前缀（ADR-0014） |
 
 ## 7. 回滚
 
 - 删除 `.loopx/jobs/` 句柄与日志。
-- `bin/loopx-flow` 去除 async/status/resume 分支回同步唯一路径。
-- `authentic-review.js` 去除 --job 模式与 job hooks。
-- `lib/paths.js` 去除 jobs dir/gc 函数。
-- 不影响既有 sync review 链路。
+- `bin/loopx-flow` 移除 async/status/resume 分支，恢复同步唯一路径。
+- `authentic-review.js` 移除 `--job` 模式与 job hooks。
+- `lib/paths.js` 移除 jobs dir/gc 函数。
+- 不影响既有同步 review 链路。
 
 ## 8. 依赖与决策链
 
-- 依赖 ADR-0017 Accepted（已在主干 docs/adr/0017-review-pipeline-reliability.md 为 Proposed，需与本 Feature 对齐为正式 Accepted 语义，引用 REQ-* 索引）。
-- 依赖 PR #73 已合入的 `<stage>.state.json` / `pipeline.log` / `REVIEW_TIMEOUT_MS` / heartbeat 能力（main 已有）。
+- 依赖 ADR-0027（Accepted）与 `REQ-REVIEW-5`。
+- 依赖 PR #73 已合入 main 的 `<stage>.state.json` / `pipeline.log` / `REVIEW_TIMEOUT_MS` / heartbeat 能力。
 - 依赖 `loopx pr-review --help` 含 `--check-merge-readiness --check-result --print-policy-revision` 能力探针。
 
 ## 9. 落款
 
-待 Gate1 人工授权后由 `loopx-flow approve contract` 命令写入 `APPROVED BY HUMAN` 落款（前置不作 Gate1 阻断，按 AGENTS.md & #109 fix）。
+待 Gate1 人工授权后由 `loopx-flow approve contract` 命令写入 `APPROVED BY HUMAN` 落款（不作 Gate1 前置，按 ADR-0025 / #109 修复）。

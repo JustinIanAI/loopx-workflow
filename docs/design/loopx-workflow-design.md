@@ -83,7 +83,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 | `issue` | `gh issue view` + `gh repo view` + `loopx issue-fix feasibility --format json` | 严格读取 `decision.route`（仅接受 `fix_pr` / `comment_only` / `triage_only`）；`fix_pr` 复用管线 A 的 Goal/Todo/Evidence/Gate2，Fast Path 不得绕过 Gate2 且禁止直推 `main` | **前置**：`loopx`、`gh` 与 `issue-fix.feasibility` 能力探针通过；目标 Issue 可读。<br>**后置**：输出合法路由；进入 `fix_pr` 后落入同标准 Goal/Branch/Evidence/Gate2 轨迹 | 缺 `loopx`/`gh`/`issue-fix.feasibility` 或路由为空/非法值立即 `BLOCKED`/`NOT_VERIFIED`（非 0），不进入直推分支 | LoopX `issue-fix feasibility` JSON（`decision.route`）与后续 `fix_pr` 对应的 Goal/PR/证据链 |
 | `gate verify` | 只读核验 `${LOOPX_REGISTRY:-.loopx/registry.json}` + LoopX `user_gate` 记录 | 校验 `decisions` APPROVED 标记或 `contract` 双重锁定（文件 SHA256 == Goal `contract_revision` + 最新未 supersede `user_gate` 记录 + `evidence` 固定串与 `authorization_mode` 一致） | **前置**：目标胶囊存在（活跃或归档）；`contract` 校验需可读有效 registry（附属 worktree 缺 registry Fail-Closed）。<br>**后置**：纯只读核验通过返回 0，零写入副作用 | 缺文件/缺 `FROZEN & APPROVED`/SHA 不匹配/缺授权记录/模式不一致/缺键均返回 `BLOCKED`（非 0）并打印差异诊断 | 只读核验输出（对比 `04-contract.md` SHA256、`registry.json` 与 `user_gate` 审计记录），不产出第二份授权文件 |
 | `pr` | `gh pr create` / `edit` / `ready`（正文经 stdin 传入）+ `authentic-review.js --generate-pr-body` | 固定四段正文（动机/改动思路/具体改动/对主干的风险）+ 含 `Real-vs-Mock` 列的验证矩阵 + 六问；支持阶段 4 `create --draft` 与阶段 7 `ready`；正文经 stdin 零落盘临时文件；缺信息写 `NOT_PROVIDED` | **前置**：`gh` 可用且已认证；当前为非主干特性分支；胶囊与真实 Git diff 可读。<br>**后置**：PR 创建/更新/就绪完成，远端 PR 正文与当前 diff / 胶囊一致；`draft→ready` 不代表合并授权 | 缺 `gh` 或正文生成/远端 API 失败非 0；重入 `create` 先读回当前分支是否已有 PR 禁止重复建 PR；`create` 失败写 `.loopx/presentation/<feature>.json`（`presentation=pending`）并打印明确 stderr，非 0 且阻断 Gate1（不再降级 WARN） | GitHub PR 元数据与四段正文 + 验证矩阵 + 六问（来源于胶囊与真实 `git diff`） |
-| `review` | `loopx pr-review` 原生评审包 + `loopx pr-review --check-result` + 审查者 CLI（stdin 管道）+ `gh api` formal review | 遵循 ADR-0013 文件/流输入契约与两阶段解耦；仅发布 Agent `COMMENT`/`REQUEST_CHANGES` formal review（严禁自动生成 author-owned 批准标题）；评审缓存落入 `$REPO_ROOT/.loopx/cache/reviews/`（`v1`）且命中仍须重跑 `--check-result` | **前置**：`loopx`、`gh`、`pr-review.check-result` 能力与 `pull_request_review_*` Schema 探针通过；PR 非 Draft；原生 `review_template` 章节非空且审查者 CLI 可用。<br>**后置**：`check-result` 返回 `ok=true` 且 formal review 已发布至当前 `headRefOid` | 模板缺失/审查者不可用/输出不可解析/`check-result` 未通过均返回 `NOT_VERIFIED`（非 0）且不发布自造报告；复审存在未清 `reproducible` 时 verdict 上限 `REQUEST_CHANGES` | GitHub formal review（绑定精确 `headRefOid`、五段报告、verdict 与模型声明）+ LoopX `pull_request_review_result_v1` 校验通过 + 可丢弃缓存 `loopx_flow_review_cache_v1` |
+| `review` | `loopx pr-review` 原生评审包 + `loopx pr-review --check-result` + 审查者 CLI（stdin 管道）+ `gh api` formal review | 遵循 ADR-0013 文件/流输入契约与两阶段解耦；仅发布 Agent `COMMENT`/`REQUEST_CHANGES` formal review（严禁自动生成 author-owned 批准标题）；评审缓存落入 `$REPO_ROOT/.loopx/cache/reviews/`（`v1`）且命中仍须重跑 `--check-result`；`--async` 落 `loopx_flow_review_job_v1` 句柄并 fork detached worker 后立即返回，`--status` 纯读聚合句柄与既有 stage state，`--resume` 同 head 续跑（ADR-0027） | **前置**：`loopx`、`gh`、`pr-review.check-result` 能力与 `pull_request_review_*` Schema 探针通过；PR 非 Draft；原生 `review_template` 章节非空且审查者 CLI 可用；`--async` 另需 `gh`、owner/repo 与 PR 合法。<br>**后置**：`check-result` 返回 `ok=true` 且 formal review 已发布至当前 `headRefOid`；`--async` 立即返回 `queued` 句柄，worker 异步完成 `published`；`--status` 不改任何状态 | 模板缺失/审查者不可用/输出不可解析/`check-result` 未通过均返回 `NOT_VERIFIED`（非 0）且不发布自造报告；复审存在未清 `reproducible` 时 verdict 上限 `REQUEST_CHANGES`；`--async` 前置校验失败不落句柄且非 0，worker 崩溃写 `failed` 不发布，`--status` 遇 `failed` 非 0，`--resume` 不可续跑或 HEAD 漂移 fail-closed（ADR-0027） | GitHub formal review（绑定精确 `headRefOid`、五段报告、verdict 与模型声明）+ LoopX `pull_request_review_result_v1` 校验通过 + 可丢弃缓存 `loopx_flow_review_cache_v1` + 异步作业句柄 `.loopx/jobs/review-<pr>@<head10>.json` 与配对日志（运行态，不入 Git） |
 | `respond` | 本地四门禁 + `loopx status`（若本机有 `loopx`）+ `gh api` 评论（via `respond-report.js`，stdin 传输） | 复用五段结构回复审阅意见；**只接受与当前 PR `headRefOid` 精确匹配的既有审查产物**，严禁回退旧 head 缓存 | **前置**：`gh` 可用；当前 PR `headRefOid` 存在精确对应的既有审查产物；四门禁全绿（本机有 `loopx` 时 `loopx status` 亦须成功）。<br>**后置**：回复评论已发布至目标 PR | 精确 head 审查产物缺失、四门禁任一失败或 `loopx status` 失败均 Fail-Closed 非 0 且不发评论（无 `loopx` 时 `loopx status` 记为跳过） | GitHub PR 审阅回复评论（绑定精确 `headRefOid` 与实测四门禁结果） |
 | `merge` | `gh pr view` + `loopx pr-review --check-merge-readiness <pr>@<oid>` + `gh pr merge --squash --delete-branch` + `loopx goal-lifecycle stop` / `retire-global-goal` / `sync-global` + Git archive push | 按 `authorization_mode`（Mode A 非作者 `APPROVED` / Mode B Agent COMMENT + `release-approve` 评论 + `blocking_reasons` 三档判定）校验 Gate2；二次核对 `headRefOid` 防换头；已 `MERGED` 时跳过合并进入幂等前向补偿；可选接入 `goal-acceptance` | **前置**：`loopx`、`gh`、`pr-review.merge-readiness`、`goal.lifecycle` 能力与 Schema 探针通过；PR 非 Draft 且满足 Mode A/B Gate2 授权与 CI/分支保护；二次读取 `headRefOid` 一致。<br>**后置**：PR 已 Squash 合入，Goal 已 stop + retire + sync-global，胶囊归档至 `specs/archive/<feature>/` 并推送远端 | 授权/readiness/HEAD 校验失败非 0 且不调用 `gh pr merge`；合并后 stop/retire/sync/archive 任一步失败返回 `PARTIAL`（非 0）并打印「已合入、未闭环」与重跑命令，重跑先读回真实状态补齐剩余步骤、不重复合并 | GitHub `MERGED` 状态 + Gate2 授权记录 + LoopX 已退役 Goal 状态 + `specs/archive/<feature>/`（可选独立命名 `ACTIVE_STATE.snapshot.md`，`historical_snapshot: true`） |
 | `archive` | 本地 `git mv` + Git commit / push | 将已完成特性胶囊从 `specs/features/<feature>/` 移至 `specs/archive/<feature>/`；归档快照仅允许独立命名 `ACTIVE_STATE.snapshot.md`（`historical_snapshot: true`） | **前置**：目标特性目录存在（或已归档用于幂等判重）；工作区可安全提交推送。<br>**后置**：胶囊位于 `specs/archive/<feature>/` 且已提交推送至远端 | 移动前判重（已存在于 `specs/archive/<feature>/` 时跳过不嵌套）；commit 或 push 失败返回 `PARTIAL`/`FAILED`（非 0） | Git 归档提交与 `specs/archive/<feature>/` 不可变目录快照 |
@@ -381,6 +381,29 @@ INV2/INV4/INV5 不变量分别挂靠 `REQ-RESPOND-1`/`REQ-EVIDENCE-1`/`REQ-REVIE
 
 **写权限边界**：原生 skill 是只读入口，不 comment / approve / merge。`loopx-flow review` 发布 formal review 的前提是：PR 非 Draft、精确 head、`check-result ok === true`、人类断点授权（Mode A 非作者 Approve / Mode B `release-approve`）。Agent 只发 COMMENT / REQUEST_CHANGES，不生成 author-owned 批准标题。`respond` 与复审 carryover 复用同一五段，不另立报告格式。
 
+### 8.4 异步审查作业（ADR-0027）
+
+同步默认路径不变；`review --async` 把模型调用移入 detached worker，调用方拿到句柄即返回。作业本身只聚合既有阶段状态，不产生第二套状态机。
+
+**句柄**：`.loopx/jobs/review-<pr>@<head10>.json`，schema `loopx_flow_review_job_v1`，字段 `schema_version/pr/head_oid/state/phase/pid/started_at/updated_at/resumable/resume_from/log_file/stage_state_dir/artifact/last_error`；配对日志 `review-<pr>@<head10>.log`。句柄原子写，只有持有作业的进程写，读取方只读。
+
+**状态机**：持久化状态 `queued/running/published/failed`；`phase ∈ {evidence, stage1, stage2, check, publish}` 只是摘要，阶段事实源仍是既有 `<stage>.state.json` 与 `pipeline.log`。`stalled` 不持久化：读取方按 `running && now-updated_at > REVIEW_JOB_STALL_SECONDS`（默认 900，环境变量可覆盖）派生。
+
+**完成判据**：`.loopx/cache/reviews/<pr>@<head>.json` 存在且 `native_check.ok === true` 与 `result_payload.schema_version === "pull_request_review_result_v1"`；只有 `persistReviewArtifact` 成功后句柄才写 `published` 并把 `artifact` 指向该绝对路径。失败路径不写 `published`、不发布评论。
+
+**命令语义**：
+
+| 模式 | 行为 | 失败处置 |
+| :--- | :--- | :--- |
+| 默认 | 同步执行并发布（ADR-0013 / ADR-0017） | 沿用既有 `NOT_VERIFIED` 规则 |
+| `--async` | 同步做便宜校验（`gh`、owner/repo、PR 合法）→ 落 `queued` 句柄 → fork detached worker → 打印句柄并退出 0 | 校验失败不落句柄，非 0 |
+| `--status` | 纯读句柄 + `*.state.json` + `pipeline.log` 尾部 + 完成标记；`stalled` 派生；不触发模型 | 句柄 `failed` 非 0；句柄缺失非 0 |
+| `--resume` | 仅 `resumable === true`、阶段 1 产物已落盘、head 大小写不敏感相等时从 `resume_from` 续跑 | 不可续跑或 `HEAD DRIFT` fail-closed，不重跑阶段 1 |
+
+**detach 边界**：`spawn(..., { detached: true, stdio: ["ignore", logFd, logFd] })` + `child.unref()`，父进程退出后 worker 继续，stdout/stderr 全量落 `log_file`（禁止 pipe）。容器/沙箱可能回收进程组，应把审查当作 CI job 本身；`--help` 必须披露该边界，不得宣称全环境通用。
+
+**复用与清理**：超时预算、心跳与阶段状态沿用 ADR-0017 D1–D5；不新增超时规则；零外部平台 CLI/API/env。`gc` 只清 `published`/`failed` 且过期的句柄与配对日志，1 小时内活跃作业与 `running` 保留，symlink 不跟随。
+
 ## 9. 资产
 
 ```
@@ -396,6 +419,11 @@ specs/archive/<feature>/  # merge 或 archive 移入后的整包
 docs/prd/loopx-workflow.md
 docs/design/loopx-workflow-design.md
 docs/adr/NNNN-title.md
+
+.loopx/                   # 运行态，不入 Git（ADR-0027）
+├── jobs/                 # 异步审查作业句柄与配对日志
+├── cache/reviews/        # 审查完成标记（可丢弃缓存）
+└── tmp/                  # 审查输入沙箱与临时工件
 ```
 
 胶囊可以随特性归档。PRD、本文、ADR 不归档、不按 feature 拆分。
@@ -453,6 +481,9 @@ Goal 标识：`cmd_feature` 使用 `<feature>-goal`。契约核验同时接受 `
 | `goal-lifecycle stop` 失败 | `merge` | `PARTIAL` | 非 0；GitHub squash 可能已完成，打印重跑补偿指令 |
 | 全局退役、`sync-global` 或 archive 失败 | `merge` | `PARTIAL` | 非 0；打印「已合入、未闭环」与重跑命令 |
 | 审查模板或审查者不可用 | `review` | `NOT_VERIFIED` | 非 0，不发评论 |
+| `--async` 前置校验失败（`gh` 缺失、owner/repo 不可解析、PR 不合法） | `review` | `BLOCKED` | 非 0，不落作业句柄 |
+| 句柄 `state=failed`，或 `--status` 找不到句柄 | `review --status` | `FAILED` / `NOT_VERIFIED` | 非 0，打印 `last_error` 与 `log_file` 路径 |
+| `--resume` 时 `resumable=false`、阶段 1 产物缺失或 head 漂移 | `review --resume` | `BLOCKED` | 非 0（含 `HEAD DRIFT`），不从阶段 1 重跑冒充续跑 |
 | 四门禁失败或没有既有精确 head 审查产物 | `respond` | `FAILED` / `NOT_VERIFIED` | 非 0，不发评论 |
 | 无 `loopx` | `respond` | `SUCCESS`（按其余条件） | `loopx status` 记为跳过，其余条件仍生效 |
 | 当前分支是 `main` 或 `master` | 已安装的 pre-commit | `BLOCKED` | 拒绝 `git commit` |
