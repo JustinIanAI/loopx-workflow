@@ -173,10 +173,22 @@ test('显式 registry 路径不存在时 feature 拒绝 bootstrap 创建孤儿 r
   const mainRepo = path.join(root, 'main');
   try {
     makeRepo(mainRepo);
+    const mockBin = path.join(root, 'mock-bin');
+    fs.mkdirSync(mockBin, { recursive: true });
+    fs.writeFileSync(path.join(mockBin, 'loopx'), `#!/usr/bin/env bash
+set -u
+${HELP_PRELUDE}
+exit 0
+`, { mode: 0o755 });
     const missing = path.join(root, 'missing', 'registry.json');
     const result = spawnSync(LOOPX_FLOW, ['--registry', missing, 'feature', 'explicit-missing'], {
       cwd: mainRepo,
-      env: { ...process.env, HOME: path.join(root, 'home'), LOOPX_REGISTRY: '' },
+      env: {
+        ...process.env,
+        HOME: path.join(root, 'home'),
+        LOOPX_REGISTRY: '',
+        PATH: `${mockBin}:${process.env.PATH || ''}`,
+      },
       encoding: 'utf8',
     });
     assert.notStrictEqual(result.status, 0);
