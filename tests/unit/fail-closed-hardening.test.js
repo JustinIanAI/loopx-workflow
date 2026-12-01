@@ -8,11 +8,10 @@ const crypto = require('node:crypto');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
-const REG_PATH = path.join(PROJECT_ROOT, '.loopx/registry.json');
+const TEST_REG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-hardening-reg-'));
+const REG_PATH = path.join(TEST_REG_DIR, 'registry.json');
 const CONFIG_PATH = path.join(PROJECT_ROOT, 'loopx-workflow.config.json');
-
-let hadOriginalReg = false;
-let originalRegContent = null;
+let originalRegistryEnv;
 
 function ensureRegistryFixture() {
   const contractFile = fs.existsSync(path.join(PROJECT_ROOT, 'specs/features/fail-closed-hardening/04-contract.md'))
@@ -21,40 +20,27 @@ function ensureRegistryFixture() {
   const contractSha = crypto.createHash('sha256').update(fs.readFileSync(contractFile)).digest('hex');
 
   fs.mkdirSync(path.dirname(REG_PATH), { recursive: true });
-  let reg = { goals: [] };
-  if (fs.existsSync(REG_PATH)) {
-    try { reg = JSON.parse(fs.readFileSync(REG_PATH, 'utf8')); } catch (_) {}
-  }
-  if (!Array.isArray(reg.goals)) reg.goals = [];
-  let g = reg.goals.find(item => item.id === 'fail-closed-hardening-goal' || item.goal_id === 'fail-closed-hardening-goal');
-  if (!g) {
-    g = {
-      id: 'fail-closed-hardening-goal',
-      control_plane: { progress_review: { contract_revision: contractSha } }
-    };
-    reg.goals.push(g);
-  } else {
-    if (!g.control_plane) g.control_plane = {};
-    if (!g.control_plane.progress_review) g.control_plane.progress_review = {};
-    g.control_plane.progress_review.contract_revision = contractSha;
-  }
+  const reg = { goals: [] };
+  reg.goals.push({
+    id: 'fail-closed-hardening-goal',
+    control_plane: { progress_review: { contract_revision: contractSha } }
+  });
   fs.writeFileSync(REG_PATH, JSON.stringify(reg, null, 2));
 }
 
 test.before(() => {
-  hadOriginalReg = fs.existsSync(REG_PATH);
-  if (hadOriginalReg) {
-    try { originalRegContent = fs.readFileSync(REG_PATH, 'utf8'); } catch (_) {}
-  }
+  originalRegistryEnv = process.env.LOOPX_REGISTRY;
+  process.env.LOOPX_REGISTRY = REG_PATH;
   ensureRegistryFixture();
 });
 
 test.after(() => {
-  if (hadOriginalReg && originalRegContent !== null) {
-    fs.writeFileSync(REG_PATH, originalRegContent);
-  } else if (!hadOriginalReg && fs.existsSync(REG_PATH)) {
-    fs.unlinkSync(REG_PATH);
+  if (originalRegistryEnv === undefined) {
+    delete process.env.LOOPX_REGISTRY;
+  } else {
+    process.env.LOOPX_REGISTRY = originalRegistryEnv;
   }
+  fs.rmSync(TEST_REG_DIR, { recursive: true, force: true });
 });
 
 test('1. ADR-003: gate verify pr is retired and must be rejected', () => {

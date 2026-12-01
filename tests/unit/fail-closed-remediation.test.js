@@ -7,8 +7,10 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync, execSync } = require('node:child_process');
 const h = require('./helpers/m0-sandbox');
+const { createHermeticRepo } = require('./helpers/hermetic-repo');
 
-const PROJECT_ROOT = path.resolve(__dirname, '../..');
+const sandbox = createHermeticRepo({ prefix: 'fc-remediation-', config: 'none' });
+const PROJECT_ROOT = sandbox.root;
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const INGEST = path.join(PROJECT_ROOT, 'skills/code-review/scripts/ingest-to-loopx-quality.js');
 const MOCK_BIN = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-mock-bin-fc-'));
@@ -30,9 +32,11 @@ function runFlow(args, envExtra = {}, cwd = PROJECT_ROOT) {
     cwd,
     encoding: 'utf8',
     timeout: 60000,
-    env: { ...process.env, PATH: `${MOCK_BIN}:${process.env.PATH}`, ...envExtra },
+    env: { ...sandbox.env, PATH: `${MOCK_BIN}:${process.env.PATH}`, ...envExtra },
   });
 }
+
+test.after(() => sandbox.cleanup());
 
 function makeCapsule(feature) {
   const dir = path.join(PROJECT_ROOT, 'specs/features', feature);

@@ -138,3 +138,23 @@ test('verdict parsing and marker presence', () => {
   assert.strictEqual(rg.verdictFromBody('x\nEnglish verdict: APPROVE\n'), 'APPROVE');
   assert.strictEqual(rg.hasMarker(['a <!-- loopx-flow:docs-static:1@abc -->'], '<!-- loopx-flow:docs-static:1@abc -->'), true);
 });
+
+test('summary uses effective capped verdict and prints per-round decisions', () => {
+  const marker = rg.buildFindingsMarker({
+    pr: 134,
+    head: 'abc1234',
+    verdict: 'APPROVE',
+    findings: [{ id: 'F1', severity: 'P1', file: 'bin/x', line: 1, summary: 'auth bypass' }],
+  });
+  const reports = rg.extractReports([
+    `${marker}\n[CAPPED] approval_contradicts_evidence\nEnglish verdict: REQUEST_CHANGES\n`,
+  ], 134);
+  assert.strictEqual(reports[0].verdict, 'REQUEST_CHANGES');
+  assert.strictEqual(reports[0].model_verdict, 'APPROVE');
+  assert.strictEqual(reports[0].capped, true);
+  const summary = rg.buildSummary({ pr: 134, head: 'abc1234', reports, evidence: ['head=abc1234'] });
+  assert.match(summary.body, /模型 APPROVE → 有效 REQUEST_CHANGES/);
+  assert.match(summary.body, /本轮终局总结/);
+  assert.match(summary.body, /首见轮/);
+  assert.match(summary.body, /对 main 的风险/);
+});
