@@ -18,9 +18,14 @@ name: Proof Freshness
 #   - schedule     : periodic main-branch drift patrol.
 #   - dispatch     : manual re-run.
 #
-# `fetch-depth: 0` is required: the Proof records `bound_head` and the freshness
-# guard recomputes that commit's tree with bare git, so a depth-1 checkout would
-# fail closed (exit 2) on a missing object.
+# `fetch-depth: 0` is required: `prove:freshness` cross-checks the Proof's
+# `scope_manifest` against `bound_head` whenever that commit is present, and the
+# current side is fingerprinted against full history. A depth-1 checkout would
+# turn that cross-check into a spurious fail-closed (exit 2).
+#
+# The recorded side itself is history-free: it is rebuilt from the content-
+# addressed `scope_manifest` carried by the Proof, so a squash-merged `main` (no
+# PR commits, no `bound_tree`) is judged normally instead of reddening forever.
 
 on:
   pull_request:

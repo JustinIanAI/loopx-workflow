@@ -129,39 +129,46 @@ is exactly what the freshness guard (test 7) rejects. Do **not** "fix" this by
 excluding `Contract-Status` from `contract_revision`; that would weaken the Gate
 1 binding and is an ADR-level decision, not a maintenance tweak.
 
-### Freshness: two layers — tree-bound self-consistency + delivery-time command
+### Freshness: two layers — manifest self-consistency + delivery-time command
 
 Freshness is split across two gates so that ordinary source commits landing on
 `main` do not fabricate a red CI run while a genuinely stale Proof still blocks
 delivery:
 
-1. **`test 7` = tree-bound self-consistency (blocking, always green on `main`
-   after a Proof refresh).** The committed Proof records `bound_head` (the exact
-   commit it projects) and `bound_tree` (that commit's root tree object) beside
-   `scope_fingerprint` and `contract_revision`. `test 7` recomputes the
-   source-scope fingerprint of **that recorded tree** with the independent Oracle
-   (raw `git` + `crypto`) and compares it byte-for-byte; it does **not** compare
-   against the current working tree. `bound_head` is preferred; `bound_tree` is
-   the durable fallback because `loopx-flow merge` **squash-merges** — the PR
-   commits disappear from `main` while the squash commit keeps the PR head tree
-   byte-identically, so a commit-only binding would redden every post-merge run.
-   Consequences:
+1. **`test 7` = manifest self-consistency (blocking, always green on `main`
+   after a Proof refresh).** The committed Proof carries `scope_manifest`: one
+   `{ path, mode, blob }` entry per source-scope path, derived from the same
+   empty-tree baseline and pathspec as `scope_fingerprint`. `test 7` rebuilds a
+   scope-only tree from that manifest and recomputes the fingerprint with the
+   independent Oracle (raw `git` + `crypto`), comparing it byte-for-byte with the
+   recorded `scope_fingerprint`; it does **not** compare against the current
+   working tree. This recording side needs **no historical git object**, which is
+   what makes it survive delivery: `loopx-flow merge` **squash-merges**, so the
+   PR's commits — and the tree of the commit the Proof was generated on, which
+   necessarily predates the commit that carries the Proof file itself — are
+   dropped from `main` and absent from any clone that fetches reachable objects
+   only. `bound_head` and `bound_tree` are still recorded for human audit and are
+   **not** freshness authorities; when `bound_head` happens to be resolvable
+   (PR time) it is cross-checked against the manifest and a mismatch fails
+   closed. Consequences:
    - an unrelated non-Markdown source commit landing after the Proof was generated
      no longer reddens the shared suite (the previous scope-wide false positive);
-   - editing `scope_fingerprint`, pointing `bound_head`/`bound_tree` at another
-     source tree, or leaving the binding missing/unresolvable still fails closed;
+   - editing `scope_fingerprint`, swapping/removing manifest entries, or leaving
+     the manifest missing/malformed still fails closed;
    - **`contract_revision` remains a HARD red criterion**: it must equal the
      SHA-256 of the *current* `04-contract.md` (archive dual resolution), and is
-     never replaced or softened by tree-bound self-consistency.
+     never replaced or softened by manifest self-consistency.
 2. **`npm run prove:freshness` = delivery-time enforcement + scheduled drift
-   patrol.** It recomputes both sides for real (recorded `bound_head` tree vs
-   current `HEAD` tree) and exits `0` fresh / `1` `[STALE]` (printing both heads
-   and the regeneration command) / `2` indeterminate (no Proof, missing or
-   unresolvable `bound_head`, tampered binding). It runs as the `Proof Freshness`
-   job in `.github/workflows/proof-freshness.yml` on every `pull_request`, on
-   `push` to `main`, on a schedule, and on demand. Making that job a required
-   status check on `main` is a repository setting (Owner action), not something a
-   workflow file can express.
+   patrol.** It rebuilds the recorded scope from `scope_manifest`, fingerprints
+   it, fingerprints current `HEAD`, and exits `0` fresh / `1` `[STALE]` (printing
+   both heads and the regeneration command) / `2` indeterminate (no Proof,
+   missing/malformed `scope_manifest`, manifest disagreeing with a resolvable
+   `bound_head`, or a recorded fingerprint that does not match its own manifest).
+   It runs as the `Proof Freshness` job in
+   `.github/workflows/proof-freshness.yml` on every `pull_request`, on `push` to
+   `main`, on a schedule, and on demand. Making that job a required status check
+   on `main` is a repository setting (Owner action), not something a workflow
+   file can express.
 
 **Maintenance tax (refresh responsibility).** Any change to non-Markdown source —
 `bin/**`, `lib/**`, `scripts/**`, `skills/**` code, tests' fixtures under the
@@ -176,7 +183,7 @@ caught by the `push: main` sweep.
 是固定内容寻址基线…任何真实源码（非 Markdown）改动都会改变 fingerprint" and that
 the contract is bound separately by `contract_revision`. That remains true: the
 fingerprint still moves on any real source change, and this page only fixes *which
-tree* the freshness checks project. `test 7 = 树绑定自洽阻断` and
+tree* the freshness checks project. `test 7 = manifest 自洽阻断` and
 `prove:freshness = 交付期强制检查 + 主干定时巡检`, with `contract_revision` hard
 red, are therefore consistent with §5 as written; do not edit the contract to
 restate them.

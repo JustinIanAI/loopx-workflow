@@ -2,13 +2,14 @@
 'use strict';
 /**
  * prove-freshness.js — SCOPE-WIDE layered freshness gate for the committed
- * verification Proof (ADR-0011 decision 5 / TRE-174 D3).
+ * verification Proof (ADR-0011 decision 5 / TRE-174 D3, durable binding per
+ * TRE-185).
  *
  * `prove-cli-surface.js` projects a Proof from a source tree and records
- * `scope_fingerprint` (content-addressed source-scope projection) plus
- * `bound_head` (the exact commit of that projection) and `bound_tree` (its root
- * tree object). This command answers one question at delivery time and on
- * scheduled `main` sweeps:
+ * `scope_fingerprint` (content-addressed source-scope projection) plus a
+ * `scope_manifest` — the `{ path, mode, blob }` of every source-scope path. It
+ * also records `bound_head` / `bound_tree` for human audit. This command answers
+ * one question at delivery time and on scheduled `main` sweeps:
  *
  *   does the committed Proof still describe the CURRENT HEAD source tree?
  *
@@ -16,27 +17,32 @@
  * `scope_fingerprint` field alone is never trusted, and `source_head` is never
  * consulted:
  *
- *   recorded  = SHA256(empty-tree .. proof.bound_head)  restricted to scope
- *   current   = SHA256(empty-tree .. HEAD)              restricted to scope
+ *   recorded  = SHA256(empty-tree .. T_manifest)   where T_manifest is rebuilt
+ *                                                  from proof.scope_manifest
+ *   current   = SHA256(empty-tree .. HEAD)         restricted to scope
+ *
+ * The recorded side deliberately does NOT need `bound_head`/`bound_tree` to be
+ * resolvable: `loopx-flow merge` squash-merges, so those objects are absent from
+ * `main` and from any clone that only fetches reachable objects. The manifest is
+ * content-addressed data inside the Proof, so it survives the squash. When
+ * `bound_head` IS resolvable (PR time) it is cross-checked against the manifest
+ * and a mismatch is fail-closed.
  *
  * Exit codes (fail-closed contract):
  *   0  FRESH       two independently recomputed fingerprints are identical
- *   1  STALE       they differ ("[STALE]" + both heads + regeneration hint)
+ *   1  STALE       they differ ("[STALE]" + both heads + regeneration hint), or
+ *                  the recorded scope content drifted so far that the blobs it
+ *                  names are gone locally (never reported fresh)
  *   2  INDETERMINATE / FAIL-CLOSED
- *                  no Proof, missing/invalid `bound_head`, unresolvable binding
- *                  (neither `bound_head` nor `bound_tree` present locally, e.g. a
- *                  shallow clone), unreadable Proof, or a Proof whose recorded
- *                  `scope_fingerprint` does not match its own recorded tree
- *                  (tampered/corrupted). Never reported fresh.
- *
- * Squash-merge note: `loopx-flow merge` squash-merges, so the PR commits vanish
- * from `main` while the squash commit keeps the PR head TREE byte-identically.
- * `bound_tree` therefore keeps the recorded projection resolvable on `main`; a
- * commit-only binding would redden every post-merge run.
+ *                  no Proof, unusable/tampered `scope_manifest`, a manifest that
+ *                  disagrees with a resolvable `bound_head`, a recorded
+ *                  `scope_fingerprint` that does not match its own manifest, or
+ *                  an incomplete repository. Never reported fresh.
  *
  * The two gates this command complements (D2, `tests/unit/verification-harness.test.js`):
- *   - test 7 = tree-bound self-consistency of the committed Proof (no false red
- *     on unrelated source commits that land after the Proof was generated);
+ *   - test 7 = self-consistency of the committed Proof against its own
+ *     `scope_manifest` (no false red on unrelated source commits that land after
+ *     the Proof was generated);
  *   - `contract_revision` remains a HARD red criterion in test 7.
  * Freshness across `main` drift is enforced HERE: as a required status check on
  * pull requests (`.github/workflows/proof-freshness.yml`) and by the scheduled
@@ -50,21 +56,24 @@ const {
   DEFAULT_FEATURE,
   capsuleRelCandidates,
   proofScopeRels,
-  resolveProofBindingTree,
+  resolveRecordedScope,
+  scopeFingerprintFromManifest,
+  scopeManifestFromRev,
+  scopeManifestEquals,
   sourceScopeFingerprint,
 } = require('../skills/verification-harness/scripts/prove-cli-surface');
 
 const HELP_TEXT = [
   'Usage: node scripts/prove-freshness.js [--feature <name>] [-h|--help]',
   '',
-  'Reads the committed Proof of <name> (default verification-harness), recomputes',
-  'the source-scope fingerprint of its recorded `bound_head` tree and of the',
-  'current HEAD tree, and compares them.',
+  'Reads the committed Proof of <name> (default verification-harness), rebuilds the',
+  'scope tree recorded in its `scope_manifest`, recomputes the source-scope',
+  'fingerprint of that tree and of the current HEAD tree, and compares them.',
   '',
   'Exit codes:',
   '  0  fresh          the committed Proof still describes HEAD',
   '  1  stale          the source scope drifted; regenerate and commit the Proof',
-  '  2  indeterminate  missing/invalid/unresolvable Proof binding (fail-closed)',
+  '  2  indeterminate  missing/unusable Proof or scope_manifest (fail-closed)',
 ].join('\n');
 
 const EXIT_FRESH = 0;
@@ -134,6 +143,24 @@ function describeExpectedProofPath(feature) {
     .join(' or ');
 }
 
+function printStale(context) {
+  const proofDir = context.proofDir;
+  const outputHint = proofDir ? path.relative(context.root, proofDir).split(path.sep).join('/') : '<capsule>/proofs';
+  const lines = [
+    `[STALE] Proof is stale: bound_head=${context.recordedHead || '(unresolvable)'} current_head=${context.currentHead}`,
+    `  recorded scope_fingerprint=${context.recordedFingerprint || '(not recomputable)'}`,
+    `  current  scope_fingerprint=${context.currentFingerprint || '(not recomputable)'}`,
+  ];
+  if (context.note) lines.push(`  note: ${context.note}`);
+  lines.push(
+    '  Regenerate and commit the Proof in the same round:',
+    `    node skills/verification-harness/scripts/prove-cli-surface.js${context.feature === DEFAULT_FEATURE ? '' : ` --feature ${context.feature}`} --output-dir ${outputHint}`,
+    '    git add ' + outputHint,
+    '    git commit -m "chore(verification-harness): refresh Proof after source-scope change"'
+  );
+  process.stdout.write(`${lines.join('\n')}\n`);
+}
+
 function evaluate(root, feature) {
   const proofPath = resolveProofPath(root, feature);
   if (!proofPath) {
@@ -150,63 +177,84 @@ function evaluate(root, feature) {
     return { exitCode: fail(`committed Proof is not a JSON object: ${path.relative(root, proofPath)}`) };
   }
 
-  const recordedHead = proof.bound_head;
-  if (typeof recordedHead !== 'string' || !HEX_DIGEST_RE.test(recordedHead)) {
-    return { exitCode: fail(`committed Proof has no usable bound_head (${path.relative(root, proofPath)}); the Proof cannot be judged fresh. Regenerate it with the current prove-cli-surface.js.`) };
-  }
-  // The recorded projection is preferred as `bound_head`, but a squash merge
-  // discards PR commits while keeping their tree; `bound_tree` is the durable,
-  // content-addressed fallback. Neither resolving = fail closed.
-  const binding = resolveProofBindingTree(root, proof);
-  if (!binding) {
-    return { exitCode: fail(`committed Proof binding is not resolvable: bound_head ${recordedHead} and bound_tree ${JSON.stringify(proof.bound_tree)} are absent from this repository (shallow clone or corrupted Proof); refusing to report freshness. Fetch the full history (actions/checkout fetch-depth: 0) and retry.`) };
-  }
-
   const recordedFingerprint = proof.scope_fingerprint;
   if (typeof recordedFingerprint !== 'string' || !SCOPE_FINGERPRINT_RE.test(recordedFingerprint)) {
     return { exitCode: fail(`committed Proof has no usable scope_fingerprint (${path.relative(root, proofPath)}); the Proof cannot be judged fresh.`) };
   }
+  const recordedHead = typeof proof.bound_head === 'string' && HEX_DIGEST_RE.test(proof.bound_head) ? proof.bound_head : null;
 
-  const proofsRels = proofScopeRels(feature);
-
-  // Side A: the recorded tree. A Proof whose recorded fingerprint does not match
-  // its own bound tree was tampered with or produced by a different scope
-  // definition — never a "stale" verdict, always fail-closed.
-  const boundFingerprint = sourceScopeFingerprint(root, proofsRels, binding.treeish);
-  if (!boundFingerprint) {
-    return { exitCode: fail(`unable to recompute the source-scope fingerprint of the recorded binding (${binding.kind}:${binding.treeish}).`) };
-  }
-  if (boundFingerprint !== recordedFingerprint) {
-    return { exitCode: fail(`committed Proof scope_fingerprint does not match its own bound tree (${binding.treeish}); the Proof is corrupted or was edited. Regenerate and commit it.`) };
-  }
-
-  // Side B: the current tree.
-  const currentHead = gitText(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
-  if (currentHead.status !== 0 || !currentHead.stdout.trim()) {
+  const currentHeadRes = gitText(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+  if (currentHeadRes.status !== 0 || !currentHeadRes.stdout.trim()) {
     return { exitCode: fail(`unable to resolve the current HEAD commit in ${root}.`) };
   }
-  const currentSha = currentHead.stdout.trim();
+  const currentHead = currentHeadRes.stdout.trim();
+  const proofsRels = proofScopeRels(feature);
+  const proofDir = resolveProofDir(root, feature);
+
+  // Recorded side #1: the manifest must be well-formed and, when `bound_head`
+  // happens to be resolvable (PR time), must describe exactly that commit.
+  const recorded = resolveRecordedScope(root, proof, proofsRels);
+  if (!recorded.ok) {
+    return { exitCode: fail(recorded.error) };
+  }
+
+  // Recorded side #2: rebuild the scope-only tree from the manifest and
+  // re-fingerprint it with the same empty-tree baseline and pathspec.
+  const recordedScope = scopeFingerprintFromManifest(root, proofsRels, recorded.manifest);
+  if (!recordedScope.ok) {
+    if (recordedScope.reason === 'missing-objects') {
+      // The blobs the manifest names are absent locally. That is either genuine
+      // drift (the recorded scope content no longer exists anywhere in this
+      // clone) or an incomplete repository. Distinguish by comparing the
+      // manifest with the CURRENT scope tree: a manifest that differs from HEAD
+      // proves the scope really moved, so report STALE instead of hiding a
+      // drift behind "indeterminate". Neither branch may report fresh.
+      const headManifest = scopeManifestFromRev(root, proofsRels, currentHead);
+      if (headManifest && !scopeManifestEquals(headManifest, recorded.manifest)) {
+        printStale({
+          root,
+          feature,
+          proofDir,
+          recordedHead,
+          recordedFingerprint,
+          currentHead,
+          currentFingerprint: null,
+          note: `the recorded scope content is no longer present locally: ${recordedScope.error}`,
+        });
+        return { exitCode: EXIT_STALE };
+      }
+      return { exitCode: fail(recordedScope.error) };
+    }
+    return { exitCode: fail(recordedScope.error) };
+  }
+  if (recordedScope.fingerprint !== recordedFingerprint) {
+    return { exitCode: fail(`committed Proof scope_fingerprint does not match its own scope_manifest (rebuilt tree ${recordedScope.tree}); the Proof is corrupted or was edited. Regenerate and commit it.`) };
+  }
+
+  // Current side: the same projection of HEAD.
   const currentFingerprint = sourceScopeFingerprint(root, proofsRels, 'HEAD');
   if (!currentFingerprint) {
     return { exitCode: fail('unable to recompute the current HEAD source-scope fingerprint.') };
   }
 
   if (currentFingerprint === recordedFingerprint) {
-    process.stdout.write(`[FRESH] Proof is fresh: bound_head=${recordedHead} (${binding.kind}) current_head=${currentSha} scope_fingerprint=${recordedFingerprint}\n`);
+    const headLabel = recorded.resolvedHead
+      ? `bound_head=${recordedHead} (resolved)`
+      : `bound_head=${recordedHead} (unresolvable in this clone: recorded scope rebuilt from scope_manifest)`;
+    process.stdout.write(`[FRESH] Proof is fresh: ${headLabel} current_head=${currentHead} scope_fingerprint=${recordedFingerprint}\n`);
     return { exitCode: EXIT_FRESH };
   }
 
-  const proofDir = resolveProofDir(root, feature);
-  const outputHint = proofDir ? path.relative(root, proofDir).split(path.sep).join('/') : '<capsule>/proofs';
-  process.stdout.write([
-    `[STALE] Proof is stale: bound_head=${recordedHead} (${binding.kind}:${binding.treeish}) current_head=${currentSha}`,
-    `  recorded scope_fingerprint=${recordedFingerprint}`,
-    `  current  scope_fingerprint=${currentFingerprint}`,
-    '  Regenerate and commit the Proof in the same round:',
-    `    node skills/verification-harness/scripts/prove-cli-surface.js${feature === DEFAULT_FEATURE ? '' : ` --feature ${feature}`} --output-dir ${outputHint}`,
-    '    git add ' + outputHint,
-    '    git commit -m "chore(verification-harness): refresh Proof after source-scope change"',
-  ].join('\n') + '\n');
+  printStale({
+    root,
+    feature,
+    proofDir,
+    recordedHead,
+    recordedFingerprint,
+    currentHead,
+    currentFingerprint,
+    note: null,
+  });
   return { exitCode: EXIT_STALE };
 }
 
