@@ -18,9 +18,19 @@
 #
 # 模式规则 (ADR-0012 决策 1/5/7):
 #   independent : PR review (required_approving_review_count >= 1 + dismiss_stale_reviews
-#                 + require_last_push_approval) + status check (context = "Four Gates", strict)
-#   single_owner: 必须走 PR (required_approving_review_count = 0) + status check (context = "Four Gates", strict); 不得要求 >=1 approving review
+#                 + require_last_push_approval) + status check (context = "Four Gates" +
+#                 "Proof Freshness", strict)
+#   single_owner: 必须走 PR (required_approving_review_count = 0) + status check (context =
+#                 "Four Gates" + "Proof Freshness", strict); 不得要求 >=1 approving review
 #   两者共同: enforce_admins=true, allow_force_pushes=false, allow_deletions=false
+#
+# required status checks 分工 (TRE-174 D5):
+#   - "Four Gates"    : 必需检查, --check 强制判定 (语义零改动), --apply 始终写入。
+#   - "Proof Freshness": --apply 始终连同 "Four Gates" 写入, 避免下次重跑本脚本把新
+#                        required context 静默冲掉; 其真正成为 required 属 GitHub 仓库
+#                        设置, 由 Owner 在本 PR 于 PR head 上真实产出同名 check run 后执行。
+#                        因此 --check 仍以 "Four Gates" 为强制基线: 在仓库尚未把新 context
+#                        设为 required 期间, 保护快照里没有它不应让 --check 误报失败。
 # ==============================================================================
 set -euo pipefail
 
@@ -29,7 +39,10 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 CONFIG_PATH="${PROJECT_ROOT}/loopx-workflow.config.json"
 
 SCHEMA_VERSION="branch_protection_check_v0"
-STATUS_CHECK_CONTEXT="Four Gates"
+# --apply 写入 main 的 required status checks（顺序稳定）：
+#   "Four Gates"      —— --check 的强制判定基线（语义未改动）
+#   "Proof Freshness" —— 交付期新鲜度门禁（required 生效属仓库设置，交 Owner）
+REQUIRED_STATUS_CONTEXTS=("Four Gates" "Proof Freshness")
 
 MODE=""
 BRANCH="main"
@@ -46,9 +59,13 @@ usage() {
   --branch  目标分支, 默认 main
 
 分支保护规则按 authorization_mode 区分 (见 ADR-0012):
-  independent  : PR + >=1 approving review + status check "Four Gates" (strict)
-  single_owner : PR + status check "Four Gates" (strict), 不要求 approving review
+  independent  : PR + >=1 approving review + status check "Four Gates" + "Proof Freshness" (strict)
+  single_owner : PR + status check "Four Gates" + "Proof Freshness" (strict), 不要求 approving review
 共同: enforce_admins=true, allow_force_pushes=false, allow_deletions=false
+
+"Proof Freshness" 由 --apply 一并写入 required contexts；其真正生效属 GitHub 仓库设置，
+需 Owner 执行（先由 PR head 产出同名 check run，再设为 required）。--check 的强制判定
+基线仍为 "Four Gates"。
 EOF
 }
 
@@ -373,11 +390,15 @@ run_apply() {
 
     log "apply mode=${MODE} branch=${BRANCH} repo=${REPO}"
 
-    local payload
+    local payload contexts_json
+    # required status checks 由常量数组生成，避免 "Proof Freshness" 被静默漏写。
+    contexts_json="$(printf '"%s",' "${REQUIRED_STATUS_CONTEXTS[@]}")"
+    contexts_json="[${contexts_json%,}]"
     if ! payload="$(node -e '
 const mode = process.argv[1];
+const contexts = JSON.parse(process.argv[2]);
 const payload = {
-  required_status_checks: { strict: true, contexts: ["Four Gates"] },
+  required_status_checks: { strict: true, contexts },
   enforce_admins: true,
   allow_force_pushes: false,
   allow_deletions: false,
@@ -398,7 +419,7 @@ if (mode === "independent") {
   };
 }
 process.stdout.write(JSON.stringify(payload));
-' "$MODE")"; then
+' "$MODE" "$contexts_json")"; then
         echo "[-] [setup-branch-protection] 生成分支保护载荷失败" >&2
         return 1
     fi

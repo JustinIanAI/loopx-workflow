@@ -33,8 +33,10 @@ const HELP_TEXT = [
   '                       `--output-dir --help`) is rejected fail-closed.',
   '  --feature <name>     Feature capsule that owns the Proof and the contract.',
   '                       Defaults to verification-harness. Proof directory is',
-  '                       specs/features/<name>/proofs and the contract must exist',
-  '                       at specs/features/<name>/04-contract.md (missing = fail-closed).',
+  '                       specs/features/<name>/proofs or specs/archive/<name>/proofs',
+  '                       (archive accepted after `loopx-flow merge`), and the',
+  '                       contract must exist at specs/features/<name>/04-contract.md',
+  '                       or specs/archive/<name>/04-contract.md (missing = fail-closed).',
   '  -h, --help           Print this help message.',
 ].join('\n');
 
@@ -191,26 +193,76 @@ function sourceScopePaths(proofsRel) {
 }
 
 // Content-addressed scope fingerprint: SHA-256 of
-// `git diff --no-color --binary <empty-tree>..HEAD` restricted to the source
+// `git diff --no-color --binary <empty-tree>..<rev>` restricted to the source
 // scope pathspec. The empty tree is a FIXED, content-addressed baseline, so the
-// fingerprint depends only on the current source-scope content (tree) — never on
-// HEAD's commit SHA, commit history, or the moving `origin/main` ref. Identical
-// source-scope trees (the PR head and its squash/merge result) yield identical
-// fingerprints; any real source change yields a different one.
-function sourceScopeFingerprint(root, proofsRel) {
+// fingerprint depends only on the source-scope content (tree) of `<rev>` — never
+// on commit history or the moving `origin/main` ref. Identical source-scope trees
+// (the PR head and its squash/merge result) yield identical fingerprints; any
+// real source change yields a different one.
+//
+// `rev` is parameterized (TRE-174 / SCOPE-WIDE layered gate): the freshness
+// checks recompute the fingerprint of the Proof's recorded `bound_head` tree,
+// not of whatever HEAD happens to be, so an unrelated source commit on `main`
+// no longer invalidates a Proof projected from an older tree.
+function sourceScopeFingerprint(root, proofsRel, rev = 'HEAD') {
   const emptyTree = gitText(root, ['hash-object', '-t', 'tree', '/dev/null']);
   if (emptyTree.status !== 0 || !emptyTree.stdout.trim()) return null;
   // The empty-tree diff serializes the FULL source-scope content (every blob), so
   // its stdout routinely exceeds spawnSync's 1 MiB default maxBuffer. Raise it for
   // this one command so the fingerprint is computed from the whole tree, never a
   // truncated prefix.
-  const res = spawnSync('git', ['-C', root, 'diff', '--no-color', '--binary', emptyTree.stdout.trim(), 'HEAD', '--', ...sourceScopePaths(proofsRel)], {
+  const res = spawnSync('git', ['-C', root, 'diff', '--no-color', '--binary', emptyTree.stdout.trim(), rev, '--', ...sourceScopePaths(proofsRel)], {
     encoding: 'utf8',
     timeout: 30000,
     maxBuffer: 64 * 1024 * 1024,
   });
   if (res.status !== 0) return null;
   return sha256Text(res.stdout);
+}
+
+// Resolve a revision (typically a Proof's `bound_head`) to a full commit SHA
+// using bare git only. Returns null (fail-closed upstream) when the object is
+// missing from the local object database — e.g. a shallow clone that never
+// fetched the recorded head, or a squash merge that discarded the PR commits.
+function resolveCommitSha(root, rev) {
+  if (typeof rev !== 'string' || rev.trim() === '') return null;
+  const res = gitText(root, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`]);
+  if (res.status !== 0) return null;
+  const sha = res.stdout.trim();
+  return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
+}
+
+// Resolve a Proof's recorded projection to a tree-ish that `git diff` accepts.
+//
+// `bound_head` is the human-auditable commit the Proof was generated on and is
+// preferred. It is NOT durable across this repository's delivery model:
+// `loopx-flow merge` performs a SQUASH merge (`gh pr merge --squash`), so the PR
+// commits are discarded from `main`'s history while the squash commit keeps the
+// PR head TREE byte-identically. A commit-only binding would therefore become
+// unresolvable on `main` immediately after every merge and redden the shared
+// suite. `bound_tree` — the root tree object of `bound_head`, content-addressed
+// and identical in the squash commit — is the durable fallback.
+//
+// Fail-closed: returns null when neither object resolves, so callers must never
+// treat an unreadable binding as fresh. A syntactically missing/invalid
+// `bound_head` is rejected by the callers before this fallback is consulted.
+function resolveProofBindingTree(root, binding) {
+  const head = binding && binding.bound_head;
+  if (typeof head === 'string' && head.trim() !== '') {
+    const res = gitText(root, ['rev-parse', '--verify', '--quiet', `${head}^{tree}`]);
+    const sha = res.status === 0 ? res.stdout.trim() : '';
+    if (/^[0-9a-f]{40,64}$/.test(sha)) {
+      return { treeish: sha, kind: 'commit', commit: head.trim() };
+    }
+  }
+  const tree = binding && binding.bound_tree;
+  if (typeof tree === 'string' && /^[0-9a-f]{40,64}$/.test(tree)) {
+    const res = gitText(root, ['cat-file', '-t', tree]);
+    if (res.status === 0 && res.stdout.trim() === 'tree') {
+      return { treeish: tree, kind: 'tree', commit: null };
+    }
+  }
+  return null;
 }
 
 // The only tracked files Prove is ever allowed to overwrite: its own two
@@ -277,6 +329,11 @@ function readSourceBinding(root, outputDir, feature) {
       error: `source workspace ${root} is not a resolvable Git commit; Proof cannot be bound to an exact source tree.`,
     };
   }
+  const boundHead = headCheck.stdout.trim();
+  const boundTreeRes = gitText(root, ['rev-parse', '--verify', '--quiet', `${boundHead}^{tree}`]);
+  const boundTree = boundTreeRes.status === 0 && /^[0-9a-f]{40,64}$/.test(boundTreeRes.stdout.trim())
+    ? boundTreeRes.stdout.trim()
+    : null;
 
   // M1: the feature capsule owns both the Proof directory and the contract. A
   // missing contract must fail closed (never silently degrade to `null`).
@@ -336,6 +393,14 @@ function readSourceBinding(root, outputDir, feature) {
 
   return {
     scope_fingerprint: fingerprint,
+    // D1 (TRE-174): the exact commit the Proof projects. `scope_fingerprint`
+    // describes that commit's source-scope tree, so freshness must be judged
+    // against this head — never against whatever HEAD happens to be.
+    bound_head: boundHead,
+    // Durable companion to `bound_head`: its root tree object. Survives the
+    // repository's squash merges (the squash commit has the same tree), so the
+    // tree-bound guards keep working on `main` after the PR commits are gone.
+    bound_tree: boundTree,
     source_dirty: false,
     contract_revision: digestOrNull(contractPath),
   };
@@ -742,6 +807,8 @@ function renderMarkdownReport(proof) {
     `- **Feature Map**: \`${proof.feature_map}\``,
     `- **Upstream Baseline**: \`${proof.upstream_baseline}\``,
     `- **Scope Fingerprint**: \`${proof.scope_fingerprint}\``,
+    `- **Bound Head**: \`${proof.bound_head === undefined ? 'null' : proof.bound_head}\``,
+    `- **Bound Tree**: \`${proof.bound_tree === undefined ? 'null' : proof.bound_tree}\``,
     `- **Source Dirty**: \`${proof.source_dirty}\``,
     `- **Contract Revision**: \`${proof.contract_revision === null ? 'null' : proof.contract_revision}\``,
     `- **Overall Status**: \`${proof.overall_status}\``,
@@ -1329,6 +1396,8 @@ function main() {
     upstream_baseline: 'cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)',
     generated_at: new Date().toISOString(),
     scope_fingerprint: sourceBinding.scope_fingerprint,
+    bound_head: sourceBinding.bound_head,
+    bound_tree: sourceBinding.bound_tree,
     source_dirty: sourceBinding.source_dirty,
     contract_revision: sourceBinding.contract_revision,
     overall_status: overallStatus,
@@ -1410,5 +1479,7 @@ module.exports = {
   capsuleRelCandidates,
   sourceScopePaths,
   sourceScopeFingerprint,
+  resolveCommitSha,
+  resolveProofBindingTree,
   classifyLoopx23,
 };
