@@ -2,16 +2,18 @@
 
 - **状态**：Accepted
 - **日期**：2026-12-01
-- **关联**：Issue [#79](https://github.com/JustinIanAI/loopx-workflow/issues/79)（W13 专项）、[#78](https://github.com/JustinIanAI/loopx-workflow/issues/78)（超时硬编码）、PR [#80](https://github.com/JustinIanAI/loopx-workflow/pull/80)（可靠性前置）、PR [#137](https://github.com/JustinIanAI/loopx-workflow/pull/137)（Stage 1/2 执行器与命令实现）、[ADR-0017](0017-review-pipeline-reliability.md)（可靠性前置：D1–D5 阶段状态/心跳/超时/重试/日志，Proposed）、[ADR-0013](0013-align-review-architecture-with-loopx-philosophy.md)（输入契约与两阶段解耦）、[ADR-0010](0010-command-contracts-and-execution-protocol.md)（命令契约）、[ADR-0026](0026-review-governance.md)（复审轮次与 carryover）、`REQ-REVIEW-5`（本 ADR 新增）、`REQ-REVIEW-1`、`REQ-REVIEW-2`、`REQ-FAILCLOSED-1`
+- **关联**：Issue [#79](https://github.com/JustinIanAI/loopx-workflow/issues/79)（W13 专项）、[#78](https://github.com/JustinIanAI/loopx-workflow/issues/78)（超时硬编码）、PR [#80](https://github.com/JustinIanAI/loopx-workflow/pull/80)（可靠性前置）、PR [#89](https://github.com/JustinIanAI/loopx-workflow/pull/89)（Stage 1 执行器，已合入）、PR [#137](https://github.com/JustinIanAI/loopx-workflow/pull/137)（Stage 2 命令面，OPEN）、[ADR-0017](0017-review-pipeline-reliability.md)（可靠性前置：D1–D5 阶段状态/心跳/超时/重试/日志，Proposed）、[ADR-0013](0013-align-review-architecture-with-loopx-philosophy.md)（输入契约与两阶段解耦）、[ADR-0010](0010-command-contracts-and-execution-protocol.md)（命令契约）、[ADR-0026](0026-review-governance.md)（复审轮次与 carryover）、`REQ-REVIEW-5`（本 ADR 新增）、`REQ-REVIEW-1`、`REQ-REVIEW-2`、`REQ-FAILCLOSED-1`
 - **编号说明**：`0016` 由 W9（GitHub #47）预留给 `0016-todo-sync-and-write-scope-boundary.md`，本仓未占用，索引保留 Reserved。`0017` 已由 `0017-review-pipeline-reliability.md`（Proposed，可靠性）占用，本文件不复用该编号。`0028` 为本 ADR 的异步作业编号，**前置依赖 ADR-0017（可靠性）**，两者不是同一编号域。
 
 ## 背景
 
 `loopx-flow review` 的产品契约长期只承诺「同步执行」：调用方盲等模型推理（可达 20 分钟以上），被超时误杀或退出后留下孤儿管线（Issue #78，实测真实评审耗时 23m30s）。PR #73 / #80 已合入可调超时预算 `REVIEW_TIMEOUT_MS/_MAX`、分阶段 `<stage>.state.json`、detached 心跳、`retry_incomplete_previous` 与结构化 `pipeline.log`，但当时的契约没有作业句柄、没有可查询状态、没有可续跑入口。
 
-**当前事实：`main` 已完成 async 化。** `skills/code-review/scripts/authentic-review.js:1740` 已改用异步 `spawn` 取代 `spawnSync`，`:2786` 注释明确「ADR-0017 Stage 1 起 main 为 async」；`bin/loopx-flow` 已提供 `--async/--status/--resume`。因此本 ADR **不重新论证异步执行是否可行**，而是**冻结 `main` 上既成实现的产品契约**：把后台作业的句柄 schema、状态机、完成标记、detach 边界与命令语义写进产品正文，使实现有 `REQ-*` / ADR / 设计承接。
+**当前事实：`main` 仅完成 Stage 1 执行器 async 化。** `skills/code-review/scripts/authentic-review.js:1740` 已改用异步 `spawn` 取代 `spawnSync`（PR #89 / `b5ca169`），`:2786` 注释明确「ADR-0017 Stage 1 起 main 为 async」（该注释与入口拒绝守卫由 PR #88 / `0a84e01` 补入）。**Stage 2 命令面仍未合入**：`--async/--status/--resume`、作业句柄与 detach 只存在于 `OPEN` 的 PR #137，`bin/loopx-flow` 上不存在这些子命令。
 
-实现先于本 ADR 合入的时序是治理例外，单列见「治理例外：实现先于决策」一节。本 ADR 不把该顺序描述为正常流程。
+因此本 ADR 分两段承接：Stage 1 是对 `main` 既成实现的契约追认（见「治理例外：实现先于决策」）；Stage 2 是尚未实现的**目标态契约**，由 PR #137 按正常顺序（本 ADR → 设计 §8.4 → 实现）落地。本 ADR 不把这两段的时序混为一谈。
+
+Stage 1 实现先于本 ADR 合入的时序是治理例外，单列见「治理例外：实现先于决策」一节。本 ADR 不把该顺序描述为正常流程，也不让 Stage 2 援引该例外。
 
 ## 决策
 
@@ -74,12 +76,13 @@
 
 ## 治理例外：实现先于决策
 
-本 ADR 是**倒序落地**：Stage 1/2 实现先合入 `main`，决策与契约后补。事实与补偿必须显式记录，不得包装成正常流程。
+本 ADR 是**倒序落地**：Stage 1 实现先合入 `main`，决策与契约后补。事实与补偿必须显式记录，不得包装成正常流程。
 
 **已发生的顺序**
 
-- Stage 1（执行器 `spawnSync` → 异步 `spawn`）与 Stage 2（`--async/--status/--resume`、作业句柄、detach）已先随 PR [#137](https://github.com/JustinIanAI/loopx-workflow/pull/137) 进入 `main`：`skills/code-review/scripts/authentic-review.js:1740` 为异步 `spawn`，`:2786` 注释声明「ADR-0017 Stage 1 起 main 为 async」；`bin/loopx-flow` 已提供对应子命令。
-- 该实现进入 `main` 时，仓库里没有对应的 `REQ-*`、ADR 或设计小节承接它。
+- Stage 1（执行器 `spawnSync` → 异步 `spawn`）已经 PR [#89](https://github.com/JustinIanAI/loopx-workflow/pull/89)（`b5ca169`，2026-11-28 合入）进入 `main`：`skills/code-review/scripts/authentic-review.js:1740` 为异步 `spawn`，`:2786` 注释声明「ADR-0017 Stage 1 起 main 为 async」（该注释与入口拒绝守卫由 PR [#88](https://github.com/JustinIanAI/loopx-workflow/pull/88) `0a84e01` 补入）。
+- Stage 1 进入 `main` 时，仓库里没有对应的 `REQ-*`、ADR 或设计小节承接它。
+- **Stage 2 未进入 `main`**：`bin/loopx-flow` 上不存在 `--async/--status/--resume`，这些子命令与作业句柄只在 `OPEN` 的 PR #137。Stage 2 不构成本例外的既成事实。
 
 **原因**
 
@@ -87,7 +90,7 @@
 
 **补偿项（本 PR 内逐项完成，交 Owner 在 Gate2 一并签核）**
 
-1. **设计同步**：`docs/design/loopx-workflow-design.md` §3.1 补 `--async/--status/--resume` 语义，新增 §8.4，§9 资产补 `.loopx/jobs/`，§10 失败矩阵补异步作业行。
+1. **设计同步**：`docs/design/loopx-workflow-design.md` §3.1 补 `--async/--status/--resume` 语义，新增 §8.4（标注 Stage 2 为目标态），§9 资产补 `.loopx/jobs/`，§10 失败矩阵补异步作业行。
 2. **REQ 回写**：`docs/prd/loopx-workflow.md` 的 `REQ-REVIEW-5` 承接异步作业契约与完成判据。
 3. **完成判据恢复**：补回 `cache.schema_version === "loopx_flow_review_cache_v1"`，与 `authentic-review.js:118` 对齐。
 4. **编号归位**：本 ADR 使用 `0028`，不复用已被可靠性 ADR 占用的 `0017`。
@@ -95,6 +98,7 @@
 
 **边界**
 
+- 本例外的范围**仅限 Stage 1**。Stage 2（`--async/--status/--resume`、作业句柄、detach）不得援引本节先行，必须按正常顺序落地：本 ADR Accepted → 设计 §8.4 定稿 → PR #137 实现并合入。
 - 本 ADR **不据此追认后续同类例外**：任何新的「实现先于决策」都必须走正常顺序（ADR → PRD/设计 → 实现），不得引用本节作为先例。
 - 本节不改变 ADR-0017（可靠性，Proposed）的效力，也不把其提案项追认为已实现。
 
@@ -122,10 +126,10 @@
 
 ## 验收
 
-- [ ] `review --async` 秒级返回句柄，父进程退出后 worker 继续至 `published`，全输出落 `log_file`。
-- [ ] `review --status` 纯读、阶段细节来自既有 `<stage>.state.json`，`stalled` 由旧 `updated_at` 派生，`failed` 时非 0。
-- [ ] `review --resume` 日志证明未重跑阶段 1；`HEAD DRIFT` 与不可续跑场景 fail-closed。
-- [ ] worker 崩溃写 `failed` + `last_error`，不发布评论。
-- [ ] `gc` 只清 terminal 且过期的句柄与配对日志，活跃作业与 symlink 受保护。
+- [ ] `review --async` 秒级返回句柄，父进程退出后 worker 继续至 `published`，全输出落 `log_file`。**依赖 PR #137，未合入前不可核验。**
+- [ ] `review --status` 纯读、阶段细节来自既有 `<stage>.state.json`，`stalled` 由旧 `updated_at` 派生，`failed` 时非 0。**依赖 PR #137，未合入前不可核验。**
+- [ ] `review --resume` 日志证明未重跑阶段 1；`HEAD DRIFT` 与不可续跑场景 fail-closed。**依赖 PR #137，未合入前不可核验。**
+- [ ] worker 崩溃写 `failed` + `last_error`，不发布评论。**依赖 PR #137，未合入前不可核验。**
+- [ ] `gc` 只清 terminal 且过期的句柄与配对日志，活跃作业与 symlink 受保护。**依赖 PR #137，未合入前不可核验。**
 - [ ] 全文无外部平台引用；`--help` 含 POSIX detach 边界。**依赖 PR #137 的 `bin/loopx-flow`，本 PR 不可核验，由 #137 承接。**
 - [ ] 完成标记读取约定：路径 `.loopx/cache/reviews/<pr>@<head>.json`；判据为 `cache.schema_version === "loopx_flow_review_cache_v1"`、`native_check.ok === true` 与 `result_payload.schema_version === "pull_request_review_result_v1"` 同时成立。

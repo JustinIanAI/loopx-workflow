@@ -387,6 +387,8 @@ INV2/INV4/INV5 不变量分别挂靠 `REQ-RESPOND-1`/`REQ-EVIDENCE-1`/`REQ-REVIE
 
 同步 `review` 会占满调用方整个生命周期（Issue #78 实测 23m30s）。`--async` 把审查变成后台作业：仓库只提供本地句柄、完成标记与轮询节奏，不依赖任何外部平台（[ADR-0028](../adr/0028-async-review-execution.md)）。
 
+> 实现状态：本节是**目标态设计**。执行器 async 化（实施 Stage 1）已合入 `main`（PR #89）；本节全部命令与句柄语义（实施 Stage 2）随 PR #137 落地，尚未合入。
+
 **句柄**：`.loopx/jobs/review-<pr>@<head10>.json`，schema `loopx_flow_review_job_v1`，`head10 = head_oid.slice(0, 10).toLowerCase()`；配对日志 `review-<pr>@<head10>.log`。字段固定为 `schema_version`/`pr`/`head_oid`/`state`/`phase`/`pid`/`started_at`/`updated_at`/`resumable`/`resume_from`/`log_file`/`stage_state_dir`/`artifact`/`last_error`；新增字段只能追加。句柄以临时文件 + rename 原子写，只由持有该作业的进程写。
 
 **状态机**：持久化状态只有 `queued`/`running`/`published`/`failed` 四态。`phase ∈ {evidence, stage1, stage2, check, publish}` 只是可观测摘要，阶段事实源仍是 `<stage>.state.json` 与 `pipeline.log`。`stalled` 不持久化，由读取方按 `state === "running" && now - updated_at > REVIEW_JOB_STALL_SECONDS`（默认 900 秒）派生。
