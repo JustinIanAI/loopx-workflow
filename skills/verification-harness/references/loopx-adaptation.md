@@ -82,7 +82,16 @@ Two different questions must not be collapsed into one assertion:
   `node skills/verification-harness/scripts/prove-cli-surface.js --output-dir
   specs/archive/<feature>/proofs` and commit the regenerated
   `cli-surface-proof.{json,md}` in the same PR, after a local
-  `npm run prove:freshness` returns `0`.
+  `npm run prove:freshness` returns `0`. A dirty working tree in the source scope
+  is reported as `[DIRTY]` (exit `1`) instead of a false `[FRESH]`.
+- **Proof field reference (additive fields)**: `04-contract.md §1` is the v1
+  field baseline, not an exhaustive schema. `bound_head`, `bound_tree`,
+  `scope_manifest` and `scope_manifest_schema` are additive evidence fields; they
+  change no contract byte and therefore need no contract re-signing
+  ([ADR-0029](../../../docs/adr/0029-proof-field-list-additive.md)). Authority for
+  the recorded scope is `scope_manifest`; `bound_head` is schema-required for the
+  PR-time cross-check; **`bound_tree` is audit-only and MAY be absent** — its
+  absence alone never reddens `test 7` or `prove:freshness`.
 - Making `Proof Freshness` a required status check on `main` is a GitHub
   repository setting (Owner action); the workflow only produces the check run.
 - This split matches `04-contract.md §5` unchanged: §5 defines the fingerprint

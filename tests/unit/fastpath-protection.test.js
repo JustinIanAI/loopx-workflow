@@ -11,11 +11,12 @@ const PROJECT_ROOT = sandbox.root;
 const FAST_FIX_SCRIPT = path.join(PROJECT_ROOT, 'scripts/fast-fix-push.sh');
 const SETUP_SCRIPT = path.join(PROJECT_ROOT, 'scripts/setup-branch-protection.sh');
 const CONFIG_PATH = path.join(PROJECT_ROOT, 'loopx-workflow.config.json');
+const PROOF_FRESHNESS_WORKFLOW = path.join(PROJECT_ROOT, '.github/workflows/proof-freshness.yml');
 
 test.after(() => sandbox.cleanup());
 
 const INDEPENDENT_PROTECTION = {
-  required_status_checks: { strict: true, contexts: ['Four Gates'] },
+  required_status_checks: { strict: true, contexts: ['Four Gates', 'Proof Freshness'] },
   required_pull_request_reviews: {
     dismiss_stale_reviews: true,
     require_last_push_approval: true,
@@ -27,7 +28,7 @@ const INDEPENDENT_PROTECTION = {
 };
 
 const SINGLE_OWNER_WITH_REVIEWS = {
-  required_status_checks: { strict: true, contexts: ['Four Gates'] },
+  required_status_checks: { strict: true, contexts: ['Four Gates', 'Proof Freshness'] },
   required_pull_request_reviews: { required_approving_review_count: 1 },
   enforce_admins: { enabled: true },
   allow_force_pushes: { enabled: false },
@@ -221,7 +222,7 @@ test('6. single_owner + Ruleset pull_request(count=0) 或 classic count=0 → --
     const protectionFile = path.join(dir, 'protection.json');
     const rulesFile = path.join(dir, 'rules.json');
     fs.writeFileSync(protectionFile, JSON.stringify({
-      required_status_checks: { strict: true, contexts: ['Four Gates'] },
+      required_status_checks: { strict: true, contexts: ['Four Gates', 'Proof Freshness'] },
       required_pull_request_reviews: null,
       enforce_admins: { enabled: true },
       allow_force_pushes: { enabled: false },
@@ -257,6 +258,55 @@ esac
       assert.ok(parsed.reasons.includes('pull_request_not_required'), 'expected pull_request_not_required, got ' + JSON.stringify(parsed.reasons));
     } finally {
       cleanupDir(dir);
+    }
+  });
+});
+
+// TRE-192 P3-0: `--check` must detect drift of the `Proof Freshness` required
+// context once the workflow that produces it is part of the checked tree. Before
+// that workflow exists (pre-merge main) requiring it would only create永久
+// pending PRs, so absence of the workflow keeps the legacy `Four Gates` baseline.
+test('7. P3-0: Proof Freshness required-context drift is detected when proof-freshness.yml exists, not required when absent', () => {
+  withConfig('independent', () => {
+    const fourGatesOnly = {
+      ...INDEPENDENT_PROTECTION,
+      required_status_checks: { strict: true, contexts: ['Four Gates'] }
+    };
+    const mock = createMockGh(fourGatesOnly);
+    const originalWorkflow = fs.existsSync(PROOF_FRESHNESS_WORKFLOW)
+      ? fs.readFileSync(PROOF_FRESHNESS_WORKFLOW, 'utf8')
+      : null;
+    try {
+      assert.notStrictEqual(originalWorkflow, null, 'premise: the repository carries .github/workflows/proof-freshness.yml');
+
+      // 7a. Workflow present + `Proof Freshness` dropped from required → drift detected.
+      const drift = runCheck({ mockDir: mock.dir, protectionFile: mock.protectionFile });
+      assert.notStrictEqual(drift.status, 0, 'a missing Proof Freshness context must fail the check: ' + drift.stdout + drift.stderr);
+      const driftJson = stdoutJsonLines(drift);
+      assert.strictEqual(driftJson.length, 1, '--check must emit exactly one JSON line');
+      assert.strictEqual(driftJson[0].ok, false);
+      assert.ok(
+        driftJson[0].reasons.includes('status_check_proof_freshness_missing'),
+        'reason must name the missing context; got ' + JSON.stringify(driftJson[0].reasons)
+      );
+
+      // 7b. Workflow present + both contexts required → ok.
+      fs.writeFileSync(mock.protectionFile, JSON.stringify(INDEPENDENT_PROTECTION));
+      const both = runCheck({ mockDir: mock.dir, protectionFile: mock.protectionFile });
+      assert.strictEqual(both.status, 0, 'both required contexts must pass: ' + both.stdout + both.stderr);
+      assert.strictEqual(stdoutJsonLines(both)[0].ok, true);
+
+      // 7c. Workflow absent from the checked tree (pre-merge main shape) → the
+      //     legacy `Four Gates` baseline alone must still be accepted, no false red.
+      fs.rmSync(PROOF_FRESHNESS_WORKFLOW);
+      const fourGatesProtectionFile = path.join(mock.dir, 'protection-four-gates.json');
+      fs.writeFileSync(fourGatesProtectionFile, JSON.stringify(fourGatesOnly));
+      const absentRes = runCheck({ mockDir: mock.dir, protectionFile: fourGatesProtectionFile });
+      assert.strictEqual(absentRes.status, 0, 'without the workflow the legacy baseline must pass: ' + absentRes.stdout + absentRes.stderr);
+      assert.strictEqual(stdoutJsonLines(absentRes)[0].ok, true);
+    } finally {
+      if (originalWorkflow !== null) fs.writeFileSync(PROOF_FRESHNESS_WORKFLOW, originalWorkflow);
+      cleanupDir(mock.dir);
     }
   });
 });
