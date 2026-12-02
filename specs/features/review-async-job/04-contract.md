@@ -1,6 +1,6 @@
 # Feature Contract & Tasks: review-async-job
 
-- **Contract-Status**: DRAFT (Pending Approval)
+- **Contract-Status**: FROZEN & APPROVED
 - **Feature Branch**: feature/review-async-job
 - **LoopX Goal**: review-async-job-goal
 - **ADR**: ADR-0028 异步执行 (0028-async-review-execution.md：句柄/状态机/完成标记/detach 边界/命令语义——产品行为正文), ADR-0017 可靠性 (0017-review-pipeline-reliability.md：D1–D5 复用), ADR-0013, ADR-0011, ADR-0014, ADR-0010

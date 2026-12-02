@@ -8,7 +8,7 @@
 
 ## 契约状态
 
-- Contract-Status: DRAFT → Gate1 APPROVED 后 FROZEN & APPROVED，锁 SHA256 + user_gate
+- **Contract Status**: FROZEN & APPROVED（contract_sha `757d1b9d90e422f42047b1dd1dcf1fa27089b591a1e6ed0b217ab018e2b7d515`，Gate1 single_owner：JustinIanAI，2026-12-02）
 - Pipeline Judgment: **Feature-A**，依据：触及 `bin/loopx-flow` 命令治理/状态机/持久化/并发/公共契约，满足 Feature 8 阶段完整胶囊+收据要求，ADR/REQ 引用 §1。
 
 ## 视图（胶囊文件与 Gate1 核验入口）
