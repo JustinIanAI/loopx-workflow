@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-02T08:57:59.366Z",
-  "scope_fingerprint": "99f962ce705c7dd9e89a1d66e3bb50de58a2dc036d21821e565db40c079ce149",
-  "bound_head": "76c2a5e4b46fa3ecaeb861403c6f4abd897569fb",
-  "bound_tree": "f466235d5a5e8a04c880dbab23c3d150ec76a100",
+  "generated_at": "2026-12-02T18:39:05.578Z",
+  "scope_fingerprint": "32a0b9bdaf144389196b183bbfac22a2fbe50d1204e7163110aaac1c10fd1db1",
+  "bound_head": "3c36057f4b45c1e9c790334c79dbc362c39a677f",
+  "bound_tree": "e21a495031a7d145c56dfcf4bc344841a03e27d0",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,7 +31,7 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "165b6ed07a1eac80e2f127641ff8e69fd5c7d621"
+      "blob": "59f96a14add26a2a2c5a673fe049ae15dfb52cfe"
     },
     {
       "path": "lib/capability-probe.js",
@@ -51,7 +51,7 @@
     {
       "path": "lib/review-governance.js",
       "mode": "100644",
-      "blob": "53fb7078a500a4651559fadc9f9f8d083fe58dee"
+      "blob": "cd7cd97980e3307013ce86e196cac99357a6a882"
     },
     {
       "path": "loopx-workflow.config.json",
@@ -379,6 +379,11 @@
       "blob": "7b901835655899afd49f727c87c4c3d80f7786a3"
     },
     {
+      "path": "tests/unit/issues/issue-161.test.js",
+      "mode": "100644",
+      "blob": "4b39eea26592b8bfb094a77f02e1bc6afda8b2c6"
+    },
+    {
       "path": "tests/unit/issues/issue-19.test.js",
       "mode": "100644",
       "blob": "642dec27c6ae4d5c8a6b99a24f36af9aff8861f4"
@@ -446,12 +451,12 @@
     {
       "path": "tests/unit/review-governance-cli.test.js",
       "mode": "100644",
-      "blob": "a76fa5ec342a7e5d6d188939d00351d0137ac3dd"
+      "blob": "d321f35599281a6e5e59893b82be4a9b4affefae"
     },
     {
       "path": "tests/unit/review-governance.test.js",
       "mode": "100644",
-      "blob": "ab59be80a906be6db840aca2867fa76c08073003"
+      "blob": "5192574b8f389e5366e2975cafe3da9968edb7bc"
     },
     {
       "path": "tests/unit/review-model-effort-passthrough.test.js",
@@ -580,7 +585,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-RHhsCg",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-hOlvpp",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
