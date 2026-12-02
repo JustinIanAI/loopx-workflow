@@ -2455,12 +2455,29 @@ h.phase = process.env.REVIEW_JOB_PHASE;
 // 终态不可降级、running 不回退 queued：父进程 spawn 后的第二次写入可能晚于
 // worker 的 running/published，若无条件覆写会让已完成的作业看起来从未开始。
 const TERMINAL = new Set(["published", "failed"]);
-if (prev.state && (TERMINAL.has(prev.state) || (prev.state === "running" && h.state === "queued"))) {
+const force = process.env.REVIEW_JOB_FORCE === "1";
+if (!force && prev.state && (TERMINAL.has(prev.state) || (prev.state === "running" && h.state === "queued"))) {
   h.state = prev.state;
   h.phase = prev.phase || h.phase;
 }
 fs.mkdirSync(path.dirname(p), { recursive: true });
 const tmp = p + "." + process.pid + "." + crypto.randomBytes(3).toString("hex") + ".tmp";
+fs.writeFileSync(tmp, JSON.stringify(h, null, 2) + "\n");
+fs.renameSync(tmp, p);
+'
+}
+
+# 仅合并 pid（不动 state/phase）：spawn 后的回写不得把 worker 已写的 running/published 降级。
+review_job_set_pid() {
+    REVIEW_JOB_PATH="$1" REVIEW_JOB_PID="$2" node -e '
+const fs = require("fs");
+const p = process.env.REVIEW_JOB_PATH;
+let h = null;
+try { h = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_) { process.exit(0); }
+if (!h) process.exit(0);
+h.pid = Number(process.env.REVIEW_JOB_PID) || null;
+h.updated_at = new Date().toISOString();
+const tmp = `${p}.${process.pid}.tmp`;
 fs.writeFileSync(tmp, JSON.stringify(h, null, 2) + "\n");
 fs.renameSync(tmp, p);
 '
@@ -2832,15 +2849,15 @@ HELPTXT
                     exit 0
                 fi
             fi
-            review_job_write "$job_path" queued evidence "$pr_id" "$head_oid" "$logf" || exit 1
+            # 显式新起作业：允许把上一次的终态（published/failed）重置为 queued
+            REVIEW_JOB_FORCE=1 review_job_write "$job_path" queued evidence "$pr_id" "$head_oid" "$logf" || exit 1
             if ! job_pid="$(review_async_spawn "$job_path" "${args[@]}" --job "$job_path")"; then
                 review_job_release_claim "$job_path"
                 review_job_write "$job_path" failed evidence "$pr_id" "$head_oid" "$logf" \
                     '{"last_error":"spawn detached worker failed"}' || true
                 exit 1
             fi
-            review_job_write "$job_path" queued evidence "$pr_id" "$head_oid" "$logf" \
-                "{\"pid\":${job_pid:-0}}" || exit 1
+            review_job_set_pid "$job_path" "${job_pid:-0}" || exit 1
             review_job_release_claim "$job_path"
             echo -e "${GREEN}[✓] 异步审查已排队: $job_path (pid=${job_pid:-?})${NC}"
             echo "    log: $logf"
@@ -2888,15 +2905,14 @@ process.stdout.write(String(h.resume_from || "stage2"));
             echo -e "${RED}[-] [FAIL-CLOSED] 续跑前置未满足（HEAD DRIFT / 不可续跑 / 阶段1产物缺失）${NC}" >&2
             exit 1
         fi
-        review_job_write "$job_path" queued "$job_check" "$pr_id" "$head_oid" "$logf" || exit 1
+        REVIEW_JOB_FORCE=1 review_job_write "$job_path" queued "$job_check" "$pr_id" "$head_oid" "$logf" || exit 1
         if ! job_pid="$(review_async_spawn "$job_path" "${args[@]}" --job "$job_path")"; then
             review_job_release_claim "$job_path"
             review_job_write "$job_path" failed "$job_check" "$pr_id" "$head_oid" "$logf" \
                 '{"last_error":"spawn resume worker failed"}' || true
             exit 1
         fi
-        review_job_write "$job_path" queued "$job_check" "$pr_id" "$head_oid" "$logf" \
-            "{\"pid\":${job_pid:-0}}" || exit 1
+        review_job_set_pid "$job_path" "${job_pid:-0}" || exit 1
         review_job_release_claim "$job_path"
         echo -e "${GREEN}[✓] 续跑已排队: $job_path (from=${job_check}, pid=${job_pid:-?})${NC}"
         exit 0
