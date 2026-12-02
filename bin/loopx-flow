@@ -2470,12 +2470,15 @@ fs.renameSync(tmp, p);
 # 避免两次紧邻的 --async 各 fork 一个 worker 抢同一阶段目录。
 # 输出 owner pid（成功时为空表示本进程已获权）；非 0 表示已有活跃 owner。
 review_job_claim() {
-    REVIEW_CLAIM_PATH="${1%.json}.claim" node -e '
+    # owner 必须是长命进程（调用方 bash 的 pid），不能是短命 node -e 的 pid：
+    # 后者在写锁后立即退出，第二个调用会判 ESRCH 直接抢锁（复审 #3 P2）。
+    REVIEW_CLAIM_PATH="${1%.json}.claim" REVIEW_CLAIM_OWNER="$$" node -e '
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const p = process.env.REVIEW_CLAIM_PATH;
 const now = Date.now();
+const owner = Number(process.env.REVIEW_CLAIM_OWNER || process.ppid);
 const writeClaim = () => {
-  const body = JSON.stringify({ pid: process.pid, started_at: new Date(now).toISOString(), nonce: crypto.randomBytes(4).toString("hex") });
+  const body = JSON.stringify({ pid: owner, started_at: new Date(now).toISOString(), nonce: crypto.randomBytes(4).toString("hex") });
   const fd = fs.openSync(p, "wx");
   fs.writeSync(fd, body);
   fs.closeSync(fd);
@@ -2696,6 +2699,14 @@ HELPTXT
     local -a pass=()
     [[ ${#REVIEW_PASS_ARGS[@]} -gt 0 ]] && pass=("${REVIEW_PASS_ARGS[@]}")
 
+    # 编排器场景显式开启降载三件套（head-oid 幂等短路 + 节流 + comment upsert），
+    # 避免同一 head 在 CI/自动化会话中反复打爆 GitHub 限流阈值。
+    # 必须在作业分支之前导出：detached worker 继承父进程 env，否则异步路径会丢掉
+    # upsert/短路，同 head 重跑会重复消耗 23 分钟并重复发评论（复审 #2/#3 P2）。
+    export REVIEW_SHORTCIRCUIT="${REVIEW_SHORTCIRCUIT:-1}"
+    export REVIEW_DEBOUNCE_SECONDS="${REVIEW_DEBOUNCE_SECONDS:-60}"
+    export REVIEW_UPSERT_PUBLISH="${REVIEW_UPSERT_PUBLISH:-1}"
+
     local job_modes=0
     [[ "$async_mode" == "true" ]] && job_modes=$((job_modes + 1))
     [[ "$status_mode" == "true" ]] && job_modes=$((job_modes + 1))
@@ -2886,13 +2897,6 @@ process.stdout.write(String(h.resume_from || "stage2"));
         echo -e "${GREEN}[✓] 续跑已排队: $job_path (from=${job_check}, pid=${job_pid:-?})${NC}"
         exit 0
     fi
-
-    # 编排器场景显式开启降载三件套（head-oid 幂等短路 + 节流 + comment upsert），
-    # 避免同一 head 在 CI/自动化会话中反复打爆 GitHub 限流阈值。
-    # 人工本地裸跑 node authentic-review.js 时不注入这些 env，行为与改造前一致。
-    export REVIEW_SHORTCIRCUIT="${REVIEW_SHORTCIRCUIT:-1}"
-    export REVIEW_DEBOUNCE_SECONDS="${REVIEW_DEBOUNCE_SECONDS:-60}"
-    export REVIEW_UPSERT_PUBLISH="${REVIEW_UPSERT_PUBLISH:-1}"
 
     if ! node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" "${args[@]}"; then
         echo -e "${RED}[-] [FAIL-CLOSED] 真实审查管线未通过 (NOT_VERIFIED / HEAD 漂移 / 门禁失败 / check-result 拒绝)。${NC}" >&2

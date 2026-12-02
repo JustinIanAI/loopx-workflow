@@ -37,7 +37,7 @@ export interface LoopxFlowReviewJobHandle {
   resumable: boolean;  // 是否可从 resume_from 续跑
   resume_from: ReviewJobPhase | null; // 可续跑起点
   log_file: string; // ".loopx/jobs/review-<pr>@<head10>.log"
-  /** 指向既有分阶段状态目录 ".loopx/state/review-pr<pr>-<...>/", 唯一阶段事实源 */
+  /** 指向既有分阶段状态目录 "$LOOPX_TMP_DIR/review-pr<pr>/<pid>-<rand>/"（默认 ".loopx/tmp/..."）, 唯一阶段事实源 */
   stage_state_dir: string | null;
   /** 完成时指向 ".loopx/cache/reviews/<pr>@<head>.json" 绝对路径，未完成 null */
   artifact: string | null;

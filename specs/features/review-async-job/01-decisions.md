@@ -90,3 +90,4 @@
 
 - **2026-12-02（第二次冻结）**：补全完成判据，把 `cache.schema_version === "loopx_flow_review_cache_v1"` 加入不变量与 AC2.5，与 `REQ-REVIEW-5`、design §8.4、ADR-0028 决策 3 及 `loadReviewArtifact` 对齐；同步修正「`spawnSync` 仍阻塞」的过时背景、§5 依赖顺序、单测存量的表述，并删除无调用方的 `reviewJobs?` 兼容别名。SHA 因此变化，Gate1 授权需重新签发。
 - **2026-12-02（第三次冻结，复审 #2 后）**：`GcWorkspaceReport` 接口按实际返回值（`repoRoot/days/force/cache/jobs/tmp/*Count`）校正，消除契约与实现的字段命名偏差；t4/t5 按事实勾选。代码侧另行修复：`--resume` 不再追加 `--force-recheck`（阶段 1 真正复用，AC3.4），幂等短路退出写 `published` 而非 `failed`，`--async/--resume` 增加 `O_EXCL` claim 互斥与活跃 pid 门禁（复审 P2 并发窗口）。
+- **2026-12-02（第四次冻结，复审 #3 后）**：`stage_state_dir` 的契约注释改为实际路径 `$LOOPX_TMP_DIR/review-pr<pr>/<pid>-<rand>/`（默认 `.loopx/tmp`），消除 `--status` 消费方的路径误导。代码侧：claim 的 owner 改为调用方 bash pid（原 `node -e` 短命 pid 会让第二个 `--async` 直接抢锁），降载三件套（`REVIEW_SHORTCIRCUIT/DEBOUNCE_SECONDS/UPSERT_PUBLISH`）的 `export` 前移到作业分支之前，使 detached worker 继承 upsert/短路；补齐 AC3.1/3.2/3.3/2.6 与并发复用用例（27 条用例全绿）。

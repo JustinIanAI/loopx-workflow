@@ -347,6 +347,128 @@ test('复审 #1：runStageWithState 同身份第二次调用复用阶段 1（res
   }
 });
 
+describe('ADR-0028 review jobs: --status / --help / env 继承', () => {
+  const sandbox = createHermeticRepo({ prefix: 'review-jobs-status2-' });
+  const root = sandbox.root;
+  const BIN = path.join(root, 'bin/loopx-flow');
+  const HEAD2 = 'c'.repeat(40);
+  const jobsDir = path.join(root, '.loopx/jobs');
+  const jobPath2 = path.join(jobsDir, `review-321@${HEAD2.slice(0, 10)}.json`);
+  const stageDir = path.join(root, '.loopx/tmp/review-pr321-test');
+
+  function seed(state, { stalled = false } = {}) {
+    fs.mkdirSync(jobsDir, { recursive: true });
+    fs.mkdirSync(stageDir, { recursive: true });
+    fs.writeFileSync(path.join(stageDir, 'stage1.state.json'), JSON.stringify({ status: 'ok', attempt: 1, updated_at: new Date().toISOString() }));
+    fs.writeFileSync(path.join(stageDir, 'pipeline.log'), 'stage=stage1 event=ok\n');
+    const updatedAt = new Date(Date.now() - (stalled ? 3600 * 1000 : 1000)).toISOString();
+    fs.writeFileSync(jobPath2, JSON.stringify({
+      schema_version: 'loopx_flow_review_job_v1',
+      pr: 321, head_oid: HEAD2, state, phase: 'stage1', pid: 1234,
+      started_at: new Date().toISOString(), updated_at: updatedAt,
+      resumable: true, resume_from: 'stage2',
+      log_file: path.join(jobsDir, `review-321@${HEAD2.slice(0, 10)}.log`),
+      stage_state_dir: stageDir, artifact: null,
+      last_error: state === 'failed' ? 'boom' : null,
+    }));
+  }
+
+  function status() {
+    return spawnSync('bash', [BIN, 'review', '321', '--status'], {
+      cwd: root, encoding: 'utf8',
+      env: { ...process.env, LOOPX_TMP_DIR: path.join(root, '.loopx/tmp') },
+    });
+  }
+
+  test('AC3.1 running 句柄聚合 stage state 与 pipeline.log，退出 0', () => {
+    seed('running');
+    const res = status();
+    assert.strictEqual(res.status, 0, res.stderr);
+    assert.match(res.stdout, /state: running/);
+    assert.match(res.stdout, /stage: stage1\s+status: ok/);
+    assert.match(res.stdout, /pipeline\.log tail:/);
+    assert.match(res.stdout, /complete: false/);
+  });
+
+  test('AC3.2 stalled 由旧 updated_at 派生且不写回句柄', () => {
+    seed('running', { stalled: true });
+    const res = status();
+    assert.strictEqual(res.status, 0, res.stderr);
+    assert.match(res.stdout, /stalled \(resumable\)/);
+    const h = JSON.parse(fs.readFileSync(jobPath2, 'utf8'));
+    assert.strictEqual(h.state, 'running', 'stalled 不得持久化');
+  });
+
+  test('AC3.3 failed 句柄 --status 非零退出', () => {
+    seed('failed');
+    const res = status();
+    assert.strictEqual(res.status, 1);
+    assert.match(res.stdout, /last_error: boom/);
+  });
+
+  test('句柄缺失 --status 非零退出', () => {
+    fs.rmSync(jobPath2, { force: true });
+    const res = status();
+    assert.strictEqual(res.status, 1);
+    assert.match(res.stderr, /未找到 PR #321 的作业句柄/);
+  });
+
+  test('AC2.6 --help 披露 POSIX detach 边界（引用 ADR-0028，不引用 0017）', () => {
+    const res = spawnSync('bash', [BIN, 'review', '--help'], { cwd: root, encoding: 'utf8' });
+    assert.strictEqual(res.status, 0, res.stderr);
+    assert.match(res.stdout, /POSIX/);
+    assert.match(res.stdout, /CI job/);
+    assert.match(res.stdout, /ADR-0028/);
+    assert.doesNotMatch(res.stdout, /ADR-0017/);
+  });
+
+  test('复审 #3 P2：降载三件套 export 必须在作业分支之前（worker 需继承）', () => {
+    const src = fs.readFileSync(BIN, 'utf8');
+    const exportIdx = src.indexOf('export REVIEW_UPSERT_PUBLISH');
+    const jobBranchIdx = src.indexOf('if [[ "$async_mode" == "true" || "$resume_mode" == "true" ]]');
+    assert.ok(exportIdx > 0 && jobBranchIdx > 0);
+    assert.ok(exportIdx < jobBranchIdx, 'REVIEW_UPSERT_PUBLISH 必须先于 async 分支导出');
+  });
+
+  test('复审 #3 P2：句柄已有活跃 pid 时 --async 复用，不再 fork', () => {
+    const { spawn } = require('node:child_process');
+    const sleeper = spawn('sleep', ['60'], { stdio: 'ignore', detached: true });
+    sleeper.unref();
+    try {
+      seed('running');
+      const h = JSON.parse(fs.readFileSync(jobPath2, 'utf8'));
+      h.pid = sleeper.pid;
+      fs.writeFileSync(jobPath2, JSON.stringify(h));
+      const dir = path.join(root, '.loopx/tmp/fakebin2');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'gh'), `#!/usr/bin/env bash
+case "$*" in
+  *"repo view"*) echo "acme/demo" ;;
+  *"isDraft"*) echo "false" ;;
+  *"headRefOid"*) echo "${HEAD2}" ;;
+  *) echo "[]" ;;
+esac
+`, { mode: 0o755 });
+      fs.writeFileSync(path.join(dir, 'loopx'), `#!/usr/bin/env bash
+case "$*" in
+  *--version*) echo "loopx 2.3.0" ;;
+  *"pr-review --help"*) echo "--check-merge-readiness --check-result --print-policy-revision" ;;
+  *) echo "{}" ;;
+esac
+`, { mode: 0o755 });
+      const res = spawnSync('bash', [BIN, 'review', '321', '--async'], {
+        cwd: root, encoding: 'utf8',
+        env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, LOOPX_TMP_DIR: path.join(root, '.loopx/tmp') },
+      });
+      assert.strictEqual(res.status, 0, res.stderr);
+      assert.match(`${res.stdout}${res.stderr}`, /复用现有句柄|已有作业正在启动/);
+    } finally {
+      try { process.kill(sleeper.pid, 'SIGKILL'); } catch (_) { /* ignore */ }
+      try { fs.rmSync(`${jobPath2.replace(/\.json$/, '.claim')}`, { force: true }); } catch (_) { /* ignore */ }
+    }
+  });
+});
+
 test('预算内慢推理 wait-out：不提前 SIGTERM，正常返回模型输出', async () => {
   const s = sandbox();
   try {
