@@ -1,0 +1,315 @@
+#!/usr/bin/env node
+'use strict';
+/**
+ * prove-freshness.js — SCOPE-WIDE layered freshness gate for the committed
+ * verification Proof (ADR-0011 decision 5 / TRE-174 D3, durable binding per
+ * TRE-185).
+ *
+ * `prove-cli-surface.js` projects a Proof from a source tree and records
+ * `scope_fingerprint` (content-addressed source-scope projection) plus a
+ * `scope_manifest` — the `{ path, mode, blob }` of every source-scope path. It
+ * also records `bound_head` / `bound_tree` for human audit. This command answers
+ * one question at delivery time and on scheduled `main` sweeps:
+ *
+ *   does the committed Proof still describe the CURRENT HEAD source tree?
+ *
+ * Both sides are recomputed with the production scope definition — the recorded
+ * `scope_fingerprint` field alone is never trusted, and `source_head` is never
+ * consulted:
+ *
+ *   recorded  = SHA256(empty-tree .. T_manifest)   where T_manifest is rebuilt
+ *                                                  from proof.scope_manifest
+ *   current   = SHA256(empty-tree .. HEAD)         restricted to scope
+ *
+ * The recorded side deliberately does NOT need `bound_head`/`bound_tree` to be
+ * resolvable: `loopx-flow merge` squash-merges, so those objects are absent from
+ * `main` and from any clone that only fetches reachable objects. The manifest is
+ * content-addressed data inside the Proof, so it survives the squash. When
+ * `bound_head` IS resolvable (PR time) it is cross-checked against the manifest
+ * and a mismatch is fail-closed.
+ *
+ * Exit codes (fail-closed contract):
+ *   0  FRESH       two independently recomputed fingerprints are identical
+ *   1  STALE       they differ ("[STALE]" + both heads + regeneration hint), or
+ *                  the recorded scope content drifted so far that the blobs it
+ *                  names are gone locally (never reported fresh)
+ *   2  INDETERMINATE / FAIL-CLOSED
+ *                  no Proof, unusable/tampered `scope_manifest`, a manifest that
+ *                  disagrees with a resolvable `bound_head`, a `contract_revision`
+ *                  that does not match this repository's `04-contract.md`, a
+ *                  recorded `scope_fingerprint` that does not match its own
+ *                  manifest, or an incomplete repository. Never reported fresh.
+ *
+ * The two gates this command complements (D2, `tests/unit/verification-harness.test.js`):
+ *   - test 7 = self-consistency of the committed Proof against its own
+ *     `scope_manifest` (no false red on unrelated source commits that land after
+ *     the Proof was generated);
+ *   - `contract_revision` remains a HARD red criterion in test 7.
+ * Freshness across `main` drift is enforced HERE: as a required status check on
+ * pull requests (`.github/workflows/proof-freshness.yml`) and by the scheduled
+ * sweep on `main`.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+const { resolveRepoRoot } = require('../lib/paths');
+const {
+  DEFAULT_FEATURE,
+  capsuleRelCandidates,
+  proofScopeRels,
+  resolveRecordedScope,
+  scopeFingerprintFromManifest,
+  scopeManifestFromRev,
+  scopeManifestEquals,
+  sourceScopeFingerprint,
+} = require('../skills/verification-harness/scripts/prove-cli-surface');
+
+const HELP_TEXT = [
+  'Usage: node scripts/prove-freshness.js [--feature <name>] [-h|--help]',
+  '',
+  'Reads the committed Proof of <name> (default verification-harness), rebuilds the',
+  'scope tree recorded in its `scope_manifest`, recomputes the source-scope',
+  'fingerprint of that tree and of the current HEAD tree, and compares them.',
+  '',
+  'Exit codes:',
+  '  0  fresh          the committed Proof still describes HEAD',
+  '  1  stale          the source scope drifted; regenerate and commit the Proof',
+  '  2  indeterminate  missing/malformed Proof binding (fail-closed)',
+].join('\n');
+
+const EXIT_FRESH = 0;
+const EXIT_STALE = 1;
+const EXIT_INDETERMINATE = 2;
+
+const FEATURE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const HEX_DIGEST_RE = /^[0-9a-f]{40,64}$/;
+const SCOPE_FINGERPRINT_RE = /^[0-9a-f]{64}$/;
+const PROOF_JSON_NAME = 'cli-surface-proof.json';
+
+function parseArgs(argv) {
+  let feature = DEFAULT_FEATURE;
+  let help = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '-h' || arg === '--help') {
+      help = true;
+    } else if (arg === '--feature') {
+      const value = argv[i + 1];
+      if (value === undefined || value.trim() === '' || value.startsWith('-')) {
+        throw new Error(`[FAIL-CLOSED] --feature requires a feature name (got ${value === undefined ? 'nothing' : JSON.stringify(value)})`);
+      }
+      feature = value.trim();
+      i += 1;
+    } else if (arg.startsWith('--feature=')) {
+      const value = arg.slice('--feature='.length);
+      if (value.trim() === '' || value.startsWith('-')) {
+        throw new Error(`[FAIL-CLOSED] --feature requires a feature name (got ${JSON.stringify(value)})`);
+      }
+      feature = value.trim();
+    } else {
+      throw new Error(`[FAIL-CLOSED] Unknown argument: ${arg}`);
+    }
+  }
+  if (!FEATURE_NAME_RE.test(feature)) {
+    throw new Error(`[FAIL-CLOSED] --feature must be a single capsule directory name (got ${JSON.stringify(feature)})`);
+  }
+  return { feature, help };
+}
+
+function gitText(root, args) {
+  return spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout: 30000 });
+}
+
+function fail(message) {
+  process.stderr.write(`[FAIL-CLOSED] ${message}\n`);
+  return EXIT_INDETERMINATE;
+}
+
+// The Proof lives beside the capsule: specs/features/<f>/proofs while the feature
+// is in flight, specs/archive/<f>/proofs after `loopx-flow merge` moved it.
+function resolveProofPath(root, feature) {
+  const candidates = capsuleRelCandidates(feature).map((rel) => path.join(root, rel, 'proofs', PROOF_JSON_NAME));
+  return candidates.find((candidate) => fs.existsSync(candidate)) || null;
+}
+
+function resolveProofDir(root, feature) {
+  return capsuleRelCandidates(feature)
+    .map((rel) => path.join(root, rel, 'proofs'))
+    .find((dir) => fs.existsSync(dir)) || null;
+}
+
+function describeExpectedProofPath(feature) {
+  return capsuleRelCandidates(feature)
+    .map((rel) => `${rel}/proofs/${PROOF_JSON_NAME}`)
+    .join(' or ');
+}
+
+function printStale(context) {
+  const proofDir = context.proofDir;
+  const outputHint = proofDir ? path.relative(context.root, proofDir).split(path.sep).join('/') : '<capsule>/proofs';
+  const lines = [
+    `[STALE] Proof is stale: bound_head=${context.recordedHead || '(unresolvable)'} current_head=${context.currentHead}`,
+    `  recorded scope_fingerprint=${context.recordedFingerprint || '(not recomputable)'}`,
+    `  current  scope_fingerprint=${context.currentFingerprint || '(not recomputable)'}`,
+  ];
+  if (context.note) lines.push(`  note: ${context.note}`);
+  lines.push(
+    '  Regenerate and commit the Proof in the same round:',
+    `    node skills/verification-harness/scripts/prove-cli-surface.js${context.feature === DEFAULT_FEATURE ? '' : ` --feature ${context.feature}`} --output-dir ${outputHint}`,
+    '    git add ' + outputHint,
+    '    git commit -m "chore(verification-harness): refresh Proof after source-scope change"'
+  );
+  process.stdout.write(`${lines.join('\n')}\n`);
+}
+
+function evaluate(root, feature) {
+  const proofPath = resolveProofPath(root, feature);
+  if (!proofPath) {
+    return { exitCode: fail(`committed Proof not found for feature ${feature}: expected ${describeExpectedProofPath(feature)}. Run node skills/verification-harness/scripts/prove-cli-surface.js --output-dir <capsule>/proofs and commit the artifacts.`) };
+  }
+
+  let proof;
+  try {
+    proof = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
+  } catch (err) {
+    return { exitCode: fail(`committed Proof is not readable JSON (${path.relative(root, proofPath)}): ${err.message}`) };
+  }
+  if (!proof || typeof proof !== 'object' || Array.isArray(proof)) {
+    return { exitCode: fail(`committed Proof is not a JSON object: ${path.relative(root, proofPath)}`) };
+  }
+
+  const recordedFingerprint = proof.scope_fingerprint;
+  if (typeof recordedFingerprint !== 'string' || !SCOPE_FINGERPRINT_RE.test(recordedFingerprint)) {
+    return { exitCode: fail(`committed Proof has no usable scope_fingerprint (${path.relative(root, proofPath)}); the Proof cannot be judged fresh.`) };
+  }
+  const recordedHead = typeof proof.bound_head === 'string' && HEX_DIGEST_RE.test(proof.bound_head) ? proof.bound_head : null;
+
+  const currentHeadRes = gitText(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+  if (currentHeadRes.status !== 0 || !currentHeadRes.stdout.trim()) {
+    return { exitCode: fail(`unable to resolve the current HEAD commit in ${root}.`) };
+  }
+  const currentHead = currentHeadRes.stdout.trim();
+  const proofsRels = proofScopeRels(feature);
+  const proofDir = resolveProofDir(root, feature);
+
+  // Recorded side #1: the manifest must be well-formed and, when `bound_head`
+  // happens to be resolvable (PR time), must describe exactly that commit.
+  const recorded = resolveRecordedScope(root, proof, proofsRels);
+  if (!recorded.ok) {
+    return { exitCode: fail(recorded.error) };
+  }
+
+  // Binding self-consistency #2: the Proof also binds the contract bytes. That
+  // `contract_revision` is test 7's HARD red criterion; here it is a fail-closed
+  // consistency check, so a Proof whose contract binding does not match this
+  // repository is never reported fresh (it must be regenerated in the round that
+  // changes the contract).
+  const contractPath = capsuleRelCandidates(feature)
+    .map((rel) => path.join(root, rel, '04-contract.md'))
+    .find((candidate) => fs.existsSync(candidate));
+  if (!contractPath) {
+    return { exitCode: fail(`no 04-contract.md found for feature ${feature} (looked in ${capsuleRelCandidates(feature).join(' and ')}); the committed Proof cannot be judged fresh.`) };
+  }
+  const currentContractRevision = crypto.createHash('sha256').update(fs.readFileSync(contractPath)).digest('hex');
+  if (typeof proof.contract_revision !== 'string' || proof.contract_revision !== currentContractRevision) {
+    return { exitCode: fail(`committed Proof contract_revision ${JSON.stringify(proof.contract_revision)} does not match the current ${path.relative(root, contractPath)} (${currentContractRevision}); regenerate and commit the Proof in the same round as the contract change.`) };
+  }
+
+  // Recorded side #2: rebuild the scope-only tree from the manifest and
+  // re-fingerprint it with the same empty-tree baseline and pathspec.
+  const recordedScope = scopeFingerprintFromManifest(root, proofsRels, recorded.manifest);
+  if (!recordedScope.ok) {
+    if (recordedScope.reason === 'missing-objects') {
+      // The blobs the manifest names are absent locally. That is either genuine
+      // drift (the recorded scope content no longer exists anywhere in this
+      // clone) or an incomplete repository. Distinguish by comparing the
+      // manifest with the CURRENT scope tree: a manifest that differs from HEAD
+      // proves the scope really moved, so report STALE instead of hiding a
+      // drift behind "indeterminate". Neither branch may report fresh.
+      const headManifest = scopeManifestFromRev(root, proofsRels, currentHead);
+      if (headManifest && !scopeManifestEquals(headManifest, recorded.manifest)) {
+        printStale({
+          root,
+          feature,
+          proofDir,
+          recordedHead,
+          recordedFingerprint,
+          currentHead,
+          currentFingerprint: null,
+          note: `the recorded scope content is no longer present locally: ${recordedScope.error}`,
+        });
+        return { exitCode: EXIT_STALE };
+      }
+      return { exitCode: fail(recordedScope.error) };
+    }
+    return { exitCode: fail(recordedScope.error) };
+  }
+  if (recordedScope.fingerprint !== recordedFingerprint) {
+    return { exitCode: fail(`committed Proof scope_fingerprint does not match its own scope_manifest (rebuilt tree ${recordedScope.tree}); the Proof is corrupted or was edited. Regenerate and commit it.`) };
+  }
+
+  // Current side: the same projection of HEAD.
+  const currentFingerprint = sourceScopeFingerprint(root, proofsRels, 'HEAD');
+  if (!currentFingerprint) {
+    return { exitCode: fail('unable to recompute the current HEAD source-scope fingerprint.') };
+  }
+
+  if (currentFingerprint === recordedFingerprint) {
+    const headLabel = recorded.resolvedHead
+      ? `bound_head=${recordedHead} (resolved)`
+      : `bound_head=${recordedHead} (unresolvable in this clone: recorded scope rebuilt from scope_manifest)`;
+    process.stdout.write(`[FRESH] Proof is fresh: ${headLabel} current_head=${currentHead} scope_fingerprint=${recordedFingerprint}\n`);
+    return { exitCode: EXIT_FRESH };
+  }
+
+  printStale({
+    root,
+    feature,
+    proofDir,
+    recordedHead,
+    recordedFingerprint,
+    currentHead,
+    currentFingerprint,
+    note: null,
+  });
+  return { exitCode: EXIT_STALE };
+}
+
+function main() {
+  let parsed;
+  try {
+    parsed = parseArgs(process.argv.slice(2));
+  } catch (err) {
+    process.stderr.write(`${err.message}\n${HELP_TEXT}\n`);
+    process.exit(EXIT_INDETERMINATE);
+  }
+  if (parsed.help) {
+    process.stdout.write(`${HELP_TEXT}\n`);
+    process.exit(EXIT_FRESH);
+  }
+
+  let root;
+  try {
+    root = resolveRepoRoot(process.cwd(), { strict: true });
+  } catch (err) {
+    process.stderr.write(`[FAIL-CLOSED] ${err.message}\n`);
+    process.exit(EXIT_INDETERMINATE);
+  }
+
+  const result = evaluate(root, parsed.feature);
+  process.exit(result.exitCode);
+}
+
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  parseArgs,
+  resolveProofPath,
+  evaluate,
+  EXIT_FRESH,
+  EXIT_STALE,
+  EXIT_INDETERMINATE,
+};
