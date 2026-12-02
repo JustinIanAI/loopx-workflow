@@ -2715,6 +2715,10 @@ HELPTXT
         echo -e "${RED}[-] [FAIL-CLOSED] --async/--status/--resume 互斥，只能选一个${NC}" >&2
         exit 1
     fi
+    if (( job_modes > 0 )) && [[ "$summary_mode" == "true" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] --summary 与 --async/--status/--resume 互斥（复审 #3 风险项）${NC}" >&2
+        exit 1
+    fi
     if [[ "$status_mode" == "true" ]]; then
         # 纯读：不触发模型，也不需要 gh（句柄自带 head；完成 marker 只读本地缓存）
         review_job_status "$pr_id"
