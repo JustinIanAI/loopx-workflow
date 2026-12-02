@@ -1,6 +1,6 @@
 # Architecture Decisions: review-async-job
 
-- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-02 13:37:29)
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-02 14:35:57)
 - **Feature**: review-async-job
 - **ADR Refs**: [ADR-0028 异步执行](../../../docs/adr/0028-async-review-execution.md)（异步作业：句柄、状态机、detach 边界——产品级决策正文）, [ADR-0017 可靠性](../../../docs/adr/0017-review-pipeline-reliability.md)（审查管线 D1–D5 复用）, ADR-0013（审查架构与两阶段解耦）, ADR-0011（证据追溯）, ADR-0014（临时工件沙箱）, ADR-0010（命令契约）
 - **PRD Refs**: REQ-REVIEW-1/2/5, REQ-FACADE-1/2, REQ-CAPABILITY-1, REQ-FAILCLOSED-1, REQ-CHECKPOINT-1, REQ-CAPSULE-1, REQ-PR-BODY-1
