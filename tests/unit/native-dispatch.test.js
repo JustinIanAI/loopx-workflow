@@ -4,7 +4,6 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const h = require('./helpers/m0-sandbox');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
@@ -139,9 +138,9 @@ function cleanupMocks() {
   fs.rmSync(TEST_LOOPX_TMP, { recursive: true, force: true });
 }
 
-function runFlow(args, extraEnv = {}, cwd = PROJECT_ROOT) {
+function runFlow(args, extraEnv = {}) {
   return spawnSync(LOOPX_FLOW, args, {
-    cwd,
+    cwd: PROJECT_ROOT,
     encoding: 'utf8',
     env: {
       ...process.env,
@@ -267,14 +266,9 @@ test('5. Issue feasibility routing: must consult loopx issue-fix feasibility and
     assert.strictEqual(res.stdout.includes('bounded_scope'), true, 'must print decision.reason_codes');
 
     fs.rmSync(CALLS_LOG, { force: true });
-    // Exercise the missing-Goal boundary in a clean Git fixture, independently of developer edits.
-    // The real workspace's dirty-tree guard must remain enabled and is tested separately.
-    const isolated = h.makeSandbox('native-dispatch-issue-');
-    try {
-      const noGoal = runFlow(['issue', '123', '--execute'], {}, isolated);
-      assert.strictEqual(noGoal.status, 1, '--execute without a Goal must fail closed');
-      assert.match(noGoal.stderr, /--execute 需要 --goal-id/);
-    } finally { h.cleanup(isolated); }
+    const noGoal = runFlow(['issue', '123', '--execute']);
+    assert.strictEqual(noGoal.status, 1, '--execute without a Goal must fail closed');
+    assert.match(noGoal.stderr, /--execute 需要 --goal-id/);
 
     fs.rmSync(CALLS_LOG, { force: true });
     const blocked = runFlow(['issue', '123'], { MOCK_FEASIBILITY_FAIL: '1' });
