@@ -19,7 +19,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
 
 const sandbox = createHermeticRepo({ prefix: 'auth-review-project-' });
@@ -240,10 +240,12 @@ function run(sbx, args, envExtra) {
   delete env.REVIEW_MODEL;
   delete env.REVIEW_REASONING_EFFORT;
   if (envExtra) Object.assign(env, envExtra);
-  // Capture expected fixture warnings; assertions retain full diagnostics on failure.
-  const r = spawnSync('node', [SCRIPT, ...args], { env, encoding: 'utf8', cwd: PROJECT_ROOT, timeout: 120000 });
-  return { code: r.status ?? 1,
-    out: `[TEST FIXTURE: mock PR SHA/CLIs; temporary cwd may have no Git HEAD]\n${r.stdout || ''}${r.stderr || ''}${r.error || ''}` };
+  try {
+    const out = execFileSync('node', [SCRIPT, ...args], { env, encoding: 'utf8', cwd: PROJECT_ROOT, timeout: 120000 });
+    return { code: 0, out };
+  } catch (err) {
+    return { code: err.status ?? 1, out: `${err.stdout || ''}${err.stderr || ''}` };
+  }
 }
 
 const FEATURE = 'native-dispatch-deep-integration';
@@ -1131,6 +1133,58 @@ exit 0
       assert.strictEqual(row.command_or_check, 'NOT_RUN');
     } finally {
       fs.rmSync(artifactPath, { force: true });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ADR-0028 决策 1/2/3：worker --job 模式跑完整管线
+// 复审 #3 承诺：fake codex 跑到 published；模型阶段崩溃不发布评论。
+// ---------------------------------------------------------------------------
+describe('ADR-0028 worker --job', () => {
+  const jobFile = (sbx) => path.join(sbx.dir, 'review-7@job-handle.json');
+
+  test('完整管线：句柄 published + artifact 指向完成标记 + 唯一一次发布', () => {
+    const sbx = makeSandbox({ verdict: 'request_changes' });
+    const handle = jobFile(sbx);
+    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--job', handle]);
+    assert.strictEqual(r.code, 0, r.out);
+    const h = JSON.parse(fs.readFileSync(handle, 'utf8'));
+    assert.strictEqual(h.schema_version, 'loopx_flow_review_job_v1');
+    assert.strictEqual(h.state, 'published');
+    assert.strictEqual(h.resumable, false);
+    assert.match(h.artifact, /\.loopx\/cache\/reviews\/7@[0-9a-f]+\.json$/);
+    assert.strictEqual(fs.existsSync(h.artifact), true, 'artifact 必须指向真实完成标记');
+    const calls = fs.readFileSync(sbx.logs, 'utf8');
+    assert.strictEqual((calls.match(/\/gh pr comment/g) || []).length, 1, '成功路径只能发布一次');
+  });
+
+  test('模型阶段崩溃：句柄 failed + last_error，不发布评论', () => {
+    const sbx = makeSandbox({ codexExit: 2 });
+    const handle = jobFile(sbx);
+    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--job', handle]);
+    assert.notStrictEqual(r.code, 0);
+    const h = JSON.parse(fs.readFileSync(handle, 'utf8'));
+    assert.strictEqual(h.state, 'failed');
+    assert.match(String(h.last_error), /code 1|exit/i);
+    const calls = fs.readFileSync(sbx.logs, 'utf8');
+    assert.doesNotMatch(calls, /\/gh pr comment/, '崩溃路径不得发布评论');
+  });
+
+  test('退避/短路：同 head 已有 v1 缓存时短路也写 published（不被 exit 兜底误判 failed）', () => {
+    const sbx = makeSandbox({ verdict: 'request_changes' });
+    const handle = jobFile(sbx);
+    const artifact = path.join(PROJECT_ROOT, '.loopx', 'cache', 'reviews', `7@${HEAD}.json`);
+    try {
+      const first = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--job', handle]);
+      assert.strictEqual(first.code, 0, first.out);
+      const second = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--job', handle], { REVIEW_SHORTCIRCUIT: '1' });
+      assert.strictEqual(second.code, 0, second.out);
+      assert.match(second.out, /幂等短路|THROTTLE/);
+      const h = JSON.parse(fs.readFileSync(handle, 'utf8'));
+      assert.strictEqual(h.state, 'published', '短路是成功路径，句柄必须是 published');
+    } finally {
+      fs.rmSync(artifact, { force: true });
     }
   });
 });

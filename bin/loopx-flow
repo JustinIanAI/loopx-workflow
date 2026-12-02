@@ -265,7 +265,8 @@ usage() {
         [--reproduction-label <l>] [--validation-label <l>] [--comment-value none|clarification|diagnosis]
         [--repository-context-json <path|->]   观察量决定 fix_pr 路由；label 缺失时用公开安全默认值
   integrate [--execute|--status]  LoopX 集成分支本地预集成 (默认 preview 不落盘)
-  sync [--goal-id <gid>]  同步全部或指定 Goal 到全局 registry（复用既有有限重试）
+  integrate configure --base-ref <ref> --integration-branch <ref> --source-branch <ref>
+                      [--replace] [--execute] [--plan-file <path>]  配置预集成 (默认 preview)
   context <feature>       生成当前特性的长程上下文胶囊，供开发者与 AI Agent 快速穿透审阅
   archive <feature>       原子归档已合入特性的资产包 (specs/features/ -> specs/archive/)
   gate verify <stage> <f> 阶段流转物理熔断守卫 (decisions | contract)
@@ -666,83 +667,6 @@ sync_global_required() {
     echo -e "    实际输出: ${out}" >&2
     echo -e "🛠️ 修复指令: loopx sync-global${goal_id:+ --goal-id $goal_id}" >&2
     return 1
-}
-
-# 独立同步入口：同步算法与有限重试仍由既有 helper / LoopX 所有。
-cmd_sync() {
-    local usage_line="用法: loopx-flow [--registry <path>] sync [--goal-id <gid>]"
-    if [[ $# -eq 1 && ( "$1" == "--help" || "$1" == "-h" ) ]]; then
-        printf '%s\n' "$usage_line"
-        return 0
-    fi
-
-    local goal_id="" goal_seen=false
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --goal-id)
-                if [[ "$goal_seen" == true || $# -lt 2 || -z "${2//[[:space:]]/}" || "$2" == -* ]]; then
-                    printf '%s\n' "[-] --goal-id 需提供一个非空 Goal ID，且只能指定一次。" "$usage_line" >&2
-                    return 2
-                fi
-                goal_id="$2"
-                goal_seen=true
-                shift 2
-                ;;
-            *)
-                printf '%s\n' "[-] 未知或多余参数: $1" "$usage_line" >&2
-                return 2
-                ;;
-        esac
-    done
-
-    if ! command -v loopx >/dev/null 2>&1; then
-        printf '%s\n' "[-] [FAIL-CLOSED] 未安装 loopx CLI，无法同步。请安装 loopx 后重跑。" >&2
-        return 1
-    fi
-    # 在参数解析后校验，保证错参 exit 2、help 无需 registry。
-    wf_require_registry
-    # sync-global 的成功退出也可能是 skipped；仅本入口消费结果，保持共享 helper 不变。
-    # stderr 原样保留为诊断；只从 stdout 解析 JSON，避免警告污染结果。
-    # 原生结果没有独立 schema_version：核验目标列表并确认指定 Goal 实际包含在结果中。
-    local -a args=(--format json sync-global)
-    [[ -z "$goal_id" ]] || args+=(--goal-id "$goal_id")
-    local attempt out status verdict
-    for attempt in 1 2 3; do
-        status=0
-        out="$(run_loopx "${args[@]}")" || status=$?
-        if [[ "$status" -eq 0 ]]; then
-            verdict="$(printf '%s' "$out" | node -e '
-let raw="";process.stdin.on("data",c=>raw+=c).on("end",()=>{
-  try {
-    const p=JSON.parse(raw);
-    if(p.ok!==true || (p.skipped!==undefined && typeof p.skipped!=="boolean") || !Array.isArray(p.synced_goal_ids)) process.exit(1);
-    if(p.synced_goal_ids.some(id=>typeof id!=="string" || !id.trim()) || new Set(p.synced_goal_ids).size!==p.synced_goal_ids.length) process.exit(1);
-    const requested=process.argv[1];
-    if(p.skipped!==true && requested && !p.synced_goal_ids.includes(requested)) process.exit(1);
-    process.stdout.write(p.skipped===true ? "skipped" : "synced");
-  } catch (_) { process.exit(1); }
-})' "$goal_id")" || status=1
-            if [[ "$status" -eq 0 && "$verdict" == "skipped" ]]; then
-                printf '%s\n' "[-] 未执行同步：原生 LoopX 返回 skipped=true。请核对所选源 registry。" "$out" >&2
-                return 1
-            fi
-            [[ "$status" -ne 0 ]] || break
-        fi
-        printf '[!] sync-global 第 %s/3 次失败（exit %s 或结果无效）\n%s\n' "$attempt" "$status" "$out" >&2
-        [[ "$attempt" -eq 3 ]] || sleep 1
-    done
-    if [[ "$status" -ne 0 ]]; then
-        printf '%s\n' '[-] [FAIL-CLOSED] sync-global 三次尝试仍失败；未确认同步完成。' >&2
-        printf '修复后重跑: loopx-flow' >&2
-        if [[ ${#REGISTRY_ARGS[@]} -gt 0 ]]; then
-            printf ' %q' "${REGISTRY_ARGS[@]}" >&2
-        fi
-        printf ' sync' >&2
-        [[ -z "$goal_id" ]] || printf ' --goal-id %q' "$goal_id" >&2
-        printf '\n' >&2
-        return 1
-    fi
-    printf '%s\n' "[✓] 全局 registry 同步完成${goal_id:+: $goal_id}"
 }
 
 cmd_feature() {
@@ -1698,6 +1622,110 @@ decisions_has_content() {
     ' "$1" 2>/dev/null
 }
 
+# ADR-0012 决策 8：可选 goal-acceptance 校验
+# 配置路径：loopx-workflow.config.json → merge_goal_acceptance.enabled (默认 false)
+# CLI 覆盖：--goal-acceptance / --no-goal-acceptance
+merge_goal_acceptance_enabled_from_config() {
+    local cfg
+    cfg="$(auth_config_path)"
+    [[ -f "$cfg" ]] || { printf 'false'; return 0; }
+    node -e '
+const fs=require("fs");
+try {
+  const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
+  const m=d.merge_goal_acceptance;
+  if (m && m.enabled === true) process.stdout.write("true");
+  else process.stdout.write("false");
+} catch (_) { process.stdout.write("false"); }
+' "$cfg" 2>/dev/null || printf 'false'
+}
+
+# merge 中可选 goal-acceptance 校验（复用 W4 三层探针与 W1 noise-tolerant JSON 解析）
+# - 未启用：直接通过
+# - 启用：调用 loopx goal-acceptance verify --format json --goal-id <gid>
+#   JSON 解析复用 readiness_json_field（容忍前置噪声，ADR-0012/W1）
+#   schema_version 白名单在 read_loopx_json 入口执行
+# - 校验失败 / schema 未知 / CLI 异常：fail-closed 阻断，输出 blocking_reasons
+merge_goal_acceptance_verify() {
+    local goal_id="$1" out parsed rc=0
+    # 复用统一 JSON 读取入口：read_loopx_json 会做 schema_version 白名单校验
+    # goal-acceptance verify 是只读检查，不需要 --execute
+    out="$(read_loopx_json goal-acceptance.verify goal-acceptance verify --goal-id "$goal_id" --format json 2>&1)" || rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+        # 区分：命令本身失败（缺 Goal / 缺 checks / CLI 异常） vs schema 白名单失败
+        # 原始输出已在 stderr 打印诊断卡，这里补充 blocking_reasons
+        echo -e "${RED}[-] [FAIL-CLOSED] goal-acceptance 校验失败（CLI 异常或 schema_version 未知）: Goal $goal_id${NC}" >&2
+        echo "    raw_output: ${out:0:500}" >&2
+        return 1
+    fi
+    # 容忍前置噪声提取 JSON（复用 W1 加固的 readiness_json_field）
+    parsed="$(readiness_json_field "$out")" || {
+        echo -e "${RED}[-] [FAIL-CLOSED] goal-acceptance 校验输出 JSON 解析失败: Goal $goal_id${NC}" >&2
+        echo "    raw_output: ${out:0:500}" >&2
+        return 1
+    }
+    # 校验结果判定：ok/ready/verified 语义
+    # loopx 2.3.0 verify 返回形如 {"ok":false,"error":"..."} 或 成功时含 checks/verdict
+    # 我们按通用规则：ok===false 或 存在 error 字段即失败；否则检查 acceptance_gaps / blocking
+    node -e '
+let d={};
+try { d=JSON.parse(process.argv[1]); } catch(e) {
+  console.error("goal-acceptance JSON 解析失败");
+  process.exit(1);
+}
+// 1. 显式失败条件检查（Fail-Closed）
+if (d.ok === false) {
+  const msg = String(d.error || d.message || "");
+  console.error("blocking_reasons: goal-acceptance verification failed: " + msg);
+  process.exit(1);
+}
+if (d.error) {
+  console.error("blocking_reasons: goal-acceptance verification error: " + String(d.error));
+  process.exit(1);
+}
+if (d.verified === false) {
+  console.error("blocking_reasons: goal-acceptance verified=false");
+  process.exit(1);
+}
+if (typeof d.acceptance_assessed === "boolean" && d.acceptance_assessed === false) {
+  console.error("blocking_reasons: goal-acceptance unassessed (acceptance_assessed=false)");
+  process.exit(1);
+}
+if (Array.isArray(d.acceptance_gaps) && d.acceptance_gaps.length > 0) {
+  console.error("blocking_reasons: goal-acceptance gaps: " + JSON.stringify(d.acceptance_gaps).slice(0,400));
+  process.exit(1);
+}
+
+// 2. verdict 字段校验：必须是受支持的成功值
+if (d.verdict !== undefined && d.verdict !== null) {
+  const v = String(d.verdict).toLowerCase();
+  const validPass = (d.verdict === true || ["pass", "verified", "ok"].includes(v));
+  if (!validPass) {
+    console.error("blocking_reasons: goal-acceptance non-passing verdict: " + String(d.verdict));
+    process.exit(1);
+  }
+}
+
+// 3. 显式成功谓词：必须至少具备一项肯定的成功证据
+const hasExplicitSuccess = (
+  d.ok === true ||
+  d.verified === true ||
+  (d.verdict !== undefined && (d.verdict === true || ["pass", "verified", "ok"].includes(String(d.verdict).toLowerCase()))) ||
+  (d.acceptance_assessed === true && (!Array.isArray(d.acceptance_gaps) || d.acceptance_gaps.length === 0))
+);
+
+if (!hasExplicitSuccess) {
+  console.error("blocking_reasons: goal-acceptance verification did not confirm success: " + JSON.stringify(d).slice(0, 400));
+  process.exit(1);
+}
+
+process.exit(0);
+' "$parsed" || return 1
+    echo -e "    ${GREEN}[✓] goal-acceptance 校验通过: Goal $goal_id${NC}"
+    return 0
+
+}
+
 cmd_approve() {
     local target="${1:-}" feature="${2:-}" yes=false prepare=false interactive=false arg
     for arg in "$@"; do
@@ -2480,11 +2508,263 @@ review_emit_summary() {
     return 0
 }
 
+# ---------------------------------------------------------------------------
+# ADR-0028 异步审查作业：句柄 .loopx/jobs/review-<pr>@<head10>.json
+# 句柄只聚合既有 stage state；stalled 由读取方派生；完成判据唯一认缓存 marker。
+# ---------------------------------------------------------------------------
+review_jobs_dir() { printf '%s/.loopx/jobs' "$PROJECT_ROOT"; }
+
+review_job_path_for() {
+    local pr="$1" head="$2" h10
+    h10="$(node -e 'process.stdout.write(String(process.argv[1]||"").slice(0,10).toLowerCase())' "$head")"
+    printf '%s/review-%s@%s.json' "$(review_jobs_dir)" "$pr" "$h10"
+}
+
+# review_job_write <path> <state> <phase> <pr> <head> <log_file> [extra-json]
+review_job_write() {
+    local path="$1" state="$2" phase="$3" pr="$4" head="$5" logf="$6" extra="${7:-}"
+    REVIEW_JOB_PATH="$path" REVIEW_JOB_STATE="$state" REVIEW_JOB_PHASE="$phase" \
+    REVIEW_JOB_PR="$pr" REVIEW_JOB_HEAD="$head" REVIEW_JOB_LOG="$logf" REVIEW_JOB_EXTRA="$extra" \
+    node -e '
+const fs = require("fs"), path = require("path"), crypto = require("crypto");
+const p = process.env.REVIEW_JOB_PATH;
+const now = new Date().toISOString();
+let prev = {};
+try { prev = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_) {}
+let extra = {};
+if (process.env.REVIEW_JOB_EXTRA) {
+  try { extra = JSON.parse(process.env.REVIEW_JOB_EXTRA); } catch (e) {
+    console.error("[FAIL-CLOSED] 非法 job extra: " + e.message); process.exit(1);
+  }
+}
+const h = {
+  schema_version: "loopx_flow_review_job_v1",
+  pr: Number(process.env.REVIEW_JOB_PR),
+  head_oid: String(process.env.REVIEW_JOB_HEAD || "").toLowerCase(),
+  state: process.env.REVIEW_JOB_STATE,
+  phase: process.env.REVIEW_JOB_PHASE,
+  pid: prev.pid || null,
+  started_at: prev.started_at || now,
+  updated_at: now,
+  resumable: Boolean(prev.resumable),
+  resume_from: prev.resume_from || null,
+  log_file: process.env.REVIEW_JOB_LOG,
+  stage_state_dir: prev.stage_state_dir || null,
+  artifact: prev.artifact || null,
+  last_error: prev.last_error || null,
+};
+Object.assign(h, prev, extra);
+h.schema_version = "loopx_flow_review_job_v1";
+h.updated_at = now;
+h.state = process.env.REVIEW_JOB_STATE;
+h.phase = process.env.REVIEW_JOB_PHASE;
+// 终态不可降级、running 不回退 queued：父进程 spawn 后的第二次写入可能晚于
+// worker 的 running/published，若无条件覆写会让已完成的作业看起来从未开始。
+const TERMINAL = new Set(["published", "failed"]);
+const force = process.env.REVIEW_JOB_FORCE === "1";
+if (!force && prev.state && (TERMINAL.has(prev.state) || (prev.state === "running" && h.state === "queued"))) {
+  h.state = prev.state;
+  h.phase = prev.phase || h.phase;
+}
+fs.mkdirSync(path.dirname(p), { recursive: true });
+const tmp = p + "." + process.pid + "." + crypto.randomBytes(3).toString("hex") + ".tmp";
+fs.writeFileSync(tmp, JSON.stringify(h, null, 2) + "\n");
+fs.renameSync(tmp, p);
+'
+}
+
+# 仅合并 pid（不动 state/phase）：spawn 后的回写不得把 worker 已写的 running/published 降级。
+review_job_set_pid() {
+    REVIEW_JOB_PATH="$1" REVIEW_JOB_PID="$2" node -e '
+const fs = require("fs");
+const p = process.env.REVIEW_JOB_PATH;
+let h = null;
+try { h = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_) { process.exit(0); }
+if (!h) process.exit(0);
+const pid = Number(process.env.REVIEW_JOB_PID);
+h.pid = Number.isFinite(pid) && pid > 0 ? pid : null;
+h.updated_at = new Date().toISOString();
+const tmp = `${p}.${process.pid}.tmp`;
+fs.writeFileSync(tmp, JSON.stringify(h, null, 2) + "\n");
+fs.renameSync(tmp, p);
+'
+}
+
+# 启动权占用（O_EXCL claim 文件）：填平「句柄 pid 尚未回写」的窗口，
+# 避免两次紧邻的 --async 各 fork 一个 worker 抢同一阶段目录。
+# 输出 owner pid（成功时为空表示本进程已获权）；非 0 表示已有活跃 owner。
+review_job_claim() {
+    # owner 必须是长命进程（调用方 bash 的 pid），不能是短命 node -e 的 pid：
+    # 后者在写锁后立即退出，第二个调用会判 ESRCH 直接抢锁（复审 #3 P2）。
+    REVIEW_CLAIM_PATH="${1%.json}.claim" REVIEW_CLAIM_OWNER="$$" node -e '
+const fs = require("fs"), path = require("path"), crypto = require("crypto");
+const p = process.env.REVIEW_CLAIM_PATH;
+const now = Date.now();
+const owner = Number(process.env.REVIEW_CLAIM_OWNER || process.ppid);
+const writeClaim = () => {
+  const body = JSON.stringify({ pid: owner, started_at: new Date(now).toISOString(), nonce: crypto.randomBytes(4).toString("hex") });
+  const fd = fs.openSync(p, "wx");
+  fs.writeSync(fd, body);
+  fs.closeSync(fd);
+};
+fs.mkdirSync(path.dirname(p), { recursive: true });
+let cur = null;
+try { cur = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_) {}
+if (cur && Number(cur.pid) > 0) {
+  let alive = true;
+  try { process.kill(Number(cur.pid), 0); } catch (_) { alive = false; }
+  const started = Date.parse(cur.started_at || "");
+  const fresh = Number.isFinite(started) && (now - started) / 1000 < 3600;
+  if (alive && fresh) { process.stdout.write(String(cur.pid)); process.exit(1); }
+  try { fs.unlinkSync(p); } catch (_) {}
+}
+try { writeClaim(); process.exit(0); } catch (_) {
+  process.stdout.write("busy");
+  process.exit(1);
+}
+'
+}
+
+review_job_release_claim() {
+    REVIEW_CLAIM_PATH="${1%.json}.claim" node -e '
+try { require("fs").unlinkSync(process.env.REVIEW_CLAIM_PATH); } catch (_) {}
+' 2>/dev/null || true
+}
+
+# 句柄里记录的 pid 是否仍存活；输出 pid 或空
+review_job_alive_pid() {
+    REVIEW_JOB_PATH="$1" node -e '
+const fs = require("fs");
+let h = {};
+try { h = JSON.parse(fs.readFileSync(process.env.REVIEW_JOB_PATH, "utf8")); } catch (_) { process.exit(0); }
+if (!h || !h.pid || Number(h.pid) <= 0) process.exit(0);
+if (h.state !== "queued" && h.state !== "running") process.exit(0);
+try { process.kill(Number(h.pid), 0); } catch (_) { process.exit(0); }
+process.stdout.write(String(h.pid));
+'
+}
+
+# 找该 PR 最新句柄（按 updated_at，其次 mtime）；无则输出空
+review_job_find() {
+    REVIEW_JOBS_DIR="$(review_jobs_dir)" REVIEW_JOB_PR="$1" node -e '
+const fs = require("fs"), path = require("path");
+const dir = process.env.REVIEW_JOBS_DIR, pr = String(process.env.REVIEW_JOB_PR);
+let best = null;
+try {
+  for (const f of fs.readdirSync(dir)) {
+    if (!f.startsWith("review-" + pr + "@") || !f.endsWith(".json")) continue;
+    const p = path.join(dir, f);
+    let st; try { st = fs.statSync(p); } catch (_) { continue; }
+    let d = {}; try { d = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_) {}
+    const key = String(d.updated_at || "") + "|" + st.mtimeMs;
+    if (!best || key > best.key) best = { p, key };
+  }
+} catch (_) {}
+if (best) process.stdout.write(best.p);
+'
+}
+
+review_job_status() {
+    local pr="$1" job
+    job="$(review_job_find "$pr")"
+    REVIEW_JOB_PATH="$job" REVIEW_PR="$pr" REVIEW_REPO_ROOT="$PROJECT_ROOT" node -e '
+const fs = require("fs"), path = require("path");
+const root = process.env.REVIEW_REPO_ROOT;
+const pr = String(process.env.REVIEW_PR);
+const jobPath = process.env.REVIEW_JOB_PATH;
+const out = (s) => process.stdout.write(s + "\n");
+if (!jobPath) {
+  process.stderr.write("[-] [FAIL-CLOSED] 未找到 PR #" + pr + " 的作业句柄（.loopx/jobs/review-" + pr + "@<head10>.json）\n");
+  process.exit(1);
+}
+let h = null;
+try { h = JSON.parse(fs.readFileSync(jobPath, "utf8")); } catch (_) {}
+if (!h) {
+  process.stderr.write("[-] [FAIL-CLOSED] 作业句柄不可解析: " + jobPath + "\n");
+  process.exit(1);
+}
+const stallSeconds = Number(process.env.REVIEW_JOB_STALL_SECONDS || 900) || 900;
+const updatedMs = Date.parse(h.updated_at || "");
+const stalled = h.state === "running" && Number.isFinite(updatedMs) && (Date.now() - updatedMs) / 1000 > stallSeconds;
+out("job: " + jobPath);
+out("pr: " + h.pr + "  head: " + (h.head_oid || "-") + "  state: " + (h.state || "-") +
+    "  phase: " + (h.phase || "-") + (stalled ? "  stalled (resumable)" : ""));
+out("pid: " + (h.pid == null ? "-" : h.pid) + "  started_at: " + (h.started_at || "-") + "  updated_at: " + (h.updated_at || "-"));
+out("resumable: " + Boolean(h.resumable) + "  resume_from: " + (h.resume_from || "-"));
+if (h.last_error) out("last_error: " + h.last_error);
+// 阶段细节来自既有 <stage>.state.json（唯一事实源），句柄不复制阶段状态
+const stageDir = h.stage_state_dir || "";
+if (stageDir) {
+  let states = [];
+  try { states = fs.readdirSync(stageDir).filter((f) => f.endsWith(".state.json")); } catch (_) {}
+  for (const f of states) {
+    let d = {}; try { d = JSON.parse(fs.readFileSync(path.join(stageDir, f), "utf8")); } catch (_) {}
+    out("stage: " + f.replace(/\.state\.json$/, "") + "  status: " + (d.status || "-") +
+        "  attempt: " + (d.attempt == null ? "-" : d.attempt) + "  updated_at: " + (d.updated_at || "-"));
+  }
+  const logPath = path.join(stageDir, "pipeline.log");
+  try {
+    const lines = fs.readFileSync(logPath, "utf8").trimEnd().split("\n").slice(-5);
+    if (lines.length) out("pipeline.log tail:\n  " + lines.join("\n  "));
+  } catch (_) {}
+}
+// 完成判据：唯一认缓存 marker 的三条同时成立
+const markerPath = path.join(root, ".loopx", "cache", "reviews", pr + "@" + String(h.head_oid || "").toLowerCase() + ".json");
+let complete = false;
+if (h.head_oid && fs.existsSync(markerPath)) {
+  try {
+    const a = JSON.parse(fs.readFileSync(markerPath, "utf8"));
+    complete = a.schema_version === "loopx_flow_review_cache_v1" &&
+      Boolean(a.native_check) && a.native_check.ok === true &&
+      Boolean(a.result_payload) && a.result_payload.schema_version === "pull_request_review_result_v1";
+  } catch (_) { complete = false; }
+}
+out("completion_marker: " + markerPath + "  complete: " + complete);
+process.exit(h.state === "failed" ? 1 : 0);
+'
+}
+
+# review_async_spawn <job> <worker args...> → 输出 pid
+review_async_spawn() {
+    local job="$1"; shift
+    local logf="${job%.json}.log" script pid
+    mkdir -p "$LOOPX_TMP_DIR"
+    script="$(mktemp "$LOOPX_TMP_DIR/review-spawn-XXXXXX")"
+    cat > "$script" <<'SPAWNJS'
+const { spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const [logFile, cwd, ...cmd] = process.argv.slice(2);
+fs.mkdirSync(path.dirname(logFile), { recursive: true });
+const fd = fs.openSync(logFile, 'a');
+const child = spawn(cmd[0], cmd.slice(1), { detached: true, stdio: ['ignore', fd, fd], cwd });
+child.unref();
+process.stdout.write(String(child.pid || ''));
+SPAWNJS
+    if ! pid="$(node "$script" "$logf" "$PROJECT_ROOT" node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" "$@")"; then
+        rm -f "$script"
+        echo "[-] [FAIL-CLOSED] 无法 fork detached worker" >&2
+        return 1
+    fi
+    rm -f "$script"
+    printf '%s' "$pid"
+}
+
 cmd_review() {
     local pr_id="${1:-}"
     if [[ "$pr_id" == "--help" || "$pr_id" == "-h" ]]; then
         cat << 'HELPTXT'
 用法: loopx-flow review <pr_id> [options]
+
+执行模式（互斥，默认同步；ADR-0028）:
+  --async                        异步：同步完成便宜前置校验（gh 可用、owner/repo 可解析、PR 合法）后，
+                                 落 queued 句柄 .loopx/jobs/review-<pr>@<head10>.json，fork detached worker
+                                 并立即退出 0；前置校验失败不落句柄且非 0
+  --status                       纯读：聚合句柄 + <stage>.state.json + pipeline.log 尾部 + 完成 marker，
+                                 stalled 由 running && now-updated_at>REVIEW_JOB_STALL_SECONDS(900) 派生；
+                                 句柄缺失或 state=failed 时非 0；不触发模型
+  --resume                       续跑：仅当句柄 resumable===true、阶段 1 产物已落盘且远端 head 与
+                                 head_oid 大小写不敏感相等时 re-fork；否则 fail-closed（含 HEAD DRIFT）
 
 可选参数（default-off：未传且未设置对应环境变量时，不向 codex/claude 附加模型参数）:
   --agent-bin <codex|claude>     审查执行器，默认 codex（或 REVIEW_AGENT_BIN）
@@ -2508,16 +2788,25 @@ cmd_review() {
 空值、换行/空白/控制字符、非法 reasoning-effort 一律 Fail-Closed，不静默忽略。
 传给 CLI 的是原始模型 ID；declared_model 只发布产品家族名，不携带 router/gateway/endpoint。
 文档静态路径、carryover、3 轮上限与 summary 见 ADR-0026。
+
+异步作业环境边界（ADR-0028 决策 4）:
+  detached+unref 仅在 POSIX 本机可靠（spawn({detached:true, stdio:["ignore",logFd,logFd]}) + unref，
+  父进程立即退出，worker stdout/stderr 全量落 log_file，禁止 pipe）。容器/沙箱可能回收进程组，
+  这些环境应把审查本身当作 CI job，不得依赖仓库内 detached 后台存活。
 HELPTXT
         exit 0
     fi
     shift || true
     local summary_mode="false" docs_mode="auto" evidence_file="" reports_file="" legacy="false"
     local summary_goal="" ledger="false"
+    local async_mode="false" status_mode="false" resume_mode="false"
     local -a remaining=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --summary) summary_mode="true"; shift ;;
+            --async) async_mode="true"; shift ;;
+            --status) status_mode="true"; shift ;;
+            --resume) resume_mode="true"; shift ;;
             --docs) docs_mode="force"; shift ;;
             --full-review) docs_mode="full"; shift ;;
             --evidence) evidence_file="${2:-}"; shift 2 ;;
@@ -2533,6 +2822,32 @@ HELPTXT
     review_parse_local_args "$pr_id" ${remaining[@]+"${remaining[@]}"} || exit 1
     local -a pass=()
     [[ ${#REVIEW_PASS_ARGS[@]} -gt 0 ]] && pass=("${REVIEW_PASS_ARGS[@]}")
+
+    # 编排器场景显式开启降载三件套（head-oid 幂等短路 + 节流 + comment upsert），
+    # 避免同一 head 在 CI/自动化会话中反复打爆 GitHub 限流阈值。
+    # 必须在作业分支之前导出：detached worker 继承父进程 env，否则异步路径会丢掉
+    # upsert/短路，同 head 重跑会重复消耗 23 分钟并重复发评论（复审 #2/#3 P2）。
+    export REVIEW_SHORTCIRCUIT="${REVIEW_SHORTCIRCUIT:-1}"
+    export REVIEW_DEBOUNCE_SECONDS="${REVIEW_DEBOUNCE_SECONDS:-60}"
+    export REVIEW_UPSERT_PUBLISH="${REVIEW_UPSERT_PUBLISH:-1}"
+
+    local job_modes=0
+    [[ "$async_mode" == "true" ]] && job_modes=$((job_modes + 1))
+    [[ "$status_mode" == "true" ]] && job_modes=$((job_modes + 1))
+    [[ "$resume_mode" == "true" ]] && job_modes=$((job_modes + 1))
+    if (( job_modes > 1 )); then
+        echo -e "${RED}[-] [FAIL-CLOSED] --async/--status/--resume 互斥，只能选一个${NC}" >&2
+        exit 1
+    fi
+    if (( job_modes > 0 )) && [[ "$summary_mode" == "true" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] --summary 与 --async/--status/--resume 互斥（复审 #3 风险项）${NC}" >&2
+        exit 1
+    fi
+    if [[ "$status_mode" == "true" ]]; then
+        # 纯读：不触发模型，也不需要 gh（句柄自带 head；完成 marker 只读本地缓存）
+        review_job_status "$pr_id"
+        exit $?
+    fi
 
     if ! command -v gh >/dev/null 2>&1; then
         echo -e "${RED}[-] 错误: 未安装 gh CLI，无法执行交付审查。${NC}" >&2
@@ -2619,12 +2934,98 @@ HELPTXT
         args+=("${pass[@]}")
     fi
 
-    # 编排器场景显式开启降载三件套（head-oid 幂等短路 + 节流 + comment upsert），
-    # 避免同一 head 在 CI/自动化会话中反复打爆 GitHub 限流阈值。
-    # 人工本地裸跑 node authentic-review.js 时不注入这些 env，行为与改造前一致。
-    export REVIEW_SHORTCIRCUIT="${REVIEW_SHORTCIRCUIT:-1}"
-    export REVIEW_DEBOUNCE_SECONDS="${REVIEW_DEBOUNCE_SECONDS:-60}"
-    export REVIEW_UPSERT_PUBLISH="${REVIEW_UPSERT_PUBLISH:-1}"
+    if [[ "$async_mode" == "true" || "$resume_mode" == "true" ]]; then
+        local job_path logf job_pid
+        if [[ "$async_mode" == "true" ]]; then
+            job_path="$(review_job_path_for "$pr_id" "$head_oid")"
+            logf="${job_path%.json}.log"
+            if ! claim_owner="$(review_job_claim "$job_path")"; then
+                echo -e "${YELLOW}[i] 同 head 已有作业正在启动 (pid=${claim_owner:-?})，复用现有句柄${NC}"
+                echo "    $job_path"
+                exit 0
+            fi
+            # 同 head 去重：已存在 queued/running 且 pid 存活的作业时复用句柄，
+            # 不重复 fork（并发重入会让两个 worker 抢同一条管线）。
+            if [[ -f "$job_path" ]]; then
+                local existing_pid
+                existing_pid="$(review_job_alive_pid "$job_path")"
+                if [[ -n "$existing_pid" ]]; then
+                    review_job_release_claim "$job_path"
+                    echo -e "${YELLOW}[i] 同 head 已有活跃作业 (pid=$existing_pid)，复用现有句柄${NC}"
+                    echo "    $job_path"
+                    exit 0
+                fi
+            fi
+            # 显式新起作业：允许把上一次的终态（published/failed）重置为 queued
+            REVIEW_JOB_FORCE=1 review_job_write "$job_path" queued evidence "$pr_id" "$head_oid" "$logf" \
+                '{"artifact":null,"last_error":null,"resumable":false,"resume_from":null}' || exit 1
+            if ! job_pid="$(review_async_spawn "$job_path" "${args[@]}" --job "$job_path")"; then
+                review_job_release_claim "$job_path"
+                review_job_write "$job_path" failed evidence "$pr_id" "$head_oid" "$logf" \
+                    '{"last_error":"spawn detached worker failed"}' || true
+                exit 1
+            fi
+            review_job_set_pid "$job_path" "${job_pid:-0}" || exit 1
+            review_job_release_claim "$job_path"
+            echo -e "${GREEN}[✓] 异步审查已排队: $job_path (pid=${job_pid:-?})${NC}"
+            echo "    log: $logf"
+            echo "    查询: loopx-flow review $pr_id --status"
+            exit 0
+        fi
+
+        job_path="$(review_job_find "$pr_id")"
+        if [[ -z "$job_path" ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 未找到 PR #$pr_id 的作业句柄，无法续跑${NC}" >&2
+            exit 1
+        fi
+        logf="${job_path%.json}.log"
+        local active_pid
+        active_pid="$(review_job_alive_pid "$job_path")"
+        if [[ -n "$active_pid" ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 该作业已有活跃 worker (pid=$active_pid)，禁止重复 fork 写同一阶段目录（ADR-0028 决策 6）${NC}" >&2
+            exit 1
+        fi
+        if ! claim_owner="$(review_job_claim "$job_path")"; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 另一进程正在启动该作业 (pid=${claim_owner:-?})，拒绝重复 fork${NC}" >&2
+            exit 1
+        fi
+        local job_check
+        if ! job_check="$(REVIEW_JOB_PATH="$job_path" REVIEW_REMOTE_HEAD="$head_oid" node -e '
+const fs = require("fs"), path = require("path");
+const p = process.env.REVIEW_JOB_PATH;
+let h = null; try { h = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_) {}
+if (!h) { console.error("句柄不可解析"); process.exit(1); }
+const remote = String(process.env.REVIEW_REMOTE_HEAD || "").toLowerCase();
+const localHead = String(h.head_oid || "").toLowerCase();
+if (!remote || remote !== localHead) {
+  console.error("HEAD DRIFT: handle=" + (localHead || "-") + " remote=" + (remote || "-"));
+  process.exit(1);
+}
+if (h.resumable !== true) { console.error("句柄 resumable=false，不可续跑"); process.exit(1); }
+const dir = h.stage_state_dir || "";
+if (!dir || !fs.existsSync(path.join(dir, "stage1.state.json"))) {
+  console.error("阶段 1 产物未落盘，禁止续跑（不得重跑阶段 1 冒充续跑）");
+  process.exit(1);
+}
+process.stdout.write(String(h.resume_from || "stage2"));
+')"; then
+            review_job_release_claim "$job_path"
+            echo -e "${RED}[-] [FAIL-CLOSED] 续跑前置未满足（HEAD DRIFT / 不可续跑 / 阶段1产物缺失）${NC}" >&2
+            exit 1
+        fi
+        REVIEW_JOB_FORCE=1 review_job_write "$job_path" queued "$job_check" "$pr_id" "$head_oid" "$logf" \
+            '{"artifact":null,"last_error":null}' || exit 1
+        if ! job_pid="$(review_async_spawn "$job_path" "${args[@]}" --job "$job_path")"; then
+            review_job_release_claim "$job_path"
+            review_job_write "$job_path" failed "$job_check" "$pr_id" "$head_oid" "$logf" \
+                '{"last_error":"spawn resume worker failed"}' || true
+            exit 1
+        fi
+        review_job_set_pid "$job_path" "${job_pid:-0}" || exit 1
+        review_job_release_claim "$job_path"
+        echo -e "${GREEN}[✓] 续跑已排队: $job_path (from=${job_check}, pid=${job_pid:-?})${NC}"
+        exit 0
+    fi
 
     if ! node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" "${args[@]}"; then
         echo -e "${RED}[-] [FAIL-CLOSED] 真实审查管线未通过 (NOT_VERIFIED / HEAD 漂移 / 门禁失败 / check-result 拒绝)。${NC}" >&2
@@ -4073,7 +4474,7 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
 }
 
 cmd_merge() {
-    local pr_id="" feature="" goal_id_flag=""
+    local pr_id="" feature="" goal_id_flag="" goal_acceptance_cli_override=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --feature)
@@ -4082,6 +4483,10 @@ cmd_merge() {
             --goal-id)
                 [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --goal-id 需要取值${NC}" >&2; exit 1; }
                 goal_id_flag="$2"; shift 2 ;;
+            --goal-acceptance)
+                goal_acceptance_cli_override="true"; shift ;;
+            --no-goal-acceptance)
+                goal_acceptance_cli_override="false"; shift ;;
             --)
                 shift; break ;;
             -*)
@@ -4332,6 +4737,40 @@ cmd_merge() {
             fi
             echo -e "    ${GREEN}[✓] 物理防偷跑核验通过${NC}"
         fi
+        # ADR-0012 决策 8：可选 goal-acceptance 校验（复用 W4 探针与 W1 noise-tolerant JSON）
+        {
+            local _ga_enabled _ga_effective="false" _ga_goal="$merge_goal_id"
+            _ga_enabled="$(merge_goal_acceptance_enabled_from_config)"
+            # CLI 覆盖优先级最高
+            if [[ -n "$goal_acceptance_cli_override" ]]; then
+                _ga_effective="$goal_acceptance_cli_override"
+            else
+                _ga_effective="$_ga_enabled"
+            fi
+            if [[ "$_ga_effective" == "true" ]]; then
+                if [[ -z "$_ga_goal" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] 已启用 goal-acceptance 校验，但无法解析目标 Goal（--goal-id 缺失且 PR 无法推导）。${NC}" >&2
+                    echo -e "    blocking_reasons: goal-acceptance enabled but goal_id unresolved" >&2
+                    exit 1
+                fi
+                # 三层探针：goal.acceptance 能力（默认 WARN 档；启用时若探针未明确 PASS 或能力缺失则 fail-closed）
+                local _ga_matrix _ga_status
+                _ga_matrix="$(probe_loopx_capabilities --scope doctor --format json 2>/dev/null || true)"
+                _ga_status="$(node -e 'let d={};try{d=JSON.parse(process.argv[1])}catch(_){}let e=(d.entries||[]).find(x=>x.id==="goal.acceptance");if(e&&e.status==="PASS"){process.stdout.write("PASS")}else{process.stdout.write(e?e.status||"FAIL":"FAIL")}' "$_ga_matrix" 2>/dev/null || echo "FAIL")"
+                if [[ "$_ga_status" != "PASS" ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] goal-acceptance 已启用但能力探针未通过: status=$_ga_status${NC}" >&2
+                    echo -e "    blocking_reasons: goal-acceptance capability unavailable (status=$_ga_status)" >&2
+                    exit 1
+                fi
+                echo -e "${BOLD}    [2.5/4] 可选 goal-acceptance 校验（ADR-0012 决策 8）${NC}"
+                if ! merge_goal_acceptance_verify "$_ga_goal"; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] goal-acceptance 校验未通过，阻断合入。${NC}" >&2
+                    exit 1
+                fi
+            else
+                echo -e "    ${YELLOW}[i] goal-acceptance 未启用，跳过可选校验。${NC}"
+            fi
+        }
         local head_oid_now
         head_oid_now="$(gh pr view "$pr_id" --json headRefOid --jq .headRefOid 2>/dev/null || echo "$head_oid")"
         if [[ "$head_oid_now" != "$head_oid" ]]; then
@@ -5194,7 +5633,72 @@ process.stdin.on("data", (chunk) => { raw += chunk; }).on("end", () => {
     esac
 }
 
+cmd_integrate_configure() {
+    local seen="|" option value execute=false
+    local -a configure_args=()
+    while [[ $# -gt 0 ]]; do
+        option="$1"
+        case "$option" in
+            --base-ref|--integration-branch|--source-branch|--plan-file|--replace|--execute) ;;
+            *)
+                printf '[-] [FAIL-CLOSED] integrate configure 未知参数: %s\n' "$option" >&2
+                return 2
+                ;;
+        esac
+        if [[ "$seen" == *"|$option|"* ]]; then
+            printf '[-] [FAIL-CLOSED] integrate configure 参数重复: %s\n' "$option" >&2
+            return 2
+        fi
+        seen+="$option|"
+        case "$option" in
+            --replace|--execute)
+                configure_args+=("$option")
+                [[ "$option" != "--execute" ]] || execute=true
+                shift
+                ;;
+            *)
+                value="${2:-}"
+                if [[ $# -lt 2 || ! "$value" =~ [^[:space:]] || "$value" == --* ]]; then
+                    printf '[-] [FAIL-CLOSED] integrate configure %s 需要非空白值\n' "$option" >&2
+                    return 2
+                fi
+                configure_args+=("$option" "$value")
+                shift 2
+                ;;
+        esac
+    done
+    for option in --base-ref --integration-branch --source-branch; do
+        if [[ "$seen" != *"|$option|"* ]]; then
+            printf '[-] [FAIL-CLOSED] integrate configure 缺少必填参数: %s\n' "$option" >&2
+            return 2
+        fi
+    done
+    if ! command -v loopx >/dev/null 2>&1; then
+        echo "[-] [FAIL-CLOSED] 未检测到 loopx CLI，无法配置集成分支。" >&2
+        return 1
+    fi
+    # 与 integrate sync/status 共用同一能力门：configure 同样依赖 integration-branch。
+    require_loopx_capabilities integrate || {
+        echo -e "${RED}[-] [FAIL-CLOSED] LoopX 能力探针未通过（integration-branch），integrate configure 已阻断。${NC}" >&2
+        return 1
+    }
+    if ! run_loopx integration-branch configure --repo-path "$PROJECT_ROOT" "${configure_args[@]}"; then
+        echo "[-] [FAIL-CLOSED] LoopX 集成分支配置失败，操作已阻断。" >&2
+        return 1
+    fi
+    if [[ "$execute" == true ]]; then
+        echo "[✓] 集成分支配置已落盘。"
+    else
+        echo "[✓] 集成分支配置预演完成；显式传入 --execute 才会落盘。"
+    fi
+}
+
 cmd_integrate() {
+    if [[ "${1:-}" == "configure" ]]; then
+        shift
+        cmd_integrate_configure "$@"
+        return $?
+    fi
     local mode="sync"
     local execute=false
     while [[ $# -gt 0 ]]; do
@@ -6147,7 +6651,11 @@ fi
 # 不可逆动作（gh pr merge、git 写、loopx 写）之前非 0 退出并输出升级差异诊断卡。
 # 命令实现内不再各自重复这道门；--help/-h 与无参调用放行（只打印用法，无副作用）。
 if cap_scope="$(dispatch_capability_scope "$ACTION")"; then
-    if [[ "${1:-}" != "--help" && "${1:-}" != "-h" ]]; then
+    # `review --status` 是纯读观测面（ADR-0028 决策 5）：不消费 LoopX 能力，
+    # 且恰恰在 loopx 故障时最需要可用，因此不做能力探针。
+    if [[ "$ACTION" == "review" && " $* " == *" --status "* ]]; then
+        :
+    elif [[ "${1:-}" != "--help" && "${1:-}" != "-h" ]]; then
         require_loopx_capabilities "$cap_scope" || {
             echo -e "${RED}[-] [FAIL-CLOSED] LoopX 能力探针未通过（scope=${cap_scope}），$ACTION 命令在第一个不可逆动作之前已阻断。${NC}" >&2
             exit 1
@@ -6178,7 +6686,6 @@ case "$ACTION" in
     archive) cmd_archive "$@" ;;
     issue) cmd_issue "$@" ;;
     integrate) cmd_integrate "$@" ;;
-    sync) cmd_sync "$@" ;;
     doctor) cmd_doctor "$@" ;;
     capabilities) probe_loopx_capabilities "$@" ;;
     gc) cmd_gc "$@" ;;
