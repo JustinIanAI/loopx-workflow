@@ -86,10 +86,15 @@ export function gcReviewJobs(opts: {
 
 /** 既有 gcWorkspaceArtifacts 扩展：新增 jobs report 字段 */
 export interface GcWorkspaceReport {
-  tmp: unknown;
-  reviews: unknown;
+  repoRoot: string;
+  days: number;
+  force: boolean;
+  cache: unknown;      // 既有评审缓存目录报告
   jobs: ReturnType<typeof gcReviewJobs>; // NEW
-  logs: unknown;
+  tmp: unknown;        // 既有沙箱目录报告
+  removedCount: number;
+  skippedActiveCount: number;
+  skippedSymlinkCount: number;
 }
 ```
 
@@ -200,8 +205,8 @@ PR #73（REVIEW_TIMEOUT_MS / stage state / pipeline.log / heartbeat）→ PR #89
 - [x] 【Story-REVIEW-ASYNC-2/3 计】t1: 阶段 1 架构决策落实 (`01-decisions.md`) + 产品正文 `ADR-0028 异步执行`/`REQ-REVIEW-5` — 已完成，Gate1 已批准（2026-12-02）
 - [x] 【全 AC 计】t2: 阶段 2 PRD slice + 红队 (`02-prd.md`) — 已完成
 - [x] 【全 Story 计】t3: 阶段 3 stories 拆分 (`03-stories.md`) — 已完成，按独立可验证业务结果拆
-- [ ] 【AC2.x/3.x/4.x 计】t4: 阶段 5 TDD 核心实现与单测 — bin/loopx-flow async/status/resume + authentic-review.js --job + lib/paths.js jobs/gc，delete-first，4 门禁
-- [ ] 【全 AC】t5: 阶段 6 check 收据 + evidence — `loopx-flow check` + `ingest-to-loopx-quality.js` → Receipt + 05-evidence.md，verify 零 Blocker
+- [x] 【AC2.x/3.x/4.x 计】t4: 阶段 5 TDD 核心实现与单测 — bin/loopx-flow async/status/resume + authentic-review.js --job + lib/paths.js jobs/gc，delete-first，4 门禁
+- [x] 【全 AC】t5: 阶段 6 check 收据 + evidence — `loopx-flow check` + `ingest-to-loopx-quality.js` → Receipt + 05-evidence.md，verify 零 Blocker
 - [ ] 【交付】t6: 阶段 7 预集成与 L2 审查 — `integrate` → `pr ready` → `review` formal，native template，carryover，P3 单次，cap 3
 - [ ] 【归档】t7: 阶段 8 断点2 Gate2 → merge --goal-id → archive
 

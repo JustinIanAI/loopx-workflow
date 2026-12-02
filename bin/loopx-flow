@@ -2466,6 +2466,57 @@ fs.renameSync(tmp, p);
 '
 }
 
+# 启动权占用（O_EXCL claim 文件）：填平「句柄 pid 尚未回写」的窗口，
+# 避免两次紧邻的 --async 各 fork 一个 worker 抢同一阶段目录。
+# 输出 owner pid（成功时为空表示本进程已获权）；非 0 表示已有活跃 owner。
+review_job_claim() {
+    REVIEW_CLAIM_PATH="${1%.json}.claim" node -e '
+const fs = require("fs"), path = require("path"), crypto = require("crypto");
+const p = process.env.REVIEW_CLAIM_PATH;
+const now = Date.now();
+const writeClaim = () => {
+  const body = JSON.stringify({ pid: process.pid, started_at: new Date(now).toISOString(), nonce: crypto.randomBytes(4).toString("hex") });
+  const fd = fs.openSync(p, "wx");
+  fs.writeSync(fd, body);
+  fs.closeSync(fd);
+};
+fs.mkdirSync(path.dirname(p), { recursive: true });
+let cur = null;
+try { cur = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_) {}
+if (cur && cur.pid) {
+  let alive = true;
+  try { process.kill(Number(cur.pid), 0); } catch (_) { alive = false; }
+  const started = Date.parse(cur.started_at || "");
+  const fresh = Number.isFinite(started) && (now - started) / 1000 < 3600;
+  if (alive && fresh) { process.stdout.write(String(cur.pid)); process.exit(1); }
+  try { fs.unlinkSync(p); } catch (_) {}
+}
+try { writeClaim(); process.exit(0); } catch (_) {
+  process.stdout.write("busy");
+  process.exit(1);
+}
+'
+}
+
+review_job_release_claim() {
+    REVIEW_CLAIM_PATH="${1%.json}.claim" node -e '
+try { require("fs").unlinkSync(process.env.REVIEW_CLAIM_PATH); } catch (_) {}
+' 2>/dev/null || true
+}
+
+# 句柄里记录的 pid 是否仍存活；输出 pid 或空
+review_job_alive_pid() {
+    REVIEW_JOB_PATH="$1" node -e '
+const fs = require("fs");
+let h = {};
+try { h = JSON.parse(fs.readFileSync(process.env.REVIEW_JOB_PATH, "utf8")); } catch (_) { process.exit(0); }
+if (!h || !h.pid) process.exit(0);
+if (h.state !== "queued" && h.state !== "running") process.exit(0);
+try { process.kill(Number(h.pid), 0); } catch (_) { process.exit(0); }
+process.stdout.write(String(h.pid));
+'
+}
+
 # 找该 PR 最新句柄（按 updated_at，其次 mtime）；无则输出空
 review_job_find() {
     REVIEW_JOBS_DIR="$(review_jobs_dir)" REVIEW_JOB_PR="$1" node -e '
@@ -2749,20 +2800,18 @@ HELPTXT
         if [[ "$async_mode" == "true" ]]; then
             job_path="$(review_job_path_for "$pr_id" "$head_oid")"
             logf="${job_path%.json}.log"
+            if ! claim_owner="$(review_job_claim "$job_path")"; then
+                echo -e "${YELLOW}[i] 同 head 已有作业正在启动 (pid=${claim_owner:-?})，复用现有句柄${NC}"
+                echo "    $job_path"
+                exit 0
+            fi
             # 同 head 去重：已存在 queued/running 且 pid 存活的作业时复用句柄，
             # 不重复 fork（并发重入会让两个 worker 抢同一条管线）。
             if [[ -f "$job_path" ]]; then
                 local existing_pid
-                existing_pid="$(REVIEW_JOB_PATH="$job_path" node -e '
-const fs = require("fs");
-let h = {};
-try { h = JSON.parse(fs.readFileSync(process.env.REVIEW_JOB_PATH, "utf8")); } catch (_) { process.exit(0); }
-if (!h || !h.pid) process.exit(0);
-if (h.state !== "queued" && h.state !== "running") process.exit(0);
-try { process.kill(Number(h.pid), 0); } catch (_) { process.exit(0); }
-process.stdout.write(String(h.pid));
-')"
+                existing_pid="$(review_job_alive_pid "$job_path")"
                 if [[ -n "$existing_pid" ]]; then
+                    review_job_release_claim "$job_path"
                     echo -e "${YELLOW}[i] 同 head 已有活跃作业 (pid=$existing_pid)，复用现有句柄${NC}"
                     echo "    $job_path"
                     exit 0
@@ -2770,12 +2819,14 @@ process.stdout.write(String(h.pid));
             fi
             review_job_write "$job_path" queued evidence "$pr_id" "$head_oid" "$logf" || exit 1
             if ! job_pid="$(review_async_spawn "$job_path" "${args[@]}" --job "$job_path")"; then
+                review_job_release_claim "$job_path"
                 review_job_write "$job_path" failed evidence "$pr_id" "$head_oid" "$logf" \
                     '{"last_error":"spawn detached worker failed"}' || true
                 exit 1
             fi
             review_job_write "$job_path" queued evidence "$pr_id" "$head_oid" "$logf" \
                 "{\"pid\":${job_pid:-0}}" || exit 1
+            review_job_release_claim "$job_path"
             echo -e "${GREEN}[✓] 异步审查已排队: $job_path (pid=${job_pid:-?})${NC}"
             echo "    log: $logf"
             echo "    查询: loopx-flow review $pr_id --status"
@@ -2788,6 +2839,16 @@ process.stdout.write(String(h.pid));
             exit 1
         fi
         logf="${job_path%.json}.log"
+        local active_pid
+        active_pid="$(review_job_alive_pid "$job_path")"
+        if [[ -n "$active_pid" ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 该作业已有活跃 worker (pid=$active_pid)，禁止重复 fork 写同一阶段目录（ADR-0028 决策 6）${NC}" >&2
+            exit 1
+        fi
+        if ! claim_owner="$(review_job_claim "$job_path")"; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 另一进程正在启动该作业 (pid=${claim_owner:-?})，拒绝重复 fork${NC}" >&2
+            exit 1
+        fi
         local job_check
         if ! job_check="$(REVIEW_JOB_PATH="$job_path" REVIEW_REMOTE_HEAD="$head_oid" node -e '
 const fs = require("fs"), path = require("path");
@@ -2808,17 +2869,20 @@ if (!dir || !fs.existsSync(path.join(dir, "stage1.state.json"))) {
 }
 process.stdout.write(String(h.resume_from || "stage2"));
 ')"; then
+            review_job_release_claim "$job_path"
             echo -e "${RED}[-] [FAIL-CLOSED] 续跑前置未满足（HEAD DRIFT / 不可续跑 / 阶段1产物缺失）${NC}" >&2
             exit 1
         fi
         review_job_write "$job_path" queued "$job_check" "$pr_id" "$head_oid" "$logf" || exit 1
-        if ! job_pid="$(review_async_spawn "$job_path" "${args[@]}" --job "$job_path" --force-recheck)"; then
+        if ! job_pid="$(review_async_spawn "$job_path" "${args[@]}" --job "$job_path")"; then
+            review_job_release_claim "$job_path"
             review_job_write "$job_path" failed "$job_check" "$pr_id" "$head_oid" "$logf" \
                 '{"last_error":"spawn resume worker failed"}' || true
             exit 1
         fi
         review_job_write "$job_path" queued "$job_check" "$pr_id" "$head_oid" "$logf" \
             "{\"pid\":${job_pid:-0}}" || exit 1
+        review_job_release_claim "$job_path"
         echo -e "${GREEN}[✓] 续跑已排队: $job_path (from=${job_check}, pid=${job_pid:-?})${NC}"
         exit 0
     fi

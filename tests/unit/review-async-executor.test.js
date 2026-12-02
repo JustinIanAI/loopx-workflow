@@ -288,6 +288,63 @@ esac
     assert.strictEqual(res.status, 0, res.stderr);
     assert.match(res.stdout, /state:/);
   });
+
+  test('复审 #1：--resume 不追加 --force-recheck（不得重跑阶段 1）', () => {
+    const src = fs.readFileSync(BIN, 'utf8');
+    const resumeBlock = src.slice(src.indexOf('job_check="$(REVIEW_JOB_PATH'), src.indexOf('echo -e "${GREEN}[✓] 续跑已排队'));
+    assert.doesNotMatch(resumeBlock, /--force-recheck/, '续跑必须复用阶段 1，不得强制重检');
+    assert.match(resumeBlock, /--job "\$job_path"/);
+  });
+
+  test('复审 #3：同 head 已有活跃 worker 时第二次 --async 复用句柄，不再 fork', () => {
+    // 用真实的存活 pid 造「另一个 --async 正在启动」的窗口（claim 文件），
+    // 这是 pid 尚未回写句柄时唯一可靠的互斥面。
+    const { spawn } = require('node:child_process');
+    const sleeper = spawn('sleep', ['60'], { stdio: 'ignore', detached: true });
+    sleeper.unref();
+    const alivePid = sleeper.pid;
+    try {
+      const claim = jobPath().replace(/\.json$/, '.claim');
+      fs.writeFileSync(claim, JSON.stringify({ pid: alivePid, started_at: new Date().toISOString() }));
+      const res = run(['review', '321', '--async'], envWith(fakeBins()));
+      assert.strictEqual(res.status, 0, res.stderr);
+      assert.match(`${res.stdout}${res.stderr}`, /已有作业正在启动|复用现有句柄/);
+    } finally {
+      try { process.kill(alivePid, 'SIGKILL'); } catch (_) { /* ignore */ }
+      try { fs.rmSync(jobPath().replace(/\.json$/, '.claim'), { force: true }); } catch (_) { /* ignore */ }
+    }
+  });
+});
+
+test('复审 #1：runStageWithState 同身份第二次调用复用阶段 1（resumed=true，不新增 attempt）', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stage-resume-'));
+  try {
+    let calls = 0;
+    const runFn = async () => { calls += 1; return { stdout: OK_JSON, stderr: '', code: 0, timedOut: false }; };
+    const base = {
+      repoRoot: dir,
+      pr: 777,
+      stage: 'stage1',
+      prompt: 'same-prompt',
+      agentBin: 'node',
+      runDir: { dir, file: (n) => path.join(dir, n) },
+      diffText: '',
+      selection: { model: 'm', reasoningEffort: 'low' },
+      headOid: HEAD,
+      timeoutMs: 5000,
+      backoffBaseMs: 1,
+      heartbeatIntervalMs: 50,
+      runFn,
+    };
+    const first = await runStageWithState(base);
+    assert.strictEqual(first.ok, true, first.error);
+    const second = await runStageWithState(base);
+    assert.strictEqual(second.ok, true, second.error);
+    assert.strictEqual(second.resumed, true, '同 head/同 prompt 的第二次调用必须复用，而不是重跑模型');
+    assert.strictEqual(calls, 1, `阶段 1 只应执行一次，实际 ${calls}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('预算内慢推理 wait-out：不提前 SIGTERM，正常返回模型输出', async () => {

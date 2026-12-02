@@ -2198,9 +2198,26 @@ async function main() {
     }
     process.on('exit', (code) => {
       if (jobPublished) return;
-      try {
-        writeJobHandle(o.jobFile, { state: 'failed', last_error: `worker exited with code ${code}` });
-      } catch (_) { /* 退出路径尽力而为 */ }
+      const patch = (p) => { try { writeJobHandle(o.jobFile, p); } catch (_) { /* 退出路径尽力而为 */ } };
+      if (code === 0) {
+        // 退出码 0 却未显式 publish：只有缓存完成标记三条成立才算成功
+        // （幂等短路之外的提前返回），否则按未完成处理，避免把故障学成完成。
+        const h = readJobHandle(o.jobFile) || {};
+        const head = String(h.head_oid || '').toLowerCase();
+        const marker = path.join(resolveRepoRoot(process.cwd()), '.loopx', 'cache', 'reviews', `${h.pr}@${head}.json`);
+        let complete = false;
+        try {
+          const a = JSON.parse(fs.readFileSync(marker, 'utf8'));
+          complete = a.schema_version === REVIEW_CACHE_SCHEMA_V1
+            && Boolean(a.native_check) && a.native_check.ok === true
+            && Boolean(a.result_payload) && a.result_payload.schema_version === 'pull_request_review_result_v1';
+        } catch (_) { complete = false; }
+        if (complete) {
+          patch({ state: 'published', artifact: marker, last_error: null });
+          return;
+        }
+      }
+      patch({ state: 'failed', last_error: `worker exited with code ${code}` });
     });
   }
   let runtimeSelection;
@@ -2340,6 +2357,19 @@ async function main() {
             useUpsert: true,
           });
           console.log(`[✓] 复用既有评审结果（verdict=${cachedPayload.verdict || sameHead.verdict}，发布模式=${reused.mode}）。Authentic 审查管线完成（幂等短路）。`);
+          // 幂等短路是正常成功路径：产物已发布且缓存达标，句柄必须写 published，
+          // 不能被 exit 兜底误判成 failed（附 head=e27a8fe 复审 P2）。
+          if (jobActive) {
+            jobPublished = true;
+            jobPatch({
+              state: 'published',
+              phase: 'publish',
+              artifact: path.join(getReviewCacheDir(repoRoot), `${o.pr}@${String(headOid).toLowerCase()}.json`),
+              resumable: false,
+              resume_from: null,
+              last_error: null,
+            });
+          }
           process.exit(0);
         }
         console.error(`[THROTTLE] 缓存复核 --check-result 未通过（${recheckFmt.reason}），作废缓存并重跑完整审查。`);
