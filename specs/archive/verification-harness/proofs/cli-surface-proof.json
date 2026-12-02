@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-02T08:57:59.366Z",
-  "scope_fingerprint": "99f962ce705c7dd9e89a1d66e3bb50de58a2dc036d21821e565db40c079ce149",
-  "bound_head": "76c2a5e4b46fa3ecaeb861403c6f4abd897569fb",
-  "bound_tree": "f466235d5a5e8a04c880dbab23c3d150ec76a100",
+  "generated_at": "2026-12-02T14:28:31.064Z",
+  "scope_fingerprint": "392b813fa1431b0fcca13a6fd5308ee972133c702e79a9d08c29e1d96c1453f2",
+  "bound_head": "080dd1b01600f0124c8e19b056d896afd93c8b5f",
+  "bound_tree": "5c3fa0e05cf69b96f7ad000afbe34a8b6071a48f",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,7 +31,7 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "165b6ed07a1eac80e2f127641ff8e69fd5c7d621"
+      "blob": "a3c990a5d169090062d205fb204d83071811eb18"
     },
     {
       "path": "lib/capability-probe.js",
@@ -379,6 +379,11 @@
       "blob": "7b901835655899afd49f727c87c4c3d80f7786a3"
     },
     {
+      "path": "tests/unit/issues/issue-160.test.js",
+      "mode": "100644",
+      "blob": "9df49fb9be45cb97be44f6280a4968c179f26ff0"
+    },
+    {
       "path": "tests/unit/issues/issue-19.test.js",
       "mode": "100644",
       "blob": "642dec27c6ae4d5c8a6b99a24f36af9aff8861f4"
@@ -580,7 +585,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-RHhsCg",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-slis7q",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
@@ -592,7 +597,7 @@
     "host_global_registry_unchanged": true,
     "caller_repo_git_status_unchanged": true,
     "caller_repo_loopx_manifest_unchanged": true,
-    "caller_repo_loopx_file_count": 2
+    "caller_repo_loopx_file_count": 0
   },
   "triage": {
     "outcome": "clean",
