@@ -10,6 +10,7 @@ const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-integrate-configure
 const repo = path.join(sandbox, 'target repo');
 const bin = path.join(sandbox, 'bin');
 const log = path.join(sandbox, 'calls');
+const allLog = path.join(sandbox, 'all-calls');
 const registry = path.join(sandbox, 'registry with spaces.json');
 fs.mkdirSync(path.join(repo, 'nested'), { recursive: true });
 fs.mkdirSync(bin);
@@ -18,6 +19,8 @@ fs.writeFileSync(registry, JSON.stringify({ schema_version: '0.1', goals: [] }))
 // 能力探针（require_loopx_capabilities integrate）会先跑 `loopx --version` 与
 // `loopx integration-branch --help`；这两类探测不写入 argv 日志，断言只覆盖真实委派。
 fs.writeFileSync(path.join(bin, 'loopx'), `#!/usr/bin/env bash
+# 每次调用（含能力探针）都记入 ALL 日志，供「零调用」用例真正证明未触达 LoopX。
+printf '%s\\0' "$@" >> "$CONFIGURE_ALL_CALLS"
 if [[ "\${1:-}" == "--version" ]]; then
   printf 'loopx 2.3.0\\n'
   exit 0
@@ -38,14 +41,19 @@ after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
 const required = ['--base-ref', 'main', '--integration-branch', 'integration/x', '--source-branch', 'feat/x'];
 function run(args = required, extraEnv = {}, cliPrefix = []) {
   fs.rmSync(log, { force: true });
+  fs.rmSync(allLog, { force: true });
   return spawnSync(flow, [...cliPrefix, 'integrate', 'configure', ...args], {
     cwd: path.join(repo, 'nested'), encoding: 'utf8',
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LOOPX_REGISTRY: registry,
-      LOOPX_TMP_DIR: path.join(sandbox, 'tmp'), CONFIGURE_CALLS: log, CONFIGURE_EXIT: '0', ...extraEnv }
+      LOOPX_TMP_DIR: path.join(sandbox, 'tmp'), CONFIGURE_CALLS: log,
+      CONFIGURE_ALL_CALLS: allLog, CONFIGURE_EXIT: '0', ...extraEnv }
   });
 }
 function calls() {
   return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\0').slice(0, -1) : [];
+}
+function allCalls() {
+  return fs.existsSync(allLog) ? fs.readFileSync(allLog, 'utf8').split('\0').slice(0, -1) : [];
 }
 function expected(args, registryPath = registry) {
   return ['--registry', registryPath, 'integration-branch', 'configure', '--repo-path', fs.realpathSync(repo), ...args];
@@ -86,6 +94,7 @@ for (const option of ['--base-ref', '--integration-branch', '--source-branch']) 
     const result = run(required.filter((_, i) => i !== index && i !== index + 1));
     assert.equal(result.status, 2, result.stderr);
     assert.deepEqual(calls(), []);
+    assert.deepEqual(allCalls(), [], '参数错误时不得启动任何 loopx 调用（含能力探针）');
   });
 }
 for (const option of ['--base-ref', '--integration-branch', '--source-branch', '--plan-file']) {
@@ -97,12 +106,14 @@ for (const option of ['--base-ref', '--integration-branch', '--source-branch', '
       const result = run([...validRest, option, value]);
       assert.equal(result.status, 2, result.stderr);
       assert.deepEqual(calls(), []);
+    assert.deepEqual(allCalls(), [], '参数错误时不得启动任何 loopx 调用（含能力探针）');
     });
   }
   test(`AC3: ${option} without a value exits 2 with zero calls`, () => {
     const result = run([...validRest, option]);
     assert.equal(result.status, 2, result.stderr);
     assert.deepEqual(calls(), []);
+    assert.deepEqual(allCalls(), [], '参数错误时不得启动任何 loopx 调用（含能力探针）');
   });
 }
 
@@ -112,6 +123,7 @@ for (const duplicate of [['--base-ref', 'other'], ['--integration-branch', 'othe
     const result = run([...required, ...duplicate]);
     assert.equal(result.status, 2, result.stderr);
     assert.deepEqual(calls(), []);
+    assert.deepEqual(allCalls(), [], '参数错误时不得启动任何 loopx 调用（含能力探针）');
   });
 }
 for (const unknown of ['--unknown', '--status', '--repo-path', '--format', '--base-ref=main', 'extra', '--']) {
@@ -119,6 +131,7 @@ for (const unknown of ['--unknown', '--status', '--repo-path', '--format', '--ba
     const result = run([...required, unknown]);
     assert.equal(result.status, 2, result.stderr);
     assert.deepEqual(calls(), []);
+    assert.deepEqual(allCalls(), [], '参数错误时不得启动任何 loopx 调用（含能力探针）');
   });
 }
 for (const exit of ['7', '42', '127']) {
@@ -143,6 +156,7 @@ test('AC3: bare configure refuses to run sync or configure', () => {
   const result = run([]);
   assert.equal(result.status, 2, result.stderr);
   assert.deepEqual(calls(), []);
+    assert.deepEqual(allCalls(), [], '参数错误时不得启动任何 loopx 调用（含能力探针）');
 });
 
 test('AC5: missing loopx fails closed', () => {
@@ -157,6 +171,7 @@ test('AC5: missing loopx fails closed', () => {
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /未检测到 loopx CLI/);
   assert.deepEqual(calls(), []);
+    assert.deepEqual(allCalls(), [], '参数错误时不得启动任何 loopx 调用（含能力探针）');
 });
 
 test('AC6: missing explicit registry stays fail-closed', () => {
@@ -165,6 +180,7 @@ test('AC6: missing explicit registry stays fail-closed', () => {
   // ADR-0024 起显式 registry 缺失的诊断文案为「显式指定的 LoopX registry 不存在」。
   assert.match(result.stderr, /registry (缺失|不存在)/);
   assert.deepEqual(calls(), []);
+    assert.deepEqual(allCalls(), [], '参数错误时不得启动任何 loopx 调用（含能力探针）');
 });
 
 test('AC7: help advertises configure and all six options', () => {

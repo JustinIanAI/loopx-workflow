@@ -13,6 +13,6 @@ Part of #6，仅实现第 3 项。此前 `integrate configure ...` 被旧解析�
 
 ## 2. 承重假设与风险
 
-原生 CLI 必须保持 configure 参数契约；所有选项均为单值或布尔开关；`--execute` 仅在显式传入时出现。用 fake argv 逐项证明转发，用原生 help 证明能力存在，不修改真实集成配置。新增本地参数检查只作用于 configure，旧 integrate 分支保持不变并有回归测试。剩余交付风险是 Gate1、严格 Receipt 与最新 head 的独立审查尚待完成，由 JustinIanAI / 独立审查 owner 继续。
+原生 CLI 必须保持 configure 参数契约；所有选项均为单值或布尔开关；`--execute` 仅在显式传入时出现。用 fake argv 逐项证明转发，用原生 help 证明能力存在，不修改真实集成配置。新增本地参数检查只作用于 configure，旧 integrate 分支保持不变并有回归测试。Gate1 已由 JustinIanAI 授权（gate=1 评论 + `user_gate`，contract_sha=57fd51f5），严格 Receipt 已由 `loopx-flow check` 记录并核验；剩余交付风险是最新 head 的复审与 Gate2 合并授权。
 
 切片验收映射至 04-contract AC1–AC7。其他 backlog 项、旧 integrate 行为、approve/merge/check/todo 失败语义均 out_of_scope。
