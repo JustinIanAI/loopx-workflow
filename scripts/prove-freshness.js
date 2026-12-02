@@ -28,11 +28,20 @@
  * `bound_head` IS resolvable (PR time) it is cross-checked against the manifest
  * and a mismatch is fail-closed.
  *
+ * `bound_head` / `bound_tree` are AUDIT-ONLY. `bound_head` is part of the Proof
+ * schema and its absence is fail-closed (it would remove every PR-time
+ * cross-check); `bound_tree` MAY be absent and its absence alone never reddens a
+ * verdict — the authority for the recorded scope is `scope_manifest`. This matches
+ * the `test 7` criterion and the skill docs (TRE-192 P3-2, option b).
+ *
  * Exit codes (fail-closed contract):
  *   0  FRESH       two independently recomputed fingerprints are identical
  *   1  STALE       they differ ("[STALE]" + both heads + regeneration hint), or
  *                  the recorded scope content drifted so far that the blobs it
- *                  names are gone locally (never reported fresh)
+ *                  names are gone locally (never reported fresh). Also returned
+ *                  for "[DIRTY]": the working tree carries uncommitted changes in
+ *                  the source scope, so a local green would certify a tree that
+ *                  is not what gets delivered (commit or re-run Prove first).
  *   2  INDETERMINATE / FAIL-CLOSED
  *                  no Proof, unusable/tampered `scope_manifest`, a manifest that
  *                  disagrees with a resolvable `bound_head`, a `contract_revision`
@@ -63,6 +72,7 @@ const {
   scopeManifestFromRev,
   scopeManifestEquals,
   sourceScopeFingerprint,
+  sourceScopePaths,
 } = require('../skills/verification-harness/scripts/prove-cli-surface');
 
 const HELP_TEXT = [
@@ -73,8 +83,8 @@ const HELP_TEXT = [
   'fingerprint of that tree and of the current HEAD tree, and compares them.',
   '',
   'Exit codes:',
-  '  0  fresh          the committed Proof still describes HEAD',
-  '  1  stale          the source scope drifted; regenerate and commit the Proof',
+  '  0  fresh          the committed Proof still describes HEAD and the tree is clean',
+  '  1  stale/dirty    the source scope drifted (or has uncommitted changes); regenerate and commit the Proof',
   '  2  indeterminate  missing/malformed Proof binding (fail-closed)',
 ].join('\n');
 
@@ -86,6 +96,7 @@ const FEATURE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const HEX_DIGEST_RE = /^[0-9a-f]{40,64}$/;
 const SCOPE_FINGERPRINT_RE = /^[0-9a-f]{64}$/;
 const PROOF_JSON_NAME = 'cli-surface-proof.json';
+const DIRTY_PATH_LIMIT = 10;
 
 function parseArgs(argv) {
   let feature = DEFAULT_FEATURE;
@@ -143,6 +154,36 @@ function describeExpectedProofPath(feature) {
   return capsuleRelCandidates(feature)
     .map((rel) => `${rel}/proofs/${PROOF_JSON_NAME}`)
     .join(' or ');
+}
+
+// P3-4: a clean committed tree is the only input a local FRESH may describe. The
+// porcelain output is restricted to the same scope pathspec the fingerprint uses
+// (non-Markdown source, excluding the Proof artifacts and `docs/**`), so
+// gitignored runtime artifacts under `.loopx/tmp` never count.
+function sourceScopeDirtyPaths(root, proofsRels) {
+  const res = gitText(root, ['status', '--porcelain', '--untracked-files=all', '--', ...sourceScopePaths(proofsRels)]);
+  if (res.status !== 0) {
+    return { ok: false, error: `unable to inspect the working tree (git status failed): ${(res.stderr || '').trim()}` };
+  }
+  const paths = res.stdout.split('\n').map((line) => line.trimEnd()).filter(Boolean);
+  return { ok: true, paths };
+}
+
+function printDirty(context) {
+  const shown = context.paths.slice(0, DIRTY_PATH_LIMIT);
+  const lines = [
+    `[DIRTY] working tree has ${context.paths.length} uncommitted change(s) in the Proof source scope:`,
+    ...shown.map((entry) => `  ${entry}`),
+  ];
+  if (context.paths.length > shown.length) lines.push(`  ... and ${context.paths.length - shown.length} more`);
+  const proofDir = context.proofDir;
+  const outputHint = proofDir ? path.relative(context.root, proofDir).split(path.sep).join('/') : '<capsule>/proofs';
+  lines.push(
+    '  Commit or discard these changes first; a green from an uncommitted tree would not describe what is delivered.',
+    '  If they belong in the delivered tree, commit them and re-run Prove:',
+    `    node skills/verification-harness/scripts/prove-cli-surface.js${context.feature === DEFAULT_FEATURE ? '' : ` --feature ${context.feature}`} --output-dir ${outputHint}`
+  );
+  process.stdout.write(`${lines.join('\n')}\n`);
 }
 
 function printStale(context) {
@@ -212,8 +253,11 @@ function evaluate(root, feature) {
     return { exitCode: fail(`no 04-contract.md found for feature ${feature} (looked in ${capsuleRelCandidates(feature).join(' and ')}); the committed Proof cannot be judged fresh.`) };
   }
   const currentContractRevision = crypto.createHash('sha256').update(fs.readFileSync(contractPath)).digest('hex');
-  if (typeof proof.contract_revision !== 'string' || proof.contract_revision !== currentContractRevision) {
-    return { exitCode: fail(`committed Proof contract_revision ${JSON.stringify(proof.contract_revision)} does not match the current ${path.relative(root, contractPath)} (${currentContractRevision}); regenerate and commit the Proof in the same round as the contract change.`) };
+  const recordedContractRevision = typeof proof.contract_revision === 'string' && proof.contract_revision.trim() !== ''
+    ? proof.contract_revision
+    : '(missing)';
+  if (recordedContractRevision !== currentContractRevision) {
+    return { exitCode: fail(`committed Proof contract_revision ${recordedContractRevision} does not match the current ${path.relative(root, contractPath)} (${currentContractRevision}); regenerate and commit the Proof in the same round as the contract change.`) };
   }
 
   // Recorded side #2: rebuild the scope-only tree from the manifest and
@@ -247,6 +291,20 @@ function evaluate(root, feature) {
   }
   if (recordedScope.fingerprint !== recordedFingerprint) {
     return { exitCode: fail(`committed Proof scope_fingerprint does not match its own scope_manifest (rebuilt tree ${recordedScope.tree}); the Proof is corrupted or was edited. Regenerate and commit it.`) };
+  }
+
+  // P3-4: the recorded Proof is internally sound; now decide whether a local
+  // FRESH would be honest. Uncommitted source-scope edits mean the tree the
+  // developer is about to deliver is not the tree HEAD describes, so report
+  // [DIRTY] (exit 1) instead of a false green. CI is unaffected: its checkout is
+  // clean, so only a genuinely stale Proof can fail there.
+  const dirty = sourceScopeDirtyPaths(root, proofsRels);
+  if (!dirty.ok) {
+    return { exitCode: fail(dirty.error) };
+  }
+  if (dirty.paths.length > 0) {
+    printDirty({ root, feature, proofDir, paths: dirty.paths });
+    return { exitCode: EXIT_STALE };
   }
 
   // Current side: the same projection of HEAD.
