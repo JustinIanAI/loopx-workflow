@@ -3,7 +3,7 @@
 ## 1. LoopX 质量凭据 (Change Quality Receipt)
 - **Status**: `PASSING (Strict Mode Verified)`
 - **Review Engine**: `Default Semantic Review`
-- **Diff SHA256 (scan scope)**: `6b2eef76f3670ba8f453c9b14fe77292cb6bed714383b274f3e81d5d98d13b57`
+- **Diff SHA256 (scan scope)**: `669a465a888f4ab385edac521b5f63cbd6596d0291233a6fc8982627acecec6b`
 - **Receipt Chain**: `Fail-Closed (prepare -> record -> verify, gate re-verified in check [3/3])`
 - **LoopX Scope Fingerprint**: see the LoopX change-quality receipt
 
