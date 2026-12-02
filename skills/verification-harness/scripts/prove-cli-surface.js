@@ -33,8 +33,10 @@ const HELP_TEXT = [
   '                       `--output-dir --help`) is rejected fail-closed.',
   '  --feature <name>     Feature capsule that owns the Proof and the contract.',
   '                       Defaults to verification-harness. Proof directory is',
-  '                       specs/features/<name>/proofs and the contract must exist',
-  '                       at specs/features/<name>/04-contract.md (missing = fail-closed).',
+  '                       specs/features/<name>/proofs or specs/archive/<name>/proofs',
+  '                       (archive accepted after `loopx-flow merge`), and the',
+  '                       contract must exist at specs/features/<name>/04-contract.md',
+  '                       or specs/archive/<name>/04-contract.md (missing = fail-closed).',
   '  -h, --help           Print this help message.',
 ].join('\n');
 
@@ -151,8 +153,8 @@ function digestOrNull(filePath) {
   return sha256Buffer(fs.readFileSync(filePath));
 }
 
-function gitText(root, args) {
-  return spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout: 30000 });
+function gitText(root, args, env) {
+  return spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout: 30000, ...(env ? { env } : {}) });
 }
 
 // The Proof is a projection of the source tree; its own artifacts must never
@@ -191,26 +193,313 @@ function sourceScopePaths(proofsRel) {
 }
 
 // Content-addressed scope fingerprint: SHA-256 of
-// `git diff --no-color --binary <empty-tree>..HEAD` restricted to the source
+// `git diff --no-color --binary <empty-tree>..<rev>` restricted to the source
 // scope pathspec. The empty tree is a FIXED, content-addressed baseline, so the
-// fingerprint depends only on the current source-scope content (tree) — never on
-// HEAD's commit SHA, commit history, or the moving `origin/main` ref. Identical
-// source-scope trees (the PR head and its squash/merge result) yield identical
-// fingerprints; any real source change yields a different one.
-function sourceScopeFingerprint(root, proofsRel) {
-  const emptyTree = gitText(root, ['hash-object', '-t', 'tree', '/dev/null']);
+// fingerprint depends only on the source-scope content (tree) of `<rev>` — never
+// on commit history or the moving `origin/main` ref. Identical source-scope trees
+// (the PR head and its squash/merge result) yield identical fingerprints; any
+// real source change yields a different one.
+//
+// `rev` is parameterized (TRE-174 / SCOPE-WIDE layered gate, TRE-185): the
+// freshness checks recompute the fingerprint of the Proof's recorded
+// `scope_manifest` tree — or, at PR time, of the recorded `bound_head` tree — not
+// of whatever HEAD happens to be, so an unrelated source commit on `main` no
+// longer invalidates a Proof projected from an older tree.
+function sourceScopeFingerprint(root, proofsRel, rev = 'HEAD', env) {
+  const emptyTree = gitText(root, ['hash-object', '-t', 'tree', '/dev/null'], env);
   if (emptyTree.status !== 0 || !emptyTree.stdout.trim()) return null;
   // The empty-tree diff serializes the FULL source-scope content (every blob), so
   // its stdout routinely exceeds spawnSync's 1 MiB default maxBuffer. Raise it for
   // this one command so the fingerprint is computed from the whole tree, never a
   // truncated prefix.
-  const res = spawnSync('git', ['-C', root, 'diff', '--no-color', '--binary', emptyTree.stdout.trim(), 'HEAD', '--', ...sourceScopePaths(proofsRel)], {
+  const res = spawnSync('git', ['-C', root, 'diff', '--no-color', '--binary', emptyTree.stdout.trim(), rev, '--', ...sourceScopePaths(proofsRel)], {
+    encoding: 'utf8',
+    timeout: 30000,
+    maxBuffer: 64 * 1024 * 1024,
+    ...(env ? { env } : {}),
+  });
+  if (res.status !== 0) return null;
+  return sha256Text(res.stdout);
+}
+
+// ---------------------------------------------------------------------------
+// Durable Proof binding: `scope_manifest` (TRE-185 / Shape 1).
+//
+// `bound_head` is the human-auditable commit the Proof was generated on and
+// `bound_tree` is that commit's root tree. NEITHER is durable across this
+// repository's delivery model: `loopx-flow merge` SQUASH-merges, so every PR
+// commit is discarded from `main`. The Proof is a tracked file, so the commit
+// that carries it is always a LATER commit than the one whose tree was
+// fingerprinted — its root tree therefore differs from `bound_tree`, and both
+// `bound_head` and `bound_tree` become unreachable objects that a fresh clone
+// (reachable objects only) does not contain. Any guard that resolves those
+// objects reddens `main` immediately after every merge.
+//
+// The durable half of the binding is the Proof's own `scope_manifest`: one
+// `{ path, mode, blob }` entry per source-scope path, derived from
+// `git diff --raw` against the SAME empty-tree baseline and the SAME pathspec as
+// `scope_fingerprint`. It is content-addressed data carried inside the Proof, so
+// the recording side can always be rebuilt as a scope-only tree and
+// re-fingerprinted without any historical git object.
+//
+// Cross-check (F4): whenever `bound_head` IS resolvable (PR time, or any clone
+// that still has the branch) the manifest must equal that commit's scope tree
+// entry-for-entry, and a recorded `bound_tree` must be that commit's root tree.
+// An internally inconsistent binding is never accepted.
+// ---------------------------------------------------------------------------
+const SCOPE_MANIFEST_SCHEMA = 'loopx_scope_manifest_v1';
+const SCOPE_MANIFEST_MODES = new Set(['100644', '100755', '120000', '160000']);
+const HEX_OBJECT_RE = /^[0-9a-f]{40,64}$/;
+
+// `git diff --raw -z <empty-tree> <rev> -- <scope pathspec>` yields exactly the
+// (mode, blob, path) triples the fingerprint serializes, so the manifest is a
+// lossless preimage of `scope_fingerprint` by construction — no second,
+// hand-maintained copy of the scope rules.
+function scopeManifestFromRev(root, proofsRel, rev = 'HEAD') {
+  const emptyTree = gitText(root, ['hash-object', '-t', 'tree', '/dev/null']);
+  if (emptyTree.status !== 0 || !emptyTree.stdout.trim()) return null;
+  const res = spawnSync('git', ['-C', root, 'diff', '--raw', '-z', '--no-abbrev', '--no-color', emptyTree.stdout.trim(), rev, '--', ...sourceScopePaths(proofsRel)], {
     encoding: 'utf8',
     timeout: 30000,
     maxBuffer: 64 * 1024 * 1024,
   });
   if (res.status !== 0) return null;
-  return sha256Text(res.stdout);
+  const fields = res.stdout.split('\0');
+  const entries = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const meta = fields[i];
+    const entryPath = fields[i + 1];
+    if (!meta) break;
+    if (!meta.startsWith(':')) return null;
+    const parts = meta.slice(1).split(' ');
+    if (parts.length !== 5) return null;
+    const newMode = parts[1];
+    const newSha = parts[3];
+    if (!SCOPE_MANIFEST_MODES.has(newMode) || !HEX_OBJECT_RE.test(newSha)) return null;
+    entries.push({ path: entryPath, mode: newMode, blob: newSha });
+  }
+  entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return entries;
+}
+
+// The manifest is data read back from a tracked file, so it is validated before
+// it is ever turned into a temp index: shape, object ids, and path safety.
+function validateScopeManifest(manifest) {
+  if (!Array.isArray(manifest) || manifest.length === 0) {
+    return { ok: false, error: 'scope_manifest must be a non-empty array of { path, mode, blob } entries' };
+  }
+  let previousPath = null;
+  for (let i = 0; i < manifest.length; i += 1) {
+    const entry = manifest[i];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return { ok: false, error: `scope_manifest[${i}] must be an object` };
+    }
+    const entryPath = entry.path;
+    const mode = entry.mode;
+    const blob = entry.blob;
+    if (typeof entryPath !== 'string' || entryPath === '') {
+      return { ok: false, error: `scope_manifest[${i}].path must be a non-empty string` };
+    }
+    if (entryPath.startsWith('/') || entryPath.includes('\\') || entryPath.includes('\0')) {
+      return { ok: false, error: `scope_manifest[${i}].path is not a repository-relative POSIX path: ${JSON.stringify(entryPath)}` };
+    }
+    for (const segment of entryPath.split('/')) {
+      if (segment === '' || segment === '.' || segment === '..') {
+        return { ok: false, error: `scope_manifest[${i}].path escapes the repository: ${JSON.stringify(entryPath)}` };
+      }
+    }
+    if (!SCOPE_MANIFEST_MODES.has(mode)) {
+      return { ok: false, error: `scope_manifest[${i}].mode must be one of ${[...SCOPE_MANIFEST_MODES].join(', ')} (got ${JSON.stringify(mode)})` };
+    }
+    if (typeof blob !== 'string' || !HEX_OBJECT_RE.test(blob)) {
+      return { ok: false, error: `scope_manifest[${i}].blob must be a full object id (got ${JSON.stringify(blob)})` };
+    }
+    if (previousPath !== null && !(previousPath < entryPath)) {
+      return { ok: false, error: `scope_manifest must be sorted by path with no duplicates (${JSON.stringify(previousPath)} then ${JSON.stringify(entryPath)})` };
+    }
+    previousPath = entryPath;
+  }
+  return { ok: true };
+}
+
+function scopeManifestEquals(left, right) {
+  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i];
+    const b = right[i];
+    if (!a || !b || a.path !== b.path || a.mode !== b.mode || a.blob !== b.blob) return false;
+  }
+  return true;
+}
+
+function firstScopeManifestDifference(expected, recorded) {
+  const limit = Math.max(expected.length, recorded.length);
+  for (let i = 0; i < limit; i += 1) {
+    const a = expected[i];
+    const b = recorded[i];
+    if (!a || !b) {
+      return `entry count differs (bound_head has ${expected.length}, scope_manifest has ${recorded.length})`;
+    }
+    if (a.path !== b.path || a.mode !== b.mode || a.blob !== b.blob) {
+      return `first difference at ${JSON.stringify(a.path === b.path ? a.path : `${a.path} vs ${b.path}`)} (bound_head ${a.mode} ${a.blob}, scope_manifest ${b.mode} ${b.blob})`;
+    }
+  }
+  return 'unknown difference';
+}
+
+function repoObjectDir(root) {
+  const res = gitText(root, ['rev-parse', '--git-path', 'objects']);
+  if (res.status !== 0) return null;
+  const rel = res.stdout.trim();
+  if (!rel) return null;
+  return path.isAbsolute(rel) ? rel : path.resolve(root, rel);
+}
+
+// Rebuild the recorded scope as a real tree object in a THROWAWAY object
+// database (a gitignored run directory under `LOOPX_TMP_DIR`, `GIT_OBJECT_DIRECTORY`)
+// that borrows the repository's blobs through
+// `GIT_ALTERNATE_OBJECT_DIRECTORIES`. No object is ever written into the
+// repository, and the caller MUST call `cleanup()` in a `finally` once it is done
+// reading the tree.
+function buildScopeTreeFromManifest(root, manifest) {
+  const validation = validateScopeManifest(manifest);
+  if (!validation.ok) {
+    return { ok: false, error: `scope_manifest is not usable: ${validation.error}` };
+  }
+  const repoObjects = repoObjectDir(root);
+  if (!repoObjects) {
+    return { ok: false, error: 'unable to resolve the repository object directory' };
+  }
+  const blobs = [...new Set(manifest.map((entry) => entry.blob))];
+  const check = spawnSync('git', ['-C', root, 'cat-file', '--batch-check'], {
+    encoding: 'utf8',
+    timeout: 30000,
+    input: `${blobs.join('\n')}\n`,
+  });
+  if (check.status !== 0) {
+    return { ok: false, error: `git cat-file --batch-check failed while validating scope_manifest objects: ${check.stderr.trim()}` };
+  }
+  const missing = [];
+  for (const line of check.stdout.split('\n')) {
+    if (!line.trim()) continue;
+    const parts = line.split(' ');
+    if (parts[1] === 'missing') missing.push(parts[0]);
+  }
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      reason: 'missing-objects',
+      missing,
+      error: `scope_manifest references ${missing.length} object(s) absent from this repository (${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ', …' : ''}); the recorded scope content cannot be rebuilt locally.`,
+    };
+  }
+
+  // AGENTS.md temp-artifact rule: never a hard-coded system /tmp. `createRunDir`
+  // allocates a unique, gitignored sandbox under LOOPX_TMP_DIR (default
+  // `<repo>/.loopx/tmp`) and is removed by the caller's `cleanup()`.
+  const runDir = createRunDir('scope-manifest', root);
+  const tmpObjects = path.join(runDir.dir, 'objects');
+  fs.mkdirSync(tmpObjects, { recursive: true });
+  const env = {
+    ...process.env,
+    GIT_OBJECT_DIRECTORY: tmpObjects,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: repoObjects,
+    GIT_INDEX_FILE: path.join(runDir.dir, 'index'),
+  };
+  const cleanup = () => runDir.cleanup(0);
+  try {
+    const indexInfo = `${manifest.map((entry) => `${entry.mode} ${entry.blob}\t${entry.path}`).join('\n')}\n`;
+    const staged = spawnSync('git', ['-C', root, 'update-index', '--add', '--index-info'], {
+      encoding: 'utf8',
+      timeout: 30000,
+      input: indexInfo,
+      env,
+    });
+    if (staged.status !== 0) {
+      cleanup();
+      return { ok: false, error: `git update-index failed while rebuilding the recorded scope tree: ${staged.stderr.trim()}` };
+    }
+    const written = spawnSync('git', ['-C', root, 'write-tree'], { encoding: 'utf8', timeout: 30000, env });
+    if (written.status !== 0) {
+      cleanup();
+      return { ok: false, error: `git write-tree failed while rebuilding the recorded scope tree: ${written.stderr.trim()}` };
+    }
+    const tree = written.stdout.trim();
+    if (!HEX_OBJECT_RE.test(tree)) {
+      cleanup();
+      return { ok: false, error: `git write-tree returned an unusable tree id: ${JSON.stringify(tree)}` };
+    }
+    return { ok: true, tree, env, cleanup };
+  } catch (err) {
+    cleanup();
+    return { ok: false, error: `rebuilding the recorded scope tree failed: ${err.message}` };
+  }
+}
+
+// Recording side of the freshness checks: resolve a Proof's `scope_manifest` to
+// the scope it describes, cross-checking against `bound_head`/`bound_tree` when
+// those history-dependent fields happen to be resolvable.
+function resolveRecordedScope(root, proof, proofsRel) {
+  const manifest = proof && proof.scope_manifest;
+  const validation = validateScopeManifest(manifest);
+  if (!validation.ok) {
+    return {
+      ok: false,
+      error: `committed Proof has no usable scope_manifest (field "scope_manifest"): ${validation.error}. Regenerate the Proof with the current prove-cli-surface.js and commit the artifacts.`,
+    };
+  }
+  const boundHead = proof.bound_head;
+  if (typeof boundHead !== 'string' || !HEX_OBJECT_RE.test(boundHead)) {
+    return {
+      ok: false,
+      error: `committed Proof has no usable bound_head (field "bound_head"); the Proof cannot be judged fresh. Regenerate it with the current prove-cli-surface.js.`,
+    };
+  }
+  let resolvedHead = null;
+  const headRes = gitText(root, ['rev-parse', '--verify', '--quiet', `${boundHead}^{commit}`]);
+  const commit = headRes.status === 0 ? headRes.stdout.trim() : '';
+  if (commit) {
+    resolvedHead = commit;
+    const headManifest = scopeManifestFromRev(root, proofsRel, commit);
+    if (!headManifest) {
+      return { ok: false, error: `unable to read the source scope of bound_head ${commit}` };
+    }
+    if (!scopeManifestEquals(headManifest, manifest)) {
+      return {
+        ok: false,
+        reason: 'manifest-mismatch',
+        error: `scope_manifest does not describe bound_head ${commit}'s source scope: ${firstScopeManifestDifference(headManifest, manifest)}`,
+      };
+    }
+    const treeRes = gitText(root, ['rev-parse', '--verify', '--quiet', `${commit}^{tree}`]);
+    const rootTree = treeRes.status === 0 ? treeRes.stdout.trim() : '';
+    const recordedTree = proof.bound_tree;
+    if (rootTree && typeof recordedTree === 'string' && HEX_OBJECT_RE.test(recordedTree) && recordedTree !== rootTree) {
+      return {
+        ok: false,
+        reason: 'bound-tree-mismatch',
+        error: `bound_tree ${recordedTree} is not the root tree of bound_head ${commit} (${rootTree}); the Proof binding is internally inconsistent`,
+      };
+    }
+  }
+  return { ok: true, manifest, resolvedHead };
+}
+
+// Recompute `scope_fingerprint` from the manifest alone: rebuild the scope-only
+// tree in a throwaway object database, then run the SAME empty-tree diff with
+// the SAME pathspec as the recording side.
+function scopeFingerprintFromManifest(root, proofsRel, manifest) {
+  const built = buildScopeTreeFromManifest(root, manifest);
+  if (!built.ok) return built;
+  try {
+    const fingerprint = sourceScopeFingerprint(root, proofsRel, built.tree, built.env);
+    if (!fingerprint) {
+      return { ok: false, error: 'git diff failed while recomputing the recorded scope fingerprint from scope_manifest' };
+    }
+    return { ok: true, fingerprint, tree: built.tree };
+  } finally {
+    built.cleanup();
+  }
 }
 
 // The only tracked files Prove is ever allowed to overwrite: its own two
@@ -277,6 +566,11 @@ function readSourceBinding(root, outputDir, feature) {
       error: `source workspace ${root} is not a resolvable Git commit; Proof cannot be bound to an exact source tree.`,
     };
   }
+  const boundHead = headCheck.stdout.trim();
+  const boundTreeRes = gitText(root, ['rev-parse', '--verify', '--quiet', `${boundHead}^{tree}`]);
+  const boundTree = boundTreeRes.status === 0 && /^[0-9a-f]{40,64}$/.test(boundTreeRes.stdout.trim())
+    ? boundTreeRes.stdout.trim()
+    : null;
 
   // M1: the feature capsule owns both the Proof directory and the contract. A
   // missing contract must fail closed (never silently degrade to `null`).
@@ -334,8 +628,27 @@ function readSourceBinding(root, outputDir, feature) {
     return { error: 'git diff failed while computing the content-addressed scope_fingerprint.' };
   }
 
+  // Durable, history-independent preimage of `scope_fingerprint`: the (mode,
+  // blob) of every source-scope path at `bound_head`. This — not `bound_head` or
+  // `bound_tree`, both of which a squash merge drops from `main` — is what the
+  // recording side is rebuilt from.
+  const scopeManifest = scopeManifestFromRev(root, scopeRels, boundHead);
+  if (!scopeManifest) {
+    return { error: 'git diff failed while computing the content-addressed scope_manifest.' };
+  }
+
   return {
     scope_fingerprint: fingerprint,
+    // D1 (TRE-174): the exact commit the Proof projects. Audit-only: it is NOT
+    // resolvable after a squash merge, so it is never the authority for
+    // freshness — it is cross-checked against `scope_manifest` when present.
+    bound_head: boundHead,
+    // Audit-only companion to `bound_head` (its root tree object). Also NOT
+    // durable across a squash merge: because the Proof file itself is committed
+    // in a later commit, this tree never equals the delivered tree.
+    bound_tree: boundTree,
+    // Durable binding (TRE-185): content-addressed scope manifest.
+    scope_manifest: scopeManifest,
     source_dirty: false,
     contract_revision: digestOrNull(contractPath),
   };
@@ -742,6 +1055,9 @@ function renderMarkdownReport(proof) {
     `- **Feature Map**: \`${proof.feature_map}\``,
     `- **Upstream Baseline**: \`${proof.upstream_baseline}\``,
     `- **Scope Fingerprint**: \`${proof.scope_fingerprint}\``,
+    `- **Bound Head**: \`${proof.bound_head === undefined ? 'null' : proof.bound_head}\``,
+    `- **Bound Tree**: \`${proof.bound_tree === undefined ? 'null' : proof.bound_tree}\``,
+    `- **Scope Manifest**: \`${Array.isArray(proof.scope_manifest) ? proof.scope_manifest.length : 0} path(s), ${SCOPE_MANIFEST_SCHEMA} (durable: rebuilt without historical git objects)\``,
     `- **Source Dirty**: \`${proof.source_dirty}\``,
     `- **Contract Revision**: \`${proof.contract_revision === null ? 'null' : proof.contract_revision}\``,
     `- **Overall Status**: \`${proof.overall_status}\``,
@@ -1329,6 +1645,10 @@ function main() {
     upstream_baseline: 'cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)',
     generated_at: new Date().toISOString(),
     scope_fingerprint: sourceBinding.scope_fingerprint,
+    bound_head: sourceBinding.bound_head,
+    bound_tree: sourceBinding.bound_tree,
+    scope_manifest_schema: SCOPE_MANIFEST_SCHEMA,
+    scope_manifest: sourceBinding.scope_manifest,
     source_dirty: sourceBinding.source_dirty,
     contract_revision: sourceBinding.contract_revision,
     overall_status: overallStatus,
@@ -1410,5 +1730,12 @@ module.exports = {
   capsuleRelCandidates,
   sourceScopePaths,
   sourceScopeFingerprint,
+  SCOPE_MANIFEST_SCHEMA,
+  scopeManifestFromRev,
+  validateScopeManifest,
+  scopeManifestEquals,
+  buildScopeTreeFromManifest,
+  resolveRecordedScope,
+  scopeFingerprintFromManifest,
   classifyLoopx23,
 };
