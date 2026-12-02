@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-02T07:32:21.185Z",
-  "scope_fingerprint": "9159e9ce5450a1ead6d621518b77c8f18569f72bb69a1cde4f54f271c9ae2354",
-  "bound_head": "ef97685c12a6dc14bac1aebdfa750a806a575084",
-  "bound_tree": "5aad86f169e75e9acf5345361275b903898f36e8",
+  "generated_at": "2026-12-02T08:57:59.366Z",
+  "scope_fingerprint": "99f962ce705c7dd9e89a1d66e3bb50de58a2dc036d21821e565db40c079ce149",
+  "bound_head": "76c2a5e4b46fa3ecaeb861403c6f4abd897569fb",
+  "bound_tree": "f466235d5a5e8a04c880dbab23c3d150ec76a100",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,7 +31,7 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "c74bc61e4f0e683dec2571c2cc8bb6d186af79f9"
+      "blob": "165b6ed07a1eac80e2f127641ff8e69fd5c7d621"
     },
     {
       "path": "lib/capability-probe.js",
@@ -339,6 +339,11 @@
       "blob": "f5c9e3659751fa5be397d7e109ebb26693734da6"
     },
     {
+      "path": "tests/unit/integrate-configure.test.js",
+      "mode": "100644",
+      "blob": "fbb35559ac4b4e7212deec46d05048b9931fe0db"
+    },
+    {
       "path": "tests/unit/issue-check-inference.test.js",
       "mode": "100644",
       "blob": "c2f90cdffb9e2a039f5c23f9d4f86e8d77d09175"
@@ -575,14 +580,14 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-euJKEc",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-RHhsCg",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
   },
   "isolation": {
     "main_repo_registry_present": false,
-    "host_global_registry_present": false,
+    "host_global_registry_present": true,
     "main_repo_registry_unchanged": true,
     "host_global_registry_unchanged": true,
     "caller_repo_git_status_unchanged": true,
