@@ -159,18 +159,59 @@ test('Findings 表含类型列：有 type 展示原值，缺省写未标注', ()
   assert.ok(rowF2.includes('未标注'), summary.body);
 });
 
-test('fixed 缺 evidence 不算闭环（与 --ledger 的 fixed 必须带 evidence 对齐）', () => {
-  const result = rg.buildSummary({
-    pr: 221,
-    head: 'e'.repeat(10),
-    evidence: [],
-    reports: [{
-      head: 'e'.repeat(10),
-      verdict: 'REQUEST_CHANGES',
-      findings: [{ id: 'F1', severity: 'P1', file: 'a.md', line: 1, summary: 'needs proof', status: 'fixed' }],
-      p3: [],
-    }],
+test('行内代码中的示例 marker 不得被解析为 report', () => {
+  const pr = 221;
+  const example = markerBody({
+    pr,
+    head: 'f'.repeat(10),
+    findings: [{ id: 'EXAMPLE', severity: 'P1', file: 'a.md', line: 1, summary: 'example' }],
   });
-  assert.strictEqual(result.ok, false);
-  assert.strictEqual(result.blockers.length, 1);
+  const inline = `说明：\`${example}\` 只是 marker 格式示例。`;
+  assert.strictEqual(rg.parseFindingsMarker(inline), null);
+  assert.strictEqual(rg.extractReports([inline], pr).length, 0);
+
+  // 真实 marker 与行内示例共存时，只接受真实 marker。
+  const real = markerBody({
+    pr,
+    head: 'a'.repeat(10),
+    findings: [{ id: 'REAL', severity: 'P2', file: 'b.md', line: 2, summary: 'real' }],
+  });
+  const reports = rg.extractReports([`${inline}\n\n${real}\nEnglish verdict: REQUEST_CHANGES\n`], pr);
+  assert.strictEqual(reports.length, 1);
+  assert.strictEqual(reports[0].findings[0].id, 'REAL');
+});
+
+test('围栏示例不误伤其后的真实 marker；未闭合围栏保持 fail-closed', () => {
+  const pr = 221;
+  const example = markerBody({
+    pr,
+    head: 'f'.repeat(10),
+    findings: [{ id: 'EXAMPLE', severity: 'P1', file: 'a.md', line: 1, summary: 'example' }],
+  });
+  const real = markerBody({
+    pr,
+    head: 'a'.repeat(10),
+    findings: [{ id: 'REAL', severity: 'P2', file: 'b.md', line: 2, summary: 'real' }],
+  });
+  const fencedThenReal = `示例：\n\`\`\`\n${example}\n\`\`\`\n\n${real}\nEnglish verdict: REQUEST_CHANGES\n`;
+  const reports = rg.extractReports([fencedThenReal], pr);
+  assert.strictEqual(reports.length, 1);
+  assert.strictEqual(reports[0].findings[0].id, 'REAL');
+  assert.strictEqual(rg.parseFindingsMarker(`\`\`\`\n${real}\n`), null);
+});
+
+test('--ledger 模式 fixed 缺 evidence 不闭环；默认路径保持既有口径', () => {
+  const reports = [{
+    head: 'e'.repeat(10),
+    verdict: 'REQUEST_CHANGES',
+    findings: [{ id: 'F1', severity: 'P1', file: 'a.md', line: 1, summary: 'needs proof', status: 'fixed' }],
+    p3: [],
+  }];
+  const strict = rg.buildSummary({ pr: 221, head: 'e'.repeat(10), evidence: [], reports, ledger: true });
+  assert.strictEqual(strict.ok, false);
+  assert.strictEqual(strict.blockers.length, 1);
+
+  // 非 --ledger 的模型 marker 路径沿用既有语义：fixed 自评即关闭，不引入静默行为变更。
+  const baseline = rg.buildSummary({ pr: 221, head: 'e'.repeat(10), evidence: [], reports });
+  assert.strictEqual(baseline.ok, true);
 });

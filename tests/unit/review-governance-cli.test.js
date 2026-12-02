@@ -108,6 +108,57 @@ exit 0
   assert.match(r.stderr, /--docs 只适用于/);
 });
 
+test('review --summary --ledger 透传账本并在正文标注账本裁决', () => {
+  const { dir, git } = makeSandbox();
+  fs.writeFileSync(path.join(dir, 'README.md'), '# x\n');
+  git(['add', '-A']);
+  git(['commit', '-qm', 'init']);
+  const head = 'abcdef1234';
+  const ledger = path.join(dir, 'ledger.json');
+  fs.writeFileSync(ledger, JSON.stringify({
+    reports: [{
+      head,
+      verdict: 'REQUEST_CHANGES',
+      findings: [{
+        id: 'F1', severity: 'P1', type: '文档口径', file: 'docs/a.md', line: 1,
+        summary: '仍只写 `acceptance_gaps`，没有列出结构契约', status: 'fixed', evidence: '提交 `6163053` 已改',
+      }],
+      p3: [],
+    }],
+  }));
+  const evidence = path.join(dir, 'evidence.txt');
+  fs.writeFileSync(evidence, `head=${head}\nchange-quality verify ok=true\n`);
+  const posted = path.join(dir, 'posted.md');
+  fs.writeFileSync(path.join(dir, 'comments.json'), '[]');
+  writeGh(dir, `
+if [[ "$1" == "--version" ]]; then echo "gh version 2.0.0"; exit 0; fi
+if [[ "$1" == "repo" ]]; then echo owner/repo; exit 0; fi
+if [[ "$1" == "pr" && "$2" == "view" ]]; then
+  case "$*" in
+    *"--json isDraft"*) echo false ;;
+    *"--json headRefOid"*) echo ${head} ;;
+    *"--json files"*) echo "docs/a.md" ;;
+    *"--json comments"*) cat "${path.join(dir, 'comments.json')}" ;;
+  esac
+  exit 0
+fi
+if [[ "$1" == "pr" && "$2" == "comment" ]]; then cat > "${posted}"; echo "https://example/comment"; exit 0; fi
+exit 0
+`);
+
+  const blocked = run(dir, ['review', '12', '--summary', '--ledger']);
+  assert.strictEqual(blocked.status, 1, blocked.stdout + blocked.stderr);
+  assert.match(blocked.stderr, /--ledger 需要 --reports-file/);
+
+  const r = run(dir, ['review', '12', '--summary', '--ledger', '--reports-file', ledger, '--evidence', evidence]);
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  const body = fs.readFileSync(posted, 'utf8');
+  assert.match(body, /fixed（账本裁决）/);
+  assert.match(body, /`acceptance_gaps`/);
+  assert.match(body, /末轮 verdict 为历史结论/);
+  assert.doesNotMatch(body, /本轮要求修改/);
+});
+
 test('同主题在途 PR：pr create 在创建前阻断', () => {
   const { dir, git } = makeSandbox();
   for (const rel of ['docs/adr/0026-x.md', 'specs/features/review-governance/01-decisions.md']) {
