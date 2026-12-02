@@ -3,7 +3,7 @@
 - **Feature**: review-async-job
 - **Branch**: feature/review-async-job
 - **Goal**: review-async-job-goal
-- **ADR**: ADR-0017 异步执行（[0017-async-review-execution.md](../../../docs/adr/0017-async-review-execution.md)，Accepted，产品行为正文：句柄/状态机/完成标记/detach 边界/命令语义/GC）+ ADR-0017 可靠性（[0017-review-pipeline-reliability.md](../../../docs/adr/0017-review-pipeline-reliability.md)，D1–D5 复用）+ ADR-0013/0011/0014/0010
+- **ADR**: ADR-0028 异步执行（[0028-async-review-execution.md](../../../docs/adr/0028-async-review-execution.md)，Accepted，产品行为正文：句柄/状态机/完成标记/detach 边界/命令语义/GC）+ ADR-0017 可靠性（[0017-review-pipeline-reliability.md](../../../docs/adr/0017-review-pipeline-reliability.md)，D1–D5 复用）+ ADR-0013/0011/0014/0010
 - **REQ**: REQ-REVIEW-1/2/3/4/5, REQ-FACADE-1/2, REQ-CAPABILITY-1, REQ-FAILCLOSED-1
 
 ## 契约状态
@@ -16,7 +16,7 @@
 | 文件 | 职责 | Gate1 核验点 |
 |---|---|---|
 | `00-INDEX.md` (本文件) | 视图 + pipeline 判定 + 契约状态 | 存在且与 04-contract 一致 |
-| `01-decisions.md` | 本胶囊实现取舍：3 选项对比、推荐 A 文件句柄+fork、契约影响、验证、风险回滚；产品级决策指向 ADR-0017 异步执行 | 存在、内容可审阅、未被否决 (PROPOSED/ACCEPTED 白名单) |
+| `01-decisions.md` | 本胶囊实现取舍：3 选项对比、推荐 A 文件句柄+fork、契约影响、验证、风险回滚；产品级决策指向 ADR-0028 异步执行 | 存在、内容可审阅、未被否决 (PROPOSED/ACCEPTED 白名单) |
 | `02-prd.md` | Lean PRD：目标旅程 + REQ 切片映射（含 `REQ-REVIEW-5`）+ H1-H8 承重假设 + 红队攻击 + Scope + 验证计划 + Handle 示例 | REQ 引用 + bearing hypotheses + 验收标准 |
 | `03-stories.md` | 4 stories 独立可验证：Story-REVIEW-ASYNC-1 state复用, Story-REVIEW-ASYNC-2 async+detach+handle, Story-REVIEW-ASYNC-3 status+resume, Story-REVIEW-ASYNC-4 paths gc+crash，Size/Pri/Gap | 每 story id 在 contract AC 矩阵一行 |
 | `04-contract.md` | 冻结 TS 签名 (ReviewJobHandle/Phase/State + Paths jobs/gc + review cmd面 + --job worker) + 不变量 + AC 矩阵 19 行 + Scope In/Out + Verification 分层 + 依赖 + Tasks + Gate1 前置清单 | AC/Scope/Verification/依赖/REQ/ADR 齐，SHA256 锁 |
@@ -29,7 +29,7 @@
 ## 管线阶段（按 AGENTS.md 8 阶段）
 
 - 0 doctor: `./scripts/preflight-check.sh --fix` + `loopx-flow doctor` PASS ✓（已完成，需二验）
-- 1 design-grill: 01-decisions PROPOSED + 产品正文 ADR-0017 异步执行 Accepted ✓
+- 1 design-grill: 01-decisions PROPOSED + 产品正文 ADR-0028 异步执行 Accepted ✓
 - 2 PRD slice: 02-prd + strategy-red-team H1-H8 ✓
 - 3 stories: 03-stories 4 stories 独立可验证 ✓
 - 4 contract + checkpoint1: 04-contract TS 冻结 + AC/Scope/Verification + REQ/ADR + 00-INDEX 视图 + Tasks ✓，待 Human `loopx-flow approve contract review-async-job`（single_owner: gate=1 评论 + SHA256 锁 + user_gate → FROZEN&APPROVED）

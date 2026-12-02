@@ -2,7 +2,7 @@
 
 - **Feature**: review-async-job
 - **Goal**: review-async-job-goal
-- **来源**: PRD §1-8 / ADR-0017 异步执行 决策 1–7 与验收 checklist / ADR-0017 可靠性 D1–D5 复用 / `REQ-REVIEW-5`、REQ-REVIEW-2、REQ-FACADE、REQ-CAPABILITY、REQ-FAILCLOSED-1
+- **来源**: PRD §1-8 / ADR-0028 异步执行（[0028-async-review-execution.md](../../../docs/adr/0028-async-review-execution.md)）决策 1–7 与验收 checklist / ADR-0017 可靠性 D1–D5 复用 / `REQ-REVIEW-5`、REQ-REVIEW-2、REQ-FACADE、REQ-CAPABILITY、REQ-FAILCLOSED-1
 
 > 拆分原则：按独立可验证业务结果拆，不为减 LOC 切碎。每个 story 必须有 AC 在 contract 矩阵中一行、独立 E2E/单测证据、真实入口 vs Mock 区分。
 
@@ -40,7 +40,7 @@
 - **Scope**: `bin/loopx-flow` cmd_review async 分支
 - **Verification**: E2E: 秒级返回句柄存在、父退出后 worker 继续产 artifact published、全输出落 log_file、help 含边界说明
 - **Dependencies**: Story1, lib/paths.js jobs dir
-- **REQ**: REQ-FACADE-1, REQ-FAILCLOSED-1, REQ-CAPABILITY-1, REQ-REVIEW-5, ADR-0017 异步执行 决策 1/4/5
+- **REQ**: REQ-FACADE-1, REQ-FAILCLOSED-1, REQ-CAPABILITY-1, REQ-REVIEW-5, ADR-0028 异步执行 决策 1/4/5
 - **Gap/Next Owner**: log 清理交 Story-REVIEW-ASYNC-4；状态聚合交 Story-REVIEW-ASYNC-3
 
 ## Story-REVIEW-ASYNC-3: --status (纯读聚合既有 stage state) + --resume (同 head 续跑)
@@ -60,7 +60,7 @@
 - **Scope**: `bin/loopx-flow` status/resume 分支 + `authentic-review.js` --job 对 resumable/stage_state_dir 同步
 - **Verification**: E2E: status 含 stage 细节、stalled 注入旧 updated_at 显示、resume 日志无 stage1 标记、HEAD DRIFT 用大小写不一致 head 模拟 fail-closed、crash 无评论
 - **Dependencies**: Story-REVIEW-ASYNC-2
-- **REQ**: REQ-REVIEW-1/2/5, REQ-FAILCLOSED-1, ADR-0017 异步执行 决策 2/5
+- **REQ**: REQ-REVIEW-1/2/5, REQ-FAILCLOSED-1, ADR-0028 异步执行 决策 2/5
 
 ## Story-REVIEW-ASYNC-4: paths jobs 能力 + gc 清理 + failure handling
 
@@ -79,7 +79,7 @@
 - **Scope**: `lib/paths.js` + `bin/loopx-flow --gc` + `authentic-review.js` job hooks
 - **Verification**: 单测 gcReviewJobs; lint 禁 bare mktemp; E2E gc 清理断言; crash E2E
 - **Dependencies**: Story-REVIEW-ASYNC-2/3
-- **REQ**: ADR-0014, REQ-FAILCLOSED-1, ADR-0017 异步执行 决策 3/4/7
+- **REQ**: ADR-0014, REQ-FAILCLOSED-1, ADR-0028 异步执行 决策 3/4/7
 
 ## Sizing & Priority
 

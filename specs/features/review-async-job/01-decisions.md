@@ -2,12 +2,12 @@
 
 - **Status**: PROPOSED
 - **Feature**: review-async-job
-- **ADR Refs**: [ADR-0017 异步执行](../../../docs/adr/0017-async-review-execution.md)（异步作业：句柄、状态机、detach 边界——产品级决策正文）, [ADR-0017 可靠性](../../../docs/adr/0017-review-pipeline-reliability.md)（审查管线 D1–D5 复用）, ADR-0013（审查架构与两阶段解耦）, ADR-0011（证据追溯）, ADR-0014（临时工件沙箱）, ADR-0010（命令契约）
+- **ADR Refs**: [ADR-0028 异步执行](../../../docs/adr/0028-async-review-execution.md)（异步作业：句柄、状态机、detach 边界——产品级决策正文）, [ADR-0017 可靠性](../../../docs/adr/0017-review-pipeline-reliability.md)（审查管线 D1–D5 复用）, ADR-0013（审查架构与两阶段解耦）, ADR-0011（证据追溯）, ADR-0014（临时工件沙箱）, ADR-0010（命令契约）
 - **PRD Refs**: REQ-REVIEW-1/2/5, REQ-FACADE-1/2, REQ-CAPABILITY-1, REQ-FAILCLOSED-1, REQ-CHECKPOINT-1, REQ-CAPSULE-1, REQ-PR-BODY-1
 
-> 产品行为（句柄 schema、状态机、完成标记、detach 边界、命令语义、GC 规则）的唯一正文在 ADR-0017 异步执行与 PRD `REQ-REVIEW-5` / 设计 §8.4。本文件只记录**本胶囊怎么实现**这些行为。
+> 产品行为（句柄 schema、状态机、完成标记、detach 边界、命令语义、GC 规则）的唯一正文在 ADR-0028 异步执行与 PRD `REQ-REVIEW-5` / 设计 §8.4。本文件只记录**本胶囊怎么实现**这些行为。
 
-## 1. 实现范围（对应 ADR-0017 异步执行的落点）
+## 1. 实现范围（对应 ADR-0028 异步执行的落点）
 
 - `bin/loopx-flow review`：新增 `--async` / `--status` / `--resume` 分支；默认同步路径保持不变。
 - `skills/code-review/scripts/authentic-review.js`：新增内部 `--job <handle>` worker 模式，复用既有 `main()`、`reviewStateDir`、`runStageWithState`，只在关键节点写句柄 phase/state。
@@ -29,18 +29,18 @@
 
 - **设计**：引入独立 runner 轮询 `.loopx/jobs/queue/*.json`，文件锁抢占，worker 由 runner spawn。
 - **代价**：常驻进程生命周期、锁竞争、队列清理、心跳超期策略，等于引入第二套状态机与 runner 契约。
-- **风险**：违反 ADR-0017 异步执行 决策 6 的「不建第二套」与零外部依赖；runner 崩溃导致队列堆积；单进程锁在 NFS/容器下不可靠。
+- **风险**：违反 ADR-0028 异步执行 决策 6 的「不建第二套」与零外部依赖；runner 崩溃导致队列堆积；单进程锁在 NFS/容器下不可靠。
 - **结论**：排除。
 
 ### 选项 C: 把整个 review 放进 CI job / 外部任务系统（禁止）
 
-- 违反 ADR-0017 异步执行 决策 4 的零平台依赖边界；仓库不得引用或感知上层编排/项目管理工具。排除。
+- 违反 ADR-0028 异步执行 决策 4 的零平台依赖边界；仓库不得引用或感知上层编排/项目管理工具。排除。
 
 ## 3. 推荐方案与实现取舍
 
 选择 **A**：
 
-- 与 ADR-0017 异步执行 决策 1–7 精确对齐：复用既有阶段状态、预算与完成标记，句柄只聚合。
+- 与 ADR-0028 异步执行 决策 1–7 精确对齐：复用既有阶段状态、预算与完成标记，句柄只聚合。
 - 实现边界最小：三文件改动（`bin/loopx-flow` 分支 + `authentic-review.js` 内部 `--job` + `lib/paths.js` jobs/gc），符合 delete-first 反熵增。
 - 与 PR #73 已合入 main 的 stage state 能力兼容（`reviewStateDirForResume` 发现既有目录）。
 
@@ -78,7 +78,7 @@
 
 ## 8. 依赖与决策链
 
-- 依赖 ADR-0017 异步执行（Accepted）与 `REQ-REVIEW-5`。
+- 依赖 ADR-0028 异步执行（Accepted）与 `REQ-REVIEW-5`。
 - 依赖 PR #73 已合入 main 的 `<stage>.state.json` / `pipeline.log` / `REVIEW_TIMEOUT_MS` / heartbeat 能力。
 - 依赖 `loopx pr-review --help` 含 `--check-merge-readiness --check-result --print-policy-revision` 能力探针。
 
