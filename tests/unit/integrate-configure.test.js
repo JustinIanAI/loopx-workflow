@@ -15,7 +15,17 @@ fs.mkdirSync(path.join(repo, 'nested'), { recursive: true });
 fs.mkdirSync(bin);
 assert.equal(spawnSync('git', ['init', repo]).status, 0);
 fs.writeFileSync(registry, JSON.stringify({ schema_version: '0.1', goals: [] }));
+// 能力探针（require_loopx_capabilities integrate）会先跑 `loopx --version` 与
+// `loopx integration-branch --help`；这两类探测不写入 argv 日志，断言只覆盖真实委派。
 fs.writeFileSync(path.join(bin, 'loopx'), `#!/usr/bin/env bash
+if [[ "\${1:-}" == "--version" ]]; then
+  printf 'loopx 2.3.0\\n'
+  exit 0
+fi
+if [[ "\${1:-}" == "integration-branch" && ("\${2:-}" == "--help" || "\${2:-}" == "-h") ]]; then
+  printf 'usage: loopx integration-branch {configure,status,sync} --repo-path PATH\\n'
+  exit 0
+fi
 printf '%s\\0' "$@" >> "$CONFIGURE_CALLS"
 printf 'native output\\n'
 if [[ "\${CONFIGURE_EXIT:-0}" != 0 ]]; then

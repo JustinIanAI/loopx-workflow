@@ -5162,6 +5162,11 @@ cmd_integrate_configure() {
         echo "[-] [FAIL-CLOSED] 未检测到 loopx CLI，无法配置集成分支。" >&2
         return 1
     fi
+    # 与 integrate sync/status 共用同一能力门：configure 同样依赖 integration-branch。
+    require_loopx_capabilities integrate || {
+        echo -e "${RED}[-] [FAIL-CLOSED] LoopX 能力探针未通过（integration-branch），integrate configure 已阻断。${NC}" >&2
+        return 1
+    }
     if ! run_loopx integration-branch configure --repo-path "$PROJECT_ROOT" "${configure_args[@]}"; then
         echo "[-] [FAIL-CLOSED] LoopX 集成分支配置失败，操作已阻断。" >&2
         return 1
