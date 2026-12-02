@@ -152,7 +152,8 @@ test('AC5: missing loopx fails closed', () => {
 test('AC6: missing explicit registry stays fail-closed', () => {
   const result = run(required, { LOOPX_REGISTRY: path.join(sandbox, 'missing-registry.json') });
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /registry 缺失/);
+  // ADR-0024 起显式 registry 缺失的诊断文案为「显式指定的 LoopX registry 不存在」。
+  assert.match(result.stderr, /registry (缺失|不存在)/);
   assert.deepEqual(calls(), []);
 });
 
