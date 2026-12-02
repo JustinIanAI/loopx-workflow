@@ -3,11 +3,11 @@
 - **Schema Version**: `loopx_verification_harness_proof_v1`
 - **Feature Map**: `skills/verification-harness/features/cli-surface.md`
 - **Upstream Baseline**: `cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)`
-- **Scope Fingerprint**: `94bf102dcdf868ec9614f27453dcd74d118e1c15b702f9587bee69975e2e5580`
+- **Scope Fingerprint**: `743f044d5c9052c7e068f9a9d21b7bb2cb1b1d2a98500cbc264ee9f5cd5b26d7`
 - **Source Dirty**: `false`
 - **Contract Revision**: `9058f94255a4a8d34555f1c705d1fd7ba9361e142854b0425f2aefb91cb6fdfc`
 - **Overall Status**: `passed`
-- **Generated At**: `2026-12-02T04:49:38.950Z`
+- **Generated At**: `2026-12-02T06:14:17.374Z`
 - **Sandbox Removed**: `true`
 - **Proof Survived Cleanup**: `true`
 - **Main Repo Registry Unchanged**: `true`
