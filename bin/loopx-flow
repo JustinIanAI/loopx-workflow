@@ -2452,6 +2452,13 @@ h.schema_version = "loopx_flow_review_job_v1";
 h.updated_at = now;
 h.state = process.env.REVIEW_JOB_STATE;
 h.phase = process.env.REVIEW_JOB_PHASE;
+// 终态不可降级、running 不回退 queued：父进程 spawn 后的第二次写入可能晚于
+// worker 的 running/published，若无条件覆写会让已完成的作业看起来从未开始。
+const TERMINAL = new Set(["published", "failed"]);
+if (prev.state && (TERMINAL.has(prev.state) || (prev.state === "running" && h.state === "queued"))) {
+  h.state = prev.state;
+  h.phase = prev.phase || h.phase;
+}
 fs.mkdirSync(path.dirname(p), { recursive: true });
 const tmp = p + "." + process.pid + "." + crypto.randomBytes(3).toString("hex") + ".tmp";
 fs.writeFileSync(tmp, JSON.stringify(h, null, 2) + "\n");
@@ -2742,6 +2749,25 @@ HELPTXT
         if [[ "$async_mode" == "true" ]]; then
             job_path="$(review_job_path_for "$pr_id" "$head_oid")"
             logf="${job_path%.json}.log"
+            # 同 head 去重：已存在 queued/running 且 pid 存活的作业时复用句柄，
+            # 不重复 fork（并发重入会让两个 worker 抢同一条管线）。
+            if [[ -f "$job_path" ]]; then
+                local existing_pid
+                existing_pid="$(REVIEW_JOB_PATH="$job_path" node -e '
+const fs = require("fs");
+let h = {};
+try { h = JSON.parse(fs.readFileSync(process.env.REVIEW_JOB_PATH, "utf8")); } catch (_) { process.exit(0); }
+if (!h || !h.pid) process.exit(0);
+if (h.state !== "queued" && h.state !== "running") process.exit(0);
+try { process.kill(Number(h.pid), 0); } catch (_) { process.exit(0); }
+process.stdout.write(String(h.pid));
+')"
+                if [[ -n "$existing_pid" ]]; then
+                    echo -e "${YELLOW}[i] 同 head 已有活跃作业 (pid=$existing_pid)，复用现有句柄${NC}"
+                    echo "    $job_path"
+                    exit 0
+                fi
+            fi
             review_job_write "$job_path" queued evidence "$pr_id" "$head_oid" "$logf" || exit 1
             if ! job_pid="$(review_async_spawn "$job_path" "${args[@]}" --job "$job_path")"; then
                 review_job_write "$job_path" failed evidence "$pr_id" "$head_oid" "$logf" \
@@ -6325,7 +6351,11 @@ fi
 # 不可逆动作（gh pr merge、git 写、loopx 写）之前非 0 退出并输出升级差异诊断卡。
 # 命令实现内不再各自重复这道门；--help/-h 与无参调用放行（只打印用法，无副作用）。
 if cap_scope="$(dispatch_capability_scope "$ACTION")"; then
-    if [[ "${1:-}" != "--help" && "${1:-}" != "-h" ]]; then
+    # `review --status` 是纯读观测面（ADR-0028 决策 5）：不消费 LoopX 能力，
+    # 且恰恰在 loopx 故障时最需要可用，因此不做能力探针。
+    if [[ "$ACTION" == "review" && " $* " == *" --status "* ]]; then
+        :
+    elif [[ "${1:-}" != "--help" && "${1:-}" != "-h" ]]; then
         require_loopx_capabilities "$cap_scope" || {
             echo -e "${RED}[-] [FAIL-CLOSED] LoopX 能力探针未通过（scope=${cap_scope}），$ACTION 命令在第一个不可逆动作之前已阻断。${NC}" >&2
             exit 1

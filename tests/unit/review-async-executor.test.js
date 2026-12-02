@@ -11,7 +11,7 @@
  *
  * 时序类断言一律使用宽松阈值（>= 间隔的一半），避免 CI 抖动误报。
  */
-const { test } = require('node:test');
+const { test, describe } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -104,6 +104,190 @@ test('异步执行：等待模型期间调用方事件循环持续可用（并�
   } finally {
     s.restore();
   }
+});
+
+// ---------------------------------------------------------------------------
+// ADR-0028 Stage 2：作业句柄 + `review --async/--status/--resume`
+// ---------------------------------------------------------------------------
+const { createHermeticRepo } = require('./helpers/hermetic-repo');
+const { readJobHandle, writeJobHandle } = require('../../skills/code-review/scripts/authentic-review.js');
+
+const JOB_HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+
+test('AC4.4 writeJobHandle 原子写并强制 schema/updated_at，readJobHandle 可读回', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'job-handle-'));
+  try {
+    const p = path.join(dir, 'review-1@aaaaaaaaaa.json');
+    const first = writeJobHandle(p, { pr: 1, head_oid: JOB_HEAD, state: 'running', phase: 'stage1', pid: 42 });
+    assert.strictEqual(first.schema_version, 'loopx_flow_review_job_v1');
+    assert.ok(first.updated_at);
+    const back = readJobHandle(p);
+    assert.strictEqual(back.state, 'running');
+    assert.strictEqual(back.pid, 42);
+    writeJobHandle(p, { phase: 'stage2' });
+    const again = readJobHandle(p);
+    assert.strictEqual(again.phase, 'stage2');
+    assert.strictEqual(again.pr, 1, 'patch 必须保留既有字段');
+    assert.strictEqual(readJobHandle(path.join(dir, 'missing.json')), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('ADR-0028 review jobs: CLI', () => {
+  const sandbox = createHermeticRepo({ prefix: 'review-jobs-cli-' });
+  const root = sandbox.root;
+  const BIN = path.join(root, 'bin/loopx-flow');
+  const ghLog = path.join(root, '.loopx/tmp/gh-calls.log');
+
+  function fakeBins({ withLoopx = true } = {}) {
+    const dir = path.join(root, '.loopx/tmp/fakebin');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'gh'), `#!/usr/bin/env bash
+echo "$*" >> "${ghLog}"
+case "$*" in
+  *"repo view"*) echo "acme/demo" ;;
+  *"isDraft"*) echo "false" ;;
+  *"headRefOid"*) echo "${JOB_HEAD}" ;;
+  *"pulls/"*"files"*) echo "src/app.js" ;;
+  *) echo "[]" ;;
+esac
+`, { mode: 0o755 });
+    if (withLoopx) {
+      fs.writeFileSync(path.join(dir, 'loopx'), `#!/usr/bin/env bash
+case "$*" in
+  *--version*) echo "loopx 2.3.0" ;;
+  *"pr-review --help"*) echo "--check-merge-readiness --check-result --print-policy-revision" ;;
+  *) echo "{}" ;;
+esac
+`, { mode: 0o755 });
+    }
+    return dir;
+  }
+
+  function envWith(binDir) {
+    return {
+      ...process.env,
+      PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
+      LOOPX_TMP_DIR: path.join(root, '.loopx/tmp'),
+    };
+  }
+
+  function run(args, env) {
+    return spawnSync('bash', [BIN, ...args], { cwd: root, encoding: 'utf8', env });
+  }
+
+  function jobPath(pr = 321) {
+    return path.join(root, '.loopx/jobs', `review-${pr}@${JOB_HEAD.slice(0, 10).toLowerCase()}.json`);
+  }
+
+  test('AC2.1 前置校验失败（无 gh）不落句柄且非 0', () => {
+    const only = path.join(root, '.loopx/tmp/nodeonly');
+    fs.mkdirSync(only, { recursive: true });
+    try { fs.symlinkSync(process.execPath, path.join(only, 'node')); } catch (_) { /* ignore */ }
+    const res = spawnSync('/bin/bash', [BIN, 'review', '321', '--async'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: only, LOOPX_TMP_DIR: path.join(root, '.loopx/tmp') },
+    });
+    assert.notStrictEqual(res.status, 0);
+    assert.strictEqual(fs.existsSync(jobPath()), false, '前置校验失败不得落句柄');
+  });
+
+  test('AC2.2/2.3/2.4 --async 秒级返回 queued 句柄 + detached + stdio 落 log', () => {
+    const started = Date.now();
+    const res = run(['review', '321', '--async'], envWith(fakeBins()));
+    assert.strictEqual(res.status, 0, res.stderr);
+    assert.ok(Date.now() - started < 30000);
+    const handle = JSON.parse(fs.readFileSync(jobPath(), 'utf8'));
+    assert.strictEqual(handle.schema_version, 'loopx_flow_review_job_v1');
+    assert.strictEqual(handle.head_oid, JOB_HEAD.toLowerCase());
+    assert.ok(['queued', 'running', 'failed', 'published'].includes(handle.state));
+    assert.match(handle.log_file, /\.log$/);
+  });
+
+  test('AC2.3/AC4.5 源码断言：detached+stdio+unref，mktemp 模板以 X 结尾且落在沙箱', () => {
+    const src = fs.readFileSync(BIN, 'utf8');
+    const spawnBlock = src.slice(src.indexOf('review_async_spawn'), src.indexOf('cmd_review() {'));
+    assert.match(spawnBlock, /detached: true/);
+    assert.match(spawnBlock, /stdio: \['ignore', fd, fd\]/);
+    assert.match(spawnBlock, /\.unref\(\)/);
+    assert.doesNotMatch(spawnBlock, /pipe/);
+    for (const m of src.matchAll(/mktemp\s+"([^"]+)"/g)) {
+      assert.match(m[1], /X$/, `mktemp 模板必须以 X 结尾: ${m[1]}`);
+    }
+    assert.match(spawnBlock, /mktemp "\$LOOPX_TMP_DIR\/review-spawn-XXXXXX"/);
+    assert.match(fs.readFileSync(SRC, 'utf8'), /process\.on\('exit'/, 'AC4.4：worker 必须有 exit 兜底');
+  });
+
+  test('AC2.5 v0 缓存（缺 cache schema）不算完成', () => {
+    const marker = path.join(root, '.loopx/cache/reviews', `321@${JOB_HEAD.toLowerCase()}.json`);
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, JSON.stringify({
+      schema_version: 'loopx_flow_review_cache_v0',
+      native_check: { ok: true },
+      result_payload: { schema_version: 'pull_request_review_result_v1' },
+    }));
+    const res = run(['review', '321', '--status'], envWith(fakeBins()));
+    assert.match(res.stdout, /complete: false/);
+
+    fs.writeFileSync(marker, JSON.stringify({
+      schema_version: 'loopx_flow_review_cache_v1',
+      native_check: { ok: true },
+      result_payload: { schema_version: 'pull_request_review_result_v1' },
+    }));
+    const ok = run(['review', '321', '--status'], envWith(fakeBins()));
+    assert.match(ok.stdout, /complete: true/);
+  });
+
+  test('AC3.6 崩溃不发布评论：worker 失败后句柄 failed、无 gh 评论调用', () => {
+    if (fs.existsSync(ghLog)) fs.rmSync(ghLog, { force: true });
+    run(['review', '321', '--async'], envWith(fakeBins()));
+    const deadline = Date.now() + 30000;
+    let handle = null;
+    while (Date.now() < deadline) {
+      try { handle = JSON.parse(fs.readFileSync(jobPath(), 'utf8')); } catch (_) { handle = null; }
+      if (handle && (handle.state === 'failed' || handle.state === 'published')) break;
+      spawnSync('sleep', ['0.5']);
+    }
+    assert.ok(handle, '句柄必须存在');
+    assert.strictEqual(handle.state, 'failed', `worker 应失败收场，实际 ${handle && handle.state}`);
+    assert.match(String(handle.last_error), /exit|failed/i);
+    const calls = fs.existsSync(ghLog) ? fs.readFileSync(ghLog, 'utf8') : '';
+    assert.doesNotMatch(calls, /pr comment/, '失败路径不得发布评论');
+    assert.doesNotMatch(calls, /comments.*(-X POST|--input)/, '失败路径不得 POST 评论');
+  });
+
+  test('AC3.5 --resume 在 HEAD DRIFT 时 fail-closed', () => {
+    const handle = JSON.parse(fs.readFileSync(jobPath(), 'utf8'));
+    handle.head_oid = 'deadbeef'.repeat(5);
+    handle.state = 'running';
+    handle.resumable = true;
+    handle.stage_state_dir = path.join(root, '.loopx/tmp/review-pr321-test');
+    fs.writeFileSync(jobPath(), `${JSON.stringify(handle)}\n`);
+    fs.mkdirSync(handle.stage_state_dir, { recursive: true });
+    fs.writeFileSync(path.join(handle.stage_state_dir, 'stage1.state.json'), JSON.stringify({ status: 'ok' }));
+
+    const res = run(['review', '321', '--resume'], envWith(fakeBins()));
+    assert.strictEqual(res.status, 1);
+    assert.match(res.stderr, /续跑前置未满足/);
+  });
+
+  test('AC3.4 --resume 在 resumable=false 时 fail-closed', () => {
+    const handle = JSON.parse(fs.readFileSync(jobPath(), 'utf8'));
+    handle.head_oid = JOB_HEAD.toLowerCase();
+    handle.resumable = false;
+    fs.writeFileSync(jobPath(), `${JSON.stringify(handle)}\n`);
+    const res = run(['review', '321', '--resume'], envWith(fakeBins()));
+    assert.strictEqual(res.status, 1);
+    assert.match(res.stderr, /续跑前置未满足/);
+  });
+
+  test('--status 在 loopx 缺失时仍可用（纯读观测面）', () => {
+    const res = run(['review', '321', '--status'], envWith(fakeBins({ withLoopx: false })));
+    assert.strictEqual(res.status, 0, res.stderr);
+    assert.match(res.stdout, /state:/);
+  });
 });
 
 test('预算内慢推理 wait-out：不提前 SIGTERM，正常返回模型输出', async () => {
