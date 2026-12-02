@@ -1,0 +1,62 @@
+name: Proof Freshness
+
+# SCOPE-WIDE layered freshness gate (ADR-0011 decision 5 / TRE-174).
+#
+# `Four Gates` (ci.yml) proves the repository is healthy; this workflow answers a
+# different question: does the committed verification Proof still describe the
+# CURRENT HEAD source tree?
+#
+#   - pull_request : the delivery-time gate. It produces a check run named
+#                    "Proof Freshness" on every PR head, which is the physical
+#                    precondition for making it a required status check. The job
+#                    deliberately carries no trigger filter: a filtered job never
+#                    reports on PRs outside the filter, and GitHub then blocks
+#                    such PRs forever once the context is required. Fresh/stale is
+#                    decided by the command's exit code inside the job instead.
+#   - push: main   : scheduled-equivalent sweep, catches drift that lands without
+#                    passing through a PR.
+#   - schedule     : periodic main-branch drift patrol.
+#   - dispatch     : manual re-run.
+#
+# `fetch-depth: 0` is required: `prove:freshness` cross-checks the Proof's
+# `scope_manifest` against `bound_head` whenever that commit is present, and the
+# current side is fingerprinted against full history. A depth-1 checkout would
+# turn that cross-check into a spurious fail-closed (exit 2).
+#
+# The recorded side itself is history-free: it is rebuilt from the content-
+# addressed `scope_manifest` carried by the Proof, so a squash-merged `main` (no
+# PR commits, no `bound_tree`) is judged normally instead of reddening forever.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proof-freshness:
+    name: Proof Freshness
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check Proof freshness against HEAD
+        run: npm run prove:freshness
