@@ -99,6 +99,8 @@ README 不再重复管线细则。`docs/guides/loopx-workflow-architecture.html`
 
 三个必填选项各一次；缺值、空白值、重复或未知参数 exit 2，且不调用 LoopX。原生失败保留诊断并 exit 1，成功 exit 0。沿用项目根与 registry 前置条件（附属 worktree 须显式指定有效 registry）。
 
+> 迁移提示：旧版本会忽略 `integrate configure …` 并退化成 `integrate`（带 `--execute` 时按默认 refs 落盘）。若脚本本意是 sync，请改为 `integrate --execute`；`integrate`、`integrate --status`、`integrate --execute` 本身行为不变。
+
 ---
 
 ## 📂 Feature 资产胶囊结构与审阅看板
