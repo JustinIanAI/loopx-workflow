@@ -8,7 +8,7 @@
 
 ## 契约状态
 
-- **Contract Status**: 完成判据修订后重新签发中（上一轮 `FROZEN & APPROVED` 的 `gate=1` 授权绑定 `757d1b9d…`，本次修订改变契约字节，须重新走 `approve contract` 并由 `accepted_by=JustinIanAI` 签发新评论）
+- **Contract Status**: FROZEN & APPROVED
 - Pipeline Judgment: **Feature-A**，依据：触及 `bin/loopx-flow` 命令治理/状态机/持久化/并发/公共契约，满足 Feature 8 阶段完整胶囊+收据要求，ADR/REQ 引用 §1。
 
 ## 视图（胶囊文件与 Gate1 核验入口）
@@ -32,7 +32,7 @@
 - 1 design-grill: 01-decisions PROPOSED + 产品正文 ADR-0028 异步执行 Accepted ✓
 - 2 PRD slice: 02-prd + strategy-red-team H1-H8 ✓
 - 3 stories: 03-stories 4 stories 独立可验证 ✓
-- 4 contract + checkpoint1: 04-contract TS 冻结 + AC/Scope/Verification + REQ/ADR + 00-INDEX 视图 + Tasks ✓；首轮 approve 已通过（2026-12-02，single_owner: gate=1 + SHA256 锁 + user_gate）；本次补全完成判据（`loopx_flow_review_cache_v1`）后重新签发
+- 4 contract + checkpoint1: 04-contract TS 冻结 + AC/Scope/Verification + REQ/ADR + 00-INDEX 视图 + Tasks ✓；补全完成判据（`loopx_flow_review_cache_v1`）后二次 approve 通过（2026-12-02，single_owner: gate=1 + SHA256 锁 `0bd62f43…` + user_gate → FROZEN & APPROVED）
 - 5 TDD: claim lock + 红绿重构 + delete-first + 四门禁全绿 + 临时工件 `.loopx/tmp/<pid>-<uuid>`
 - 6 check+receipt: 干净工作区 `loopx-flow check --goal-id` + code-review + ingest → change_quality Receipt + 05-evidence.md
 - 7 integrate + review L2: `loopx-flow integrate` → `pr ready` → `review` formal (LoopX native template, 五段式+关键代码, carryover, P3 单次, cap 3, summary 终局)
