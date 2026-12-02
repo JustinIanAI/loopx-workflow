@@ -44,10 +44,12 @@ PR #129 曾试图用一行 `AGENTS.md` 规则解决第 4 点，但它在自述�
 - 同一 PR 的模型复审最多 3 轮；轮次按 `loopx-flow:review:<pr>@<head>` 标记去重计数。第 4 次 `review` 一律退出码 2。
 - 第 3 轮修复后的唯一出口是 `loopx-flow review <pr> --summary`：生成终局账本，不产生新 finding。
 - 账本必须逐条列出：历次问题、处置（`fixed` / `declined` + 理由 / `deferred` + owner）、类型（缺陷 / 文档口径 / 测试缺口 / 风格）、等级（P0–P3）、对 `main` 的影响与风险。
+- findings 表必须包含 `类型` 列；模型未给出类型时写 `未标注`，不得由工具猜测。
+- 末轮 verdict 在账本闭环后只作历史结论展示：正文不得同时出现「本轮要求修改」与「可进入 Gate2」；账本裁决条目必须在「处置」列显式标注。
 - summary 有未闭环 P0–P2 时退出码 1，不发布；成功时发布 `<!-- loopx-flow:review-summary:<pr>@<head> -->`，正文含 `结论: 可进入 Gate2`。
 - 复审 ≥2 轮时，`merge` 要求当前 head 存在 APPROVE 报告或 summary 标记；否则 fail-closed。
 - 历史 PR（标记协议之前）允许一次 `--summary --legacy`：只做账本整理，prompt 禁止新增 finding，且必须覆盖每一轮 head。
-- **信任根**：`docs-static` / `review` / `review-summary` 标记只信任 **PR 作者或 `accepted_by`** 发布的评论；代码 PR 的 summary 必须通过 `loopx change-quality verify --goal-id` 的严格收据，`--evidence` 只作补充。人工账本（`--ledger`）必须覆盖 GitHub 上全部 review head，可把 P2 标为 `declined + 理由`。
+- **信任根**：`docs-static` / `review` / `review-summary` 标记只信任 **PR 作者或 `accepted_by`** 发布的评论；代码 PR 的 summary 必须通过 `loopx change-quality verify --goal-id` 的严格收据，`--evidence` 只作补充。第 3 轮模型复审后的修复裁决通道是 `--ledger`：必须与 `--reports-file` 一起使用，覆盖 GitHub 上全部 review head；`fixed` 与 `declined` 都必须带 evidence，否则条目仍算未闭环。
 
 ## 否决
 
@@ -78,3 +80,9 @@ PR #129 曾试图用一行 `AGENTS.md` 规则解决第 4 点，但它在自述�
 - 不修改 LoopX 原生 `pr-review` 的 verdict policy 或服务端规则。
 - 不改变 Gate1/Gate2 的授权主体与 `authorization_mode`。
 - 不做语义级“文档是否说谎”的自动判定；由 summary 账本与人工 Gate2 承担。
+
+## 修订记录
+
+| revision | 日期 | 原因 |
+|---|---|---|
+| r1 | 2026-12-02 | 补全 summary 账本投影：findings 表新增 `类型` 列（缺省 `未标注`）；末轮 verdict 在账本闭环后只作历史结论，正文不得与 Gate2 结论矛盾；明确第 3 轮后的修复裁决通道为 `--ledger`（须与 `--reports-file` 同用、覆盖全部 review head、`fixed`/`declined` 必须带 evidence）；账本裁决条目在「处置」列显式标注。决策主体与轮次上限不变。 |
