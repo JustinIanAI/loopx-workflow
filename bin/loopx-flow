@@ -137,10 +137,12 @@ assert_loopx_schema_version() {
 }
 
 # 唯一的 LoopX JSON 读取入口：所有消费 `--format json` 载荷的位置都必须经过这里，
-# 第 2 层 schema_version 白名单校验只在这一个 wrapper 里执行（不得在调用点各抄一份）。
+# 第 2 层载荷契约校验只在这一个 wrapper 里执行（不得在调用点各抄一份）：
+# 登记消费方按 `schema_version` 白名单校验，未采用 `schema_version` 的消费方（如 `goal-acceptance.verify`）
+# 由能力探针的结构断言校验，两者失配都归为「结构契约失配」并 Fail-Closed。
 # 用法: read_loopx_json <consumer> <loopx 参数...>
 # 语义：命令本身非 0 → stdout 原样返回、状态码原样透出（由调用方决定是否 fail-closed）；
-#       命令成功但载荷 schema 不在白名单 → **不输出载荷**到 stdout（防止上层把旧契约当成功解析），
+#       命令成功但载荷结构契约失配 → **不输出载荷**到 stdout（防止上层把旧契约当成功解析），
 #       诊断卡与载荷都写 stderr，并返回 1。
 read_loopx_json() {
     local consumer="$1"; shift
@@ -152,7 +154,7 @@ read_loopx_json() {
     fi
     if ! assert_loopx_schema_version "$consumer" "$raw"; then
         printf '%s\n' "$raw" >&2
-        echo -e "${RED}[-] [FAIL-CLOSED] LoopX ${consumer} 载荷 schema_version 不在白名单，禁止按成功解析。${NC}" >&2
+        echo -e "${RED}[-] [FAIL-CLOSED] LoopX 载荷结构契约失配（consumer=${consumer}），禁止按成功解析。${NC}" >&2
         return 1
     fi
     printf '%s' "$raw"
@@ -252,9 +254,12 @@ usage() {
                           可选透传模型与推理强度（CLI > REVIEW_MODEL / REVIEW_REASONING_EFFORT > runtime 默认）。
                           未传且未设置环境变量时不附加参数。详见 review --help。
   respond <pr_id>         复用 LoopX 原生五段式格式提交针对 Review findings 的逐项闭环汇报
-  merge <pr_id> [feature] [--goal-id <gid>]
+  merge <pr_id> [feature] [--goal-id <gid>] [--goal-acceptance|--no-goal-acceptance]
                           【断点 2】按 authorization_mode 核验 Mode A/B 授权与 readiness，Squash 合入并原子归档
                           fix/issue-<id> 自动绑定 issue-<id>-goal 并核验 loopx-impact 分级
+                          可选 goal-acceptance 校验：由 loopx-workflow.config.json 的
+                          merge_goal_acceptance.enabled（默认 false）开启；
+                          --goal-acceptance / --no-goal-acceptance 在命令行覆盖该配置
   release-approve <pr> [--prepare|--interactive]
                           【断点 2 / Mode B】默认校验 accepted_by 的 GitHub gate=2 评论；
                           --prepare 打印评论模板；--interactive 走 TTY 并写评论
@@ -2355,11 +2360,11 @@ review_emit_summary() {
         command -v loopx >/dev/null 2>&1 || { echo -e "${RED}[-] [FAIL-CLOSED] summary 需要 loopx 核验严格收据。${NC}" >&2; return 1; }
         local verify_out verify_ok
         if ! verify_out="$(run_loopx change-quality verify --goal-id "$gid" --format json 2>&1)"; then
-            echo -e "${RED}[-] [FAIL-CLOSED] change-quality verify 失败（goal=$gid）：${verify_out}${NC}" >&2
+            echo -e "${RED}[-] [FAIL-CLOSED] change-quality verify 失败（goal=${gid}）：${verify_out}${NC}" >&2
             return 1
         fi
         verify_ok="$(printf '%s' "$verify_out" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).ok))}catch(_){process.stdout.write("false")}})' 2>/dev/null || echo false)"
-        [[ "$verify_ok" == "true" ]] || { echo -e "${RED}[-] [FAIL-CLOSED] 严格收据未通过（ok=${verify_ok:-false}, goal=$gid）。${NC}" >&2; return 1; }
+        [[ "$verify_ok" == "true" ]] || { echo -e "${RED}[-] [FAIL-CLOSED] 严格收据未通过（ok=${verify_ok:-false}, goal=${gid}）。${NC}" >&2; return 1; }
         printf 'head=%s\nchange-quality verify ok=true (goal=%s)\n' "$head" "$gid" > "$tmp_evidence"
     fi
     if [[ -n "$evidence_file" ]]; then
@@ -3751,7 +3756,7 @@ ${upd_topic}"
             printf '%s\n' "$old_files" | review_governance_lib candidate --files - > "$WF_RUN_DIR/supersede-candidate.json"
             old_topic="$(review_governance_lib topic-marker --candidate "$WF_RUN_DIR/supersede-candidate.json")"
             if ! printf '%s\n\n%s\n' "$old_body" "$old_topic" | gh pr edit "$old_pr" --body-file - >/dev/null; then
-                echo -e "${RED}[-] [FAIL-CLOSED] 无法把 loopx-topic 写入旧 PR body，未关闭 PR #$old_pr。${NC}" >&2
+                echo -e "${RED}[-] [FAIL-CLOSED] 无法把 loopx-topic 写入旧 PR body，未关闭 PR #${old_pr}。${NC}" >&2
                 exit 1
             fi
             printf '本 PR 由后续交付取代：%s\n\n<!-- loopx-superseded-by -->\n' "$reason" \
