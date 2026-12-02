@@ -10,7 +10,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const HELPER = path.join(PROJECT_ROOT, 'skills/code-review/scripts/respond-report.js');
@@ -59,10 +59,12 @@ function makeArtifactDir(overrides = {}) {
 }
 
 function runHelper(args) {
-  // Capture expected fixture warnings; assertions retain full diagnostics on failure.
-  const r = spawnSync('node', [HELPER, ...args], { cwd: PROJECT_ROOT, encoding: 'utf8', timeout: 60000 });
-  return { code: r.status ?? 1,
-    out: `[TEST FIXTURE: mock PR SHA/CLIs; temporary cwd may have no Git HEAD]\n${r.stdout || ''}${r.stderr || ''}${r.error || ''}` };
+  try {
+    const out = execFileSync('node', [HELPER, ...args], { cwd: PROJECT_ROOT, encoding: 'utf8', timeout: 60000 });
+    return { code: 0, out };
+  } catch (err) {
+    return { code: err.status ?? 1, out: `${err.stdout || ''}${err.stderr || ''}` };
+  }
 }
 
 test('1. Native five-section response is generated from the review artifact', () => {
