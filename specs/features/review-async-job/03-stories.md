@@ -35,7 +35,7 @@
   - 句柄 JSON: `schema_version=loopx_flow_review_job_v1, pr, head_oid(小写), state, phase, pid, started_at, updated_at, resumable, resume_from, log_file, stage_state_dir, artifact, last_error`
   - fork 实现：`fs.openSync(log,'a')` 得 logFd，`spawn(execPath, [authentic-review.js, --pr, --repo, --job, ...], {detached:true, stdio:['ignore', logFd, logFd]})`，`child.unref()`
   - stdout/stderr 全量落 `log_file`，父无 pipe 牵连
-  - 发布时 artifact 指向 `.loopx/cache/reviews/<pr>@<head>.json` 且满足 `native_check.ok && result_payload.schema_version==pull_request_review_result_v1`
+  - 发布时 artifact 指向 `.loopx/cache/reviews/<pr>@<head>.json` 且满足 `cache.schema_version==="loopx_flow_review_cache_v1" && native_check.ok && result_payload.schema_version==="pull_request_review_result_v1"`（三条同时成立；缺 schema 的 v0 缓存不算完成）
   - POSIX 边界写入 `--help`（容器/沙箱无效），REVIEW_ASYNC_MODE env 仅 test-only
 - **Scope**: `bin/loopx-flow` cmd_review async 分支
 - **Verification**: E2E: 秒级返回句柄存在、父退出后 worker 继续产 artifact published、全输出落 log_file、help 含边界说明

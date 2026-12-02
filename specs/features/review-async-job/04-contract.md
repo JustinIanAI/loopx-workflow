@@ -50,8 +50,8 @@ export const INVARIANTS = {
   no_second_state_machine: true,
   /** stalled 不作为持久化状态，由读取方派生：state=running && now-updated_at > REVIEW_JOB_STALL_SECONDS */
   stalled_derived: true,
-  /** 完成标记判据与 loadReviewArtifact 一致 */
-  completion_marker_criteria: "exists && native_check.ok===true && result_payload.schema_version==='pull_request_review_result_v1'",
+  /** 完成标记判据与 loadReviewArtifact（authentic-review.js:132）完全一致：三条同时成立，缺 cache schema 的旧 v0 缓存视为 cache miss */
+  completion_marker_criteria: "exists && cache.schema_version==='loopx_flow_review_cache_v1' && native_check.ok===true && result_payload.schema_version==='pull_request_review_result_v1'",
   /** stdout/stderr 全量落 log_file，detached fork 必用 stdio ['ignore', logFd, logFd] */
   detached_stdio_redirect: true,
   /** worker 崩溃不发布评论，失败路径不调 publish */
@@ -71,7 +71,7 @@ export function resolveReviewJobsDir(repoRoot: string): string;
 /** GC 清理 terminal expired 句柄与 paired log */
 export function gcReviewJobs(opts: {
   repoRoot: string;
-  days?: number; // 保留期，默认 14
+  days?: number; // 保留期，默认 14（实现默认值，不构成产品语义；产品只规定「终态 + 过期 + 1h 活跃保护」）
   force?: boolean;
   nowMs?: number;
 }): {
@@ -89,7 +89,6 @@ export interface GcWorkspaceReport {
   tmp: unknown;
   reviews: unknown;
   jobs: ReturnType<typeof gcReviewJobs>; // NEW
-  reviewJobs?: ReturnType<typeof gcReviewJobs>; // alias for backward compat
   logs: unknown;
 }
 ```
@@ -163,7 +162,7 @@ declare global {
 | Story-REVIEW-ASYNC-2 | AC2.2 | async 秒级返回句柄 `.loopx/jobs/review-<pr>@<head10>.json` state=queued→running | E2E timing + 文件存在断言 | REQ-REVIEW-5, ADR-0028 异步执行 决策 1/5 |
 | Story-REVIEW-ASYNC-2 | AC2.3 | detach fork: `openSync(log,'a')` + `spawn(..., {detached:true, stdio:['ignore',logFd,logFd]})` + unref + 父立即退出 | E2E parent exit + 源码 grep `detached:true` + `unref()` + `openSync` | ADR-0028 异步执行 决策 4 |
 | Story-REVIEW-ASYNC-2 | AC2.4 | stdout/stderr 全落 log_file | E2E log 含 worker 输出 | ADR-0028 异步执行 决策 4 |
-| Story-REVIEW-ASYNC-2 | AC2.5 | published 时 artifact 指向 completion marker 且判据 `native_check.ok && schema_version==pull_request_review_result_v1` | E2E artifact 存在 + 源码判据 | REQ-REVIEW-5, ADR-0028 异步执行 决策 3 |
+| Story-REVIEW-ASYNC-2 | AC2.5 | published 时 artifact 指向 completion marker 且判据 `cache.schema_version==="loopx_flow_review_cache_v1" && native_check.ok && result_payload.schema_version==="pull_request_review_result_v1"` 三条同时成立（缺 schema 的旧 v0 缓存不算完成） | E2E artifact 存在 + 源码判据 + 构造 v0 缓存断言非完成 | REQ-REVIEW-5, ADR-0028 异步执行 决策 3 |
 | Story-REVIEW-ASYNC-2 | AC2.6 | POSIX 边界写入 --help | `loopx-flow review --help` grep 边界文案 | ADR-0028 异步执行 决策 4 |
 | Story-REVIEW-ASYNC-3 | AC3.1 | --status 纯读不触发模型，聚合 job handle + `*.state.json` + pipeline.log tail + completion marker | E2E status 不调 codex + 输出含 stage 细节 | REQ-REVIEW-5, ADR-0028 异步执行 决策 5 |
 | Story-REVIEW-ASYNC-3 | AC3.2 | stalled 由 `running && now-updated_at>STALL_SECONDS` 派生显示 `stalled (resumable)`，不持久化 | 单测旧 updated_at + E2E stalled 注入 | REQ-REVIEW-5, ADR-0028 异步执行 决策 2 |
@@ -194,13 +193,13 @@ Out: 第二套阶段状态机、新超时语义、任务系统/外部平台写�
 
 ## 5. 依赖顺序
 
-PR#73 main 已合入 (REVIEW_TIMEOUT_MS / stage state / pipeline.log / heartbeat) → 本 Feature (PR-B) → PR-C ADR 落库。
+PR #73（REVIEW_TIMEOUT_MS / stage state / pipeline.log / heartbeat）→ PR #89（Stage 1 执行器 `spawnSync`→异步 `spawn`）→ #145（ADR-0028 / `REQ-REVIEW-5` / design §8.4 落 main）→ 本 Feature（Stage 2：`--async/--status/--resume` + 句柄 + detach + gc）。
 
 ## 6. 任务清单 (Tasks)
 
-- [ ] 【Story-REVIEW-ASYNC-2/3 计】t1: 阶段 1 架构决策落实 (`01-decisions.md`) + 产品正文 `ADR-0028 异步执行`/`REQ-REVIEW-5` — 已完成，待 Gate1 前 human 可审
-- [ ] 【全 AC 计】t2: 阶段 2 PRD slice + 红队 (`02-prd.md`) — 已完成
-- [ ] 【全 Story 计】t3: 阶段 3 stories 拆分 (`03-stories.md`) — 已完成，按独立可验证业务结果拆
+- [x] 【Story-REVIEW-ASYNC-2/3 计】t1: 阶段 1 架构决策落实 (`01-decisions.md`) + 产品正文 `ADR-0028 异步执行`/`REQ-REVIEW-5` — 已完成，Gate1 已批准（2026-12-02）
+- [x] 【全 AC 计】t2: 阶段 2 PRD slice + 红队 (`02-prd.md`) — 已完成
+- [x] 【全 Story 计】t3: 阶段 3 stories 拆分 (`03-stories.md`) — 已完成，按独立可验证业务结果拆
 - [ ] 【AC2.x/3.x/4.x 计】t4: 阶段 5 TDD 核心实现与单测 — bin/loopx-flow async/status/resume + authentic-review.js --job + lib/paths.js jobs/gc，delete-first，4 门禁
 - [ ] 【全 AC】t5: 阶段 6 check 收据 + evidence — `loopx-flow check` + `ingest-to-loopx-quality.js` → Receipt + 05-evidence.md，verify 零 Blocker
 - [ ] 【交付】t6: 阶段 7 预集成与 L2 审查 — `integrate` → `pr ready` → `review` formal，native template，carryover，P3 单次，cap 3
@@ -221,8 +220,8 @@ PR#73 main 已合入 (REVIEW_TIMEOUT_MS / stage state / pipeline.log / heartbeat
 
 ## 9. Gate1 前置检查清单（按 AGENTS.md 单一权威）
 
-- [ ] 01-decisions 存在、内容可审阅、未被否决（状态 PROPOSED/ACCEPTED 白名单，按 design §5）
-- [ ] 04-contract AC/Scope/Verification/依赖/REQ/ADR 齐，每 story id 在 AC 矩阵一行，至少一条 REQ/ADR 引用
-- [ ] 00-INDEX 视图与 04-contract一致
-- [ ] 无 untracked（`git status --porcelain` 空或仅本胶囊已 track），HEAD==origin/branch OPEN PR 存在（Gate1 需 PR 上 gate=1 评论）
-- [ ] loopx-workflow.config.json authorization_mode single_owner → accepted_by=JustinIanAI gate=1 评论验证
+- [x] 01-decisions 存在、内容可审阅、未被否决（批准后由 `approve` 落 `APPROVED BY HUMAN` 款）
+- [x] 04-contract AC/Scope/Verification/依赖/REQ/ADR 齐，每 story id 在 AC 矩阵一行，至少一条 REQ/ADR 引用
+- [x] 00-INDEX 视图与 04-contract一致
+- [x] 无 untracked，HEAD==origin/branch，OPEN PR #137 可读
+- [x] `authorization_mode=single_owner` → `accepted_by=JustinIanAI` 的 `gate=1` 评论 + SHA256 锁 + `user_gate`（`gate verify contract` GATE PASS）

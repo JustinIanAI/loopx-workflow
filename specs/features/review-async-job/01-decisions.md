@@ -84,4 +84,8 @@
 
 ## 9. 落款
 
-待 Gate1 人工授权后由 `loopx-flow approve contract` 命令写入 `APPROVED BY HUMAN` 落款（不作 Gate1 前置，按 ADR-0025 / #109 修复）。
+`APPROVED BY HUMAN` 落款由 `loopx-flow approve contract` 在 Gate1 人工授权通过后写入文首（不作 Gate1 前置，按 ADR-0025 / #109 修复）。
+
+## 10. 契约修订记录
+
+- **2026-12-02（第二次冻结）**：补全完成判据，把 `cache.schema_version === "loopx_flow_review_cache_v1"` 加入不变量与 AC2.5，与 `REQ-REVIEW-5`、design §8.4、ADR-0028 决策 3 及 `loadReviewArtifact` 对齐；同步修正「`spawnSync` 仍阻塞」的过时背景、§5 依赖顺序、单测存量的表述，并删除无调用方的 `reviewJobs?` 兼容别名。SHA 因此变化，Gate1 授权需重新签发。

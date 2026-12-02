@@ -8,13 +8,13 @@
 
 ## 1. 核心目标与用户旅程
 
-**背景**：当前 `bin/loopx-flow review` 同步阻塞，模型步骤 `spawnSync` 导致调用方盲等与误杀（#78），调用方退出则管线孤儿化，无作业句柄/可观测状态/可续跑能力。PR #73 已将 `REVIEW_TIMEOUT_MS/_MAX` 可调、分阶段 `<stage>.state.json`、detached 心跳、`retry_incomplete_previous`、结构化 `pipeline.log` 合入主干，但 `spawnSync` 仍阻塞。本 Feature 落实 ADR-0028 异步执行的产品行为，补齐异步执行模型：前置便宜校验同步完成，校验通过后落句柄、fork detached worker、立即返回；worker 复用同一套管线，仅在关键节点写句柄；完成标记沿用 `.loopx/cache/reviews/<pr>@<head>.json`；`--status` 纯读聚合既有 stage state；`--resume` 同 head 续跑；`gc` 清理 terminal expired 句柄。
+**背景**：`bin/loopx-flow review` 在调用方侧仍是「一次同步调用跑完整条管线」：调用方必须全程占用（单次真实评审约 23m30s，#78），被超时误杀或主动退出就留下孤儿管线，且没有作业句柄、没有可查询状态、没有可续跑入口。模型执行器本身已不是阻塞点——PR #89 已把执行器从 `spawnSync` 换成异步 `spawn`（`authentic-review.js:1740`），PR #73 已合入 `REVIEW_TIMEOUT_MS/_MAX`、分阶段 `<stage>.state.json`、detached 心跳、`retry_incomplete_previous` 与结构化 `pipeline.log`。本 Feature 落实 ADR-0028 异步执行的产品行为，补齐调用方侧的作业模型：前置便宜校验同步完成，校验通过后落句柄、fork detached worker、立即返回；worker 复用同一套管线，仅在关键节点写句柄；完成标记沿用 `.loopx/cache/reviews/<pr>@<head>.json`；`--status` 纯读聚合既有 stage state；`--resume` 同 head 续跑；`gc` 清理 terminal expired 句柄。
 
 **用户旅程**：
 1. 开发者 `loopx-flow review 77 --async` — 秒级返回句柄路径 `state=queued`，exit 0。
 2. 开发者关闭终端，worker 继续跑完：父退出不牵死子（detached + logFd 重定向 + unref）。
 3. 开发者 `loopx-flow review 77 --status` — 显示 `running phase=stage1 pid=... updated_at=...` 且阶段细节来自 `<stage>.state.json` 与 `pipeline.log`，纯读不触发模型。
-4. worker 完成：句柄 `published`，`artifact` 指向 `.loopx/cache/reviews/77@<head>.json`（`native_check.ok && result_payload.schema_version==pull_request_review_result_v1` 可信完成），任何调用方读此一文件即知完成。
+4. worker 完成：句柄 `published`，`artifact` 指向 `.loopx/cache/reviews/77@<head>.json`；可信完成要求三条同时成立（`cache.schema_version==="loopx_flow_review_cache_v1"`、`native_check.ok`、`result_payload.schema_version==="pull_request_review_result_v1"`），任何调用方读此一文件即知完成。
 5. 若卡死：`status` 派生 `stalled (resumable)`（`now-updated_at > REVIEW_JOB_STALL_SECONDS=900`），不持久化 stalled。
 6. 开发者 `loopx-flow review 77 --resume` — 可续跑时从 stage2/check 续跑，日志证明未重跑 stage1；head 漂移 fail-closed。
 7. 若 worker 崩溃：句柄 `failed` + `last_error`，不发布评论，stdout/stderr 全落 `log_file`。
@@ -23,7 +23,7 @@
 ## 2. 需求切片（REQ → 本 Feature 映射 + 验收证据）
 
 ### REQ-REVIEW-5（异步审查作业，承接 ADR-0028 异步执行 决策 1–7）
-- **切片**：`review --async/--status/--resume` 三种模式与默认同步路径；句柄 schema `loopx_flow_review_job_v1` 落 `.loopx/jobs/`；持久化状态仅 `queued/running/published/failed`，`stalled` 由读取方派生；完成判据只认 `.loopx/cache/reviews/<pr>@<head>.json`（`native_check.ok && result_payload.schema_version==pull_request_review_result_v1`）；detach 仅 POSIX 本机，`--help` 披露边界；`gc` 只清 terminal 且过期句柄。
+- **切片**：`review --async/--status/--resume` 三种模式与默认同步路径；句柄 schema `loopx_flow_review_job_v1` 落 `.loopx/jobs/`；持久化状态仅 `queued/running/published/failed`，`stalled` 由读取方派生；完成判据只认 `.loopx/cache/reviews/<pr>@<head>.json` 且 `cache.schema_version==="loopx_flow_review_cache_v1"`、`native_check.ok`、`result_payload.schema_version==="pull_request_review_result_v1"` 三条同时成立（缺 schema 的旧 v0 缓存视为 cache miss）；detach 仅 POSIX 本机，`--help` 披露边界；`gc` 只清 terminal 且过期句柄。
 - **证据**：单测句柄 schema/stall/resumable/gc；E2E 覆盖 async 秒级返回、父退出 worker 继续、status 纯读、resume 不重跑阶段 1、crash 不发布、全输出落 `log_file`。
 
 ### REQ-REVIEW-2（两阶段解耦 + 文件/stdin 契约）
@@ -32,7 +32,7 @@
 
 ### REQ-REVIEW-1（五段式报告契约）
 - **切片**：完成标记仍为 `persistReviewArtifact` 产物，`published` 才视为完成；报告结构不变。
-- **证据**：E2E 中 artifact 存在且 `native_check.ok && schema_version==pull_request_review_result_v1`；`--status` 不产报告，只报状态。
+- **证据**：E2E 中 artifact 存在且 `cache.schema_version==="loopx_flow_review_cache_v1" && native_check.ok && result_payload.schema_version==="pull_request_review_result_v1"`；构造 v0 缓存断言判为「未完成」；`--status` 不产报告，只报状态。
 
 ### REQ-FACADE-1 / REQ-FACADE-2 / REQ-CAPABILITY-1
 - **切片**：`bin/loopx-flow` 新增 `review --async/--status/--resume` 分支，`--help` 自含 Modes 与 POSIX 边界；能力探针 `loopx pr-review --help` 需含 `--check-merge-readiness --check-result --print-policy-revision`，`policy_revision` 来自 `agent_response_contract.review_execution_contract`。
@@ -87,7 +87,7 @@
 
 ## 5. 验证计划（Verification Plan）
 
-- 单测（`tests/unit/review-async-executor.test.js` 存量）：job handle schema v1 字段校验、resolveReviewJobsDir、gcReviewJobs terminal+expired、stalled 派生、resumable 判定、artifact 指向完成标记。
+- 单测（Stage 5 在 `tests/unit/review-async-executor.test.js` 新增；main 现有 187 行只覆盖 Stage 1 执行器）：job handle schema v1 字段校验、resolveReviewJobsDir、gcReviewJobs terminal+expired、stalled 派生、resumable 判定、artifact 指向完成标记（含 v0 缓存不算完成）。
 - 4 门禁：`npm run typecheck/lint/build/test`（test 至少覆盖新增 paths 函数）。
 - E2E（POSIX 本机）：fake `gh`（repo view / pr view with --jq handling / diff）、fake `loopx`（pr-review packet with review_template + agent_response_contract.policy_revision + check-result ok + merge-readiness ready + doctor json + --version）、fake `codex` sleep 产 review_body JSON。
   1. `loopx-flow review 77 --async` 秒级返回句柄 `.loopx/jobs/review-77@<head10>.json`，state=queued→running。
