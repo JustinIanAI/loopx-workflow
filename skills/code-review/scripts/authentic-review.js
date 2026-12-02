@@ -135,6 +135,35 @@ function loadReviewArtifact(pr, headOid, repoRoot) {
     return a;
   } catch (_) { return null; }
 }
+// ---------------------------------------------------------------------------
+// 异步作业句柄（ADR-0028 决策 1/2）：.loopx/jobs/review-<pr>@<head10>.json
+// 句柄只聚合既有阶段状态，不复制第二套状态机；stalled 不持久化。
+// ---------------------------------------------------------------------------
+function readJobHandle(jobPath) {
+  try {
+    return JSON.parse(fs.readFileSync(jobPath, 'utf8'));
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeJobHandle(jobPath, patch) {
+  const prev = readJobHandle(jobPath) || {};
+  const now = new Date().toISOString();
+  const next = { ...prev, ...patch, updated_at: now };
+  if (!next.schema_version) next.schema_version = 'loopx_flow_review_job_v1';
+  if (!next.started_at) next.started_at = now;
+  const tmp = `${jobPath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+  fs.renameSync(tmp, jobPath);
+  return next;
+}
+
+function installJobHooks(jobPath) {
+  global.__loopx_updateJobPhase = (phase, extra) => writeJobHandle(jobPath, { phase, ...(extra || {}) });
+  global.__loopx_updateJobState = (patch) => writeJobHandle(jobPath, patch || {});
+}
+
 // 列出某 PR 的全部评审 artifact（按 pr 数字前缀匹配），仅供 T3 节流计算"上次完整执行"时间；
 // 绝不用它跨 head 复用评审结果（那会把旧 head 的结论当作当前 head 发布）。
 function listReviewArtifactsForPr(pr, repoRoot) {
@@ -701,6 +730,7 @@ function parseArgs(argv) {
       if (!o.agentBin || String(o.agentBin).startsWith('--')) { console.error('[FAIL-CLOSED] --agent-bin 需要 codex 或 claude'); process.exit(1); }
     }
     else if (a === '--packet-file') o.packetFile = argv[++i];
+    else if (a === '--job') o.jobFile = argv[++i];
     else if (a === '--force-recheck') o.forceRecheck = true;
     else if (a === '--help' || a === '-h') o.help = true;
     else if (/^--(model|reasoning-effort)(=|$)/.test(a)) {
@@ -724,6 +754,7 @@ const REVIEW_CLI_HELP = [
   '                               允许: none|minimal|low|medium|high|xhigh|max|ultra',
   '                               codex: -c model_reasoning_effort=<level>；claude: --effort <level>',
   '  --agent-bin <codex|claude>   审查执行器，默认 codex（或 REVIEW_AGENT_BIN）',
+  '  --job <handle>               内部使用：以异步作业 worker 身份运行，关键节点回写句柄 phase/state（ADR-0028）',
   '',
   '空值、换行/空白/控制字符、非法 reasoning-effort 一律 Fail-Closed。',
   '传给 CLI 的是原始模型 ID；result.json 与 Reviewer 行的 declared_model 只保留产品家族名。',
@@ -2144,6 +2175,34 @@ async function main() {
     console.log(REVIEW_CLI_HELP);
     process.exit(0);
   }
+  // ADR-0028：worker 模式。句柄是唯一可观测面，任何退出路径都必须把状态落到
+  // failed/published，绝不留在 running（否则调用方只能靠 stalled 派生猜）。
+  let jobActive = false;
+  let jobPublished = false;
+  const jobPhase = (phase) => {
+    if (!jobActive) return;
+    try { global.__loopx_updateJobPhase(phase); } catch (_) { /* 句柄写失败不阻断审查本身 */ }
+  };
+  const jobPatch = (patch) => {
+    if (!jobActive) return;
+    try { global.__loopx_updateJobState(patch); } catch (_) { /* 同上 */ }
+  };
+  if (o.jobFile) {
+    jobActive = true;
+    installJobHooks(o.jobFile);
+    try {
+      writeJobHandle(o.jobFile, { state: 'running', pid: process.pid, phase: 'evidence', last_error: null });
+    } catch (err) {
+      console.error(`[BLOCKED] 无法写入作业句柄 ${o.jobFile}: ${err && err.message ? err.message : err}`);
+      process.exit(1);
+    }
+    process.on('exit', (code) => {
+      if (jobPublished) return;
+      try {
+        writeJobHandle(o.jobFile, { state: 'failed', last_error: `worker exited with code ${code}` });
+      } catch (_) { /* 退出路径尽力而为 */ }
+    });
+  }
   let runtimeSelection;
   try {
     const cliSelection = {};
@@ -2392,6 +2451,7 @@ async function main() {
   const primaryAgent = o.agentBin || process.env.REVIEW_AGENT_BIN || 'codex';
   const stage1PromptFile = writePromptArtifact(runDir, o.pr, headOid, prompt, 'stage1');
   console.log(`[i] 阶段 1 评审提示词已写入沙箱文件: ${stage1PromptFile} (通过 stdin 流式传入 ${primaryAgent})`);
+  jobPhase('stage1');
   const stage1Run = await runStageWithState({
     repoRoot,
     pr: o.pr,
@@ -2416,6 +2476,13 @@ async function main() {
   }
   if (stage1Run.resumed) console.log('[i] 阶段 1 命中同 head/同 prompt 状态，复用已完成输出（未重跑模型）。');
   if (stage1Run.salvaged) console.log('[i] 阶段 1 从部分输出中恢复出完整 JSON，按成功继续（详见 pipeline.log）。');
+  // 阶段 1 产物已落盘才允许续跑：句柄指向既有 pid 子目录，--resume 复用同一目录。
+  jobPatch({
+    phase: 'stage1',
+    resumable: true,
+    resume_from: 'stage2',
+    stage_state_dir: path.dirname(stageStatePath(repoRoot, o.pr, 'stage1')),
+  });
 
   const modelOut = acceptModelOutput(extractJson(agentRun.stdout));
   if (!modelOut) {
@@ -2515,6 +2582,7 @@ async function main() {
     });
     const stage2PromptFile = writePromptArtifact(runDir, o.pr, headOid, stage2Prompt, 'stage2');
     console.log(`[i] 阶段 2 证据对齐 (${unverifiedForStage2.length + unverifiedValidationCases.length} 项): ${stage2PromptFile}`);
+    jobPhase('stage2');
     const stage2Run = await runStageWithState({
       repoRoot,
       pr: o.pr,
@@ -2630,6 +2698,7 @@ async function main() {
   }
 
   // --- 6. INV2: head drift 复核 ---
+  jobPhase('check');
   let headNow;
   try { headNow = prView(o.repo, o.pr); } catch (e) { console.error(`[BLOCKED] ${e.message}`); process.exit(1); }
   if (headNow.headRefOid !== headOid) {
@@ -2745,6 +2814,7 @@ async function main() {
     }
     console.log('[✓] 原生五段式格式/声明校验通过（动机/思路/具体改动/风险/评价 + English verdict + Reviewer 行 + declaration）。');
     // 发布：完整管线默认直接 gh pr comment（与改造前一致）；REVIEW_UPSERT_PUBLISH=1 时走 upsert
+    jobPhase('publish');
     const useUpsert = process.env.REVIEW_UPSERT_PUBLISH === '1';
     const publishRes = publishReviewCommentUpsert({ repo: o.repo, pr: o.pr, headOid, body: reviewBody, useUpsert });
     persistReviewArtifact({
@@ -2754,6 +2824,18 @@ async function main() {
       resultPayload: finalResultPayload,
       repoRoot,
     });
+    // ADR-0028 决策 3：published 只在持久化成功后写，artifact 指向完成标记绝对路径。
+    if (jobActive) {
+      jobPublished = true;
+      jobPatch({
+        state: 'published',
+        phase: 'publish',
+        artifact: path.join(getReviewCacheDir(repoRoot), `${o.pr}@${String(headOid).toLowerCase()}.json`),
+        resumable: false,
+        resume_from: null,
+        last_error: null,
+      });
+    }
   }
 
   // --- 9. 可选：用胶囊重建 PR body ---
@@ -2828,6 +2910,8 @@ module.exports = {
   declaredModelFamily,
   resolveReviewerDeclaration,
   // 阶段状态 / 可观测性（单测直接驱动，生产路径由 main() 调用）
+  readJobHandle,
+  writeJobHandle,
   runStageWithState,
   readStageState,
   writeStageState,
