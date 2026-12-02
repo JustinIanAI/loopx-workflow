@@ -26,7 +26,7 @@
 loopx-flow todo sync <feature> [--dry-run] [--supersede <tid>] [--goal-id <gid>]
 ```
 
-它只做「合同 → Todo」的幂等投影，不改契约、不签授权、不推进阶段。`approve contract` 保持只读授权语义（`REQ-CHECKPOINT-1`）。
+**前置**：`04-contract.md` 必须已通过 Gate1 冻结——`Contract-Status: FROZEN & APPROVED`，且文件 SHA256 等于 Goal 锁定的 `contract_revision`（等价于先跑 `gate verify contract <feature>` 通过）。未冻结或未审批时一律非 0，不得从草稿契约注入 Todo。它只做「合同 → Todo」的幂等投影，不改契约、不签授权、不推进阶段；`approve contract` 保持只读授权语义（`REQ-CHECKPOINT-1`、`REQ-CONTRACT-LOCK-1`）。
 
 ### 决策 2：`operation_id` 是幂等键
 
@@ -37,6 +37,7 @@ operation_id = wf-sync:<feature>:<sha12>:<story>
 - `<sha12>` 是当前 `04-contract.md` 的 SHA256 前 12 位小写十六进制；
 - `<story>` 是 `03-stories.md` 中的 `Story-*` 标识；
 - 同一 `operation_id` 已存在时跳过，不重复 `todo add`、不改写既有 Todo；已 `done` 的 Todo 保留。
+- `todo list` 不投影 `operation_id`（LoopX 2.3.0 投影字段已核对），因此判重以 `loopx todo add --operation-id <op>` 的幂等重放为权威：返回 `already_exists=true` 即视为已注入、不再写入（LoopX 由该键确定性派生 `todo_id`，当前实现为 `todo_ + sha256(operation_id)[:24]`）。`--dry-run` 复用 `todo add --dry-run --operation-id <op>`，不自行实现第二套判重。禁止另建 `operation_id` 索引文件。
 
 ### 决策 3：`04-contract.md` Story 执行表 Schema
 
@@ -49,7 +50,10 @@ operation_id = wf-sync:<feature>:<sha12>:<story>
 - `Story ID` 必须在 `03-stories.md` 与 AC 矩阵中存在；
 - `Required Write Scope` 支持逗号分隔的多个仓库相对 glob，空值即 fail-closed；
 - `Depends On` 为空表示无依赖，否则为逗号分隔的 `Story-*`；
-- `Validation Command` 原样透传为 `--validation-command`，由 LoopX 在 `todo complete` 时执行。
+- **归属标识**：注入的 Todo 文本固定前缀 `[wf-sync:<feature>] `，`todo list` 投影的 `text` 即归属凭据；`--supersede` 只接受带该前缀的 Todo。
+- **依赖方向**：`Story-1 Depends On Story-2` 表示 Story-2 解锁 Story-1，对应注入 Story-2 时传 `--unblocks-todo-id <Story-1 的 todo_id>`；禁止反向绑定。
+- **注入顺序**：按依赖拓扑序注入，被依赖的 Story 必须先注入（否则目标 `todo_id` 不存在，缺依赖 fail-closed）；环依赖直接非 0。
+- `Validation Command` 由 LoopX 以 **无 shell** 方式执行：只接受单条 argv 安全的命令（如 `npm run lint`）；含 `&&`、`|`、重定向等 shell 元字符必须改用 `--validation-command-json` 或拆成单条命令，否则 LoopX 拒绝。
 
 ### 决策 4：隔离三元组与降级披露
 
@@ -61,24 +65,28 @@ operation_id = wf-sync:<feature>:<sha12>:<story>
 
 - 已 `done` 的旧 Todo 保留，不回写、不删除；
 - 处于进行中/待办的旧 Todo 一律阻断，列出 `tid` 并要求显式 `--supersede <tid>`；
-- `--supersede` 只接受同 feature、非 `done` 的 Todo，并写一条 supersede 审计（谁、何时、旧 `operation_id`、新 `operation_id`），**不删除历史**；未显式 supersede 时严禁静默改写或重新注入。
+- `--supersede` 只接受带 `[wf-sync:<feature>] ` 文本前缀且非 `done` 的 Todo，并**委托原生 `loopx todo supersede --goal-id <gid> --todo-id <tid> --reason wf-sync-drift --successor-todo-id <新 todo_id>`** 落审计：审计即 LoopX 的 `superseded_by` / `reason` 权威字段，编排层不写第二份账本；未显式 supersede 时严禁静默改写或重新注入。
 
 ### 决策 6：双层写范围基准（禁止同一把尺子）
 
 | 核验点 | diff 基准 | 允许范围 | 失败语义 |
 |---|---|---|---|
 | `todo done` | 本次 `claim` 基线到 `done` 的单任务增量 | 该 Todo 的 `required_write_scopes` | 越界 `FAILED`，Todo 保持未完成 |
-| `check` | `merge-base(origin/HEAD, HEAD)` 到工作区（已提交 + 未提交） | 本 Feature 所有已同步 Story 的 `required_write_scopes` 并集 ∪ `specs/features/<feature>/**` | 越界 `FAILED`，不写收据 |
+| `check` | `merge-base(resolve_change_quality_base_ref, HEAD)` 到**已提交 HEAD**（工作区必须干净，`.loopx/` 运行态除外） | 本 Feature 所有已同步 Story 的 `required_write_scopes` 并集 ∪ `specs/features/<feature>/**` | 越界 `FAILED`，不写收据 |
 
-并集里显式包含 `specs/features/<feature>/**`，因此 `05-evidence.md` 回写合法；单任务增量尺子保证多 Story 并行时不互相误杀。
+并集里显式包含 `specs/features/<feature>/**`，因此 `05-evidence.md` 回写合法；单任务增量尺子保证多 Story 并行时不互相误杀。`check` 与现有「脏树 fail-closed」一致，不存在「未提交改动」的基线。
 
 ### 决策 7：`--dry-run` 只读
 
-`--dry-run` 只执行 `todo list` 判重并打印将注入的 `operation_id`、scope 与依赖映射；零 `todo add`、零 supersede、零 registry 写入。
+`--dry-run` 只按决策 2 的确定性 `todo_id` 对 `todo list` 判重，并打印将注入的 `operation_id`、`todo_id`、scope 与依赖映射；零 `todo add`、零 supersede、零 registry 写入。
 
 ### 决策 8：失败即停与可重入
 
 无 `loopx`、无胶囊、无 Story 执行表、Story 缺 scope、`Depends On` 无法解析、漂移未显式 supersede、`todo add` 失败，均返回非 0。已注入部分必须靠 `operation_id` 幂等跳过实现可重入，不建第二套操作账本。
+
+### 决策 9：`todo done` 只做前置守卫，不改写 LoopX 结论
+
+单任务增量越界必须在调用 `loopx todo complete` **之前**非 0 中止；租约、完成状态与恢复指引仍以 LoopX 输出为唯一权威（`REQ-NATIVE-1`、`REQ-LEASE-1`）。编排器不得在 `done` 结果上做第二套判定、补偿或改写。
 
 ## 否决
 
@@ -87,12 +95,12 @@ operation_id = wf-sync:<feature>:<sha12>:<story>
 - **`todo done` 用全分支 diff 尺子**：多 Story 并行时互相误杀，`05-evidence.md` 回写自我死锁。
 - **`check` 用单任务增量尺子**：跨 Story 越界不可见，越界写范围静默通过。
 - **自动 supersede 在途 Todo**：静默改写正在执行的租约，破坏证据链。
-- **新建 `todo sync` 专属账本文件**：`operation_id` + `todo list` 已是权威判重来源。
+- **新建 `todo sync` 专属账本文件**：原生 `todo add --operation-id` 的幂等重放 + 确定性 `todo_id` 已是权威判重来源。
 
 ## 修订
 
 - **PRD**：`REQ-FACADE-1` 的 L0 命令面标注 `todo` 含 `sync` 子命令（W10 实现）；新增 `REQ-TODO-SYNC-1` 承载命令语义、Story 执行表、幂等/漂移与双层写范围基准。
-- **设计**：§3 命令表新增 `todo sync` 行；§3.1 L0 契约表新增该命令的五维契约；§4 阶段表 Stage 5 前置补 `todo sync`；§9 资产说明 `04-contract.md` 含 Story 执行表；§10 失败矩阵新增 4 行。
+- **设计**：§3 命令表新增 `todo sync` 行并在 `todo list/claim/done` 行补 `done` 的写范围守卫；§3.1 L0 契约表新增该命令的五维契约；§4 阶段表 Stage 5 前置补 `todo sync`；§9 资产说明 `04-contract.md` 含 Story 执行表；§10 失败矩阵新增 6 行。
 - **退役**：不删除既有命令；`cmd_feature` 的 `04-contract.md` 模板由 W10 一次性升级为含 Story 执行表（与旧夹具兼容），此前手工补表的胶囊在 `todo sync` 首次运行时按缺表 fail-closed。
 
 ## 不做什么
@@ -101,3 +109,4 @@ operation_id = wf-sync:<feature>:<sha12>:<story>
 - 不改 `todo claim` / `todo done` 的租约语义（沿用 [ADR-0015](0015-todo-managed-execution-and-capability-probe.md)）。
 - 不做跨仓库写范围、跨 Feature 并集或第三方任务系统同步。
 - 不引入任何外部平台 CLI/API/env。
+- 不修改 `AGENTS.md`、`skills/**` 与根 `README.md`：这些是行为指令/模板面，不属于 Docs-only 静态路径。W10 `#48` 合入时同步更新 `AGENTS.md` 阶段 5 与相关 Skill 文本，作为该次交付的显式剩余 gap。
