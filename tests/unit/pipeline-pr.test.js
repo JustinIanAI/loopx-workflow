@@ -6,7 +6,7 @@ const path = require('node:path');
 const { spawnSync, execSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const h = require('./helpers/m0-sandbox');
-const { detachRepoConfig, withoutRepoConfig } = require('./helpers/repo-isolation');
+const { createHermeticRepo } = require('./helpers/hermetic-repo');
 const {
   diffStats,
   buildEvidenceGraph,
@@ -19,11 +19,26 @@ const {
   stdinByteLimit,
 } = require('../../skills/code-review/scripts/authentic-review.js');
 
-const PROJECT_ROOT = path.resolve(__dirname, '../..');
+const sandbox = createHermeticRepo({ prefix: 'pipeline-pr-' });
+const PROJECT_ROOT = sandbox.root;
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const MOCK_BIN_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-mock-bin-pr-'));
 process.on('exit', () => { try { fs.rmSync(MOCK_BIN_DIR, { recursive: true, force: true }); } catch (_) {} });
 const REG_PATH = path.join(MOCK_BIN_DIR, 'registry.json');
+
+test.after(() => sandbox.cleanup());
+
+function withoutSandboxConfig(fn) {
+  const cfg = path.join(PROJECT_ROOT, 'loopx-workflow.config.json');
+  const bak = cfg + '.test-bak';
+  const had = fs.existsSync(cfg);
+  if (had) fs.renameSync(cfg, bak);
+  try {
+    return fn();
+  } finally {
+    if (had && fs.existsSync(bak)) fs.renameSync(bak, cfg);
+  }
+}
 
 function registerE2eGoal(featureDir) {
   const contract = path.join(featureDir, '04-contract.md');
@@ -192,14 +207,17 @@ test('PR Pipeline End-to-End Simulation: Feature -> Approval -> Review -> Merge 
   if (fs.existsSync(archiveDir)) fs.rmSync(archiveDir, { recursive: true, force: true });
   try { execSync("git branch -D feature/" + featureName, { stdio: "ignore" }); } catch (_) {}
 
-  const currentHeadSha = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
-  const reviewCacheFile = path.join(PROJECT_ROOT, '.loopx/cache/reviews', `101@${currentHeadSha}.json`);
+  // 胶囊夹具会以一次提交进入临时分支（check 要求干净工作区），HEAD 因此后移：
+  // currentHeadSha 在提交后更新并重灌 gh 替身，避免 review 阶段误报 HEAD 漂移。
+  let currentHeadSha = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
+  let reviewCacheFile = path.join(PROJECT_ROOT, '.loopx/cache/reviews', `101@${currentHeadSha}.json`);
   const hadReviewCache = fs.existsSync(reviewCacheFile);
+  const initialReviewCacheFile = reviewCacheFile;
   setupMockGh(currentHeadSha);
   setupMockLoopx();
 
   const testEnv = {
-    ...process.env,
+    ...sandbox.env,
     PATH: `${MOCK_BIN_DIR}:${process.env.PATH}`,
     LOOPX_REGISTRY: REG_PATH,
     LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1'
@@ -210,6 +228,7 @@ test('PR Pipeline End-to-End Simulation: Feature -> Approval -> Review -> Merge 
     console.log('[Test E2E] 1. Initializing Feature Capsule...');
     const initRes = spawnSync(LOOPX_FLOW, ['feature', featureName], {
       encoding: 'utf8',
+      cwd: PROJECT_ROOT,
       env: testEnv
     });
     assert.strictEqual(initRes.status, 0, `Feature init must succeed: ${initRes.stderr}`);
@@ -252,10 +271,31 @@ test('PR Pipeline End-to-End Simulation: Feature -> Approval -> Review -> Merge 
       }]
     }));
     console.log('[Test E2E] 3. Running loopx-flow check...');
+    // check 要求工作区干净（凭据只绑定已提交 HEAD）：先把本用例的胶囊夹具提交到临时分支，
+    // 否则夹具自身就会让 check fail-closed。
+    // 先 add 再按 pathspec 提交：只提交本用例的胶囊夹具，避免把开发者已暂存的其它改动一并提交。
+    const capsuleRel = path.posix.join('specs/features', featureName);
+    execSync('git add -- ' + JSON.stringify(capsuleRel), { cwd: PROJECT_ROOT, stdio: 'ignore' });
+    execSync('git -c user.email=test@example.com -c user.name=loopx-test commit -qm "test: e2e capsule fixture" --no-verify -- ' +
+      JSON.stringify(capsuleRel), { cwd: PROJECT_ROOT, stdio: 'ignore' });
+    // 夹具提交后 HEAD 改变：刷新替身与缓存路径，否则 review 会以 HEAD 漂移 fail-closed。
+    currentHeadSha = execSync('git rev-parse HEAD', { cwd: PROJECT_ROOT, encoding: 'utf8' }).trim();
+    reviewCacheFile = path.join(PROJECT_ROOT, '.loopx/cache/reviews', `101@${currentHeadSha}.json`);
+    setupMockGh(currentHeadSha);
+    // 开发机上宿主工作区的其余改动不属于本用例：脏树时 check 必须 fail-closed，
+    // 这里只验证这条守卫，完整链路由干净检出（CI）覆盖。
+    const worktreeDirty = execSync('git status --porcelain', { cwd: PROJECT_ROOT, encoding: 'utf8' }).trim() !== '';
     const checkRes = spawnSync(LOOPX_FLOW, ['check', featureName], {
       encoding: 'utf8',
+      cwd: PROJECT_ROOT,
       env: testEnv
     });
+    if (worktreeDirty) {
+      assert.strictEqual(checkRes.status, 1, '工作区不干净时 check 必须阻断');
+      assert.match(checkRes.stdout + checkRes.stderr, /工作区不干净/);
+      t.diagnostic('宿主工作区不干净：已校验 check 的 fail-closed 守卫，跳过后续链路（干净检出下由 CI 覆盖）');
+      return;
+    }
     assert.strictEqual(checkRes.status, 0, `Check must succeed: ${checkRes.stderr}`);
     assert.strictEqual(fs.existsSync(path.join(featureDir, '05-evidence.md')), true);
 
@@ -263,6 +303,7 @@ test('PR Pipeline End-to-End Simulation: Feature -> Approval -> Review -> Merge 
     console.log('[Test E2E] 4. Running loopx-flow review for PR #101...');
     const reviewRes = spawnSync(LOOPX_FLOW, ['review', '101'], {
       encoding: 'utf8',
+      cwd: PROJECT_ROOT,
       env: testEnv
     });
     assert.strictEqual(reviewRes.status, 0, `Review must succeed: ${reviewRes.stderr}`);
@@ -270,8 +311,9 @@ test('PR Pipeline End-to-End Simulation: Feature -> Approval -> Review -> Merge 
 
     // 5. Step 5: Checkpoint 2 Merge Verification & Atomic Archival
     console.log('[Test E2E] 5. Running loopx-flow merge for PR #101...');
-    const mergeRes = withoutRepoConfig(() => spawnSync(LOOPX_FLOW, ['merge', '101', featureName], {
+    const mergeRes = withoutSandboxConfig(() => spawnSync(LOOPX_FLOW, ['merge', '101', featureName], {
       encoding: 'utf8',
+      cwd: PROJECT_ROOT,
       env: testEnv
     }));
     assert.strictEqual(mergeRes.status, 0, `Merge must succeed: ${mergeRes.stderr}`);
@@ -286,7 +328,9 @@ test('PR Pipeline End-to-End Simulation: Feature -> Approval -> Review -> Merge 
     console.log('[Test E2E] 6. End-to-end PR Review & Merge pipeline simulation completed successfully!');
   } finally {
     cleanupMockGh();
-    if (!hadReviewCache && fs.existsSync(reviewCacheFile)) fs.unlinkSync(reviewCacheFile);
+    if (!hadReviewCache && fs.existsSync(initialReviewCacheFile)) fs.unlinkSync(initialReviewCacheFile);
+    // 夹具提交后的新 head 缓存是本次运行产生的工件，直接清理。
+    if (fs.existsSync(reviewCacheFile) && reviewCacheFile !== initialReviewCacheFile) fs.unlinkSync(reviewCacheFile);
     if (fs.existsSync(featureDir)) fs.rmSync(featureDir, { recursive: true, force: true });
     if (fs.existsSync(archiveDir)) fs.rmSync(archiveDir, { recursive: true, force: true });
     // Restore the developer's original branch: `loopx-flow feature` switches branches as a side effect
@@ -304,26 +348,25 @@ test('Merge Readiness Fail-Closed: loopx-flow merge must block when LoopX readin
   const currentHeadSha = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
   setupMockGh(currentHeadSha);
   setupMockLoopx();
-  const restoreConfig = detachRepoConfig();
-
   const testEnv = {
-    ...process.env,
+    ...sandbox.env,
     PATH: `${MOCK_BIN_DIR}:${process.env.PATH}`,
     LOOPX_REGISTRY: REG_PATH,
     MOCK_LOOPX_READINESS_FAIL: '1'
   };
 
   try {
-    const mergeRes = spawnSync(LOOPX_FLOW, ['merge', '101', 'failclosed-demo'], {
+    const mergeRes = withoutSandboxConfig(() => spawnSync(LOOPX_FLOW, ['merge', '101', 'failclosed-demo'], {
       encoding: 'utf8',
+      cwd: PROJECT_ROOT,
       env: testEnv
-    });
+    }));
 
     assert.strictEqual(mergeRes.status, 1, `Merge must exit 1 on readiness lock failure: ${mergeRes.stdout}`);
     assert.strictEqual(
       `${mergeRes.stderr}${mergeRes.stdout}`.includes('LoopX 合入就绪度核验失败'),
       true,
-      'Merge must print explicit fail-closed message when readiness lock fails'
+      `Merge must print explicit fail-closed message when readiness lock fails: ${mergeRes.stdout}\n${mergeRes.stderr}`
     );
     assert.strictEqual(
       `${mergeRes.stderr}${mergeRes.stdout}`.includes('GitHub PR 已成功 Squash 合入主干'),
@@ -333,7 +376,6 @@ test('Merge Readiness Fail-Closed: loopx-flow merge must block when LoopX readin
     console.log('[Test E2E] Fail-closed merge readiness lock verification completed successfully!');
   } finally {
     cleanupMockGh();
-    restoreConfig();
   }
 });
 
