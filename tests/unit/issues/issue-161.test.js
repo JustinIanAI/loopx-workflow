@@ -170,15 +170,23 @@ test('行内代码中的示例 marker 不得被解析为 report', () => {
   assert.strictEqual(rg.parseFindingsMarker(inline), null);
   assert.strictEqual(rg.extractReports([inline], pr).length, 0);
 
+  // 双反引号（``...``）同样是代码跨度，必须按反引号 run 长度配对识别。
+  const doubleWrapped = `说明：\`\`${example}\`\` 只是 marker 格式示例。`;
+  assert.strictEqual(rg.parseFindingsMarker(doubleWrapped), null);
+  assert.strictEqual(rg.extractReports([doubleWrapped], pr).length, 0);
+
   // 真实 marker 与行内示例共存时，只接受真实 marker。
   const real = markerBody({
     pr,
     head: 'a'.repeat(10),
     findings: [{ id: 'REAL', severity: 'P2', file: 'b.md', line: 2, summary: 'real' }],
   });
-  const reports = rg.extractReports([`${inline}\n\n${real}\nEnglish verdict: REQUEST_CHANGES\n`], pr);
+  const reports = rg.extractReports([`${inline}\n\n${doubleWrapped}\n\n${real}\nEnglish verdict: REQUEST_CHANGES\n`], pr);
   assert.strictEqual(reports.length, 1);
   assert.strictEqual(reports[0].findings[0].id, 'REAL');
+
+  // 未配对的孤立反引号按字面量处理，不能吞掉其后的真实 marker。
+  assert.strictEqual(rg.extractReports([`孤立反引号 \` 说明\n\n${real}`], pr).length, 1);
 });
 
 test('围栏示例不误伤其后的真实 marker；未闭合围栏保持 fail-closed', () => {
