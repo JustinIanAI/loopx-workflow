@@ -2475,7 +2475,8 @@ const p = process.env.REVIEW_JOB_PATH;
 let h = null;
 try { h = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_) { process.exit(0); }
 if (!h) process.exit(0);
-h.pid = Number(process.env.REVIEW_JOB_PID) || null;
+const pid = Number(process.env.REVIEW_JOB_PID);
+h.pid = Number.isFinite(pid) && pid > 0 ? pid : null;
 h.updated_at = new Date().toISOString();
 const tmp = `${p}.${process.pid}.tmp`;
 fs.writeFileSync(tmp, JSON.stringify(h, null, 2) + "\n");
@@ -2503,7 +2504,7 @@ const writeClaim = () => {
 fs.mkdirSync(path.dirname(p), { recursive: true });
 let cur = null;
 try { cur = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_) {}
-if (cur && cur.pid) {
+if (cur && Number(cur.pid) > 0) {
   let alive = true;
   try { process.kill(Number(cur.pid), 0); } catch (_) { alive = false; }
   const started = Date.parse(cur.started_at || "");
@@ -2530,7 +2531,7 @@ review_job_alive_pid() {
 const fs = require("fs");
 let h = {};
 try { h = JSON.parse(fs.readFileSync(process.env.REVIEW_JOB_PATH, "utf8")); } catch (_) { process.exit(0); }
-if (!h || !h.pid) process.exit(0);
+if (!h || !h.pid || Number(h.pid) <= 0) process.exit(0);
 if (h.state !== "queued" && h.state !== "running") process.exit(0);
 try { process.kill(Number(h.pid), 0); } catch (_) { process.exit(0); }
 process.stdout.write(String(h.pid));
@@ -2850,7 +2851,8 @@ HELPTXT
                 fi
             fi
             # 显式新起作业：允许把上一次的终态（published/failed）重置为 queued
-            REVIEW_JOB_FORCE=1 review_job_write "$job_path" queued evidence "$pr_id" "$head_oid" "$logf" || exit 1
+            REVIEW_JOB_FORCE=1 review_job_write "$job_path" queued evidence "$pr_id" "$head_oid" "$logf" \
+                '{"artifact":null,"last_error":null,"resumable":false,"resume_from":null}' || exit 1
             if ! job_pid="$(review_async_spawn "$job_path" "${args[@]}" --job "$job_path")"; then
                 review_job_release_claim "$job_path"
                 review_job_write "$job_path" failed evidence "$pr_id" "$head_oid" "$logf" \
@@ -2905,7 +2907,8 @@ process.stdout.write(String(h.resume_from || "stage2"));
             echo -e "${RED}[-] [FAIL-CLOSED] 续跑前置未满足（HEAD DRIFT / 不可续跑 / 阶段1产物缺失）${NC}" >&2
             exit 1
         fi
-        REVIEW_JOB_FORCE=1 review_job_write "$job_path" queued "$job_check" "$pr_id" "$head_oid" "$logf" || exit 1
+        REVIEW_JOB_FORCE=1 review_job_write "$job_path" queued "$job_check" "$pr_id" "$head_oid" "$logf" \
+            '{"artifact":null,"last_error":null}' || exit 1
         if ! job_pid="$(review_async_spawn "$job_path" "${args[@]}" --job "$job_path")"; then
             review_job_release_claim "$job_path"
             review_job_write "$job_path" failed "$job_check" "$pr_id" "$head_oid" "$logf" \
