@@ -18,10 +18,17 @@
  *   4. Negative fail-closed behavior: missing `--output-dir`, unknown arguments,
  *      `--output-dir` inside the disposable sandbox, and a dirty source workspace
  *      all exit non-zero without leaving sandbox residue.
- *   5. Proof binding (ADR-0011 decision 5): `scope_fingerprint` / `source_dirty` /
- *      `contract_revision` are present (content-addressed, stable across
- *      squash/merge), and `overall_status` is derived from steps (missing
- *      `loopx 2.3.x` can never report `passed`).
+ *   5. Proof binding (ADR-0011 decision 5): `scope_fingerprint` /
+ *      `scope_manifest` / `bound_head` / `bound_tree` / `source_dirty` /
+ *      `contract_revision` are present. The durable recorded side is the
+ *      content-addressed `scope_manifest` (survives squash merges without any
+ *      historical git object); `bound_head`/`bound_tree` are audit-only.
+ *      `overall_status` is derived from steps (missing `loopx 2.3.x` can never
+ *      report `passed`).
+ *      The freshness guard is manifest-bound (`test 7`) with `contract_revision`
+ *      as a hard red criterion, and `npm run prove:freshness` is the
+ *      delivery-time command (TRE-174 SCOPE-WIDE layered gate, TRE-185 durable
+ *      binding).
  *   6. Coverage split (PR #75 R8): the Gate 1 steps (3/4) run on the Contract
  *      Fake and must stay `passed` even when the host has no real loopx; only
  *      the real-loopx canary may degrade. An ad-hoc in-repo `--output-dir` is
@@ -38,6 +45,7 @@ const { spawnSync } = require('node:child_process');
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const HARNESS_DIR = path.join(PROJECT_ROOT, 'skills/verification-harness');
 const PROVE_SCRIPT = path.join(HARNESS_DIR, 'scripts/prove-cli-surface.js');
+const FRESHNESS_SCRIPT = path.join(PROJECT_ROOT, 'scripts/prove-freshness.js');
 const PROVE_MODULE = require(PROVE_SCRIPT);
 // Archive-aware proof locations: `loopx-flow merge` moves the capsule from
 // specs/features/<feature> to specs/archive/<feature>. Both are hard-coded
@@ -115,18 +123,42 @@ function outsideProofDirtyCount() {
 // tree (e.g. a PR head and its squash/merge result) yield an identical fingerprint,
 // while any real source change yields a different one (B1).
 //
+// `rev` defaults to HEAD but is parameterized (TRE-174) so the tree-bound
+// freshness guard can recompute a Proof's recorded `bound_head` tree instead of
+// the current working tree.
+//
 // H2 semantics are hard-coded here too (never imported from the module under
 // test): the fingerprint scope excludes the proof artifacts directory, everything
 // under `docs/**`, and every Markdown file. The contract `04-contract.md` is
 // bound separately by `contract_revision`, so a pure docs/non-contract-md change
 // must NOT invalidate code evidence.
-function independentScopeFingerprint(root) {
-  const emptyTree = spawnSync('git', ['-C', root, 'hash-object', '-t', 'tree', '/dev/null'], { encoding: 'utf8' });
+function independentScopeFingerprint(root, rev = 'HEAD', env) {
+  const emptyTree = spawnSync('git', ['-C', root, 'hash-object', '-t', 'tree', '/dev/null'], { encoding: 'utf8', ...(env ? { env } : {}) });
   assert.strictEqual(emptyTree.status, 0, `git hash-object empty tree failed: ${emptyTree.stderr}`);
   const emptyTreeSha = emptyTree.stdout.trim();
-  const diffRes = spawnSync('git', ['-C', root, 'diff', '--no-color', '--binary', emptyTreeSha, 'HEAD', '--', '.', ...PROOF_ARTIFACTS_DIRS.map((rel) => `:(exclude)${rel}`), ':(exclude)docs/**', ':(exclude)*.md'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const diffRes = spawnSync('git', ['-C', root, 'diff', '--no-color', '--binary', emptyTreeSha, rev, '--', '.', ...PROOF_ARTIFACTS_DIRS.map((rel) => `:(exclude)${rel}`), ':(exclude)docs/**', ':(exclude)*.md'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...(env ? { env } : {}) });
   assert.strictEqual(diffRes.status, 0, 'independent git diff must succeed');
   return crypto.createHash('sha256').update(diffRes.stdout, 'utf8').digest('hex');
+}
+
+// Independent Oracle for the scope MANIFEST (TRE-185): the same empty-tree
+// `git diff --raw` the production recording side uses, but hard-coded here with
+// the test's own pathspec constants so the guard never re-derives its scope from
+// the module it verifies.
+function independentScopeManifest(root, rev = 'HEAD') {
+  const emptyTree = spawnSync('git', ['-C', root, 'hash-object', '-t', 'tree', '/dev/null'], { encoding: 'utf8' });
+  assert.strictEqual(emptyTree.status, 0, `git hash-object empty tree failed: ${emptyTree.stderr}`);
+  const res = spawnSync('git', ['-C', root, 'diff', '--raw', '-z', '--no-abbrev', '--no-color', emptyTree.stdout.trim(), rev, '--', '.', ...PROOF_ARTIFACTS_DIRS.map((rel) => `:(exclude)${rel}`), ':(exclude)docs/**', ':(exclude)*.md'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  assert.strictEqual(res.status, 0, `independent raw diff failed: ${res.stderr}`);
+  const fields = res.stdout.split('\0');
+  const entries = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    if (!fields[i]) break;
+    const meta = fields[i].slice(1).split(' ');
+    entries.push({ path: fields[i + 1], mode: meta[1], blob: meta[3] });
+  }
+  entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return entries;
 }
 
 function commitAll(root, message) {
@@ -153,6 +185,82 @@ function prepareSourceCopy(scratchRoot) {
   git(root, ['add', '-A']);
   git(root, ['commit', '-qm', 'chore: source copy baseline']);
   return root;
+}
+
+// Real delivery shape of a Proof (TRE-185 / F1 regression fixture): a feature
+// branch commits the source change and THEN the Proof, the PR is squash-merged
+// onto `main` (one new commit, the Proof commit's tree, the branch commits
+// discarded), and the result is cloned with `--no-local` so ONLY reachable
+// objects exist. In that clone neither `bound_head` nor `bound_tree` can be
+// resolved — exactly the state `main` is in after `loopx-flow merge`, and the
+// state the pre-TRE-185 guard got wrong.
+function makeSquashMergedProofFixture(prefix) {
+  const scratchRoot = makeScratch(prefix);
+  const origin = path.join(scratchRoot, 'origin-repo');
+  const proofsRel = `specs/archive/${FEATURE_NAME}/proofs`;
+  const contractRel = `specs/archive/${FEATURE_NAME}/04-contract.md`;
+  fs.mkdirSync(path.join(origin, 'lib'), { recursive: true });
+  fs.mkdirSync(path.join(origin, 'bin'), { recursive: true });
+  fs.mkdirSync(path.join(origin, proofsRel), { recursive: true });
+  fs.writeFileSync(path.join(origin, 'lib/paths.js'), 'module.exports = 1;\n');
+  fs.writeFileSync(path.join(origin, 'bin/run.sh'), '#!/usr/bin/env bash\necho run\n');
+  fs.writeFileSync(path.join(origin, contractRel), '# Contract: fixture\n');
+  git(origin, ['init', '-q', '-b', 'main']);
+  git(origin, ['config', 'user.email', 'squash-fixture@example.com']);
+  git(origin, ['config', 'user.name', 'squash-fixture']);
+  git(origin, ['config', 'commit.gpgsign', 'false']);
+  const mainBase = commitAll(origin, 'chore: main baseline');
+
+  // Feature branch: source change, then the Proof as a TRACKED file one commit
+  // later. That ordering is the structural cause of F1: the tree the Proof
+  // fingerprints can never be the tree that carries it.
+  git(origin, ['checkout', '-q', '-b', 'feature/proof']);
+  fs.writeFileSync(path.join(origin, 'lib/paths.js'), 'module.exports = 2;\n');
+  const proofBase = commitAll(origin, 'feat: change source scope');
+  const proofTree = git(origin, ['rev-parse', 'HEAD^{tree}']);
+  const manifest = PROVE_MODULE.scopeManifestFromRev(origin, PROVE_MODULE.proofScopeRels(FEATURE_NAME), proofBase);
+  assert.ok(Array.isArray(manifest) && manifest.length > 0, 'fixture Proof must record a real scope manifest');
+  const proof = {
+    schema_version: 'loopx_verification_harness_proof_v1',
+    scope_manifest_schema: PROVE_MODULE.SCOPE_MANIFEST_SCHEMA,
+    bound_head: proofBase,
+    bound_tree: proofTree,
+    scope_fingerprint: independentScopeFingerprint(origin, proofBase),
+    scope_manifest: manifest,
+    contract_revision: sha256File(path.join(origin, contractRel)),
+  };
+  const proofRel = `${proofsRel}/cli-surface-proof.json`;
+  fs.writeFileSync(path.join(origin, proofRel), `${JSON.stringify(proof, null, 2)}\n`);
+  const proofCommit = commitAll(origin, 'chore(verification-harness): refresh Proof');
+
+  // Squash merge: a new commit carrying the Proof commit's tree, parented on the
+  // pre-PR main so the branch commits are dropped; then delete the branch ref so
+  // they are unreachable.
+  git(origin, ['checkout', '-q', 'main']);
+  const squashCommit = git(origin, ['commit-tree', git(origin, ['rev-parse', `${proofCommit}^{tree}`]), '-p', mainBase, '-m', 'squash merge of feature/proof']);
+  git(origin, ['reset', '--hard', '-q', squashCommit]);
+  git(origin, ['branch', '-D', 'feature/proof']);
+
+  const fresh = path.join(scratchRoot, 'fresh-clone');
+  const clone = spawnSync('git', ['clone', '--no-local', '--quiet', origin, fresh], { encoding: 'utf8' });
+  assert.strictEqual(clone.status, 0, `fresh clone must succeed: ${clone.stderr}`);
+  git(fresh, ['config', 'user.email', 'squash-fixture@example.com']);
+  git(fresh, ['config', 'user.name', 'squash-fixture']);
+  git(fresh, ['config', 'commit.gpgsign', 'false']);
+
+  return {
+    scratchRoot,
+    origin,
+    fresh,
+    mainBase,
+    proofBase,
+    proofTree,
+    proofCommit,
+    squashCommit,
+    proof,
+    proofRel,
+    proofPath: path.join(fresh, proofRel),
+  };
 }
 
 test('1. Upstream pstack@0.15.46 R0 files & MIT LICENSE match verbatim SHA-256 with zero git/cache residue', () => {
@@ -482,6 +590,14 @@ test('6. Dirty source workspace fails closed; source binding matches the exact c
   const proof = JSON.parse(fs.readFileSync(path.join(cleanOut, 'cli-surface-proof.json'), 'utf8'));
   assert.ok(isHex64(proof.scope_fingerprint), 'Clean source copy Proof must bind a content-addressed scope_fingerprint');
   assert.strictEqual(proof.scope_fingerprint, PROVE_MODULE.sourceScopeFingerprint(sourceRoot), 'scope_fingerprint must bind the content-addressed source scope');
+  // D1 (TRE-174): the Proof records the exact commit whose tree it projects, so
+  // freshness is judged against that tree rather than whatever HEAD becomes.
+  assert.match(
+    typeof proof.bound_head === 'string' ? proof.bound_head : '',
+    /^[0-9a-f]{40,64}$/,
+    'Clean source copy Proof must record a full bound_head commit SHA'
+  );
+  assert.strictEqual(proof.bound_head, git(sourceRoot, ['rev-parse', 'HEAD']), 'bound_head must be the commit Prove ran on');
   assert.strictEqual(proof.source_dirty, false);
 
   const loopxFlowPath = path.join(sourceRoot, 'bin/loopx-flow');
@@ -500,7 +616,7 @@ test('6. Dirty source workspace fails closed; source binding matches the exact c
   assert.deepStrictEqual(residue, [], 'Dirty workspace rejection must not create sandbox residue');
 });
 
-test('7. Freshness guard: committed Proof binds to the content-addressed scope_fingerprint (independent Oracle)', (t) => {
+test('7. Freshness guard: committed Proof is self-consistent with its scope_manifest (independent Oracle) and contract-bound (hard red)', (t) => {
   const proofPath = path.join(PROJECT_ROOT, PROOF_ARTIFACTS_DIR, 'cli-surface-proof.json');
   assert.strictEqual(fs.existsSync(proofPath), true, 'Committed Proof JSON must exist');
 
@@ -520,18 +636,79 @@ test('7. Freshness guard: committed Proof binds to the content-addressed scope_f
 
   const committed = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
 
-  // Independent Oracle (P4): recompute the content-addressed scope_fingerprint
-  // with raw `git` + `crypto` (empty-tree baseline), WITHOUT going through
-  // PROVE_MODULE.sourceScopeFingerprint. If the production binding definition
-  // were wrong (wrong pathspec, wrong baseline), this independent recomputation
-  // would disagree with the committed Proof and redden the guard.
-  const fingerprint = independentScopeFingerprint(PROJECT_ROOT);
+  // D1/D2 (TRE-174) + TRE-185: the recorded side of freshness is the Proof's own
+  // `scope_manifest` — a content-addressed list of every source-scope path. It is
+  // the ONLY authority here: `bound_head`/`bound_tree` are dropped from `main` by
+  // the squash merge that lands the Proof (the Proof file itself is committed one
+  // commit AFTER the tree it fingerprints), so a guard that resolves them reddens
+  // `main` forever. A missing/malformed manifest stays fail-closed.
+  assert.strictEqual(committed.scope_manifest_schema, PROVE_MODULE.SCOPE_MANIFEST_SCHEMA, 'committed Proof must declare the scope_manifest schema');
+  assert.ok(Array.isArray(committed.scope_manifest) && committed.scope_manifest.length > 0, 'committed Proof must record a non-empty scope_manifest; rerun prove-cli-surface and commit the new artifact');
+  let previousPath = null;
+  for (const entry of committed.scope_manifest) {
+    assert.deepStrictEqual(Object.keys(entry).sort(), ['blob', 'mode', 'path'], 'each scope_manifest entry must be exactly { path, mode, blob }');
+    assert.match(entry.mode, /^(100644|100755|120000|160000)$/, `scope_manifest mode must be a git file mode (got ${entry.mode})`);
+    assert.match(entry.blob, /^[0-9a-f]{40,64}$/, `scope_manifest blob must be a full object id (got ${entry.blob})`);
+    assert.ok(!entry.path.startsWith('/') && !entry.path.includes('\\') && !entry.path.split('/').includes('..'), `scope_manifest path must be repository-relative (got ${entry.path})`);
+    assert.ok(previousPath === null || previousPath < entry.path, `scope_manifest must be sorted by path (${previousPath} then ${entry.path})`);
+    previousPath = entry.path;
+  }
+
+  // F4 cross-check: whenever the recorded commit still exists locally, the
+  // manifest must describe EXACTLY that commit's scope tree, and the audit-only
+  // `bound_tree` must be that commit's root tree. An internally inconsistent
+  // binding is never accepted. After a squash merge `bound_head` is absent, which
+  // is the whole reason the manifest exists — the manifest alone then carries the
+  // recording side.
+  const boundHead = committed.bound_head;
+  const boundHeadResolvable = typeof boundHead === 'string' && /^[0-9a-f]{40,64}$/.test(boundHead)
+    && spawnSync('git', ['-C', PROJECT_ROOT, 'rev-parse', '--verify', '--quiet', `${boundHead}^{commit}`], { encoding: 'utf8' }).status === 0;
+  if (boundHeadResolvable) {
+    assert.deepStrictEqual(
+      committed.scope_manifest,
+      independentScopeManifest(PROJECT_ROOT, boundHead),
+      'scope_manifest must equal the source scope of its bound_head commit'
+    );
+    assert.strictEqual(
+      committed.bound_tree,
+      git(PROJECT_ROOT, ['rev-parse', `${boundHead}^{tree}`]),
+      'recorded bound_tree must be the root tree of bound_head (audit field; not a freshness authority)'
+    );
+  }
+
+  // Independent Oracle (P4): rebuild the recorded scope tree from the manifest
+  // with the shared production helper, then recompute the content-addressed
+  // scope_fingerprint with raw `git` + `crypto` (empty-tree baseline). This is a
+  // real recomputation of the RECORDED scope, not a field comparison: an edited
+  // `scope_fingerprint` (mutation A), a manifest blob pointing at other content
+  // (mutation C), or a wrong pathspec/baseline in the production definition all
+  // disagree here.
+  const rebuilt = PROVE_MODULE.buildScopeTreeFromManifest(PROJECT_ROOT, committed.scope_manifest);
+  assert.ok(rebuilt.ok, `scope_manifest must rebuild into a scope-only tree: ${rebuilt.error || ''}`);
+  let fingerprint;
+  try {
+    fingerprint = independentScopeFingerprint(PROJECT_ROOT, rebuilt.tree, rebuilt.env);
+  } finally {
+    rebuilt.cleanup();
+  }
 
   const contractPath = path.join(capsuleDirFor(PROJECT_ROOT), '04-contract.md');
   const contractRevision = crypto.createHash('sha256').update(fs.readFileSync(contractPath)).digest('hex');
 
-  assert.strictEqual(committed.scope_fingerprint, fingerprint, 'committed Proof scope_fingerprint is stale (independent Oracle mismatch); rerun prove-cli-surface and commit the new artifact');
-  assert.strictEqual(committed.contract_revision, contractRevision, 'committed Proof contract_revision is stale (independent Oracle mismatch); rerun prove-cli-surface and commit the new artifact');
+  assert.strictEqual(
+    committed.scope_fingerprint,
+    fingerprint,
+    'committed Proof scope_fingerprint does not match its own scope_manifest (tampered, or projected from a different tree); rerun prove-cli-surface and commit the new artifact'
+  );
+  // HARD RED (never softened by manifest self-consistency): the Proof must bind
+  // the CURRENT contract bytes. The contract lives in the repository, so this
+  // comparison is deterministic and independent of unrelated source drift. Archive
+  // dual resolution is already applied by capsuleDirFor().
+  assert.strictEqual(
+    committed.contract_revision,
+    contractRevision,
+    'committed Proof contract_revision is stale (independent Oracle mismatch); rerun prove-cli-surface and commit the new artifact'
+  );
 });
 
 test('8. Installed-but-unsupported loopx version reports verified_unreachable (never "not installed")', (t) => {
@@ -591,7 +768,13 @@ test('10. Ad-hoc in-repo --output-dir re-run is idempotent (untracked Proof neve
   }
 
   const scratchRoot = makeScratch('vh-prove-adhoc-');
-  const adHocOutDir = path.join(PROJECT_ROOT, 'specs/features/verification-harness', `.adhoc-proof-${process.pid}-${Date.now()}`);
+  // D7 (TRE-174): the old hard-coded `specs/features/verification-harness/.adhoc-proof-*`
+  // location pointed at a capsule directory that no longer exists on `main` (the
+  // capsule is archived). Keep the in-repo premise under test (that is the
+  // PR #75 risk-4 behavior), but allocate a unique disposable directory with
+  // mkdtempSync and always remove it in the `finally` below.
+  const adHocOutDir = fs.mkdtempSync(path.join(PROJECT_ROOT, '.adhoc-proof-'));
+  tempDirs.push(adHocOutDir);
   const env = {
     ...process.env,
     LOOPX_TMP_DIR: path.join(scratchRoot, 'loopx-tmp'),
@@ -623,7 +806,7 @@ test('10. Ad-hoc in-repo --output-dir re-run is idempotent (untracked Proof neve
   assert.strictEqual(fs.existsSync(adHocOutDir), false, 'ad-hoc output dir must be cleaned up by the test');
 });
 
-test('9. Freshness guard survives squash/merge (content-addressed scope_fingerprint, no false positive)', () => {
+test('9. Freshness guard survives squash/merge and unrelated source drift (content-addressed binding, no false positive)', () => {
   const scratchRoot = makeScratch('vh-prove-squash-');
   const sourceRoot = prepareSourceCopy(scratchRoot);
   const sourceScript = path.join(sourceRoot, 'skills/verification-harness/scripts/prove-cli-surface.js');
@@ -667,6 +850,27 @@ test('9. Freshness guard survives squash/merge (content-addressed scope_fingerpr
     committedFingerprint,
     'scope_fingerprint must be stable across squash/merge (content-addressed, not commit-SHA)'
   );
+
+  // 4. SCOPE-WIDE layered gate (TRE-174): an UNRELATED source commit landing after
+  //    the Proof was generated must NOT redden the recorded-scope guard either. The
+  //    Proof still describes its own `bound_head` tree, so recomputing THAT tree
+  //    stays identical; the current HEAD tree genuinely drifted, which is exactly
+  //    what `npm run prove:freshness` reports as [STALE] at delivery time.
+  const boundHead = proof.bound_head;
+  assert.match(typeof boundHead === 'string' ? boundHead : '', /^[0-9a-f]{40,64}$/, 'Proof must record bound_head');
+  fs.appendFileSync(path.join(sourceRoot, 'lib/paths.js'), '\n// unrelated source drift after Prove\n');
+  commitAll(sourceRoot, 'feat: unrelated source change after Prove');
+  assert.strictEqual(
+    independentScopeFingerprint(sourceRoot, boundHead),
+    committedFingerprint,
+    'the Proof must stay self-consistent with its own bound_head tree after unrelated drift'
+  );
+  assert.notStrictEqual(
+    independentScopeFingerprint(sourceRoot),
+    committedFingerprint,
+    'the current HEAD tree must really differ, otherwise the drift regression above is vacuous'
+  );
+  assert.notStrictEqual(git(sourceRoot, ['rev-parse', 'HEAD']), boundHead, 'the drift commit must not be the bound_head');
 });
 
 // ── Stage A-R9 regressions ──────────────────────────────────────────────────
@@ -910,3 +1114,203 @@ test('18. Step 4 covers ADR-0019 headless single_owner gate=1 authorization (no 
   assert.match(text, /independent/u, 'step 4 must keep the independent second-principal path');
 });
 
+// D3 (TRE-174 SCOPE-WIDE layered gate): `npm run prove:freshness` is the
+// delivery-time / scheduled-main freshness gate. It recomputes BOTH sides with
+// bare git — the recorded `scope_fingerprint` field is never trusted on its own —
+// and maps the outcome to exit 0 (fresh) / 1 ([STALE] + both heads) / 2
+// (indeterminate, fail-closed). An unset or tampered binding must never read fresh.
+test('19. prove:freshness: fresh=0, stale=1 (+[STALE] +both heads), missing/tampered/unresolvable binding=2', () => {
+  const scratchRoot = makeScratch('vh-prove-freshness-');
+  const repo = path.join(scratchRoot, 'repo');
+  const proofsDir = path.join(repo, 'specs/archive/verification-harness/proofs');
+  fs.mkdirSync(path.join(repo, 'lib'), { recursive: true });
+  fs.mkdirSync(proofsDir, { recursive: true });
+  fs.writeFileSync(path.join(repo, 'lib/paths.js'), 'module.exports = 1;\n');
+  fs.writeFileSync(path.join(repo, 'specs/archive/verification-harness/04-contract.md'), '# Contract: fixture\n');
+  git(repo, ['init', '-q', '-b', 'main']);
+  git(repo, ['config', 'user.email', 'prove-freshness@example.com']);
+  git(repo, ['config', 'user.name', 'prove-freshness']);
+  git(repo, ['config', 'commit.gpgsign', 'false']);
+  const headA = commitAll(repo, 'chore: freshness fixture baseline');
+  const baselineTree = git(repo, ['rev-parse', 'HEAD^{tree}']);
+
+  const proofPath = path.join(proofsDir, 'cli-surface-proof.json');
+  const scopeRels = PROVE_MODULE.proofScopeRels(FEATURE_NAME);
+  const manifestA = PROVE_MODULE.scopeManifestFromRev(repo, scopeRels, headA);
+  assert.ok(Array.isArray(manifestA) && manifestA.length > 0, 'fixture manifest must be non-empty');
+  const writeProof = (overrides = {}) => {
+    const proof = {
+      schema_version: 'loopx_verification_harness_proof_v1',
+      scope_manifest_schema: PROVE_MODULE.SCOPE_MANIFEST_SCHEMA,
+      bound_head: headA,
+      bound_tree: baselineTree,
+      scope_fingerprint: independentScopeFingerprint(repo, headA),
+      scope_manifest: manifestA,
+      contract_revision: sha256File(path.join(repo, 'specs/archive/verification-harness/04-contract.md')),
+      ...overrides,
+    };
+    fs.writeFileSync(proofPath, `${JSON.stringify(proof, null, 2)}\n`);
+  };
+  const run = () => spawnSync(process.execPath, [FRESHNESS_SCRIPT], { cwd: repo, encoding: 'utf8', timeout: 60000 });
+
+  // 1. Fresh: the recorded manifest and HEAD describe the same scope content.
+  writeProof();
+  const fresh = run();
+  assert.strictEqual(fresh.status, 0, `fresh Proof must exit 0 (status=${fresh.status}):\n${fresh.stdout}\n${fresh.stderr}`);
+  assert.match(fresh.stdout, /\[FRESH\]/, 'fresh run must report [FRESH]');
+  assert.ok(fresh.stdout.includes(headA), 'fresh run must print the bound/current head');
+
+  // 2. Tampered recorded fingerprint: not "stale", indeterminate (exit 2).
+  writeProof({ scope_fingerprint: 'f'.repeat(64) });
+  const tampered = run();
+  assert.strictEqual(tampered.status, 2, `a tampered scope_fingerprint must fail closed (status=${tampered.status})`);
+  assert.match(tampered.stderr, /\[FAIL-CLOSED\].*scope_fingerprint/i, 'tampered binding must be named explicitly');
+
+  // 3. Missing bound_head: the audit field is part of the Proof schema and its
+  //    absence removes every PR-time cross-check, so it stays fail-closed.
+  writeProof({ bound_head: undefined });
+  const missing = run();
+  assert.strictEqual(missing.status, 2, `a Proof without bound_head must fail closed (status=${missing.status})`);
+  assert.match(missing.stderr, /\[FAIL-CLOSED\].*bound_head/i, 'missing bound_head must be named explicitly');
+
+  // 3b. Missing scope_manifest (the durable half of the binding): fail closed and
+  //     name the field, never print the literal `undefined` (F6).
+  writeProof({ scope_manifest: undefined });
+  const noManifest = run();
+  assert.strictEqual(noManifest.status, 2, `a Proof without scope_manifest must fail closed (status=${noManifest.status})`);
+  assert.match(noManifest.stderr, /\[FAIL-CLOSED\].*scope_manifest/i, 'missing scope_manifest must be named explicitly');
+  assert.doesNotMatch(noManifest.stderr, /undefined/, 'the fail-closed diagnostic must not print `undefined`');
+
+  // 4. Unresolvable bound_head (the squash-merged shape) with an intact manifest:
+  //    the recorded side is rebuilt from the manifest, so the Proof is still
+  //    judgeable — this is the durable path, not a fallback to another object.
+  writeProof({ bound_head: 'a'.repeat(40), bound_tree: undefined });
+  const durable = run();
+  assert.strictEqual(durable.status, 0, `a squash-shaped Proof must stay judgeable via scope_manifest (status=${durable.status}):\n${durable.stdout}\n${durable.stderr}`);
+  assert.match(durable.stdout, /\[FRESH\]/, 'manifest-backed verdict must still be reported as fresh');
+  assert.match(durable.stdout, /unresolvable/i, 'the verdict must disclose that bound_head is not resolvable here');
+  assert.doesNotMatch(durable.stdout, /undefined/, 'the fresh diagnostic must not print `undefined`');
+
+  // 4b. REAL squash shape (F2): the Proof is committed into the tree, the PR is
+  //     squash-merged so the branch commits (and with them bound_head/bound_tree)
+  //     are unreachable, and a `--no-local` clone contains only reachable
+  //     objects. The Proof must still be judged fresh there.
+  const squashFixture = makeSquashMergedProofFixture('vh-prove-squash-real-');
+  assert.strictEqual(
+    git(squashFixture.fresh, ['ls-files', '--error-unmatch', squashFixture.proofRel]),
+    squashFixture.proofRel,
+    'premise: the Proof must be a tracked file in the squash-merged tree'
+  );
+  assert.notStrictEqual(
+    spawnSync('git', ['-C', squashFixture.fresh, 'cat-file', '-e', squashFixture.proofBase], { encoding: 'utf8' }).status,
+    0,
+    'premise: the Proof commit must be absent from the fresh clone'
+  );
+  assert.notStrictEqual(
+    spawnSync('git', ['-C', squashFixture.fresh, 'cat-file', '-e', squashFixture.proofTree], { encoding: 'utf8' }).status,
+    0,
+    'premise: the recorded bound_tree must be absent from the fresh clone'
+  );
+  const squashRun = spawnSync(process.execPath, [FRESHNESS_SCRIPT], { cwd: squashFixture.fresh, encoding: 'utf8', timeout: 60000 });
+  assert.strictEqual(squashRun.status, 0, `a squash-merged Proof must be judged fresh in a fresh clone (status=${squashRun.status}):\n${squashRun.stdout}\n${squashRun.stderr}`);
+  assert.match(squashRun.stdout, /\[FRESH\]/, 'squash-merged Proof must report [FRESH]');
+  assert.ok(squashRun.stdout.includes(squashFixture.squashCommit), 'the verdict must print the current squash head');
+
+  // 5. Stale: an unrelated source commit moved the current tree; both sides are
+  //    recomputed for real, so the verdict is [STALE] with both heads printed.
+  writeProof();
+  fs.appendFileSync(path.join(repo, 'lib/paths.js'), '\n// unrelated source drift\n');
+  const headB = commitAll(repo, 'feat: unrelated source drift');
+  const stale = run();
+  assert.strictEqual(stale.status, 1, `drifted source must exit 1 (status=${stale.status}):\n${stale.stdout}\n${stale.stderr}`);
+  assert.match(stale.stdout, /\[STALE\]/, 'stale run must print [STALE]');
+  assert.ok(stale.stdout.includes(headA), 'stale run must print the recorded head');
+  assert.ok(stale.stdout.includes(headB), 'stale run must print the current head');
+  assert.match(stale.stdout, /prove-cli-surface\.js/, 'stale run must print the regeneration command');
+
+  // 6. No committed Proof at all: fail closed.
+  fs.rmSync(proofPath);
+  const absent = run();
+  assert.strictEqual(absent.status, 2, `a missing Proof must fail closed (status=${absent.status})`);
+  assert.match(absent.stderr, /\[FAIL-CLOSED\].*Proof not found/i, 'missing Proof must be named explicitly');
+});
+
+// TRE-185 / F1 regression. The pre-fix guard resolved a Proof's recorded scope
+// from `bound_head` (then `bound_tree`); a squash merge drops both from `main`,
+// so the guard exited 2 and — because Four Gates is a required check — reddened
+// every later PR. This test drives the REAL shape (Proof committed, PR
+// squash-merged, fresh `--no-local` clone) and pins the invariant: the recorded
+// side comes from `scope_manifest` alone, and the manifest stays tamper-evident.
+// On the pre-TRE-185 code the very first assertion group (exit 0 in the fresh
+// clone) fails, because no Proof schema carried a manifest at all.
+test('20. F1 regression: squash-merged Proof is judged from scope_manifest alone; removed/swapped manifest entries fail closed', () => {
+  const fixture = makeSquashMergedProofFixture('vh-f1-regression-');
+  const readProof = () => JSON.parse(fs.readFileSync(fixture.proofPath, 'utf8'));
+  const writeProof = (proof) => fs.writeFileSync(fixture.proofPath, `${JSON.stringify(proof, null, 2)}\n`);
+  const restoreProof = () => git(fixture.fresh, ['checkout', '--', fixture.proofRel]);
+  const runFreshness = () => spawnSync(process.execPath, [FRESHNESS_SCRIPT], { cwd: fixture.fresh, encoding: 'utf8', timeout: 60000 });
+
+  // Premises of the squash shape (previously the whole fixture was missing them).
+  assert.strictEqual(git(fixture.fresh, ['ls-files', '--error-unmatch', fixture.proofRel]), fixture.proofRel, 'premise: Proof is committed in the delivered tree');
+  for (const [label, oid] of [['bound_head', fixture.proofBase], ['bound_tree', fixture.proofTree]]) {
+    assert.notStrictEqual(
+      spawnSync('git', ['-C', fixture.fresh, 'cat-file', '-e', oid], { encoding: 'utf8' }).status,
+      0,
+      `premise: ${label} ${oid} must not exist in a fresh clone (squash dropped it)`
+    );
+  }
+
+  const committed = readProof();
+  // The manifest describes the DELIVERED tree, entry for entry (independent Oracle).
+  assert.deepStrictEqual(committed.scope_manifest, independentScopeManifest(fixture.fresh, 'HEAD'), 'scope_manifest must describe the delivered source scope');
+  assert.ok(committed.scope_manifest.length >= 2, 'fixture must cover more than one scope path so a blob swap is a real mutation');
+  // And it is a lossless preimage of the recorded fingerprint.
+  const rebuilt = PROVE_MODULE.buildScopeTreeFromManifest(fixture.fresh, committed.scope_manifest);
+  assert.ok(rebuilt.ok, `scope_manifest must rebuild into a scope tree: ${rebuilt.error || ''}`);
+  try {
+    assert.strictEqual(independentScopeFingerprint(fixture.fresh, rebuilt.tree, rebuilt.env), committed.scope_fingerprint, 'scope_fingerprint must equal the fingerprint of the tree rebuilt from scope_manifest');
+  } finally {
+    rebuilt.cleanup();
+  }
+
+  // Baseline: fresh (this is the verdict the pre-fix code could not produce).
+  const freshRun = runFreshness();
+  assert.strictEqual(freshRun.status, 0, `squash-merged Proof must be fresh (status=${freshRun.status}):\n${freshRun.stdout}\n${freshRun.stderr}`);
+
+  // Mutation 1: tampered scope_fingerprint → exit 2.
+  writeProof({ ...committed, scope_fingerprint: 'f'.repeat(64) });
+  const tamperedFingerprint = runFreshness();
+  assert.strictEqual(tamperedFingerprint.status, 2, `tampered scope_fingerprint must fail closed (status=${tamperedFingerprint.status})`);
+  restoreProof();
+
+  // Mutation 2: a manifest blob swapped for ANOTHER REAL blob in the repository →
+  // the rebuilt tree no longer matches the recorded fingerprint → exit 2.
+  const otherBlob = committed.scope_manifest.find((entry) => entry.blob !== committed.scope_manifest[0].blob).blob;
+  const swapped = committed.scope_manifest.map((entry, index) => (index === 0 ? { ...entry, blob: otherBlob } : entry));
+  writeProof({ ...committed, scope_manifest: swapped });
+  const tamperedBlob = runFreshness();
+  assert.strictEqual(tamperedBlob.status, 2, `a swapped scope_manifest blob must fail closed (status=${tamperedBlob.status})`);
+  restoreProof();
+
+  // Mutation 3: scope_manifest removed entirely → exit 2, never [FRESH].
+  const withoutManifest = { ...committed };
+  delete withoutManifest.scope_manifest;
+  writeProof(withoutManifest);
+  const removed = runFreshness();
+  assert.strictEqual(removed.status, 2, `a Proof without scope_manifest must fail closed (status=${removed.status})`);
+  assert.match(removed.stderr, /scope_manifest/i, 'the fail-closed diagnostic must name scope_manifest');
+  assert.doesNotMatch(removed.stderr, /undefined/, 'the fail-closed diagnostic must not print `undefined`');
+  restoreProof();
+
+  // Mutation 4: tampered contract_revision → exit 2 (test 7 also keeps it hard
+  // red; prove:freshness must not claim fresh for a Proof that binds other bytes).
+  writeProof({ ...committed, contract_revision: 'e'.repeat(64) });
+  const tamperedContract = runFreshness();
+  assert.strictEqual(tamperedContract.status, 2, `a tampered contract_revision must fail closed (status=${tamperedContract.status})`);
+  assert.match(tamperedContract.stderr, /contract_revision/i, 'contract drift must be named explicitly');
+  restoreProof();
+
+  // Restored: green again (the mutations above touched only the working tree).
+  const restoredRun = runFreshness();
+  assert.strictEqual(restoredRun.status, 0, `restored Proof must be fresh again (status=${restoredRun.status})`);
+});
