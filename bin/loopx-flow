@@ -1642,83 +1642,56 @@ try {
 
 # merge 中可选 goal-acceptance 校验（复用 W4 三层探针与 W1 noise-tolerant JSON 解析）
 # - 未启用：直接通过
-# - 启用：调用 loopx goal-acceptance verify --format json --goal-id <gid>
-#   JSON 解析复用 readiness_json_field（容忍前置噪声，ADR-0012/W1）
-#   schema_version 白名单在 read_loopx_json 入口执行
-# - 校验失败 / schema 未知 / CLI 异常：fail-closed 阻断，输出 blocking_reasons
+# - 启用：**必须**执行 loopx goal-acceptance verify --goal-id <gid> --format json --execute
+#   依据 loopx 2.3.0 `control_plane/goals/acceptance.py:569-570`：缺 `--execute` 时
+#   verify 只返回 {"status":"planned","executed":false,...}（且 ok:true），不运行任何 check，
+#   不能作为放行证据；只有 `--execute` 才会真正跑 validation effects。
+# - 该载荷没有顶层 schema_version：`public_goal_acceptance` 的 key 列表
+#   （acceptance.py:527-539）不含该字段，因此不经 `read_loopx_json` 的 schema_version
+#   白名单，改由本函数的结构断言作为唯一闸门（见 lib/capability-probe.js 覆盖边界注释）。
+# - 成功契约（acceptance.py:592-597）：executed===true 且 checks_passed===true 且
+#   acceptance_ready===true。`status:"planned"` / `executed!==true` / 任一条件为假 /
+#   CLI 非 0 / 载荷不可解析 → fail-closed 阻断，并输出可区分的 blocking_reasons。
 merge_goal_acceptance_verify() {
     local goal_id="$1" out parsed rc=0
-    # 复用统一 JSON 读取入口：read_loopx_json 会做 schema_version 白名单校验
-    # goal-acceptance verify 是只读检查，不需要 --execute
-    out="$(read_loopx_json goal-acceptance.verify goal-acceptance verify --goal-id "$goal_id" --format json 2>&1)" || rc=$?
+    out="$(run_loopx goal-acceptance verify --goal-id "$goal_id" --format json --execute 2>&1)" || rc=$?
     if [[ "$rc" -ne 0 ]]; then
-        # 区分：命令本身失败（缺 Goal / 缺 checks / CLI 异常） vs schema 白名单失败
-        # 原始输出已在 stderr 打印诊断卡，这里补充 blocking_reasons
-        echo -e "${RED}[-] [FAIL-CLOSED] goal-acceptance 校验失败（CLI 异常或 schema_version 未知）: Goal $goal_id${NC}" >&2
+        echo -e "${RED}[-] [FAIL-CLOSED] goal-acceptance verify 执行失败: Goal $goal_id${NC}" >&2
+        echo "    blocking_reasons: goal-acceptance verify failed (rc=$rc)" >&2
         echo "    raw_output: ${out:0:500}" >&2
         return 1
     fi
     # 容忍前置噪声提取 JSON（复用 W1 加固的 readiness_json_field）
     parsed="$(readiness_json_field "$out")" || {
-        echo -e "${RED}[-] [FAIL-CLOSED] goal-acceptance 校验输出 JSON 解析失败: Goal $goal_id${NC}" >&2
+        echo -e "${RED}[-] [FAIL-CLOSED] goal-acceptance verify 输出不可解析: Goal $goal_id${NC}" >&2
+        echo "    blocking_reasons: goal-acceptance payload unparseable" >&2
         echo "    raw_output: ${out:0:500}" >&2
         return 1
     }
-    # 校验结果判定：ok/ready/verified 语义
-    # loopx 2.3.0 verify 返回形如 {"ok":false,"error":"..."} 或 成功时含 checks/verdict
-    # 我们按通用规则：ok===false 或 存在 error 字段即失败；否则检查 acceptance_gaps / blocking
+    # 结构断言是唯一闸门：只有「确实执行 + 全部 check 通过 + 契约 accepted」才放行。
+    # 非 --execute 的 planned 载荷同样 ok:true，因此绝不能以 ok 单独放行。
     node -e '
-let d={};
-try { d=JSON.parse(process.argv[1]); } catch(e) {
-  console.error("goal-acceptance JSON 解析失败");
+let d;
+try { d = JSON.parse(process.argv[1]); } catch (_) {
+  console.error("blocking_reasons: goal-acceptance payload unparseable");
   process.exit(1);
 }
-// 1. 显式失败条件检查（Fail-Closed）
-if (d.ok === false) {
-  const msg = String(d.error || d.message || "");
-  console.error("blocking_reasons: goal-acceptance verification failed: " + msg);
+if (!d || typeof d !== "object" || Array.isArray(d)) {
+  console.error("blocking_reasons: goal-acceptance payload is not a JSON object");
   process.exit(1);
 }
-if (d.error) {
-  console.error("blocking_reasons: goal-acceptance verification error: " + String(d.error));
+if (d.status === "planned" || d.executed !== true) {
+  console.error("blocking_reasons: goal-acceptance checks were not executed (status=" + String(d.status) + ", executed=" + String(d.executed) + ")");
   process.exit(1);
 }
-if (d.verified === false) {
-  console.error("blocking_reasons: goal-acceptance verified=false");
+if (d.checks_passed !== true) {
+  console.error("blocking_reasons: goal-acceptance checks did not all pass (checks_passed=" + String(d.checks_passed) + ")");
   process.exit(1);
 }
-if (typeof d.acceptance_assessed === "boolean" && d.acceptance_assessed === false) {
-  console.error("blocking_reasons: goal-acceptance unassessed (acceptance_assessed=false)");
+if (d.acceptance_ready !== true) {
+  console.error("blocking_reasons: goal-acceptance contract is not accepted (acceptance_ready=" + String(d.acceptance_ready) + ")");
   process.exit(1);
 }
-if (Array.isArray(d.acceptance_gaps) && d.acceptance_gaps.length > 0) {
-  console.error("blocking_reasons: goal-acceptance gaps: " + JSON.stringify(d.acceptance_gaps).slice(0,400));
-  process.exit(1);
-}
-
-// 2. verdict 字段校验：必须是受支持的成功值
-if (d.verdict !== undefined && d.verdict !== null) {
-  const v = String(d.verdict).toLowerCase();
-  const validPass = (d.verdict === true || ["pass", "verified", "ok"].includes(v));
-  if (!validPass) {
-    console.error("blocking_reasons: goal-acceptance non-passing verdict: " + String(d.verdict));
-    process.exit(1);
-  }
-}
-
-// 3. 显式成功谓词：必须至少具备一项肯定的成功证据
-const hasExplicitSuccess = (
-  d.ok === true ||
-  d.verified === true ||
-  (d.verdict !== undefined && (d.verdict === true || ["pass", "verified", "ok"].includes(String(d.verdict).toLowerCase()))) ||
-  (d.acceptance_assessed === true && (!Array.isArray(d.acceptance_gaps) || d.acceptance_gaps.length === 0))
-);
-
-if (!hasExplicitSuccess) {
-  console.error("blocking_reasons: goal-acceptance verification did not confirm success: " + JSON.stringify(d).slice(0, 400));
-  process.exit(1);
-}
-
 process.exit(0);
 ' "$parsed" || return 1
     echo -e "    ${GREEN}[✓] goal-acceptance 校验通过: Goal $goal_id${NC}"

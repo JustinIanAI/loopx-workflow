@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "status": "planned",
+  "goal_id": "fixture-goal",
+  "provider_revision": "sqlite:0123456789abcdef0123456789abcdef:1",
+  "source_authority": "sqlite_v0",
+  "goal_acceptance_contract": {
+    "revision": 1,
+    "digest": "sha256:fixture",
+    "status": "accepted"
+  },
+  "executed": false
+}

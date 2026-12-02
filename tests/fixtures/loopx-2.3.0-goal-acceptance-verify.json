@@ -1,0 +1,23 @@
+{
+  "ok": true,
+  "status": "applied",
+  "goal_id": "fixture-goal",
+  "provider_revision": "sqlite:0123456789abcdef0123456789abcdef:1",
+  "source_authority": "sqlite_v0",
+  "changed": true,
+  "dry_run": false,
+  "operation_id": "goal-acceptance-verify:fixture",
+  "goal_acceptance_contract": {
+    "revision": 1,
+    "digest": "sha256:fixture",
+    "status": "accepted"
+  },
+  "objective_work_digest": "sha256:fixture-work",
+  "goal_objective_guard": {
+    "status": "current"
+  },
+  "reason_code": "goal_acceptance_verified",
+  "executed": true,
+  "checks_passed": true,
+  "acceptance_ready": true
+}
