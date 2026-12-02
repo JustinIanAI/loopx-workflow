@@ -53,6 +53,43 @@ During independent review or periodic harness upkeep, classify every observed di
 | **`Harness Gap`** | Product CLI works per contract, but `prove-cli-surface.js` or Contract Fake CLI lacks coverage or mis-observes output. | Edit `skills/verification-harness/scripts/` (keeping executable bit & hygiene compliance); re-drive live before shipping. | Must re-prove `passed` before marking verification complete. |
 | **`Product Bug`** | Product CLI violates frozen contract, corrupts state, leaks temp files, or fails open on invalid input. | **Never hide in `Gotchas` or weaken assertions.** Report failure (`failed`) and fix via TDD (`test-driven-development` / `systematic-debugging`) in product scope. | Blocks delivery (`check` / Gate 2 fail-closed) until fixed and re-proved. |
 
+#### Stage 7 refresh criteria — judgement split (TRE-174 / SCOPE-WIDE layered gate, durable per TRE-185)
+
+Two different questions must not be collapsed into one assertion:
+
+| Gate | Question | Blocking surface | Failure mode |
+|---|---|---|---|
+| **`test 7` (manifest)** | Is the committed Proof internally consistent with **the scope it records** (`scope_manifest` → rebuilt scope-only tree)? | `npm run test` (Four Gates) | edited `scope_fingerprint` / swapped or removed manifest entry / manifest that disagrees with a resolvable `bound_head` / missing or malformed `scope_manifest` |
+| **`test 7` (`contract_revision`, HARD red)** | Does the Proof bind the **current** `04-contract.md` bytes? | `npm run test` (Four Gates) | contract edited (e.g. `approve contract`) without a same-round re-prove + Proof commit |
+| **`npm run prove:freshness`** | Does the Proof's recorded scope still match **current `HEAD`** in the same source scope? | `Proof Freshness` workflow job (`pull_request`, `push: main`, `schedule`, `workflow_dispatch`) | exit `1` + `[STALE]` + both heads + regeneration command; exit `2` for a missing/malformed or self-inconsistent manifest |
+
+- The Proof records a content-addressed `scope_manifest` (`{ path, mode, blob }`
+  per source-scope path) next to `scope_fingerprint`; `test 7` rebuilds the
+  scope-only tree from it and recomputes the fingerprint with the independent
+  Oracle, so an unrelated non-Markdown source commit landing later on `main`
+  never reddens the shared suite. This is why the manifest — not a commit or tree
+  object — is the recorded side: `loopx-flow merge` squash-merges, so the PR
+  commits vanish from `main` and `bound_head`/`bound_tree` are unreachable in any
+  clone that only fetches reachable objects (and the Proof file itself is
+  committed one commit after the tree it fingerprints, so `bound_tree` is never
+  the delivered tree). `bound_head`/`bound_tree` stay in the Proof for human audit
+  and are cross-checked against the manifest while they remain resolvable; they
+  are never the authority. This is a deliberate division of labour, not a
+  weakened failure surface: the delivery-time freshness gate still blocks, and
+  `contract_revision` stays hard red.
+- **Refresh responsibility / maintenance tax**: every non-Markdown source change
+  (`bin/**`, `lib/**`, `scripts/**`, skill code) obliges the author to re-run
+  `node skills/verification-harness/scripts/prove-cli-surface.js --output-dir
+  specs/archive/<feature>/proofs` and commit the regenerated
+  `cli-surface-proof.{json,md}` in the same PR, after a local
+  `npm run prove:freshness` returns `0`.
+- Making `Proof Freshness` a required status check on `main` is a GitHub
+  repository setting (Owner action); the workflow only produces the check run.
+- This split matches `04-contract.md §5` unchanged: §5 defines the fingerprint
+  (fixed empty-tree baseline, excludes `proofs/`, `docs/**`, `*.md`, and binds the
+  contract separately via `contract_revision`); it does not prescribe which tree
+  the freshness check projects, so no contract byte changes are needed.
+
 ---
 
 ## 4. Explicit Non-Goals (Guardrails Against Scope Creep)
