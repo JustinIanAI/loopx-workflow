@@ -2,7 +2,7 @@
 
 - **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-03 16:49:36)
 - **Feature**: `todo-sync-write-scope`
-- **产品决策正文**：[ADR-0016](../../adr/0016-todo-sync-and-write-scope-boundary.md)（Accepted）。本文件只记录**本胶囊的实现取舍**，不复制第二份产品需求。
+- **产品决策正文**：[ADR-0016](../../../docs/adr/0016-todo-sync-and-write-scope-boundary.md)（Accepted）。本文件只记录**本胶囊的实现取舍**，不复制第二份产品需求。
 
 ## 1. 实现边界
 

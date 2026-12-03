@@ -3,7 +3,7 @@
 - **Contract-Status**: FROZEN & APPROVED
 - **Feature Branch**: `feature/todo-sync-write-scope`
 - **LoopX Goal**: `todo-sync-write-scope-goal`
-- **Spec Anchors**: [ADR-0016](../../adr/0016-todo-sync-and-write-scope-boundary.md)（Accepted，`main@e216a03`）、`REQ-TODO-SYNC-1`、`REQ-FACADE-1`、`REQ-NATIVE-1`、`REQ-LEASE-1`、`REQ-CMD-CONTRACT-1`、`REQ-CHECK-IDENTITY-1`、`REQ-FAILCLOSED-1`
+- **Spec Anchors**: [ADR-0016](../../../docs/adr/0016-todo-sync-and-write-scope-boundary.md)（Accepted，`main@e216a03`）、`REQ-TODO-SYNC-1`、`REQ-FACADE-1`、`REQ-NATIVE-1`、`REQ-LEASE-1`、`REQ-CMD-CONTRACT-1`、`REQ-CHECK-IDENTITY-1`、`REQ-FAILCLOSED-1`
 
 ## 1. 契约冻结 (TypeScript Interfaces & Invariants)
 
