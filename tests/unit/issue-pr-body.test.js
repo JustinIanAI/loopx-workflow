@@ -864,6 +864,37 @@ test('pr update --issue 正文含多条同 Issue 的 loopx-impact → fail-close
   }
 });
 
+test('pr update --issue 在 fast-fix/issue-<id>-<epoch> head 上可补齐标记（受控快捷方式）', () => {
+  const dir = sandbox.makeSandbox('issue-pr-fast-fix-head-');
+  try {
+    const bodyFile = path.join(dir, 'edited-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  if [[ "$*" == *"headRefName"* ]]; then echo "fast-fix/issue-49-1700000000"; exit 0; fi',
+      '  printf "%s" "no marker"',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "- **Impact**: R1"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then cat > "' + bodyFile + '"; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    const found = /<!-- loopx-impact: (\{[^]*?\}) -->/.exec(body);
+    assert.ok(found, body);
+    assert.strictEqual(JSON.parse(found[1]).issue, 49);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('pr update --issue 目标 PR 的 head 不是 fix/issue-<id> 且无绑定 → fail-closed', () => {
   const dir = sandbox.makeSandbox('issue-pr-unbound-head-');
   try {

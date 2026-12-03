@@ -120,6 +120,9 @@ Fixes #${ISSUE_ID}
 
 ### 合并方式
 - 只允许 loopx-flow merge 在 Gate2 通过后合入；禁止自动合并。
+- 分支前缀 fast-fix/issue-<id> 与 fix/issue-<id> 同口径按 Issue 交付校验：合入前必须
+  `loopx-flow pr update <pr> --issue <id>` 补齐 `loopx-impact` 标记，并
+  `loopx-flow check --goal-id issue-<id>-goal` 生成严格收据；缺失时 merge 会 fail-closed。
 EOF
 )"
 
@@ -132,6 +135,11 @@ PR_NUMBER="${PR_URL##*/}"
 echo "==> [Fast-Path] PR 已创建: ${PR_URL}"
 echo "    分支: ${BRANCH_NAME}"
 echo "    HEAD: ${HEAD_SHA}"
+echo ""
+echo "==> [Fast-Path] Issue 交付步骤（fast-fix/issue-<id> 与 fix/issue-<id> 同口径，缺一步 merge 即 fail-closed）"
+echo "    1) loopx-flow pr update ${PR_NUMBER} --issue ${ISSUE_ID}   # 写入 loopx-impact 标记"
+echo "    2) loopx-flow check --goal-id issue-${ISSUE_ID}-goal        # 生成 Goal 严格收据"
+echo "    3) loopx-flow review ${PR_NUMBER} → Gate2 → loopx-flow merge ${PR_NUMBER} --goal-id issue-${ISSUE_ID}-goal"
 
 # ---------------------------------------------------------------------------
 # 5. 打印 Gate2 人工下一步（按 authorization_mode，缺/非法配置 fail closed）

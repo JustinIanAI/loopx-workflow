@@ -1086,6 +1086,16 @@ test('PR 正文含两条同 Issue 的 loopx-impact → 合入前 fail-closed（�
   } finally { h.cleanup(dir); }
 });
 
+test('fast-fix/issue-<id> 分支与 fix/issue-<id> 同口径：缺 loopx-impact 即 fail-closed', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'fast-fix/issue-19-1700000000' });
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /缺少 loopx-impact 标记/, 'fast-fix 分支不得成为跳过 Issue 交付义务的旁路');
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '');
+  } finally { h.cleanup(dir); }
+});
+
 test('合入前读不到 Issue 正文 → fail-closed（不静默跳过核对）', () => {
   const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19', issueBody: '' });
   setImpact(dir, {
