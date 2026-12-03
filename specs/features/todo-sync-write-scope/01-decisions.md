@@ -1,6 +1,6 @@
 # Architecture Decisions: todo-sync-write-scope
 
-- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-03 13:38:21)
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-03 14:39:31)
 - **Feature**: `todo-sync-write-scope`
 - **产品决策正文**：[ADR-0016](../../adr/0016-todo-sync-and-write-scope-boundary.md)（Accepted）。本文件只记录**本胶囊的实现取舍**，不复制第二份产品需求。
 
