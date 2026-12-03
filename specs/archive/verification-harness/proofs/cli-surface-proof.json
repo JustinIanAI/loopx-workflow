@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-03T01:41:50.345Z",
-  "scope_fingerprint": "2f80ab826b857f00846420291dfa855bfec359397b560b84f2bbbdddb643b73d",
-  "bound_head": "7eabd7c426ceb42368f823e406e5561005531994",
-  "bound_tree": "f0796f1b8dfe5265b55ca9b2ab20d2c004231c49",
+  "generated_at": "2026-12-03T10:24:19.312Z",
+  "scope_fingerprint": "9071ed44dc82f06b6a3ae911d6c0b546a8e073a88bb248086c93735d51fa39c8",
+  "bound_head": "74c3945ddb46bbdd9f6bd217bea0ce2c642581d3",
+  "bound_tree": "9b4d9f40f1779fe67897be75fa1a7d627f8de6eb",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,7 +31,7 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "5707d570342cded20b96f87e2bf8420860ac5cf4"
+      "blob": "e5265c0782d406d90f593c52136f772a6c23506b"
     },
     {
       "path": "lib/capability-probe.js",
@@ -52,6 +52,11 @@
       "path": "lib/review-governance.js",
       "mode": "100644",
       "blob": "cd7cd97980e3307013ce86e196cac99357a6a882"
+    },
+    {
+      "path": "lib/todo-sync.js",
+      "mode": "100644",
+      "blob": "6dfd5fb7be1500dfc84d0a961de2a0fc5aacfcb4"
     },
     {
       "path": "loopx-workflow.config.json",
@@ -514,6 +519,31 @@
       "blob": "f62ee972bc99db69c489007f6636ac02f669a097"
     },
     {
+      "path": "tests/unit/todo-sync-command.test.js",
+      "mode": "100644",
+      "blob": "64643d6c46e68e721121fe4a6474882932bd1c28"
+    },
+    {
+      "path": "tests/unit/todo-sync-plan.test.js",
+      "mode": "100644",
+      "blob": "3a8a731970dea64e078e968ec13972b930818e7d"
+    },
+    {
+      "path": "tests/unit/todo-sync-scope-guard.test.js",
+      "mode": "100644",
+      "blob": "7338318e534a0480fc03b0e15f18553d0be8d862"
+    },
+    {
+      "path": "tests/unit/todo-sync-supersede.test.js",
+      "mode": "100644",
+      "blob": "6bcb5a345fa174c6ec6ab2810e4aac55193292cd"
+    },
+    {
+      "path": "tests/unit/todo-sync-template.test.js",
+      "mode": "100644",
+      "blob": "7b1cd22e2570ef5ed8c3f8dc94f8b13ae4439f30"
+    },
+    {
       "path": "tests/unit/verification-harness.test.js",
       "mode": "100644",
       "blob": "4086471d40c7a0a088bc7577c339e873a5044c51"
@@ -600,7 +630,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-Q3Erit",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-hvif8d",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
