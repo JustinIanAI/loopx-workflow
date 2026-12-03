@@ -51,7 +51,7 @@
 | 契约未冻结 | 返回 0，建议 approve | `NEEDS_HUMAN` 非 0，建议 approve，明确 `human_gate=gate1` |
 | 契约被篡改 | 仍因文本含 `FROZEN & APPROVED` 而通过 | `gate1_contract=blocked`，整体 `BLOCKED` 非 0 |
 | LoopX status 不可解析 | 无感知 | `loopx_status_task_graph=not_verified`，整体 `NOT_VERIFIED` 非 0 |
-| change-quality `ok=false` | 只看 `05-evidence` 是否含 `PASSING` | `change_quality_verify=blocked`，整体 `BLOCKED` 非 0 |
+| change-quality `ok=false` | 只看 `05-evidence` 是否含 `PASSING` | `change_quality_verify=blocked`，整体 `BLOCKED` 非 0；`enforcement_applied=false`/`status=disabled` → `not_applicable`，不冒充已核验 |
 | 分支尚无 PR | 进入 `pr ready && review` 建议 | `github_pr=absent`、`pr_review=not_applicable`，按阶段推荐创建 Draft PR |
 | 已归档 | `Archived (delivered)`, 0 | 保持 `SUCCESS` 0，`Next: none` |
 | 任意权威查询失败 | 当作“空状态” | 显式 `NOT_VERIFIED` 非 0，绝不伪造空段 |
@@ -62,7 +62,7 @@
 |---|---|---|
 | A1：五权威源都能以只读方式取得 | 某个 `loopx`/`gh` 子命令实际会写状态，或旧版本无该子命令 | fake CLI 记录 argv，断言只出现只读子命令；真实 canary 在隔离 registry 比较快照；能力/schema 探针失败即 `NOT_VERIFIED` |
 | A2：复用 `cmd_gate` 不会产生持久写入 | `gate1_user_gate_evidence` 会在 `.loopx/tmp` 建临时文件 | 既有 `wf_run_dir` 的 cleanup trap 在子 shell 退出时删除；测试比较前后 `.loopx` 树哈希为净零 |
-| A3：区分“合法缺失”和“查询失败”不会让命令失效 | 早期阶段没有 PR/收据，若一律 `NOT_VERIFIED` 则投影无用 | 权威源状态含 `absent`；只有命令失败/解析失败/schema 漂移才是 `not_verified` |
+| A3：区分“合法缺失”和“查询失败”不会让命令失效 | 早期阶段没有 PR/收据，若一律 `NOT_VERIFIED` 则投影无用 | 权威源状态含 `absent`/`not_applicable`；只有命令失败/解析失败/schema 漂移才是 `not_verified`；`change-quality disabled` 是 `not_applicable` |
 | A4：`pr-review` 不传 `--goal-id` 仍能给出 readiness | readiness 依赖 Goal-specific review 配置 | W8 明确禁传；readiness 的权威是 LoopX 返回的 `ready`/`blocking_reasons`，投影只展示不裁决 |
 | A5：归档/未知保持 0 与六结果语义不冲突 | 归档态没有五权威源 | 归档/未知是完整终态投影，权威源标 `not_applicable`，整体 `SUCCESS` |
 | A6：`status --next` 不成为 resume | 有人把推荐命令直接执行 | 命令只打印；不调用 `approve/check/pr/review/merge`；测试断言无写命令 argv |

@@ -63,15 +63,18 @@ loopx --format json pr-review --check-merge-readiness <pr>@<headRefOid> --format
 即 **禁止** 追加 `--goal-id`（W8 约束）。readiness 载荷不在 `schema_version` 白名单内，由调用点校验 `ok` / `ready` / `blocking_reasons` 的字段类型与枚举；结构不符按 `NOT_VERIFIED`。
 
 - **理由**: `status --next` 是跨特性的只读投影，不绑定某个 Goal 的 review 契约；readiness 的权威仍是 LoopX `pr-review`。
+- **退出码**: `pr-review` 在 `ready=false` 时可能返回非 0；只要 `pull_request_merge_readiness_v0` 载荷有效，就按 `ready`/`blocking_reasons` 投影，不把“已核实不 ready”误判为 `NOT_VERIFIED`。只有载荷缺失/不可解析才是 `NOT_VERIFIED`。
 - **否决**: 传 `--goal-id` 让投影依赖 Goal-specific review 配置。
 
 ### D5. change-quality：查询失败与“已核实不通过”分开
 
 经统一入口 `read_loopx_json change-quality.verify ...` 读取：
 
-- `ok === true` → 权威源 `ok`；
-- `ok === false` → 权威源 `blocked`（已核实不通过）；
-- 命令非 0、JSON 不可解析或 `change_quality_receipt_verification_v2` schema 漂移 → `not_verified`。
+- `ok === true` 且 `enforcement_applied=true` → 权威源 `ok`；
+- `ok === false` 且 `enforcement_applied=true` → 权威源 `blocked`（已核实不通过）；
+- `status === "disabled"` 或 `enforcement_applied=false` → 权威源 `not_applicable`（该 Goal 未启用质量收据，不能冒充“已核验”）；
+- JSON 不可解析或 `change_quality_receipt_verification_v2` schema 漂移 → `not_verified`。
+- 命令退出码不能单独决定结果：载荷有效时按 `ok`/`enforcement_applied` 判定；只有载荷缺失/不可解析才是 `not_verified`。
 
 ### D6. GitHub PR：区分“无 PR”和“查询失败”
 

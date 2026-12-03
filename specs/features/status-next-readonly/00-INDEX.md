@@ -34,8 +34,8 @@
 
 ## 3. 契约冻结摘要
 
-- `04-contract.md` 当前文件 SHA256：`e208275a5a633f56858e4f8593ea431ff77efc8ef669f9c708290412beabd4b1`
-- Gate1 归一化 SHA256（把 `Contract-Status` 替换为 `FROZEN & APPROVED` 后的字节）：`97bb013873d73724aadb00f5ab07af3083f6dbbff12c99adb4e2413ee9a568f0`
+- `04-contract.md` 当前文件 SHA256：`4221cca7fb38da222e239602efba5363944ff3a77b4a85922d1825e9ff8f5891`
+- Gate1 归一化 SHA256（把 `Contract-Status` 替换为 `FROZEN & APPROVED` 后的字节）：`c74809c15ea082ee4ab70bbd9b450c1b76d701eca052b0dd6c3d51443cebfe00`
   - 该值必须与 `loopx-flow approve contract status-next-readonly --prepare` 输出的 `contract_sha` 一致；若不一致，说明契约在冻结后被修改，必须停止并重走 Gate1。
 - 契约内容在提交后冻结；Gate1 前不改动 `04-contract.md`。Gate1 后如需变更，停止并回到人工重新审批路径。
 
@@ -45,7 +45,7 @@
 - **D2 六结果**: `SUCCESS` 0；`NEEDS_HUMAN`/`BLOCKED`/`NOT_VERIFIED`/`FAILED` 非 0；`PARTIAL` 永不输出。
 - **D3 Gate1 复用**: 只调用既有 `cmd_gate verify contract` / `gate1_verify_authorization`，不重写 SHA/`contract_revision`/`user_gate`。
 - **D4 pr-review**: `--check-merge-readiness` **不传 `--goal-id`**；readiness 由调用点判定。
-- **D5 change-quality**: `ok=true` → `ok`；`ok=false` → `blocked`；查询失败 → `not_verified`。
+- **D5 change-quality**: `enforcement_applied=true && ok=true` → `ok`；`ok=false` → `blocked`；`status=disabled`/`enforcement_applied=false` → `not_applicable`；载荷不可解析 → `not_verified`。
 - **D6 GitHub**: 无 PR 是合法 `absent`；`gh` 失败/坏 JSON 才是 `not_verified`。
 - **D7 阶段**: 由 Git 胶囊与权威源推导，不持久化。
 - **D8 输出**: 默认文本；`--format json` 输出 `loopx_flow_status_next_v1`。
@@ -58,7 +58,7 @@
 |---|---|---|
 | `gate1_contract` | 既有 `cmd_gate verify contract` | `absent`（未冻结）、`blocked`（篡改/缺授权）、`not_verified`（探针失败） |
 | `loopx_status_task_graph` | `loopx status --goal-id <gid> --include-task-graph` | `not_verified`（命令/schema/JSON 失败） |
-| `change_quality_verify` | `loopx change-quality verify --goal-id <gid>` | `blocked`（`ok=false`）、`not_verified`（查询失败） |
+| `change_quality_verify` | `loopx change-quality verify --goal-id <gid>` | `not_applicable`（disabled/未启用）、`blocked`（`ok=false`）、`not_verified`（载荷不可解析） |
 | `github_pr` | `gh pr list/view`（只读） | `absent`（无 PR）、`not_verified`（gh/JSON 失败） |
 | `pr_review` | `loopx pr-review --check-merge-readiness <pr>@<head>`（无 `--goal-id`） | `not_applicable`（无 PR）、`blocked`（`ready=false`）、`not_verified`（失败） |
 

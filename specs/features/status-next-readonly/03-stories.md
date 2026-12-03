@@ -51,7 +51,7 @@
 - **Confirmation**:
   - `AC-S3-1`：正常载荷下 todos/leases/task_graph 投影到七段，带 `authority` 引用。
   - `AC-S3-2`：`status` 命令失败/JSON 损坏/schema 漂移时 `loopx_status_task_graph=not_verified`，整体 `NOT_VERIFIED` 非 0。
-  - `AC-S3-3`：`change-quality` `ok=true` → `ok`；`ok=false` → `blocked`；命令失败/不可解析 → `not_verified`。
+  - `AC-S3-3`：`change-quality` `enforcement_applied=true && ok=true` → `ok`；`ok=false` → `blocked`；`status=disabled`/`enforcement_applied=false` → `not_applicable`；载荷不可解析/schema 漂移 → `not_verified`（退出码不单独决定结果）。
 - **剩余 gap**: 受管 Todo 写操作仍由 W3/W10 负责；本 Story 只读。
 - **下一 owner**: `dev-feature`。
 - **独立可测性**: 注入固定 JSON 载荷与 schema 变体，断言三态。

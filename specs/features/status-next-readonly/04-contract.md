@@ -103,7 +103,9 @@ export interface StatusNextTaskGraphNode {
 export interface LoopxStatusAuthorityData {
   goal_id: string;
   goal_status: string | null;
+  lifecycle_phase: string | null;
   projection_schema_version: string;        // loopx_projection_envelope_v0
+  todo_index_schema_version: string | null; // todo_index_v0
   task_graph_schema_version: string | null; // task_graph_projection_v0 或 null（无图）
   todos: StatusNextTodo[];
   leases: StatusNextLease[];
@@ -115,6 +117,8 @@ export interface ChangeQualityAuthorityData {
   goal_id: string;
   ok: boolean;
   schema_version: string | null; // change_quality_receipt_verification_v2
+  qualification_status: "enabled" | "disabled" | "unknown";
+  enforcement_applied: boolean;
   base_ref: string | null;
   scope_fingerprint: string | null;
 }
@@ -236,10 +240,10 @@ export interface StatusNextProjection {
 | source | 只读采集命令 | 解析字段 | Schema / 契约 | 缺失或失败时的状态 |
 |---|---|---|---|---|
 | `gate1_contract` | 隔离子 shell 执行既有 `cmd_gate verify contract <feature>`，捕获 stdout/stderr/rc；SHA 展示复用 `contract_sha_for` | `approved`（rc=0）、`reason_code`（稳定诊断标记）、`contract_sha256`、`authorization_mode`、`principal` | 复用 `cmd_gate` + `gate1_verify_authorization`；不新增 SHA/授权解析 | 契约缺失/未冻结 → `absent`；篡改/Goal 缺失/缺 revision/缺 `user_gate`/`user_gate` 不可读 → `blocked`；探针本身不可执行或映射未知 → `not_verified` |
-| `loopx_status_task_graph` | `loopx --format json status --goal-id <gid> --include-task-graph`，经 `read_loopx_json status` | `goal_status`、`todos[]`、`leases[]`、`task_graph[]`、`next_action` | 信封 `loopx_projection_envelope_v0`；任务图 `task_graph_projection_v0` | 命令非 0、JSON 不可解析、schema 漂移或缺必需字段 → `not_verified` |
-| `change_quality_verify` | `loopx --format json change-quality verify --goal-id <gid> --repo-path <root> [--base-ref <ref>]`，经 `read_loopx_json change-quality.verify` | `ok`（严格布尔）、`scope_fingerprint` | `change_quality_receipt_verification_v2` | 命令非 0/不可解析/schema 漂移 → `not_verified`；`ok=false` → `blocked`；`ok=true` → `ok` |
+| `loopx_status_task_graph` | `loopx --format json status --goal-id <gid> --include-task-graph`，经 `read_loopx_json status` | `run_history.goals[0].status` / `lifecycle_phase`（无 run history 时为 null）；`attention_queue.items[0].goal_channel_projection.user_todos` + `.agent_todos`（fallback `todo_index.items`）；`goal_channel_projection.active_leases`；`run_history.goals[0].explore_graph`（当 `--include-task-graph` 提供时）；`goal_channel_projection.next_action` | `projection_envelope.schema_version=loopx_projection_envelope_v0`；`todo_index.schema_version=todo_index_v0`；任务图若有则 `task_graph_projection_v0` | 命令非 0、JSON 不可解析或信封 schema 漂移 → `not_verified`；`run_history.goals[0]` 缺失但 `attention_queue.items[0].goal_id` 匹配当前 Goal → 仍为 `ok`（`goal_status=null`、`lifecycle_phase=null`、`task_graph=[]`）；两处都无法证明当前 Goal → `not_verified`；`explore_graph=null`/无任务图 → `task_graph=[]` 且 `task_graph_schema_version=null`（合法缺失，不是失败） |
+| `change_quality_verify` | `loopx --format json change-quality verify --goal-id <gid> --repo-path <root> [--base-ref <ref>]`，经 `read_loopx_json change-quality.verify` | `ok`（严格布尔）、`status`（`enabled`/`disabled`/其他）、`enforcement_applied`、`scope_fingerprint` | `change_quality_receipt_verification_v2` | 载荷不可解析/schema 漂移 → `not_verified`；`status=disabled` 或 `enforcement_applied=false` → `not_applicable`（该 Goal 未启用质量收据，不冒充已核验）；`enforcement_applied=true && ok=true` → `ok`；`enforcement_applied=true && ok=false` → `blocked`（退出码非 0 但载荷有效时仍按载荷判定，不直接算 `not_verified`） |
 | `github_pr` | `gh pr list --head <branch> --state all --limit 1 --json number,state,isDraft,url,headRefOid,reviewDecision,mergeable,author,reviews`；已知 PR 号时可 `gh pr view <n> --json ...` | `present`、`number`、`state`、`is_draft`、`head_ref_oid`、`review_decision`、`mergeable` | GitHub JSON 无版本；逐字段类型校验 | `gh` 缺失、命令非 0、JSON 不可解析或字段类型错误 → `not_verified`；查询成功但无 PR → `absent`（`present=false`） |
-| `pr_review` | `loopx --format json pr-review --check-merge-readiness <pr>@<headRefOid> --format json`，**禁止携带 `--goal-id`** | `ok`、`ready`、`blocking_reasons` | 不在 `schema_version` 白名单；调用点判定字段类型与枚举 | 无 PR/head → `not_applicable`；命令非 0/不可解析/字段类型错误 → `not_verified`；`ready=false` → `blocked`（仅剩人工授权时可为 `NEEDS_HUMAN`） |
+| `pr_review` | `loopx --format json pr-review --check-merge-readiness <pr>@<headRefOid> --format json`，**禁止携带 `--goal-id`** | `schema_version`、`ok`、`ready`、`blocking_reasons`、`merge_state`、`review_decision` | 不在 `schema_version` 白名单；调用点判定字段类型与枚举（`pull_request_merge_readiness_v0`） | 无 PR/head → `not_applicable`；载荷不可解析/字段类型错误 → `not_verified`；**载荷有效时即使退出码非 0 也按载荷判定**：`ready=true` → `ok`，`ready=false` → `blocked`（仅剩人工授权时可为 `NEEDS_HUMAN`） |
 
 ### 4.1 Gate1 reason_code 映射（只读取既有稳定标记）
 
@@ -271,6 +275,7 @@ export interface StatusNextProjection {
 - 优先级：`NOT_VERIFIED` > `BLOCKED` > `NEEDS_HUMAN` > `SUCCESS`。
 - `exit_code === 0` 当且仅当 `result === "SUCCESS"`；不为六结果分配不同数字退出码（ADR-0010 决策 6 / `REQ-L0-PROTOCOL-1`）。
 - `Archived (delivered)` 与 `Unknown feature` 属于完整终态/缺失事实投影：`result="SUCCESS"`、`exit_code=0`、五源 `not_applicable`。
+- `pr-review` 与 `change-quality verify` 的**退出码不能单独决定结果**：载荷有效时按 `ready`/`ok`/`enforcement_applied` 判定（例如 `pr-review` 在 `ready=false` 时可能返回 1）；只有载荷缺失、不可解析或 schema 漂移才是 `NOT_VERIFIED`。
 
 ## 6. 零写入不变量 (Zero-Write Invariant)
 
@@ -308,7 +313,7 @@ export interface StatusNextProjection {
 | `Story-S2` | `AC-S2-4` | Given 实现完成，When 静态扫描 `cmd_status_next`，Then 无新增 SHA256/`contract_revision`/`user_gate` 解析，且 Gate1 路径调用 `cmd_gate`/共享 helper | ADR-0010、ADR-0008 | 源码静态断言 |
 | `Story-S3` | `AC-S3-1` | Given `loopx status` 返回信封 + task graph，When 投影运行，Then `todos`/`leases`/`task_graph` 映射到七段并带 authority 引用 | `REQ-STATUS-NEXT-1`、`REQ-AUTHORITY-1` | fake LoopX JSON 字段断言 |
 | `Story-S3` | `AC-S3-2` | Given `status` 命令失败/JSON 损坏/schema 漂移，When 投影运行，Then `loopx_status_task_graph=not_verified`，整体 `NOT_VERIFIED` 非 0 | `REQ-STATUS-NEXT-1`、`REQ-CAPABILITY-1`、ADR-0015 | 注入损坏载荷；断言 `data=null` + 非 0 |
-| `Story-S3` | `AC-S3-3` | Given `change-quality verify` 返回 `ok=true`/`ok=false`/命令失败，When 投影运行，Then 分别为 `ok`/`blocked`/`not_verified`，整体为 `SUCCESS`/`BLOCKED`/`NOT_VERIFIED` | `REQ-STATUS-NEXT-1`、ADR-0011 | 三态 fake 载荷断言 |
+| `Story-S3` | `AC-S3-3` | Given `change-quality verify` 返回 `enforcement_applied=true && ok=true`/`ok=false`/`status=disabled`/载荷不可解析，When 投影运行，Then 分别为 `ok`/`blocked`/`not_applicable`/`not_verified` | `REQ-STATUS-NEXT-1`、ADR-0011 | 四态 fake 载荷断言；退出码不单独决定结果 |
 | `Story-S4` | `AC-S4-1` | Given 分支有 PR，When 投影运行，Then 投影 number/state/isDraft/headRefOid/reviewDecision/mergeable | `REQ-STATUS-NEXT-1`、`REQ-AUTHORITY-1` | fake `gh` JSON 断言 |
 | `Story-S4` | `AC-S4-2` | Given 分支无 PR，When 投影运行，Then `github_pr=absent`、`pr_review=not_applicable`，不因合法缺失变成 `NOT_VERIFIED` | `REQ-STATUS-NEXT-1` | fake `gh` 空数组；断言 `present=false` |
 | `Story-S4` | `AC-S4-3` | Given `gh` 失败或 PR JSON 损坏，When 投影运行，Then `github_pr=not_verified`，整体 `NOT_VERIFIED` 非 0 | `REQ-STATUS-NEXT-1`、`REQ-CAPABILITY-1` | fake `gh` 非 0/坏 JSON |
