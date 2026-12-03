@@ -2056,6 +2056,14 @@ cmd_check() {
         exit 1
     fi
 
+    # 双层写范围：check 用「Story scope 并集 ∪ 胶囊目录 ∪ Proof 目录」核验已提交 diff，
+    # 与 todo done 的单任务增量尺子分离（ADR-0016 决策 6）。
+    if [[ -n "$feature" ]]; then
+        if ! todo_check_scope_guard "$feature" "$cq_base_ref"; then
+            exit 1
+        fi
+    fi
+
     # 前置诊断 Goal 资格：未启用则 fail-closed，不再空跑四大门禁。
     preflight_change_quality_qualification "$resolved_goal" check
 
@@ -6281,6 +6289,90 @@ process.stdin.on("data", (d) => { s += d; }).on("end", () => {
     echo -e "${GREEN}[✓] todo sync 完成: injected=$injected skipped=$skipped goal=$goal_id${NC}"
 }
 
+todo_sync_required_scopes() {
+    local goal_id="$1" todo_id="$2" list
+    list="$(read_loopx_json todo.list --format json todo list --goal-id "$goal_id" --todo-id "$todo_id")" || return 1
+    printf '%s' "$list" | node -e '
+let s = "";
+process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+  try {
+    const d = JSON.parse(s);
+    const t = (d.todos || []).find((x) => x.todo_id === process.argv[1]);
+    process.stdout.write(((t && t.required_write_scopes) || []).join(","));
+  } catch (_) {}
+});' "$todo_id"
+}
+
+todo_sync_paths_since() {
+    local from="$1" to="${2:-}"
+    if [[ -n "$to" ]]; then
+        git -C "$PROJECT_ROOT" diff --name-only "$from" "$to" -- 2>/dev/null || true
+    else
+        git -C "$PROJECT_ROOT" diff --name-only "$from" -- 2>/dev/null || true
+        git -C "$PROJECT_ROOT" ls-files --others --exclude-standard 2>/dev/null || true
+    fi
+}
+
+# 用法: todo_sync_scope_guard <scopes-csv> <paths-newline>
+todo_sync_scope_guard() {
+    local scopes="$1" paths="$2" out ok
+    if [[ -z "$scopes" ]]; then
+        echo -e "${YELLOW}[!] WARN Todo 未声明 required_write_scopes，无法核验写范围（已披露跳过）。${NC}" >&2
+        return 0
+    fi
+    out="$(printf '%s\n' "$paths" | node "$WORKFLOW_ROOT/lib/todo-sync.js" match-scopes --scopes "$scopes")" || return 1
+    ok="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).ok===true))}catch(_){process.stdout.write("false")}})')"
+    if [[ "$ok" != "true" ]]; then
+        printf '%s' "$out" | node -e '
+let s = "";
+process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+  for (const v of (JSON.parse(s).violations || [])) console.error("    - 越界: " + v);
+});'
+        return 1
+    fi
+    return 0
+}
+
+todo_done_scope_guard() {
+    local goal_id="$1" todo_id="$2" cache_path baseline scopes paths
+    cache_path="$(todo_claim_cache_path "$goal_id" "$todo_id")" || return 0
+    [[ -f "$cache_path" ]] || return 0
+    baseline="$(CACHE="$cache_path" node -e 'try{const d=JSON.parse(require("fs").readFileSync(process.env.CACHE,"utf8"));process.stdout.write(String(d.baseline_head||""))}catch(_){}')"
+    if [[ -z "$baseline" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] claim 凭证缺少 baseline_head，无法核验单任务增量。${NC}" >&2
+        echo -e "🛠️ 修复指令: 重跑 loopx-flow todo claim $todo_id --goal-id $goal_id（幂等）记录基线后再 done。${NC}" >&2
+        return 1
+    fi
+    scopes="$(todo_sync_required_scopes "$goal_id" "$todo_id")" || {
+        echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 Todo $todo_id 的 required_write_scopes。${NC}" >&2
+        return 1
+    }
+    paths="$(todo_sync_paths_since "$baseline")"
+    todo_sync_scope_guard "$scopes" "$paths"
+}
+
+todo_check_scope_guard() {
+    local feature="$1" base_ref="$2" contract allow merge_base paths
+    contract="$PROJECT_ROOT/specs/features/$feature/04-contract.md"
+    [[ -f "$contract" ]] || return 0
+    allow="$(node "$WORKFLOW_ROOT/lib/todo-sync.js" allowlist --feature "$feature" --contract "$contract")" || {
+        echo -e "${RED}[-] [FAIL-CLOSED] 无法从契约生成 check 允许范围（Story 执行表缺失或非法）。${NC}" >&2
+        return 1
+    }
+    merge_base="$(git -C "$PROJECT_ROOT" merge-base "$base_ref" HEAD 2>/dev/null || true)"
+    if [[ -z "$merge_base" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 无法计算 $base_ref 与 HEAD 的 merge-base。${NC}" >&2
+        return 1
+    fi
+    paths="$(git -C "$PROJECT_ROOT" diff --name-only "$merge_base" HEAD -- 2>/dev/null || true)"
+    if ! todo_sync_scope_guard "$allow" "$paths"; then
+        echo -e "${RED}[-] [FAILED] 全分支 diff 越出「Story scope 并集 ∪ 胶囊目录 ∪ Proof 目录」，不写收据。${NC}" >&2
+        return 1
+    fi
+    echo -e "${GREEN}[✓] 写范围核验通过（Story 并集 ∪ 胶囊目录 ∪ Proof 目录）${NC}"
+    return 0
+}
+
 # 受管 Todo 认领/完成：只调用 LoopX 高层 `todo claim` / `todo complete`，
 # 底层 task-lease acquire/release/renew 一律不碰（ADR-0015 delete-first）。
 todo_claim_cache_path() {
@@ -6310,10 +6402,12 @@ catch (_) { process.stdout.write(absolute); }
 
 write_todo_claim_cache() {
     local cache_path="$1" op="$2" goal_id="$3" todo_id="$4" owner="$5" registry_path="$6" mode="$7"
+    local baseline_head
+    baseline_head="$(git -C "$PROJECT_ROOT" rev-parse HEAD 2>/dev/null || true)"
     mkdir -p "$(dirname "$cache_path")"
-    CLAIM_CACHE_PATH="$cache_path" node - "$op" "$goal_id" "$todo_id" "$owner" "$registry_path" "$mode" <<'NODE'
+    CLAIM_CACHE_PATH="$cache_path" node - "$op" "$goal_id" "$todo_id" "$owner" "$registry_path" "$mode" "$baseline_head" <<'NODE'
 const fs = require("fs");
-const [op, goalId, todoId, agentId, registryPath, handoffMode] = process.argv.slice(2);
+const [op, goalId, todoId, agentId, registryPath, handoffMode, baselineHead] = process.argv.slice(2);
 const target = process.env.CLAIM_CACHE_PATH;
 const payload = {
   schema_version: "loopx_flow_claim_cache_v0",
@@ -6323,6 +6417,7 @@ const payload = {
   agent_id: agentId,
   registry_path: registryPath,
   handoff_mode: handoffMode,
+  baseline_head: baselineHead || null,
   created_at: new Date().toISOString()
 };
 const tmp = `${target}.tmp.${process.pid}`;
@@ -6814,6 +6909,11 @@ cmd_todo_lease() {
         fi
         claim_op="$reclaim_op"
         claim_source="reclaimed"
+    fi
+
+    if ! todo_done_scope_guard "$goal_id" "$todo_id"; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 单任务增量越出 required_write_scopes；Todo 保持未完成（ADR-0016 决策 9）。${NC}" >&2
+        exit 1
     fi
 
     echo -e "${BLUE}==> [受管 Todo] 正在完成: $todo_id @ $goal_id (owner=$agent_id, claim=$claim_source)...${NC}"
