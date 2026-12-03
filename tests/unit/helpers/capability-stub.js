@@ -34,7 +34,7 @@ const HELP_SIGNATURE = [
   '               --base-branch BASE_BRANCH --issue-branch ISSUE_BRANCH',
   '               --validation-command VALIDATION_COMMAND --execute --format {markdown,json}',
   '  integration-branch {configure,status,sync}',
-  '  goal-acceptance {inspect,prepare,configure,verify} --goal-id GOAL_ID --format {markdown,json}'
+  '  goal-acceptance {inspect,prepare,configure,verify} --goal-id GOAL_ID --execute --format {markdown,json}'
 ].join('\n');
 
 const HELP_PRELUDE = `args="$*"
