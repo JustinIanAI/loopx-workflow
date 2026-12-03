@@ -6384,7 +6384,7 @@ todo_check_scope_guard() {
     local feature="$1" base_ref="$2" contract allow merge_base paths
     contract="$PROJECT_ROOT/specs/features/$feature/04-contract.md"
     [[ -f "$contract" ]] || return 0
-    allow="$(node "$WORKFLOW_ROOT/lib/todo-sync.js" allowlist --feature "$feature" --contract "$contract")" || {
+    allow="$(node "$WORKFLOW_ROOT/lib/todo-sync.js" allowlist --feature "$feature" --contract "$contract" --repo "$PROJECT_ROOT")" || {
         echo -e "${RED}[-] [FAIL-CLOSED] 无法从契约生成 check 允许范围（Story 执行表缺失或非法）。${NC}" >&2
         return 1
     }
