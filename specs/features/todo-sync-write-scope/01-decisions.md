@@ -37,6 +37,7 @@
 
 - `todo done`：在调用 `loopx todo complete` **之前**核验 `claim` 基线 → 当前 HEAD 的单任务增量；越界非 0，Todo 保持未完成，不触碰租约结论（ADR-0016 决策 9）。
 - `check`：在解析远程基线（`resolve_change_quality_base_ref`）之后、四大门禁之前执行；范围 = 已同步 Story scope 并集 ∪ `specs/features/<feature>/**`；基线为 `merge-base(base, HEAD)` → 已提交 HEAD；脏树仍按既有规则 fail-closed。
+- **已发现的契约缺口（Story-4 前必须修订 ADR-0016 并重新 Gate1）**：Proof Freshness 强制在源码 scope 变化时重生 `specs/archive/verification-harness/proofs/**`，该路径不在当前允许范围（Story 并集 ∪ `specs/features/<feature>/**`）内；若按现契约实现 `check`，本 PR 会因 proof 变更被误判越界。修订方向：允许范围增加 `specs/archive/verification-harness/proofs/**`（或等价的 generated-evidence 例外），并按 REQ-CONTRACT-LOCK-1 重新冻结 SHA。
 
 ### D6 · 漂移与 supersede
 
