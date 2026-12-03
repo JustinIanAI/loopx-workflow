@@ -182,12 +182,15 @@ test('todo 能力探针不通过时非 0，且零 todo add', () => {
   assert.deepEqual(calls(), []);
 });
 
-test('已冻结且指纹一致时 --dry-run 通过且零写入', () => {
+test('已冻结且指纹一致时 --dry-run 通过且只做原生判重（零写入）', () => {
   writeContract();
   writeRegistry(sha256(path.join(featureDir, '04-contract.md')));
   const r = run(['demo', '--dry-run']);
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
   assert.match(r.stdout, /dry-run/i);
   assert.match(r.stdout, /Story-1/);
-  assert.deepEqual(calls(), []);
+  const tokens = calls();
+  assert.ok(tokens.length > 0, 'dry-run 必须向 LoopX 询问既有 Todo');
+  assert.ok(tokens.includes('--dry-run'), '必须透传 todo add --dry-run');
+  assert.ok(!tokens.includes('supersede'));
 });

@@ -72,9 +72,9 @@ operation_id = wf-sync:<feature>:<sha12>:<story>
 | 核验点 | diff 基准 | 允许范围 | 失败语义 |
 |---|---|---|---|
 | `todo done` | 本次 `claim` 基线到 `done` 的单任务增量 | 该 Todo 的 `required_write_scopes` | 越界 `FAILED`，Todo 保持未完成 |
-| `check` | `merge-base(resolve_change_quality_base_ref, HEAD)` 到**已提交 HEAD**（工作区必须干净，`.loopx/` 运行态除外） |  ∪ `specs/archive/verification-harness/proofs/**` ∪ 契约引用的 `docs/adr/NNNN-*.md` ∪ `docs/prd/loopx-workflow.md` ∪ `docs/design/loopx-workflow-design.md`（规格面回写） | 越界 `FAILED`，不写收据 |
+| `check` | `merge-base(resolve_change_quality_base_ref, HEAD)` 到**已提交 HEAD**（工作区必须干净，`.loopx/` 运行态除外） | 本 Feature 所有已同步 Story 的 `required_write_scopes` 并集 ∪ `specs/features/<feature>/**` ∪ `specs/archive/**/proofs/**` ∪ 契约引用的 `docs/adr/NNNN-*.md`；当本 PR 变更了 `04-contract.md` 时，另允许 `docs/prd/loopx-workflow.md` 与 `docs/design/loopx-workflow-design.md` 回写 | 越界 `FAILED`，不写收据 |
 
-并集里显式包含 `specs/features/<feature>/**`，因此 `05-evidence.md` 回写合法；显式包含 `specs/archive/verification-harness/proofs/**`，因为 Proof Freshness 会在源码 scope 变化时强制重生该目录；同时允许契约引用的 ADR 与产品 PRD/Design 回写（契约修订必须回写产品正文），否则规格面变更会被误判为实现越界。单任务增量尺子保证多 Story 并行时不互相误杀。`check` 与现有「脏树 fail-closed」一致，不存在「未提交改动」的基线。
+并集里显式包含 `specs/features/<feature>/**`，因此 `05-evidence.md` 回写合法；显式包含 `specs/archive/**/proofs/**`（任意 Feature 的 Proof 生成物）与契约引用的 ADR；产品 PRD/Design 只在**本 PR 变更了契约**时放行（契约修订必须回写产品正文），避免普通代码 PR 借此绕过写范围核验。单任务增量尺子保证多 Story 并行时不互相误杀。`check` 与现有「脏树 fail-closed」一致，不存在「未提交改动」的基线。
 
 ### 决策 7：`--dry-run` 只读
 

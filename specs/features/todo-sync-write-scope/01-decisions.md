@@ -18,7 +18,7 @@
 ### D2 · 幂等只依赖 LoopX，不建本地索引
 
 - `operation_id = wf-sync:<feature>:<sha12>:<story>`；写入走 `loopx todo add --operation-id`，返回 `already_exists=true` 即跳过。
-- `--dry-run` 复用 `loopx todo add --dry-run --operation-id`，不另写判重逻辑；`todo list` 只用于展示与归属校验。
+- `--dry-run` 逐 Story 调用 `loopx todo add --dry-run --operation-id`，由 LoopX 返回 `already_exists` 决定「将注入 / 将跳过」；不另写判重逻辑，也不落任何写入。
 - 若 operation_id 已被既有 Todo 占用但意图不同（LoopX `coordination_operation_identity_mismatch`），同样按「已存在」处理：跳过并 WARN，不改写既有 Todo。自举创建 Todo 时不得复用 canonical operation_id（或必须使用完全相同的文本/参数），否则该槽位会被自举条目永久占用。
 - 明确否决：本地 `operation_id` 索引文件（会与 LoopX 权威分叉）。
 
@@ -37,7 +37,8 @@
 
 - `todo done`：在调用 `loopx todo complete` **之前**核验 `claim` 基线 → 当前 HEAD 的单任务增量；越界非 0，Todo 保持未完成，不触碰租约结论（ADR-0016 决策 9）。
 - `check`：在解析远程基线（`resolve_change_quality_base_ref`）之后、四大门禁之前执行；范围 = 已同步 Story scope 并集 ∪ `specs/features/<feature>/**`；基线为 `merge-base(base, HEAD)` → 已提交 HEAD；脏树仍按既有规则 fail-closed。
-- **已修订的契约缺口**：`check` 允许范围依次补齐两类非实现面生成物——① `specs/archive/verification-harness/proofs/**`（Proof Freshness 强制重生）；② 契约引用的 `docs/adr/NNNN-*.md` 与产品 PRD/Design（契约修订必须回写产品正文）。两者都属规格/证据面，不属于单 Story 实现写范围；每次修订按 REQ-CONTRACT-LOCK-1 重新 Gate1。
+- **已修订的契约缺口**：`check` 允许范围补齐两类非实现面生成物——① `specs/archive/**/proofs/**`（任意 Feature 的 Proof Freshness 生成物，通用不写死）；② 契约引用的 `docs/adr/NNNN-*.md`；产品 PRD/Design 只在**本 PR 变更了 `04-contract.md`**时放行，避免普通代码 PR 借规格面绕过写范围核验。
+- **agent Todo 的 scope 缺失必须 fail-closed**：`todo done` 守卫按 `role=agent` 判定；取不到非空 `required_write_scopes` 时非 0 并指引用 `todo sync` 注入或补齐 scope，不再 WARN 放行（评审 F1）。`user_gate` 等非 agent 角色无写范围语义，跳过守卫。
 
 ### D6 · 漂移与 supersede
 

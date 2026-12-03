@@ -68,7 +68,7 @@ export interface WriteScopeGuardInput {
 - **I5 降级披露**：`task_domain=code`、真实 remote 派生的 `task_repository`、非空 `required_write_scopes` 三元组缺任一项必须显式披露并退化为全局互斥，不得静默按隔离放行。
 - **I6 supersede 权威**：只接受带归属前缀且非 `done` 的 Todo；先 supersede 再注入（LoopX successor 必须已存在，且同文本 add 与 active 旧 Todo 冲突）；委托原生 `loopx todo supersede --reason "wf-sync-drift successor=<新 tid>"`，未持租时先受管 claim 取得租约栅栏（`--task-lease-idempotency-key`/`--task-lease-expected-version`）；审计落原生 `reason` 与终态，不写本地账本。
 - **I7 done 只守不改**：`todo done` 的写范围判断发生在 `loopx todo complete` 之前；越界非 0 且 Todo 保持未完成，不得改写/补偿 LoopX 结论。
-- **I8 check 基线**：`check` 只能对 `merge-base(resolve_change_quality_base_ref, HEAD)` → 已提交 HEAD 取 diff；允许范围 = Story scope 并集 ∪ `specs/features/<feature>/**` ∪ `specs/archive/verification-harness/proofs/**` ∪ 契约引用的 `docs/adr/NNNN-*.md` ∪ `docs/prd/loopx-workflow.md` ∪ `docs/design/loopx-workflow-design.md`；脏树按既有规则 fail-closed。
+- **I8 check 基线**：`check` 只能对 `merge-base(resolve_change_quality_base_ref, HEAD)` → 已提交 HEAD 取 diff；允许范围 = Story scope 并集 ∪ `specs/features/<feature>/**` ∪ `specs/archive/**/proofs/**` ∪ 契约引用的 `docs/adr/NNNN-*.md`；仅当本 PR 变更 `04-contract.md` 时额外允许 `docs/prd/loopx-workflow.md` 与 `docs/design/loopx-workflow-design.md`；脏树按既有规则 fail-closed。
 - **I9 零写入 dry-run**：`--dry-run` 不执行 `todo add`、`todo supersede`、registry 或任何胶囊文件写入。
 
 ## 2. Story 执行表（ADR-0016 固定四列）

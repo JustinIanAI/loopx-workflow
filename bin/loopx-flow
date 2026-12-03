@@ -6195,15 +6195,43 @@ process.stdin.on("data", (d) => { s += d; }).on("end", () => {
     fi
 
     if [[ "$dry_run" == "true" ]]; then
-        printf '%s' "$plan" | node -e '
-let s = "";
-process.stdin.on("data", (d) => { s += d; }).on("end", () => {
-  const p = JSON.parse(s);
-  console.log(`[i] todo sync: ${p.feature} (dry-run) contract_sha12=${p.contract_sha12} goal=${process.argv[1] || ""}`);
-  for (const r of p.rows) {
-    console.log(`    ${r.story_id} -> ${r.todo_id} scopes=[${r.write_scopes.join(", ")}]${(r.unblocks_stories || []).length ? " unblocks=[" + r.unblocks_stories.join(", ") + "]" : ""}`);
-  }
-});' "$goal_id"
+        local dry_repo_id="" dry_degraded="false"
+        dry_repo_id="$(todo_sync_task_repository || true)"
+        [[ -z "$dry_repo_id" ]] && dry_degraded="true"
+        echo -e "${BLUE}[i] todo sync: $feature (dry-run，原生 todo add --dry-run 判重)${NC}"
+        local would_inject=0 would_skip=0
+        while IFS=$'\t' read -r story_id todo_id op_id scopes validation unblocks; do
+            [[ -n "$story_id" ]] || continue
+            local -a add_args=(--format json todo add --dry-run --goal-id "$goal_id" --role agent --text "[wf-sync:$feature] $story_id" --operation-id "$op_id")
+            local -a scope_arr=()
+            IFS=',' read -r -a scope_arr <<< "$scopes"
+            local scope
+            for scope in "${scope_arr[@]}"; do
+                [[ -n "$scope" ]] && add_args+=(--required-write-scope "$scope")
+            done
+            if [[ "$dry_degraded" == "false" ]]; then
+                add_args+=(--task-domain code --task-repository "$dry_repo_id")
+            fi
+            [[ -n "$validation" ]] && add_args+=(--validation-command "$validation")
+            [[ -n "$unblocks" ]] && add_args+=(--unblocks-todo-id "${unblocks%%,*}")
+            local out dry_rc=0
+            out="$(read_loopx_json todo.add "${add_args[@]}")" || dry_rc=$?
+            if [[ "$dry_rc" -ne 0 ]]; then
+                echo -e "${RED}[-] [FAIL-CLOSED] dry-run 判重失败: $story_id${NC}" >&2
+                printf '%s\n' "$out" >&2
+                exit 1
+            fi
+            local already
+            already="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).already_exists === true))}catch(_){process.stdout.write("false")}})')"
+            if [[ "$already" == "true" ]]; then
+                would_skip=$((would_skip + 1))
+                echo -e "    [=] $story_id 已存在（将跳过，todo_id=${todo_id}）"
+            else
+                would_inject=$((would_inject + 1))
+                echo -e "    [+] $story_id 将注入 -> $todo_id"
+            fi
+        done < <(node "$WORKFLOW_ROOT/lib/todo-sync.js" render --feature "$feature" --contract "$contract" --stories "$stories")
+        echo -e "${GREEN}[✓] todo sync dry-run 完成: would_inject=$would_inject would_skip=${would_skip}（零写入）${NC}"
         exit 0
     fi
 
@@ -6318,7 +6346,7 @@ process.stdin.on("data", (d) => { s += d; }).on("end", () => {
     echo -e "${GREEN}[✓] todo sync 完成: injected=$injected skipped=$skipped goal=$goal_id${NC}"
 }
 
-todo_sync_required_scopes() {
+todo_sync_todo_scope_info() {
     local goal_id="$1" todo_id="$2" list
     list="$(read_loopx_json todo.list --format json todo list --goal-id "$goal_id" --todo-id "$todo_id")" || return 1
     printf '%s' "$list" | node -e '
@@ -6327,7 +6355,9 @@ process.stdin.on("data", (d) => { s += d; }).on("end", () => {
   try {
     const d = JSON.parse(s);
     const t = (d.todos || []).find((x) => x.todo_id === process.argv[1]);
-    process.stdout.write(((t && t.required_write_scopes) || []).join(","));
+    const role = (t && t.role) || "unknown";
+    const scopes = ((t && t.required_write_scopes) || []).join(",");
+    process.stdout.write(role + "|" + scopes);
   } catch (_) {}
 });' "$todo_id"
 }
@@ -6372,10 +6402,22 @@ todo_done_scope_guard() {
         echo -e "🛠️ 修复指令: 重跑 loopx-flow todo claim $todo_id --goal-id $goal_id（幂等）记录基线后再 done。${NC}" >&2
         return 1
     fi
-    scopes="$(todo_sync_required_scopes "$goal_id" "$todo_id")" || {
-        echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 Todo $todo_id 的 required_write_scopes。${NC}" >&2
+    local scope_info role
+    scope_info="$(todo_sync_todo_scope_info "$goal_id" "$todo_id")" || {
+        echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 Todo $todo_id 的投影（role/required_write_scopes）。${NC}" >&2
         return 1
     }
+    role="${scope_info%%|*}"
+    scopes="${scope_info#*|}"
+    if [[ "$role" != "agent" ]]; then
+        echo -e "${BLUE}[i] Todo $todo_id 为 $role 角色（无写范围语义），跳过单任务写范围守卫。${NC}" >&2
+        return 0
+    fi
+    if [[ -z "$scopes" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] agent Todo $todo_id 未声明 required_write_scopes，无法核验单任务增量（不得 fail-open）。${NC}" >&2
+        echo -e "🛠️ 修复指令: 用 loopx-flow todo sync 注入（带 scope），或由 Owner 补齐该 Todo 的写范围后重试。${NC}" >&2
+        return 1
+    fi
     paths="$(todo_sync_paths_since "$baseline")"
     todo_sync_scope_guard "$scopes" "$paths"
 }
@@ -6394,6 +6436,11 @@ todo_check_scope_guard() {
         return 1
     fi
     paths="$(git -C "$PROJECT_ROOT" diff --name-only "$merge_base" HEAD -- 2>/dev/null || true)"
+    # 产品正文只在「本 PR 变更了契约」时放行（契约修订必须回写 PRD/Design）。
+    if printf '%s\n' "$paths" | grep -qx "specs/features/$feature/04-contract.md"; then
+        [[ -f "$PROJECT_ROOT/docs/prd/loopx-workflow.md" ]] && allow="$allow,docs/prd/loopx-workflow.md"
+        [[ -f "$PROJECT_ROOT/docs/design/loopx-workflow-design.md" ]] && allow="$allow,docs/design/loopx-workflow-design.md"
+    fi
     if ! todo_sync_scope_guard "$allow" "$paths"; then
         echo -e "${RED}[-] [FAILED] 全分支 diff 越出「Story scope 并集 ∪ 胶囊目录 ∪ Proof 目录」，不写收据。${NC}" >&2
         return 1

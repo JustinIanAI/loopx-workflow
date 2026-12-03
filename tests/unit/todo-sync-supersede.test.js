@@ -207,7 +207,7 @@ test('--dry-run 遇漂移只 WARN 且零写入', () => {
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
   assert.match(r.stderr, /WARN/);
   assert.deepEqual(calls('supersede'), []);
-  assert.deepEqual(calls('add'), []);
+  for (const args of calls('add')) assert.ok(args.includes('--dry-run'), 'dry-run 只能以 --dry-run 询问 LoopX');
 });
 
 test('原生 supersede 失败时非 0 且不继续注入', () => {

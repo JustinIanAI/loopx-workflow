@@ -459,7 +459,7 @@ Goal 标识：`cmd_feature` 使用 `<feature>-goal`。契约核验同时接受 `
 | 合同修订导致 `<sha12>` 漂移，且存在进行中/待办旧 Todo 未显式 `--supersede` | `todo sync` | `BLOCKED` | 非 0，列出待 supersede 的 `tid`；已 `done` 保留；严禁静默改写或重新注入 |
 | `--supersede` 指向其他 feature（缺 `[wf-sync:<feature>] ` 前缀）或已 `done` 的 Todo | `todo sync` | `BLOCKED` | 非 0，不写 supersede 审计、不改写历史 |
 | 单任务增量越出该 Todo 的 `required_write_scopes` | `todo done` | `FAILED` | 非 0，Todo 保持未完成 |
-| 全分支 diff 越出「已同步 Story scope 并集 ∪ 胶囊目录 ∪ Proof 目录 ∪ 契约引用 ADR ∪ 产品 PRD/Design」 | `check` | `FAILED` | 非 0，不写收据；`05-evidence.md` 回写在允许范围内 |
+| 全分支 diff 越出「已同步 Story scope 并集 ∪ 胶囊目录 ∪ `specs/archive/**/proofs/**` ∪ 契约引用 ADR（变更契约时另含产品 PRD/Design）」 | `check` | `FAILED` | 非 0，不写收据；`05-evidence.md` 回写在允许范围内 |
 | BLOCK 档必需能力缺失或 `--help` 子命令签名探测为 `UNKNOWN`（含 `issue` 缺 `issue-fix.feasibility`、`integrate` 缺 `integration-branch`） | 相关 L0 命令 / `doctor` | `BLOCKED` | 非 0，输出《LoopX 升级契约差异诊断卡》（`issue-fix.feasibility`/`integration-branch` 在 `doctor` 查其他命令时仅 WARN） |
 | LoopX JSON 载荷缺失 `schema_version`、返回白名单外 `schema_version` 或非预期 JSON 结构 | 消费 LoopX JSON 的 L0 命令 / `doctor` | `NOT_VERIFIED` / `BLOCKED` | 非 0 Fail-Closed，输出《LoopX 升级契约差异诊断卡》，严禁静默降级或 fail-open |
 | WARN 档非关键能力缺失或 `UNKNOWN`（`goal.acceptance` 未启用时、`change-quality.safe-fix`、OCR、Lark） | `doctor` / 相关命令 | `SUCCESS`（带 WARN） | 输出 WARN 并披露降级，不阻断主流程 |

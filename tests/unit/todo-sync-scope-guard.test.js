@@ -58,6 +58,7 @@ fi
 if [[ "$cmd" == "task-lease" ]]; then printf '{"ok":true,"schema_version":"task_lease_v0","active":true,"lease":{"status":"active","owner":"loopx-flow-agent","idempotency_key":"k","version":1}}\\n'; exit 0; fi
 if [[ "$cmd" == "todo" ]]; then
   if [[ "$sub" == "list" ]]; then
+    if [[ -n "\${SCOPE_LIST_FILE:-}" ]]; then cat "\${SCOPE_LIST_FILE}"; exit 0; fi
     printf '{"ok":true,"goal_id":"demo-goal","todos":[{"todo_id":"todo_scope","role":"agent","done":false,"claimed_by":"loopx-flow-agent","status":"open","text":"[P1] [wf-sync:demo] Story-1","required_write_scopes":["bin/x"]}],"todo":{"todo_id":"todo_scope","role":"agent","done":false,"claimed_by":"loopx-flow-agent","status":"open","text":"[P1] [wf-sync:demo] Story-1","required_write_scopes":["bin/x"]},"projection_envelope":{"schema_version":"loopx_projection_envelope_v0"}}\\n'
     exit 0
   fi
@@ -106,12 +107,12 @@ function writeCache(baseline) {
   }));
 }
 
-function run(args) {
+function run(args, extraEnv = {}) {
   fs.rmSync(callsLog, { force: true });
   return spawnSync(flow, ['--registry', registry, ...args], {
     cwd: repo,
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LOOPX_TMP_DIR: tmpDir, SCOPE_CALLS: callsLog }
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LOOPX_TMP_DIR: tmpDir, SCOPE_CALLS: callsLog, ...extraEnv }
   });
 }
 
@@ -154,6 +155,47 @@ test('todo done 在范围内时放行并调用 todo complete', () => {
   assert.equal(completeCalls().length, 1);
 });
 
+test('agent Todo 缺少 required_write_scopes 时 fail-closed（不得 fail-open）', () => {
+  const base = git(['rev-parse', 'HEAD']);
+  writeCache(base);
+  commit('bin/x', 'v4');
+  const listFile = path.join(sandbox, 'empty-scope-list.json');
+  fs.writeFileSync(listFile, JSON.stringify({
+    ok: true,
+    todos: [{ todo_id: 'todo_scope', role: 'agent', done: false, status: 'open', text: '[P1] [wf-sync:demo] Story-1', required_write_scopes: [] }],
+    todo: { todo_id: 'todo_scope', role: 'agent', done: false, status: 'open', text: '[P1] [wf-sync:demo] Story-1', required_write_scopes: [] },
+    projection_envelope: { schema_version: 'loopx_projection_envelope_v0' }
+  }));
+  const r = run(['todo', 'done', 'todo_scope', '--goal-id', 'demo-goal', '--agent-id', 'loopx-flow-agent', '--claim-operation-id', 'op'], { SCOPE_LIST_FILE: listFile });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /required_write_scopes|fail-open/);
+  assert.deepEqual(completeCalls(), []);
+});
+
+function writeCapsule() {
+  const table = [
+    '| Story ID | Required Write Scope | Depends On | Validation Command |',
+    '|---|---|---|---|',
+    '| Story-1 | `bin/x` | — | `npm run lint` |',
+    ''
+  ].join('\n');
+  fs.writeFileSync(path.join(featureDir, '04-contract.md'),
+    `# Contract\n\n- **Contract-Status**: FROZEN & APPROVED\n\n## AC 矩阵\n\n| AC | Story |\n|---|---|\n| AC-1 | Story-1 |\n\n## Story 执行表\n\n${table}`);
+  fs.writeFileSync(path.join(featureDir, '03-stories.md'), '# Stories\n\n## Story-1\n\nAcceptance Criteria: AC-1\n');
+  git(['add', '.']);
+  git(['commit', '-q', '-m', 'capsule']);
+}
+
+test('未变更契约时产品 PRD 改动视为越界', () => {
+  writeCapsule();
+  const base = git(['rev-parse', 'HEAD']);
+  git(['update-ref', 'refs/remotes/origin/main', base]);
+  commit('docs/prd/loopx-workflow.md', '# changed');
+  const r = run(['check', 'demo']);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /越出/);
+});
+
 test('claim 凭证缺少 baseline_head 时 fail-closed 并给出重认领指引', () => {
   const base = git(['rev-parse', 'HEAD']);
   writeCache(null);
@@ -166,18 +208,6 @@ test('claim 凭证缺少 baseline_head 时 fail-closed 并给出重认领指引'
 });
 
 test('check 对越出允许范围的已提交 diff 在四门禁前 fail-closed', () => {
-  git(['checkout', '-q', '-b', 'feature/demo']);
-  const table = [
-    '| Story ID | Required Write Scope | Depends On | Validation Command |',
-    '|---|---|---|---|',
-    '| Story-1 | `bin/x` | — | `npm run lint` |',
-    ''
-  ].join('\n');
-  fs.writeFileSync(path.join(featureDir, '04-contract.md'),
-    `# Contract\n\n- **Contract-Status**: FROZEN & APPROVED\n\n## AC 矩阵\n\n| AC | Story |\n|---|---|\n| AC-1 | Story-1 |\n\n## Story 执行表\n\n${table}`);
-  fs.writeFileSync(path.join(featureDir, '03-stories.md'), '# Stories\n\n## Story-1\n\nAcceptance Criteria: AC-1\n');
-  git(['add', '.']);
-  git(['commit', '-q', '-m', 'capsule']);
   const base = git(['rev-parse', 'HEAD']);
   git(['update-ref', 'refs/remotes/origin/main', base]);
   commit('docs/leak2.md', 'leak');
@@ -185,3 +215,4 @@ test('check 对越出允许范围的已提交 diff 在四门禁前 fail-closed',
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /越出/);
 });
+
