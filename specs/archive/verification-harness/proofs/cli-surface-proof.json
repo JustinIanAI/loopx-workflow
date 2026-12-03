@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-03T04:11:51.168Z",
-  "scope_fingerprint": "6e2f2359b13398bd2f35a94141209a507e28d8aa02add2048fd1a0a99012e5bd",
-  "bound_head": "6715eeaca741d550334d67be6fb85856b59c3fc7",
-  "bound_tree": "c9cd45e5642f3b42dcd1b641c22ceb4834482424",
+  "generated_at": "2026-12-03T06:05:34.190Z",
+  "scope_fingerprint": "974215f19e4cf85a11688e96de9bdfefa203f3c1021d1985f4da983ce5155f59",
+  "bound_head": "6a77ac76f8d8896ac6e313f5ae789dc996e26d4c",
+  "bound_tree": "0050fe80d64857e5dad8d76c8c96bd46cf16a2bc",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,7 +31,7 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "4425f9d8e562bbaddc8b1298d1e09a0afb9b5988"
+      "blob": "a3d39a9ca5cb9f2e48f54791611f4aa07ba28432"
     },
     {
       "path": "lib/capability-probe.js",
@@ -56,7 +56,7 @@
     {
       "path": "lib/todo-sync.js",
       "mode": "100644",
-      "blob": "45b8cffcccd93c3477d4bde3072d33d4f8e2d8b8"
+      "blob": "dcc2890ba2379db730446419ddaed8684522f456"
     },
     {
       "path": "loopx-workflow.config.json",
@@ -529,6 +529,11 @@
       "blob": "6b63fb28f230e3b8c3f31bb41a0f9fd8757cac20"
     },
     {
+      "path": "tests/unit/todo-sync-scope-guard.test.js",
+      "mode": "100644",
+      "blob": "d2a0bbcee30f6be93a5043d59ce8244e25494081"
+    },
+    {
       "path": "tests/unit/todo-sync-supersede.test.js",
       "mode": "100644",
       "blob": "251584683d526a9577dac5f350ac8620028cc0dd"
@@ -620,7 +625,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-xgHxMX",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-A4E0sz",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
