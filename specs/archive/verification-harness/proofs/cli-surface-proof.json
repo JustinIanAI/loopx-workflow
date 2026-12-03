@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-03T07:46:21.996Z",
-  "scope_fingerprint": "1ea5156147914d3079e452a860c97da744414d644046c5d54daed3e78062ed00",
-  "bound_head": "41988a24dd6da70b51337dd0c59b37ffa39a4446",
-  "bound_tree": "1f94b4eda0b6800f13f5b4dd5ebcfeebfd308219",
+  "generated_at": "2026-12-03T07:49:51.496Z",
+  "scope_fingerprint": "06431b29a7f52f0f648f0f8d374a5bf93d0f3338f5a8dc739e01b6726ef784ef",
+  "bound_head": "c19c45fe5f08795c496716cbfb0515e3e1b39422",
+  "bound_tree": "9e7d8eab7967159eece09e3acd56240a649db972",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -529,14 +529,9 @@
       "blob": "6b63fb28f230e3b8c3f31bb41a0f9fd8757cac20"
     },
     {
-      "path": "tests/unit/todo-sync-real-canary.test.js",
-      "mode": "100644",
-      "blob": "2a2cc17c9e26ac72010c9482394283b84c4a2196"
-    },
-    {
       "path": "tests/unit/todo-sync-scope-guard.test.js",
       "mode": "100644",
-      "blob": "6487d75c2e489677b0a61f1131681d4274b3fcf2"
+      "blob": "7338318e534a0480fc03b0e15f18553d0be8d862"
     },
     {
       "path": "tests/unit/todo-sync-supersede.test.js",
@@ -635,7 +630,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-nl5XGJ",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-ZF49HR",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
