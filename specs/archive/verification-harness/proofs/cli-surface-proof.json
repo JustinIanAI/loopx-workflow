@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-03T01:41:50.345Z",
-  "scope_fingerprint": "2f80ab826b857f00846420291dfa855bfec359397b560b84f2bbbdddb643b73d",
-  "bound_head": "7eabd7c426ceb42368f823e406e5561005531994",
-  "bound_tree": "f0796f1b8dfe5265b55ca9b2ab20d2c004231c49",
+  "generated_at": "2026-12-03T03:19:14.847Z",
+  "scope_fingerprint": "7a8f0ba10587002be3dc9e75d197feb8734b8dbd025cb19bd4256bb53fba2c5a",
+  "bound_head": "d6e18fa0a942b7858d26f1326c4ca65dee8048ad",
+  "bound_tree": "857f6eb35b6544e8c732b745cae0b1855e18980b",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,7 +31,7 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "5707d570342cded20b96f87e2bf8420860ac5cf4"
+      "blob": "f2818adc21fbbe659bc7e2515a9accc9a17f5c81"
     },
     {
       "path": "lib/capability-probe.js",
@@ -52,6 +52,11 @@
       "path": "lib/review-governance.js",
       "mode": "100644",
       "blob": "cd7cd97980e3307013ce86e196cac99357a6a882"
+    },
+    {
+      "path": "lib/todo-sync.js",
+      "mode": "100644",
+      "blob": "45b8cffcccd93c3477d4bde3072d33d4f8e2d8b8"
     },
     {
       "path": "loopx-workflow.config.json",
@@ -514,6 +519,16 @@
       "blob": "f62ee972bc99db69c489007f6636ac02f669a097"
     },
     {
+      "path": "tests/unit/todo-sync-command.test.js",
+      "mode": "100644",
+      "blob": "47acceab0431c36e57f6fcbbfd91dbef67563ea7"
+    },
+    {
+      "path": "tests/unit/todo-sync-plan.test.js",
+      "mode": "100644",
+      "blob": "6b63fb28f230e3b8c3f31bb41a0f9fd8757cac20"
+    },
+    {
       "path": "tests/unit/verification-harness.test.js",
       "mode": "100644",
       "blob": "4086471d40c7a0a088bc7577c339e873a5044c51"
@@ -600,19 +615,19 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-Q3Erit",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-YDqxgp",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
   },
   "isolation": {
-    "main_repo_registry_present": false,
+    "main_repo_registry_present": true,
     "host_global_registry_present": true,
     "main_repo_registry_unchanged": true,
     "host_global_registry_unchanged": true,
     "caller_repo_git_status_unchanged": true,
     "caller_repo_loopx_manifest_unchanged": true,
-    "caller_repo_loopx_file_count": 0
+    "caller_repo_loopx_file_count": 79
   },
   "triage": {
     "outcome": "clean",
