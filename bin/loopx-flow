@@ -6170,19 +6170,49 @@ process.stdin.on("data", (d) => { s += d; }).on("end", () => {
         exit 0
     fi
 
-    # 漂移旧 Todo 的审计委托原生 todo supersede（superseded_by/reason 为权威字段）。
+    # 漂移旧 Todo 的审计委托原生 todo supersede（reason 为权威审计字段）。
+    # LoopX 2.3.0 约束：supersede 的 successor 必须已存在，而新 Todo 的同文本 add 又与
+    # 仍 active 的旧 Todo 冲突（todo_semantic_duplicate_conflict）——因此必须先 supersede
+    # 旧 Todo，再注入新 Todo；successor 以 `reason=wf-sync-drift successor=<tid>` 记录。
     local supersede_count
     supersede_count="$(printf '%s' "$drift" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{const d=JSON.parse(s);process.stdout.write(String((d.supersede||[]).length))})')"
     if [[ "$supersede_count" != "0" ]]; then
         while IFS=$'\t' read -r old_tid new_tid; do
             [[ -n "$old_tid" ]] || continue
-            local -a sup_args=(--format json todo supersede --goal-id "$goal_id" --todo-id "$old_tid" --reason wf-sync-drift)
-            [[ -n "$new_tid" ]] && sup_args+=(--successor-todo-id "$new_tid")
+            local lease_json lease_active lease_key lease_ver inspect_rc=0
+            lease_json="$(read_loopx_json task-lease.inspect --format json task-lease inspect --goal-id "$goal_id" --todo-id "$old_tid")" || inspect_rc=$?
+            if [[ "$inspect_rc" -ne 0 ]]; then
+                echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 Todo $old_tid 的租约状态，禁止 supersede。${NC}" >&2
+                exit 1
+            fi
+            lease_active="$(printf '%s' "$lease_json" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{const d=JSON.parse(s);process.stdout.write(String(d.active===true || (d.lease&&d.lease.status==="active")))}catch(_){process.stdout.write("false")}})')"
+            if [[ "$lease_active" != "true" ]]; then
+                if ! "$WORKFLOW_ROOT/bin/loopx-flow" ${REGISTRY_ARGS[@]+"${REGISTRY_ARGS[@]}"} todo claim "$old_tid" --goal-id "$goal_id" >/dev/null; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] 无法认领漂移旧 Todo $old_tid，拒绝 supersede。${NC}" >&2
+                    exit 1
+                fi
+                inspect_rc=0
+                lease_json="$(read_loopx_json task-lease.inspect --format json task-lease inspect --goal-id "$goal_id" --todo-id "$old_tid")" || inspect_rc=$?
+                if [[ "$inspect_rc" -ne 0 ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] 认领后仍无法读取 Todo $old_tid 的租约。${NC}" >&2
+                    exit 1
+                fi
+            fi
+            local lease_owner
+            lease_owner="$(printf '%s' "$lease_json" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String((JSON.parse(s).lease||{}).owner||""))}catch(_){}})')"
+            lease_key="$(printf '%s' "$lease_json" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String((JSON.parse(s).lease||{}).idempotency_key||""))}catch(_){}})')"
+            lease_ver="$(printf '%s' "$lease_json" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String((JSON.parse(s).lease||{}).version||""))}catch(_){}})')"
+            if [[ -z "$lease_owner" || -z "$lease_key" || -z "$lease_ver" ]]; then
+                echo -e "${RED}[-] [FAIL-CLOSED] Todo $old_tid 缺少租约栅栏（owner/idempotency_key/version），拒绝 supersede。${NC}" >&2
+                exit 1
+            fi
+            local reason="wf-sync-drift${new_tid:+ successor=$new_tid}"
+            local -a sup_args=(--format json todo supersede --goal-id "$goal_id" --todo-id "$old_tid" --agent-id "$lease_owner" --reason "$reason" --task-lease-idempotency-key "$lease_key" --task-lease-expected-version "$lease_ver")
             if ! run_loopx "${sup_args[@]}" >/dev/null; then
                 echo -e "${RED}[-] [FAIL-CLOSED] 原生 todo supersede 失败: $old_tid${NC}" >&2
                 exit 1
             fi
-            echo -e "    [~] superseded: $old_tid${new_tid:+ -> $new_tid}"
+            echo -e "    [~] superseded: $old_tid${new_tid:+ (successor=$new_tid)}"
         done < <(printf '%s' "$drift" | node -e '
 let s = "";
 process.stdin.on("data", (d) => { s += d; }).on("end", () => {

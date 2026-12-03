@@ -65,7 +65,7 @@ operation_id = wf-sync:<feature>:<sha12>:<story>
 
 - 已 `done` 的旧 Todo 保留，不回写、不删除；
 - 处于进行中/待办的旧 Todo 一律阻断，列出 `tid` 并要求显式 `--supersede <tid>`；
-- `--supersede` 只接受带 `[wf-sync:<feature>] ` 文本前缀且非 `done` 的 Todo，并**委托原生 `loopx todo supersede --goal-id <gid> --todo-id <tid> --reason wf-sync-drift --successor-todo-id <新 todo_id>`** 落审计：审计即 LoopX 的 `superseded_by` / `reason` 权威字段，编排层不写第二份账本；未显式 supersede 时严禁静默改写或重新注入。
+- `--supersede` 只接受带 `[wf-sync:<feature>] ` 文本前缀且非 `done` 的 Todo，并**委托原生 `loopx todo supersede`** 落审计。LoopX 2.3.0 的约束是：successor 必须已存在，而同文本 `todo add` 会与仍 active 的旧 Todo 冲突（`todo_semantic_duplicate_conflict`），因此只能**先 supersede 旧 Todo（不带 successor）再注入新 Todo**；successor 以 `--reason "wf-sync-drift successor=<新 todo_id>"` 记录在原生 `reason` 字段。旧 Todo 未持租时先经受管 `todo claim` 取得租约栅栏（`--task-lease-idempotency-key` + `--task-lease-expected-version`）。审计始终以 LoopX `reason`/终态为权威，编排层不写第二份账本；未显式 supersede 时严禁静默改写或重新注入。
 
 ### 决策 6：双层写范围基准（禁止同一把尺子）
 

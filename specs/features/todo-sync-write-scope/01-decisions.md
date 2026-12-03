@@ -42,7 +42,8 @@
 ### D6 · 漂移与 supersede
 
 - 合同 `<sha12>` 变化后，旧 `[wf-sync:<feature>]` Todo 中凡非 `done` 者列出 `tid` 并阻断；仅显式 `--supersede <tid>` 放行。
-- supersede 委托原生 `loopx todo supersede --goal-id <gid> --todo-id <tid> --reason wf-sync-drift --successor-todo-id <新 tid>`，审计落 `superseded_by` / `reason`；不写本地审计文件。
+- LoopX 2.3.0 实测约束：supersede 的 successor 必须已存在；而新 Todo 的同文本 `todo add` 在旧 Todo 仍 active 时会以 `todo_semantic_duplicate_conflict` 拒绝。因此实现为**先 supersede 再注入**，successor 写入 `--reason "wf-sync-drift successor=<新 tid>"`。
+- supersede 需要租约栅栏：未持租的旧 Todo 先经受管 `todo claim`，再从 `task-lease inspect` 取 `idempotency_key`/`version` 传给原生命令；不写本地审计文件。
 
 ### D7 · 模板与指令面同批交付
 

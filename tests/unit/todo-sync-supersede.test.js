@@ -40,6 +40,10 @@ while (( i < \${#args[@]} )); do
   esac
 done
 if [[ "$cmd" == "--version" ]]; then printf 'loopx 2.3.0\\n'; exit 0; fi
+if [[ "$cmd" == "task-lease" ]]; then
+  printf '{"ok":true,"schema_version":"task_lease_v0","active":true,"lease":{"idempotency_key":"lease-key","version":1,"owner":"loopx-flow-agent"}}\n'
+  exit 0
+fi
 if [[ "$cmd" == "todo" ]]; then
   if [[ "$sub" == "list" ]]; then
     cat "\${TODO_SYNC_LIST_FILE}"
@@ -130,6 +134,13 @@ function run(args, env = {}) {
   });
 }
 
+function sequence() {
+  if (!fs.existsSync(callsLog)) return [];
+  return fs.readFileSync(callsLog, 'utf8').split('\n').filter(Boolean)
+    .map((line) => line.split('|').slice(0, -1))
+    .map((args) => args[args.indexOf('todo') + 1]);
+}
+
 function calls(sub) {
   if (!fs.existsSync(callsLog)) return [];
   return fs.readFileSync(callsLog, 'utf8').split('\n').filter(Boolean)
@@ -160,10 +171,15 @@ test('显式 --supersede 走原生 todo supersede 并绑定 successor', () => {
   assert.equal(supersede.length, 1);
   const args = supersede[0];
   assert.equal(args[args.indexOf('--todo-id') + 1], 'todo_old');
-  assert.equal(args[args.indexOf('--reason') + 1], 'wf-sync-drift');
+  assert.equal(args[args.indexOf('--agent-id') + 1], 'loopx-flow-agent');
+  assert.equal(args[args.indexOf('--task-lease-idempotency-key') + 1], 'lease-key');
+  assert.equal(args[args.indexOf('--task-lease-expected-version') + 1], '1');
   const expectedSuccessor = todoIdFor(operationId('demo', digest.slice(0, 12), 'Story-1'));
-  assert.equal(args[args.indexOf('--successor-todo-id') + 1], expectedSuccessor);
+  assert.equal(args[args.indexOf('--reason') + 1], `wf-sync-drift successor=${expectedSuccessor}`);
+  assert.equal(args.includes('--successor-todo-id'), false);
   assert.equal(calls('add').length, 1);
+  const seq = sequence();
+  assert.ok(seq.indexOf('supersede') < seq.indexOf('add'), `必须先 supersede 旧 Todo 再注入新 Todo：${seq.join(',')}`);
 });
 
 test('--supersede 指向非漂移 Todo 时非 0 且零写入', () => {
