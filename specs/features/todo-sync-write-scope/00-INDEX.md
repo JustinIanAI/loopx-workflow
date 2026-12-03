@@ -4,8 +4,8 @@
 - **Feature Name**: `todo-sync-write-scope`
 - **Branch**: `feature/todo-sync-write-scope`
 - **LoopX Goal**: `todo-sync-write-scope-goal`
-- **Current Status**: `IN_PROGRESS (Stage 1~4)` 
-- **Contract Status**: `DRAFT (Pending Approval)`
+- **Current Status**: APPROVED (Stage 5 TDD Ready)
+- **Contract Status**: FROZEN & APPROVED
 - **Spec Anchors**: [ADR-0016](../../adr/0016-todo-sync-and-write-scope-boundary.md)（Accepted，`main@e216a03`）、`REQ-TODO-SYNC-1`、`REQ-FACADE-1`、`REQ-NATIVE-1`、`REQ-LEASE-1`、`REQ-CMD-CONTRACT-1`、`REQ-CHECK-IDENTITY-1`、`REQ-FAILCLOSED-1`
 
 ## 过程文档索引
@@ -31,8 +31,8 @@
 - [x] 每个 Story id 在 AC 矩阵各占一行
 - [x] 契约引用至少一条 `REQ-*` 与 `ADR-*`
 - [x] Story 执行表为 ADR-0016 固定四列，scope 非空
-- [ ] 规格包提交并推送，Draft PR 可读（阶段 4 发布前置）
-- [ ] Owner 在当前 head 发布 `gate=1` 评论（`loopx-flow approve contract todo-sync-write-scope --prepare`）
+- [x] 规格包提交并推送，Draft PR 可读（PR #164，阶段 4 发布前置）
+- [x] Owner 在当前 head 发布 `gate=1` 评论并完成契约冻结（`contract_sha=c5e5062…`）
 
 ## 不做什么（本胶囊边界）
 
