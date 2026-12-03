@@ -70,3 +70,16 @@
 | 写范围 glob 判定与 Git 路径语义差异 | 统一用仓库相对 POSIX 路径；用例覆盖 `**`、目录前缀与重命名 |
 | `check` 守卫误杀既有胶囊 | 并集显式包含 `specs/features/<feature>/**`；先跑守卫再跑四门禁，失败信息列出越界路径 |
 | 模板升级破坏历史夹具 | `gate1_spec_complete` 保持兼容旧形态；新模板形态单独用例 |
+
+## 真实 CLI 集成记录（开发机 loopx 2.3.0，2026-12-03）
+
+> 本节记录本轮交付期间对本仓库 Goal `todo-sync-write-scope-goal` 的真实 LoopX 调用与观察（非隔离 Goal，写入的是项目自身 Goal，因此不声称“主 registry 零残留”；隔离金丝雀由 `prove-cli-surface` 在干净 worktree 完成）。
+
+| 步骤 | 实际命令 | 观察结果 |
+|---|---|---|
+| 投影字段 | `loopx --format json todo list --goal-id todo-sync-write-scope-goal` | agent Todo 均含非空 `required_write_scopes`（如 Story-1: `bin/loopx-flow`,`lib/todo-sync.js`,`tests/unit/todo-sync-command.test.js`），并被 `tests/unit/todo-sync-scope-guard.test.js` 的真实 CLI canary 断言 |
+| 幂等注入 | `loopx-flow todo sync todo-sync-write-scope`（首次） | `injected=4 skipped=1`（Story-1 由自举 Todo 占用，`coordination_operation_identity_mismatch` 按跳过并 WARN） |
+| 重跑幂等 | 同上（第二次） | `injected=0 skipped=5`，全部 `already_exists` |
+| 漂移迁移 | `loopx-flow todo sync todo-sync-write-scope --supersede <tid>...` | 4 个旧 SHA Todo 经原生 `todo supersede` 终止；因 LoopX 要求 successor 已存在且同文本 add 冲突，顺序为「先 supersede 再注入」，successor 记录在 `reason="wf-sync-drift successor=<tid>"` |
+| supersede 栅栏 | `loopx todo supersede --task-lease-idempotency-key … --task-lease-expected-version …` | 未持租时先受管 `todo claim`；成功后 `task-lease inspect` 显示 lease `released` |
+| Proof 隔离 | 干净 worktree 中 `prove-cli-surface.js` | `isolation.main_repo_registry_present=false`，`bound_head` 与评审 head 对齐 |

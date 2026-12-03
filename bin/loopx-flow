@@ -2468,7 +2468,7 @@ review_emit_summary() {
         command -v loopx >/dev/null 2>&1 || { echo -e "${RED}[-] [FAIL-CLOSED] summary 需要 loopx 核验严格收据。${NC}" >&2; return 1; }
         local verify_out verify_ok
         if ! verify_out="$(run_loopx change-quality verify --goal-id "$gid" --format json 2>&1)"; then
-            echo -e "${RED}[-] [FAIL-CLOSED] change-quality verify 失败（goal=$gid）：${verify_out}${NC}" >&2
+            echo -e "${RED}[-] [FAIL-CLOSED] change-quality verify 失败（goal=${gid}）：${verify_out}${NC}" >&2
             return 1
         fi
         verify_ok="$(printf '%s' "$verify_out" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).ok))}catch(_){process.stdout.write("false")}})' 2>/dev/null || echo false)"
