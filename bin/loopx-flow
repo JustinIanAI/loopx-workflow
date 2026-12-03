@@ -5064,7 +5064,7 @@ const body = [
   ""
 ].join("\n");
 fs.writeFileSync(snapPath, body, "utf8");
-' "$PROJECT_ROOT" "$feature" "$goal_id" "$archive_dir" "$reg_file"
+' "$PROJECT_ROOT" "$feature" "$goal_id" "$archive_dir" "$reg_file" "$snapshot_at"
 }
 
 cmd_archive() {

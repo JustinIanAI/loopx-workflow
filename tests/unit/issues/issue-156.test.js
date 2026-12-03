@@ -128,6 +128,11 @@ test('1. main pre-commit 拒绝归档提交时进入 archive-PR fallback 并退�
       { encoding: 'utf8' });
     assert.match(archivedTree, new RegExp(`specs/archive/${feature}/ACTIVE_STATE\\.snapshot\\.md`));
     assert.doesNotMatch(archivedTree, new RegExp(`specs/features/${feature}/`));
+    const snapshot = execSync(
+      `git --git-dir="${ctx.remote}" show "chore/archive-${feature}:specs/archive/${feature}/ACTIVE_STATE.snapshot.md"`,
+      { encoding: 'utf8' });
+    assert.doesNotMatch(snapshot, /generated_at\*\*: ``|undefined/);
+    assert.match(snapshot, /generated_at\*\*: `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
   } finally {
     fs.rmSync(ctx.root, { recursive: true, force: true });
   }
@@ -142,7 +147,10 @@ test('2. 归档快照时间戳稳定：重复 merge 不产生新 diff，重跑�
     assert.match(first.stdout, /push: done/);
     const snapRel = `specs/archive/${feature}/ACTIVE_STATE.snapshot.md`;
     const snapAfterFirst = execSync(`git --git-dir="${ctx.remote}" show main:${snapRel}`, { encoding: 'utf8' });
-    assert.match(snapAfterFirst, /generated_at/);
+    const generatedAt = snapAfterFirst.match(/- \*\*generated_at\*\*: `([^`]+)`/);
+    assert.ok(generatedAt, '快照必须写入 generated_at 行');
+    assert.match(generatedAt[1], /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})|not_recorded)$/,
+      `generated_at 必须是稳定的真实时间戳或 not_recorded，实际为 ${generatedAt[1]}`);
 
     const second = runMerge(ctx, feature);
     assert.strictEqual(second.status, 0, second.stdout + second.stderr);
