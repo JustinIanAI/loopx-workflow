@@ -38,6 +38,9 @@
 - `todo done`：在调用 `loopx todo complete` **之前**核验 `claim` 基线 → 当前 HEAD 的单任务增量；越界非 0，Todo 保持未完成，不触碰租约结论（ADR-0016 决策 9）。
 - `check`：在解析远程基线（`resolve_change_quality_base_ref`）之后、四大门禁之前执行；范围 = 已同步 Story scope 并集 ∪ `specs/features/<feature>/**`；基线为 `merge-base(base, HEAD)` → 已提交 HEAD；脏树仍按既有规则 fail-closed。
 - **已修订的契约缺口**：`check` 允许范围补齐两类非实现面生成物——① `specs/archive/**/proofs/**`（任意 Feature 的 Proof Freshness 生成物，通用不写死）；② 契约引用的 `docs/adr/NNNN-*.md`；产品 PRD/Design 只在**本 PR 变更了 `04-contract.md`**时放行，避免普通代码 PR 借规格面绕过写范围核验。
+- **确定性 todo_id 必须与 LoopX 返回值一致**：注入后校验 `todo add` 返回的 `todo_id` 等于 `todo_<sha256(operation_id)[:24]>`；不一致即非 0（否则 `--unblocks-todo-id` 会指向错误目标）。返回值缺失时 WARN 披露（无法校验）。
+- **claim 基线不被自动补领覆盖**：`write_todo_claim_cache` 在重写缓存时保留既有 `baseline_head`；`todo done` 发现 agent Todo 无缓存时 fail-closed 并指引先 claim，避免「补领后基线=HEAD → 空 diff 放行」。
+- **历史胶囊不误杀**：`check` 仅在契约包含四列执行表时启用写范围核验；无表胶囊 WARN 跳过，不按空集合把全部改动判越界。
 - **agent Todo 的 scope 缺失必须 fail-closed**：`todo done` 守卫按 `role=agent` 判定；取不到非空 `required_write_scopes` 时非 0 并指引用 `todo sync` 注入或补齐 scope，不再 WARN 放行（评审 F1）。`user_gate` 等非 agent 角色无写范围语义，跳过守卫。
 
 ### D6 · 漂移与 supersede

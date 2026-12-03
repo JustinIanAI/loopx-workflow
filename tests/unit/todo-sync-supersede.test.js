@@ -67,7 +67,7 @@ if [[ "$cmd" == "todo" ]]; then
         fi
         printf '{"ok":true}\\n'
       else
-        printf '{"ok":true,"already_exists":false,"todo_id":"todo_placeholder","schema_version":"loopx_coordination_todo_create_result_v0"}\\n'
+        printf '{"ok":true,"already_exists":false,"schema_version":"loopx_coordination_todo_create_result_v0"}\\n'
       fi
       exit 0
       ;;

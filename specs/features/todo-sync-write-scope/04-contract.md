@@ -105,7 +105,7 @@ export interface WriteScopeGuardInput {
 |---|---|---|---|
 | AC-1 | `Story-1` | 契约未冻结/未审批时 `todo sync` 非 0 且 `todo add` 零调用；冻结后进入注入流程；缺 `loopx`/`todo.lease` 能力时非 0 | `node --test tests/unit/todo-sync-command.test.js`（fake CLI 记录 argv） |
 | AC-2 | `Story-2` | 四列解析逐列正确；拓扑序正确且 `--unblocks-todo-id` 指向被解锁 Story；重复执行 `already_exists` 跳过；缺依赖/环依赖非 0；`--dry-run` 零写入 | `node --test tests/unit/todo-sync-plan.test.js` |
-| AC-3 | `Story-3` | `<sha12>` 变化阻断在途/待办并列出 `tid`；`--supersede` 拒绝无前缀与非 `done` 之外的越权目标；调用原生 `todo supersede` 且 `superseded_by` 可查 | `node --test tests/unit/todo-sync-supersede.test.js` |
+| AC-3 | `Story-3` | `<sha12>` 变化阻断在途/待办并列出 `tid`；`--supersede` 拒绝无前缀与非 `done` 之外的越权目标；调用原生 `todo supersede`，successor 记录在原生 `reason`（`wf-sync-drift successor=<tid>`）且可查（LoopX 2.3.0 不支持在 successor 尚不存在时写 `superseded_by`） | `node --test tests/unit/todo-sync-supersede.test.js` |
 | AC-4 | `Story-4` | `todo done` 单任务越界非 0 且 Todo 保持未完成；`check` 越界非 0 且在写收据前终止；`check` 脏树 fail-closed；`05-evidence.md` 回写不被误杀 | `node --test tests/unit/todo-sync-scope-guard.test.js` |
 | AC-5 | `Story-5` | 新模板含逐字四列 Story 执行表；`gate1_spec_complete` 兼容新旧形态；`AGENTS.md`/`skills/**` 与 design 一致；ADR-0028 过期行已修正；四门禁全绿 | `node --test tests/unit/todo-sync-template.test.js` + `npm run typecheck && npm run lint && npm run build && npm run test` |
 

@@ -6331,6 +6331,13 @@ process.stdin.on("data", (d) => { s += d; }).on("end", () => {
             fi
         fi
         if [[ "$add_rc" -eq 0 ]]; then
+            local returned_tid
+            returned_tid="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{const d=JSON.parse(s);process.stdout.write(String(d.todo_id || (d.todo && d.todo.todo_id) || ""))}catch(_){}})')"
+            if [[ -n "$returned_tid" && "$returned_tid" != "$todo_id" ]]; then
+                echo -e "${RED}[-] [FAIL-CLOSED] LoopX 返回的 todo_id ($returned_tid) 与确定性派生 ($todo_id) 不一致；依赖边会指向错误目标，拒绝继续。${NC}" >&2
+                exit 1
+            fi
+            [[ -z "$returned_tid" ]] && echo -e "${YELLOW}[!] WARN $story_id 的 todo add 未返回 todo_id，无法校验确定性派生（已披露）。${NC}" >&2
             local already
             already="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).already_exists === true))}catch(_){process.stdout.write("false")}})')"
             if [[ "$already" == "true" ]]; then
@@ -6395,7 +6402,16 @@ process.stdin.on("data", (d) => { s += d; }).on("end", () => {
 todo_done_scope_guard() {
     local goal_id="$1" todo_id="$2" cache_path baseline scopes paths
     cache_path="$(todo_claim_cache_path "$goal_id" "$todo_id")" || return 0
-    [[ -f "$cache_path" ]] || return 0
+    if [[ ! -f "$cache_path" ]]; then
+        local missing_role
+        missing_role="$(todo_sync_todo_scope_info "$goal_id" "$todo_id" 2>/dev/null | cut -d'|' -f1 || true)"
+        if [[ "$missing_role" == "agent" ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] agent Todo $todo_id 缺少 claim 凭证（无 baseline_head），无法核验单任务增量。${NC}" >&2
+            echo -e "🛠️ 修复指令: 先 loopx-flow todo claim $todo_id --goal-id $goal_id（幂等）记录基线，再 done。${NC}" >&2
+            return 1
+        fi
+        return 0
+    fi
     baseline="$(CACHE="$cache_path" node -e 'try{const d=JSON.parse(require("fs").readFileSync(process.env.CACHE,"utf8"));process.stdout.write(String(d.baseline_head||""))}catch(_){}')"
     if [[ -z "$baseline" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] claim 凭证缺少 baseline_head，无法核验单任务增量。${NC}" >&2
@@ -6426,6 +6442,10 @@ todo_check_scope_guard() {
     local feature="$1" base_ref="$2" contract allow merge_base paths
     contract="$PROJECT_ROOT/specs/features/$feature/04-contract.md"
     [[ -f "$contract" ]] || return 0
+    if ! grep -q '| Story ID | Required Write Scope | Depends On | Validation Command |' "$contract"; then
+        echo -e "${YELLOW}[!] WARN 契约未包含 Story 执行表（历史胶囊）；跳过 check 写范围核验（不按空集合误杀）。${NC}" >&2
+        return 0
+    fi
     allow="$(node "$WORKFLOW_ROOT/lib/todo-sync.js" allowlist --feature "$feature" --contract "$contract" --repo "$PROJECT_ROOT")" || {
         echo -e "${RED}[-] [FAIL-CLOSED] 无法从契约生成 check 允许范围（Story 执行表缺失或非法）。${NC}" >&2
         return 1
@@ -6479,7 +6499,8 @@ catch (_) { process.stdout.write(absolute); }
 write_todo_claim_cache() {
     local cache_path="$1" op="$2" goal_id="$3" todo_id="$4" owner="$5" registry_path="$6" mode="$7"
     local baseline_head
-    baseline_head="$(git -C "$PROJECT_ROOT" rev-parse HEAD 2>/dev/null || true)"
+    baseline_head="$(CACHE="$cache_path" node -e 'try{const d=JSON.parse(require("fs").readFileSync(process.env.CACHE,"utf8"));const b=String(d.baseline_head||"");if(b)process.stdout.write(b)}catch(_){}')"
+    [[ -n "$baseline_head" ]] || baseline_head="$(git -C "$PROJECT_ROOT" rev-parse HEAD 2>/dev/null || true)"
     mkdir -p "$(dirname "$cache_path")"
     CLAIM_CACHE_PATH="$cache_path" node - "$op" "$goal_id" "$todo_id" "$owner" "$registry_path" "$mode" "$baseline_head" <<'NODE'
 const fs = require("fs");
