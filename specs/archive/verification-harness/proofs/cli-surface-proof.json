@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-03T01:41:50.345Z",
-  "scope_fingerprint": "2f80ab826b857f00846420291dfa855bfec359397b560b84f2bbbdddb643b73d",
-  "bound_head": "7eabd7c426ceb42368f823e406e5561005531994",
-  "bound_tree": "f0796f1b8dfe5265b55ca9b2ab20d2c004231c49",
+  "generated_at": "2026-12-03T03:34:36.318Z",
+  "scope_fingerprint": "a665f5b265a7ed271c8b79817fb9e9e36beb06a24fe38d5a48fef01661233685",
+  "bound_head": "cc7c50a79342bd696a25becdd61d1be5b2be933b",
+  "bound_tree": "8ce2ea2ebcbb29a8016552941798cf2e5fb74452",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,7 +31,7 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "5707d570342cded20b96f87e2bf8420860ac5cf4"
+      "blob": "37d11fd770b757a7586241820cd9566ea33ee84f"
     },
     {
       "path": "lib/capability-probe.js",
@@ -76,7 +76,7 @@
     {
       "path": "scripts/fast-fix-push.sh",
       "mode": "100755",
-      "blob": "f15925be5f809e10a19552d05321555dddad77e9"
+      "blob": "72168d980a9b4f3ffc738e496e6edd1821b90e16"
     },
     {
       "path": "scripts/gate-build.sh",
@@ -216,7 +216,7 @@
     {
       "path": "tests/unit/adr-0012-gate2.test.js",
       "mode": "100644",
-      "blob": "39ffa0e7b17c4b460705458213dcb2615e546023"
+      "blob": "fa8a643335113b1536a8b575a42da1e722d5dc43"
     },
     {
       "path": "tests/unit/authentic-review-evidence.test.js",
@@ -291,7 +291,7 @@
     {
       "path": "tests/unit/fastpath-protection.test.js",
       "mode": "100644",
-      "blob": "06d3e40c279159448a93c93e1f340212540345b8"
+      "blob": "a808c0beeee1fe5131ec9aa7920a2385125d7bbb"
     },
     {
       "path": "tests/unit/gate-child-env.test.js",
@@ -361,7 +361,7 @@
     {
       "path": "tests/unit/issue-check-inference.test.js",
       "mode": "100644",
-      "blob": "c2f90cdffb9e2a039f5c23f9d4f86e8d77d09175"
+      "blob": "9afe0f01f98f86dc7277b628013792c1c1bc671b"
     },
     {
       "path": "tests/unit/issue-pipeline.test.js",
@@ -371,7 +371,7 @@
     {
       "path": "tests/unit/issue-pr-body.test.js",
       "mode": "100644",
-      "blob": "27f43adee968cfced6f2dd4b3bbfa9a6dea00fd9"
+      "blob": "cf950e72f0dcee62d53799ad39facecf3d9804cd"
     },
     {
       "path": "tests/unit/issues/.gitkeep",
@@ -600,7 +600,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-Q3Erit",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-pDNs68",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
