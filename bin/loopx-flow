@@ -2387,7 +2387,7 @@ review_run_docs_static() {
 }
 
 review_emit_summary() {
-    local pr="$1" head="$2" docs_only="$3" evidence_file="$4" reports_file="$5" goal_id="$6"
+    local pr="$1" head="$2" docs_only="$3" evidence_file="$4" reports_file="$5" goal_id="$6" use_ledger="${7:-false}"
     local reports_json tmp_reports tmp_evidence out rc result ok body count feature=""
     if [[ "$(git branch --show-current 2>/dev/null || true)" =~ ^feature/(.+) ]]; then
         feature="${BASH_REMATCH[1]}"
@@ -2463,7 +2463,9 @@ review_emit_summary() {
         printf 'head=%s\n%s\n' "$head" "$out" > "$tmp_evidence"
     fi
     set +e
-    result="$(review_governance_lib summary --reports "$tmp_reports" --pr "$pr" --head "$head" --evidence "$tmp_evidence")"
+    local -a ledger_arg=()
+    [[ "$use_ledger" == "true" ]] && ledger_arg=(--ledger)
+    result="$(review_governance_lib summary --reports "$tmp_reports" --pr "$pr" --head "$head" --evidence "$tmp_evidence" ${ledger_arg[@]+"${ledger_arg[@]}"})"
     rc=$?
     set -e
     ok="$(printf '%s' "$result" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).ok' 2>/dev/null || echo false)"
@@ -2751,7 +2753,9 @@ cmd_review() {
   --summary                      生成终局账本（ADR-0026 三轮上限后的唯一出口）
   --evidence <file>              summary 的修复核验证据（代码 PR 未提供时需已有 check 收据）
   --reports-file <json>          summary 使用人工整理的 reports 账本（须带 --ledger 或 --legacy）
-  --ledger                       结构化 PR 的人工账本（须覆盖全部 review head，可含 declined + 理由）
+  --ledger                      结构化 PR 的人工账本（须与 --reports-file 一起使用；必须覆盖全部
+                                review head，fixed 必须带 evidence，declined 必须带理由）。第 3 轮
+                                复审后的修复裁决通道就是它。
   --legacy                       只与 --reports-file 一起用于 ADR-0026 之前的历史 PR
   --goal-id <gid>                summary 核验严格收据的 Goal（缺省 <feature>-goal）
 
@@ -2850,6 +2854,10 @@ HELPTXT
     if [[ "$summary_mode" == "true" ]]; then
         if [[ -n "$reports_file" && "$legacy" != "true" && "$ledger" != "true" ]]; then
             echo -e "${RED}[-] [FAIL-CLOSED] --reports-file 只允许与 --ledger（结构化 PR 账本）或 --legacy（历史 PR）一起使用。${NC}" >&2
+            exit 1
+        fi
+        if [[ "$ledger" == "true" && -z "$reports_file" ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] --ledger 需要 --reports-file <json> 提供人工账本，且必须覆盖全部 review head、fixed 必须带 evidence。${NC}" >&2
             exit 1
         fi
         if [[ -n "$reports_file" && "$legacy" == "true" ]]; then

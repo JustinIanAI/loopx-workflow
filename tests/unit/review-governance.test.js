@@ -106,7 +106,7 @@ test('summary blocks unresolved P0-P2, ignores fixed/obsolete and P3', () => {
 
   const clean = rg.buildSummary({
     pr: 116, head: 'bbbbbbb', evidence: ['npm test PASS'],
-    reports: [{ head: 'aaaaaaa', verdict: 'APPROVE', findings: [{ id: 'F1', severity: 'P1', file: 'a', line: 1, summary: 'ok', status: 'fixed' }], p3: [] }],
+    reports: [{ head: 'aaaaaaa', verdict: 'APPROVE', findings: [{ id: 'F1', severity: 'P1', file: 'a', line: 1, summary: 'ok', status: 'fixed', evidence: 'c1' }], p3: [] }],
   });
   assert.strictEqual(clean.ok, true);
   assert.match(clean.body, /可进入 Gate2/);
