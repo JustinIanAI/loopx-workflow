@@ -1,0 +1,51 @@
+{
+  "ok": true,
+  "status": "planned",
+  "provider_revision": "file:4:b75f8f64462c59fc6a93020f",
+  "source_authority": "file_v0",
+  "goal_acceptance_contract": {
+    "scope": {
+      "kind": "all_advancement"
+    },
+    "revision": 1,
+    "digest": "dda75b1974e8ec4c89724bc5b74f47a3392f2b41e81b4faf102fd0fa1e4217bd",
+    "objective": "Produce a usable export",
+    "non_goals": [
+      "No unrelated code cleanup"
+    ],
+    "criteria": [
+      {
+        "id": "export",
+        "description": "The exported artifact has the expected content"
+      }
+    ],
+    "tasks": [
+      {
+        "todo_id": "todo_export",
+        "state": "ready",
+        "criterion_ids": [
+          "export"
+        ],
+        "reason_code": "goal_acceptance_ready",
+        "reason": "The owner confirmed this work's current acceptance association.",
+        "applicable": true
+      }
+    ],
+    "held_todo_ids": [],
+    "status": "accepted",
+    "verification": {
+      "operation_id": "goal-acceptance-verify:9c1947582ee3401783fa0abd28cbaa91",
+      "contract_revision": 1,
+      "contract_digest": "dda75b1974e8ec4c89724bc5b74f47a3392f2b41e81b4faf102fd0fa1e4217bd",
+      "todo_id": null,
+      "results": [
+        {
+          "criterion_id": "export",
+          "passed": true,
+          "exit_code": 0
+        }
+      ]
+    }
+  },
+  "executed": false
+}
