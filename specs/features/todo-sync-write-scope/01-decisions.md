@@ -1,0 +1,64 @@
+# Architecture Decisions: todo-sync-write-scope
+
+- **Status**: DRAFT (Pending Human Approval)
+- **Feature**: `todo-sync-write-scope`
+- **产品决策正文**：[ADR-0016](../../adr/0016-todo-sync-and-write-scope-boundary.md)（Accepted）。本文件只记录**本胶囊的实现取舍**，不复制第二份产品需求。
+
+## 1. 实现边界
+
+本胶囊交付 W10（GitHub #48）：`loopx-flow todo sync`、`cmd_feature` 契约模板升级、`todo done` 单任务增量守卫、`check` 全 Feature 写范围核验，以及与已交付 ADR 对齐的指令面文本。
+
+## 2. 关键实现取舍
+
+### D1 · 解析与排序放在 `lib/todo-sync.js`，不塞进 bash
+
+- Story 执行表解析、依赖拓扑排序、`operation_id` 构造、Todo 文本编解码均为纯函数，放进 `lib/todo-sync.js`，由 `bin/loopx-flow` 通过 `node` 调用；与 `lib/review-governance.js` 的既有模式一致。
+- 理由：bash 处理 Markdown 表格与图算法易错且难测；纯函数可被 `node --test` 直接覆盖。
+
+### D2 · 幂等只依赖 LoopX，不建本地索引
+
+- `operation_id = wf-sync:<feature>:<sha12>:<story>`；写入走 `loopx todo add --operation-id`，返回 `already_exists=true` 即跳过。
+- `--dry-run` 复用 `loopx todo add --dry-run --operation-id`，不另写判重逻辑；`todo list` 只用于展示与归属校验。
+- 明确否决：本地 `operation_id` 索引文件（会与 LoopX 权威分叉）。
+
+### D3 · 归属凭据用 Todo 文本前缀
+
+- 注入文本固定为 `[wf-sync:<feature>] <story> — <short title>`；`--supersede` 与漂移检测只认该前缀。
+- 理由：`todo list` 不投影 `operation_id`，文本前缀是唯一可跨进程核验的归属凭据，且对人工排查友好。
+
+### D4 · 依赖方向与注入顺序
+
+- `Story-A Depends On Story-B` ⇒ 注入 Story-B 时传 `--unblocks-todo-id <Story-A 的 todo_id>`（LoopX 语义：本 Todo 解锁目标 Todo）。
+- 先拓扑排序，再逐个 `todo add`；缺依赖、环依赖、自依赖一律非 0，零部分写入以外的重复写入（已注入项靠幂等跳过）。
+
+### D5 · 写范围守卫位置
+
+- `todo done`：在调用 `loopx todo complete` **之前**核验 `claim` 基线 → 当前 HEAD 的单任务增量；越界非 0，Todo 保持未完成，不触碰租约结论（ADR-0016 决策 9）。
+- `check`：在解析远程基线（`resolve_change_quality_base_ref`）之后、四大门禁之前执行；范围 = 已同步 Story scope 并集 ∪ `specs/features/<feature>/**`；基线为 `merge-base(base, HEAD)` → 已提交 HEAD；脏树仍按既有规则 fail-closed。
+
+### D6 · 漂移与 supersede
+
+- 合同 `<sha12>` 变化后，旧 `[wf-sync:<feature>]` Todo 中凡非 `done` 者列出 `tid` 并阻断；仅显式 `--supersede <tid>` 放行。
+- supersede 委托原生 `loopx todo supersede --goal-id <gid> --todo-id <tid> --reason wf-sync-drift --successor-todo-id <新 tid>`，审计落 `superseded_by` / `reason`；不写本地审计文件。
+
+### D7 · 模板与指令面同批交付
+
+- `cmd_feature` 生成的 `04-contract.md` 增加「Story 执行表」与五维 Verification Plan；旧胶囊缺表时 `todo sync` fail-closed（不静默补表）。
+- 同批更新 `AGENTS.md` 阶段 5/铁律 4、相关 `skills/**` 文本，并修正 `docs/adr/0028-async-review-execution.md` 第 6 行「0016 保留 Reserved」的过期说明。
+
+## 3. 否决方案
+
+- 把注入耦合进 `approve contract`：授权命令不得成为写入方（ADR-0016 决策 1）。
+- 自造文件锁 / Glob 冲突检测：与 LoopX `write_workspace` 重复。
+- 用全分支 diff 判 `todo done`：多 Story 并行互相误杀。
+- 用单任务增量判 `check`：跨 Story 越界不可见。
+- 自动 supersede 在途 Todo：破坏证据链。
+
+## 4. 风险与缓解
+
+| 风险 | 缓解 |
+|---|---|
+| LoopX `--operation-id` 幂等语义升级 | 能力探针 + `schema_version` 白名单 fail-closed；失败测试覆盖 `already_exists` |
+| 写范围 glob 判定与 Git 路径语义差异 | 统一用仓库相对 POSIX 路径；用例覆盖 `**`、目录前缀与重命名 |
+| `check` 守卫误杀既有胶囊 | 并集显式包含 `specs/features/<feature>/**`；先跑守卫再跑四门禁，失败信息列出越界路径 |
+| 模板升级破坏历史夹具 | `gate1_spec_complete` 保持兼容旧形态；新模板形态单独用例 |
