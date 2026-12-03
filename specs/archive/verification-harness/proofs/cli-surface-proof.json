@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-03T06:27:43.321Z",
-  "scope_fingerprint": "e433eeebc7cd2a65edcbda188f450ac97a276941f3455d33e081818a47d43ca9",
-  "bound_head": "3d9049005df575fa051677dd3bf071cb565ec046",
-  "bound_tree": "76e2c7d99553d3bf776f28dc762c061282547e14",
+  "generated_at": "2026-12-03T06:30:10.539Z",
+  "scope_fingerprint": "b6649d7e3e66a2b9bdb08e9c28f7a312158b3eccf0b661e8956a4fa8901e8ae4",
+  "bound_head": "6e87f387b53eb2774cf4051a94321070605c2602",
+  "bound_tree": "1b1ac396a06ac99dc93b03f0ceae4fc532da09c4",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,7 +31,7 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "0004697bcd3e2995abf2e86726c0aee3a2eefb44"
+      "blob": "ca850c53c37dec6c4314cd73f8dd0b37b010cdcf"
     },
     {
       "path": "lib/capability-probe.js",
@@ -56,7 +56,7 @@
     {
       "path": "lib/todo-sync.js",
       "mode": "100644",
-      "blob": "271273d056d2401088f324213d1b6e6a40a49696"
+      "blob": "1358ca0c75c87e79d452df2382adc9b2cc919bed"
     },
     {
       "path": "loopx-workflow.config.json",
@@ -630,7 +630,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-cDeoAV",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-NXYlY8",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
