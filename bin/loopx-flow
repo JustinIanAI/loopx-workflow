@@ -6174,13 +6174,8 @@ process.stdin.on("data", (d) => { s += d; }).on("end", () => {
     local supersede_count
     supersede_count="$(printf '%s' "$drift" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{const d=JSON.parse(s);process.stdout.write(String((d.supersede||[]).length))})')"
     if [[ "$supersede_count" != "0" ]]; then
-        printf '%s' "$drift" | node -e '
-let s = "";
-process.stdin.on("data", (d) => { s += d; }).on("end", () => {
-  for (const x of (JSON.parse(s).supersede || [])) {
-    console.log(x.todo_id + "\t" + (x.successor_todo_id || ""));
-  }
-});' | while IFS=$'\t' read -r old_tid new_tid; do
+        while IFS=$'\t' read -r old_tid new_tid; do
+            [[ -n "$old_tid" ]] || continue
             local -a sup_args=(--format json todo supersede --goal-id "$goal_id" --todo-id "$old_tid" --reason wf-sync-drift)
             [[ -n "$new_tid" ]] && sup_args+=(--successor-todo-id "$new_tid")
             if ! run_loopx "${sup_args[@]}" >/dev/null; then
@@ -6188,7 +6183,13 @@ process.stdin.on("data", (d) => { s += d; }).on("end", () => {
                 exit 1
             fi
             echo -e "    [~] superseded: $old_tid${new_tid:+ -> $new_tid}"
-        done
+        done < <(printf '%s' "$drift" | node -e '
+let s = "";
+process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+  for (const x of (JSON.parse(s).supersede || [])) {
+    console.log(x.todo_id + "\t" + (x.successor_todo_id || ""));
+  }
+});')
     fi
 
     local repo_id="" degraded_scope="false"
