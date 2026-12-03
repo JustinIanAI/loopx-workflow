@@ -283,6 +283,8 @@ usage() {
                           未注册则 Fail-Closed，并打印 loopx register-agent ... --execute
   todo done <tid>         受管完成 Todo (loopx todo complete)，优先复用 --claim-operation-id 或缓存凭证
                           缓存缺失/失效时仅在有效且同 Owner 时自动补领；过期/释放/转让/deferred 一律停机
+  todo sync <feature>     按 04-contract.md 的 Story 执行表幂等注入受管 Todo（ADR-0016）
+                          --dry-run 只预览计划；--supersede <tid> 显式替换合同漂移的旧 Todo
   help, --help, -h        显示本帮助信息
 
 USAGETXT
@@ -5911,10 +5913,229 @@ cmd_todo() {
         claim|done)
             cmd_todo_lease "$subaction" "$@"
             ;;
+        sync)
+            cmd_todo_sync "$@"
+            ;;
         *)
             run_loopx todo "$subaction" "$@"
             ;;
     esac
+}
+
+# ==============================================================================
+# ADR-0016 / REQ-TODO-SYNC-1：04-contract.md Story 执行表 → LoopX 受管 Todo
+# 解析/拓扑/漂移判定在 lib/todo-sync.js；本函数只做能力门、Gate1 校验与原生调用。
+# ==============================================================================
+todo_sync_task_repository() {
+    local url
+    url="$(git -C "$PROJECT_ROOT" remote get-url origin 2>/dev/null || true)"
+    [[ -n "$url" ]] || return 1
+    node -e '
+let u = String(process.argv[1] || "").trim();
+let m = u.match(/^git@([^:]+):(.+)$/);
+if (m) u = "https://" + m[1] + "/" + m[2];
+m = u.match(/^https?:\/\/(?:[^@\/]+@)?([^\/]+)\/(.+?)(?:\.git)?$/);
+if (!m) process.exit(1);
+process.stdout.write("git:" + m[1] + "/" + m[2]);
+' "$url" 2>/dev/null
+}
+
+cmd_todo_sync() {
+    local feature="" goal_id="" dry_run="false" supersede_csv=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --dry-run) dry_run="true"; shift ;;
+            --goal-id)
+                [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --goal-id 需要取值${NC}" >&2; exit 2; }
+                goal_id="$2"; shift 2 ;;
+            --supersede)
+                [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --supersede 需要 todo_id${NC}" >&2; exit 2; }
+                supersede_csv="${supersede_csv:+$supersede_csv,}$2"; shift 2 ;;
+            --*)
+                echo -e "${RED}[-] [FAIL-CLOSED] todo sync 未知参数: $1${NC}" >&2; exit 2 ;;
+            *)
+                if [[ -z "$feature" ]]; then feature="$1"; shift
+                else echo -e "${RED}[-] [FAIL-CLOSED] todo sync 只接受一个 <feature>，多余参数: $1${NC}" >&2; exit 2; fi ;;
+        esac
+    done
+
+    if [[ -z "$feature" ]]; then
+        echo -e "${RED}[-] 错误: 请指定 <feature>，例如: loopx-flow todo sync user-auth${NC}" >&2
+        exit 2
+    fi
+    goal_id="${goal_id:-${feature}-goal}"
+    local contract="$PROJECT_ROOT/specs/features/$feature/04-contract.md"
+    local stories="$PROJECT_ROOT/specs/features/$feature/03-stories.md"
+    if [[ ! -f "$contract" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 未找到契约文件: $contract${NC}" >&2
+        exit 1
+    fi
+
+    if ! require_loopx_capabilities todo; then
+        echo -e "${RED}[-] [FAIL-CLOSED] todo sync 需要 todo.lease / todo.user_gate 能力；当前 LoopX CLI 不满足。${NC}" >&2
+        exit 1
+    fi
+
+    # ADR-0016 决策 1：未通过 Gate1 冻结的契约不得注入 Todo（与 check 同一前置）。
+    if ! "$WORKFLOW_ROOT/bin/loopx-flow" ${REGISTRY_ARGS[@]+"${REGISTRY_ARGS[@]}"} gate verify contract "$feature"; then
+        echo -e "${RED}[-] [FAIL-CLOSED] todo sync 需要 Gate1 已冻结且指纹一致的契约；先执行: loopx-flow approve contract $feature${NC}" >&2
+        exit 1
+    fi
+
+    local plan plan_rc=0
+    plan="$(node "$WORKFLOW_ROOT/lib/todo-sync.js" plan --feature "$feature" --contract "$contract" --stories "$stories")" || plan_rc=$?
+    if [[ "$plan_rc" -ne 0 ]]; then
+        printf '%s' "$plan" | node -e '
+let s = "";
+process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+  try {
+    const d = JSON.parse(s);
+    console.error("[-] [FAIL-CLOSED] " + (d.message || "Story 执行表解析失败"));
+    for (const x of (d.details || [])) console.error("    - " + x);
+  } catch (_) { console.error(s); }
+});'
+        exit 1
+    fi
+
+    wf_run_dir todo-sync
+    local plan_file="$WF_RUN_DIR/plan.json" list_file="$WF_RUN_DIR/list.json"
+    printf '%s\n' "$plan" > "$plan_file"
+
+    local list list_rc=0
+    list="$(read_loopx_json todo.list --format json todo list --goal-id "$goal_id")" || list_rc=$?
+    if [[ "$list_rc" -ne 0 ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 Goal $goal_id 的 Todo 列表，禁止在未知既有状态下注入。${NC}" >&2
+        printf '%s\n' "$list" >&2
+        exit 1
+    fi
+    printf '%s\n' "$list" > "$list_file"
+
+    local -a drift_args=(check-drift --plan "$plan_file" --list "$list_file")
+    [[ -n "$supersede_csv" ]] && drift_args+=(--supersede "$supersede_csv")
+    local drift drift_rc=0
+    drift="$(node "$WORKFLOW_ROOT/lib/todo-sync.js" "${drift_args[@]}")" || drift_rc=$?
+    if [[ "$drift_rc" -ne 0 ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 漂移判定失败。${NC}" >&2
+        printf '%s\n' "$drift" >&2
+        exit 1
+    fi
+
+    local drift_ok
+    drift_ok="$(printf '%s' "$drift" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).ok))}catch(_){process.stdout.write("false")}})')"
+    if [[ "$drift_ok" != "true" ]]; then
+        if [[ "$dry_run" == "true" ]]; then
+            printf '%s' "$drift" | node -e '
+let s = "";
+process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+  const d = JSON.parse(s);
+  console.error("[!] WARN 存在合同漂移（dry-run 只读预览，未写入）：");
+  for (const x of (d.unrequested || [])) console.error("    - 需显式 --supersede: " + x);
+  for (const x of (d.invalid || [])) console.error("    - 非法 supersede 目标: " + x);
+});'
+        else
+            printf '%s' "$drift" | node -e '
+let s = "";
+process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+  const d = JSON.parse(s);
+  console.error("[-] [FAIL-CLOSED] 合同修订导致 Todo 漂移；必须显式 --supersede <tid> 后才能继续：");
+  for (const x of (d.unrequested || [])) console.error("    - 未 supersede: " + x);
+  for (const x of (d.invalid || [])) console.error("    - 非法 supersede 目标（非本 feature 漂移 Todo 或已 done）: " + x);
+});'
+            exit 1
+        fi
+    fi
+
+    if [[ "$dry_run" == "true" ]]; then
+        printf '%s' "$plan" | node -e '
+let s = "";
+process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+  const p = JSON.parse(s);
+  console.log(`[i] todo sync: ${p.feature} (dry-run) contract_sha12=${p.contract_sha12} goal=${process.argv[1] || ""}`);
+  for (const r of p.rows) {
+    console.log(`    ${r.story_id} -> ${r.todo_id} scopes=[${r.write_scopes.join(", ")}]${(r.unblocks_stories || []).length ? " unblocks=[" + r.unblocks_stories.join(", ") + "]" : ""}`);
+  }
+});' "$goal_id"
+        exit 0
+    fi
+
+    # 漂移旧 Todo 的审计委托原生 todo supersede（superseded_by/reason 为权威字段）。
+    local supersede_count
+    supersede_count="$(printf '%s' "$drift" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{const d=JSON.parse(s);process.stdout.write(String((d.supersede||[]).length))})')"
+    if [[ "$supersede_count" != "0" ]]; then
+        printf '%s' "$drift" | node -e '
+let s = "";
+process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+  for (const x of (JSON.parse(s).supersede || [])) {
+    console.log(x.todo_id + "\t" + (x.successor_todo_id || ""));
+  }
+});' | while IFS=$'\t' read -r old_tid new_tid; do
+            local -a sup_args=(--format json todo supersede --goal-id "$goal_id" --todo-id "$old_tid" --reason wf-sync-drift)
+            [[ -n "$new_tid" ]] && sup_args+=(--successor-todo-id "$new_tid")
+            if ! run_loopx "${sup_args[@]}" >/dev/null; then
+                echo -e "${RED}[-] [FAIL-CLOSED] 原生 todo supersede 失败: $old_tid${NC}" >&2
+                exit 1
+            fi
+            echo -e "    [~] superseded: $old_tid${new_tid:+ -> $new_tid}"
+        done
+    fi
+
+    local repo_id="" degraded_scope="false"
+    repo_id="$(todo_sync_task_repository || true)"
+    if [[ -z "$repo_id" ]]; then
+        degraded_scope="true"
+        echo -e "${YELLOW}[!] WARN 无法从 origin remote 解析 task_repository：三元组不完整，按 ADR-0016 退化为全局 write_scope 互斥（不启用 Worktree 物理隔离）。${NC}" >&2
+    fi
+
+    local injected=0 skipped=0
+    while IFS=$'\t' read -r story_id todo_id op_id scopes validation unblocks; do
+        [[ -n "$story_id" ]] || continue
+        local -a add_args=(--format json todo add --goal-id "$goal_id" --role agent --text "[wf-sync:$feature] $story_id" --operation-id "$op_id")
+        local -a scope_arr=()
+        IFS=',' read -r -a scope_arr <<< "$scopes"
+        local scope
+        for scope in "${scope_arr[@]}"; do
+            [[ -n "$scope" ]] && add_args+=(--required-write-scope "$scope")
+        done
+        if [[ "$degraded_scope" == "false" ]]; then
+            add_args+=(--task-domain code --task-repository "$repo_id")
+        fi
+        [[ -n "$validation" ]] && add_args+=(--validation-command "$validation")
+        if [[ -n "$unblocks" ]]; then
+            add_args+=(--unblocks-todo-id "${unblocks%%,*}")
+            if [[ "$unblocks" == *,* ]]; then
+                echo -e "${YELLOW}[!] WARN $story_id 被多个 Story 依赖，LoopX 仅支持单个 --unblocks-todo-id；已绑定 ${unblocks%%,*}，其余链接仅由拓扑序保证（已披露退化）。${NC}" >&2
+            fi
+        fi
+
+        local out add_rc=0
+        out="$(read_loopx_json todo.add "${add_args[@]}")" || add_rc=$?
+        if [[ "$add_rc" -ne 0 ]]; then
+            local add_error_code
+            add_error_code="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).error_code||""))}catch(_){}})')"
+            if [[ "$add_error_code" == "coordination_operation_identity_mismatch" ]]; then
+                # operation_id 已占用即视为该 Story 的槽位已存在（ADR-0016 决策 2：不改写既有 Todo）。
+                skipped=$((skipped + 1))
+                echo -e "${YELLOW}[!] WARN $story_id 的 operation_id 已被既有 Todo 占用且意图不同（${todo_id}）；按幂等跳过、不改写。如需重置请人工核对该 Todo。${NC}" >&2
+            else
+                echo -e "${RED}[-] [FAIL-CLOSED] todo add 失败: $story_id${NC}" >&2
+                printf '%s\n' "$out" >&2
+                exit 1
+            fi
+        fi
+        if [[ "$add_rc" -eq 0 ]]; then
+            local already
+            already="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).already_exists === true))}catch(_){process.stdout.write("false")}})')"
+            if [[ "$already" == "true" ]]; then
+                skipped=$((skipped + 1))
+                echo -e "    [=] $story_id 已存在（幂等跳过，todo_id=${todo_id}）"
+            else
+                injected=$((injected + 1))
+                echo -e "    [+] $story_id -> $todo_id"
+            fi
+        fi
+    done < <(node "$WORKFLOW_ROOT/lib/todo-sync.js" render --feature "$feature" --contract "$contract" --stories "$stories")
+
+    echo -e "${GREEN}[✓] todo sync 完成: injected=$injected skipped=$skipped goal=$goal_id${NC}"
 }
 
 # 受管 Todo 认领/完成：只调用 LoopX 高层 `todo claim` / `todo complete`，
