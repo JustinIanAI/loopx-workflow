@@ -28,18 +28,18 @@
 - **理由**: ADR-0008 规定 Workflow 不维护与 LoopX 并行的权威执行状态；ADR-0010 决策 8 规定 `status --next` 只读。
 - **否决**: 把投影结果落盘为“下一次读取的输入”（第二权威、会漂移）。
 
-### D2. 六结果语义按流水线下一步映射，只有 SUCCESS 退 0
+### D2. 结果域按流水线下一步映射，只有 SUCCESS 退 0
 
-- `SUCCESS`（0）：五权威源均可查询/解析，七段投影完整；流水线可能仍有待办，但投影本身成功（含 `Archived` / `Unknown feature`）。
-- `NEEDS_HUMAN`（非 0）：投影完整，唯一未满足项是 Gate1 或 Gate2 人工授权（含契约尚未冻结）。
+- `SUCCESS`（0）：五权威源均可查询/解析，七段投影完整；流水线可能仍有待办，但投影本身成功（含 `Archived` / `Unknown feature`）。Gate1 前活跃特性契约未冻结/缺失也属于完整投影：`gate1_contract=absent`，推荐 `loopx-flow approve contract <feature>` 并标 `human_gate=gate1`，**退出码保持 0**。
+- `NEEDS_HUMAN`（非 0）：投影完整，唯一未满足项是 Gate2 等其他人工授权；不含 Gate1 未冻结。
 - `BLOCKED`（非 0）：投影完整，但存在已核实的阻断事实（契约篡改、change-quality `ok=false`、`pr-review ready=false`、CI/冲突等）。
 - `NOT_VERIFIED`（非 0）：任一必需权威源查询失败、载荷不可解析或 `schema_version` 漂移；不得把缺失/异常当成“状态为空”。
 - `FAILED`（非 0）：无法解析 feature/branch 或投影计算本身失败。
-- `PARTIAL`：纯只读命令没有部分副作用，**不得输出**。
+- `PARTIAL`：L0 协议六结果包含该成员，但纯只读命令没有部分副作用，故本命令 `StatusNextResult` **不暴露 `PARTIAL`**，任何路径都不得输出。
 
 - **优先级**: `NOT_VERIFIED` > `BLOCKED` > `NEEDS_HUMAN` > `SUCCESS`。
-- **理由**: ADR-0010 决策 6 / `REQ-L0-PROTOCOL-1`；六结果是语义视图，不是六个新 shell 退出码。
-- **否决**: 为六结果分配不同数字退出码；把权威查询失败降级为 `SUCCESS` + 空段。
+- **理由**: ADR-0010 决策 6 / `REQ-L0-PROTOCOL-1`；L0 六结果是语义视图，本命令只暴露其中五成员，且不是六个新 shell 退出码。
+- **否决**: 为结果域成员分配不同数字退出码；把权威查询失败降级为 `SUCCESS` + 空段；把 Gate1 未冻结改成 `NEEDS_HUMAN` 非 0（会破坏既有 0 退出码契约，且属于需要 ADR 的默认行为变更）。
 
 ### D3. Gate1 只复用既有实现，禁止重写 SHA/授权判断
 
@@ -93,10 +93,11 @@ loopx --format json pr-review --check-merge-readiness <pr>@<headRefOid> --format
 - `--format json` 输出 `loopx_flow_status_next_v1` 结构化投影（七段）；
 - 文本与 JSON 必须来自同一份投影对象，禁止两套判断。
 
-### D9. 兼容性：归档/未知保持 0，活跃未授权改为非 0
+### D9. 兼容性：归档/未知/活跃未授权均保持 0
 
 - `Archived (delivered)` 与 `Unknown feature` 是完整的终态/缺失事实投影，保持 `SUCCESS` 退出码 0（现有 `tests/unit/status-next-archive.test.js` 的归档/未知用例保持不变）。
-- 活跃特性在 Gate1 前由 `DRAFT` 变为 `NEEDS_HUMAN` 非 0；这是 ADR-0010 / `REQ-L0-PROTOCOL-1` 的既有要求，不是新增产品语义。P5 更新该测试的活跃未授权断言，并在证据中说明。
+- 活跃特性在 Gate1 前（契约未冻结/缺失）同样保持 `SUCCESS` 退出码 0：这是 L1 只读诊断正常完成投影，等待 Gate1 用 `recommendation.human_gate=gate1` 表达，推荐 `loopx-flow approve contract <feature>`。现有 `tests/unit/status-next-archive.test.js:50` 的活跃未授权断言保持 0，不修改其退出码期望。
+- 只有 Gate2 等其他人工门保持 `NEEDS_HUMAN` 非 0；Gate1 未冻结不扩面到该结果。
 
 ### D10. 零持久化写入
 
@@ -114,7 +115,7 @@ loopx --format json pr-review --check-merge-readiness <pr>@<headRefOid> --format
 | 让 `status --next` 自动执行推荐命令（resume） | ADR-0010 决策 8 明确否决；建议不是授权 |
 | 任一权威源缺失时返回 0 并打印空段 | 违反 `NOT_VERIFIED` 非 0；会把查询故障伪装成“无待办” |
 | `pr-review` 传 `--goal-id` | W8 明确禁传；会让投影绑定 Goal-specific review 配置 |
-| 为六结果定义六个退出码 | ADR-0010 明确规定只有 SUCCESS=0，其余统一非 0 |
+| 为结果域成员定义多个数字退出码 | ADR-0010 明确规定只有 SUCCESS=0，其余统一非 0 |
 
 ## 3. 风险与缓解
 
@@ -124,7 +125,7 @@ loopx --format json pr-review --check-merge-readiness <pr>@<headRefOid> --format
 | “无 PR/无收据”被误判为查询失败 | 早期阶段全部 `NOT_VERIFIED`，投影失去意义 | 权威源状态区分 `absent` 与 `not_verified`；以阶段与查询成功性判定，单测覆盖 |
 | `loopx status` / `change-quality` schema 漂移 | 解析出错或静默降级 | 统一走 `read_loopx_json`；白名单外立即 `NOT_VERIFIED` 非 0 |
 | 真实 CLI 运行产生运行态写入 | 违反只读不变量 | 项目快照（Git/HEAD/.loopx/registry）前后对比；fake CLI argv 白名单断言；真实 canary 仅在 `.loopx/tmp` 隔离 registry |
-| 活跃特性退出码从 0 改为非 0 | 现有脚本感知变化 | 这是 ADR-0010 合规修正；在 P5 更新测试并在 PR 风险段声明 |
+| 活跃未授权仍为 0，调用方可能误以为可直接继续 | 自动化在 Gate1 前继续执行 | `recommendation.human_gate=gate1` 与 `Next: loopx-flow approve contract <feature>` 明确等待人工；退出码保持 0 以兼容现有测试与 L1 只读诊断语义 |
 
 ## 4. 与既有决策的关系
 

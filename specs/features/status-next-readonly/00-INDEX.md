@@ -29,34 +29,35 @@
 1. [01-decisions.md](01-decisions.md) — 胶囊实现取舍、被否决方案、风险与 ADR 准入判断
 2. [02-prd.md](02-prd.md) — 需求切片、覆盖的 `REQ-*`、承重假设与反驳
 3. [03-stories.md](03-stories.md) — 3C + INVEST 故事、执行表、依赖顺序
-4. [04-contract.md](04-contract.md) — 七段接口、五权威源、六结果、零写入、AC 矩阵、Scope、验证计划
+4. [04-contract.md](04-contract.md) — 七段接口、五权威源、结果域、零写入、AC 矩阵、Scope、验证计划
 5. [05-evidence.md](05-evidence.md) — P5/P6 门禁证据（当前 `PENDING_EXECUTION`）
 
 ## 3. 契约冻结摘要
 
-- `04-contract.md` 当前文件 SHA256：`4221cca7fb38da222e239602efba5363944ff3a77b4a85922d1825e9ff8f5891`
-- Gate1 归一化 SHA256（把 `Contract-Status` 替换为 `FROZEN & APPROVED` 后的字节）：`c74809c15ea082ee4ab70bbd9b450c1b76d701eca052b0dd6c3d51443cebfe00`
+- `04-contract.md` 当前文件 SHA256：`ef4fb9020af62226a01070fa82b3cf046dc210c8af9afd7349756117bc8b8df6`
+- Gate1 归一化 SHA256（把 `Contract-Status` 替换为 `FROZEN & APPROVED` 后的字节）：`6d66ff9dbcbd21f6c59d5f6bb568355b0593a1f94225b6aca98a1c59a5b854c5`
   - 该值必须与 `loopx-flow approve contract status-next-readonly --prepare` 输出的 `contract_sha` 一致；若不一致，说明契约在冻结后被修改，必须停止并重走 Gate1。
 - 契约内容在提交后冻结；Gate1 前不改动 `04-contract.md`。Gate1 后如需变更，停止并回到人工重新审批路径。
 
 ## 4. 关键决策摘要
 
 - **D1 纯投影**: 每次实时读五权威源并渲染七段；不缓存、不建第二状态。
-- **D2 六结果**: `SUCCESS` 0；`NEEDS_HUMAN`/`BLOCKED`/`NOT_VERIFIED`/`FAILED` 非 0；`PARTIAL` 永不输出。
+- **D2 结果域**: `SUCCESS` 0；`NEEDS_HUMAN`/`BLOCKED`/`NOT_VERIFIED`/`FAILED` 非 0。L0 协议六结果含 `PARTIAL`，但本命令结果域不暴露该成员且永不输出。
 - **D3 Gate1 复用**: 只调用既有 `cmd_gate verify contract` / `gate1_verify_authorization`，不重写 SHA/`contract_revision`/`user_gate`。
 - **D4 pr-review**: `--check-merge-readiness` **不传 `--goal-id`**；readiness 由调用点判定。
 - **D5 change-quality**: `enforcement_applied=true && ok=true` → `ok`；`ok=false` → `blocked`；`status=disabled`/`enforcement_applied=false` → `not_applicable`；载荷不可解析 → `not_verified`。
 - **D6 GitHub**: 无 PR 是合法 `absent`；`gh` 失败/坏 JSON 才是 `not_verified`。
 - **D7 阶段**: 由 Git 胶囊与权威源推导，不持久化。
 - **D8 输出**: 默认文本；`--format json` 输出 `loopx_flow_status_next_v1`。
-- **D9 兼容**: 归档/未知保持 `SUCCESS` 0；活跃未授权改为 `NEEDS_HUMAN` 非 0。
+- **D9 兼容**: 归档/未知/活跃未授权均保持 `SUCCESS` 退出码 0；Gate1 前活跃特性推荐 `loopx-flow approve contract <feature>` 并设置 `recommendation.human_gate=gate1`。
+  只有 Gate2 等其他人工门仍为 `NEEDS_HUMAN` 非 0。
 - **D10 零写入**: Git/HEAD/`.loopx`/Registry/Goal/Todo/Lease/Gate 前后净零；临时目录只允许 `.loopx/tmp/` 并由 trap 清理。
 
 ## 5. 五权威源与七段视图
 
 | 权威源 | 只读采集 | 允许缺失状态 |
 |---|---|---|
-| `gate1_contract` | 既有 `cmd_gate verify contract` | `absent`（未冻结）、`blocked`（篡改/缺授权）、`not_verified`（探针失败） |
+| `gate1_contract` | 既有 `cmd_gate verify contract` | `absent`（契约缺失/未冻结，整体仍 `SUCCESS` 0）、`blocked`（篡改/缺授权）、`not_verified`（探针失败） |
 | `loopx_status_task_graph` | `loopx status --goal-id <gid> --include-task-graph` | `not_verified`（命令/schema/JSON 失败） |
 | `change_quality_verify` | `loopx change-quality verify --goal-id <gid>` | `not_applicable`（disabled/未启用）、`blocked`（`ok=false`）、`not_verified`（载荷不可解析） |
 | `github_pr` | `gh pr list/view`（只读） | `absent`（无 PR）、`not_verified`（gh/JSON 失败） |

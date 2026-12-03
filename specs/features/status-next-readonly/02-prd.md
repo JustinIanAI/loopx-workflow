@@ -22,10 +22,10 @@
 | REQ | 本切片如何覆盖 | 切片验收 |
 |---|---|---|
 | `REQ-STATUS-NEXT-1` | 七段视图返回阶段/已完成/待办/阻塞/推荐命令/理由；零写入；建议不执行 | 七段 JSON + 文本输出；前后快照零变化 |
-| `REQ-L0-PROTOCOL-1` | 结果映射到 `SUCCESS/FAILED/BLOCKED/PARTIAL/NEEDS_HUMAN/NOT_VERIFIED`；只有 `SUCCESS` 退 0；`PARTIAL` 不输出 | 退出码不变量；每类结果至少一条测试 |
+| `REQ-L0-PROTOCOL-1` | 结果域取 L0 六结果中的五成员 `SUCCESS/FAILED/BLOCKED/NEEDS_HUMAN/NOT_VERIFIED`；只有 `SUCCESS` 退 0；`PARTIAL` 不在本命令结果域 | 退出码不变量；结果域每个成员至少一条测试 |
 | `REQ-AUTHORITY-1` | 只做跨 Git/LoopX/GitHub 的绑定、校验与投影，不裁决 | 五权威源各自带 `query`/`observed_at`/`status`；不写第二状态 |
 | `REQ-CAPABILITY-1` | 消费 LoopX JSON 统一走 `read_loopx_json`；schema 白名单外 `NOT_VERIFIED` | 注入未知/缺失 schema → 非 0 + 诊断 |
-| `REQ-CHECKPOINT-1`（只读引用） | Gate1 状态复用 `cmd_gate` / `gate1_verify_authorization`，不重写授权 | 契约未冻结 → `NEEDS_HUMAN`；篡改/缺授权 → `BLOCKED` |
+| `REQ-CHECKPOINT-1`（只读引用） | Gate1 状态复用 `cmd_gate` / `gate1_verify_authorization`，不重写授权 | 契约未冻结/缺失 → `SUCCESS` 0 + `human_gate=gate1`，推荐 `approve contract`；篡改/缺授权 → `BLOCKED` |
 
 本切片**不**新增 `REQ-*`，**不**修改 PRD/Design，**不**创建 ADR。
 
@@ -35,7 +35,7 @@
 2. 命令解析当前分支/feature，读回 Git 胶囊、Gate1、LoopX Task Graph、change-quality、GitHub PR、`pr-review`。
 3. 若任一必需源不可读，返回 `NOT_VERIFIED` 非 0；Conductor 停机，不猜测“没有待办”。
 4. 若全部可读，返回七段投影：
-   - 契约未冻结 → `NEEDS_HUMAN`，推荐 `loopx-flow approve contract <feature>`；
+   - 契约未冻结/缺失 → `SUCCESS` 退出码 0，推荐 `loopx-flow approve contract <feature>`，并标 `recommendation.human_gate=gate1`；
    - 契约已批准但实现未完成 → 推荐 Todo/实现步骤；
    - 证据未形成/收据失效 → 推荐 `loopx-flow check`；
    - PR 未 Ready/未审查 → 推荐 `pr ready` / `review`；
@@ -48,7 +48,7 @@
 | 场景 | Before（现码） | After（本切片目标） |
 |---|---|---|
 | 五源齐全、Gate1 已批准 | 仅依据 `FROZEN & APPROVED` + `PASSING` 文本给建议 | 七段投影，权威源逐项 `ok`，推荐命令带权威引用 |
-| 契约未冻结 | 返回 0，建议 approve | `NEEDS_HUMAN` 非 0，建议 approve，明确 `human_gate=gate1` |
+| 契约未冻结/缺失 | 返回 0，建议 approve | 保持 `SUCCESS` 0，建议 approve，明确 `human_gate=gate1` |
 | 契约被篡改 | 仍因文本含 `FROZEN & APPROVED` 而通过 | `gate1_contract=blocked`，整体 `BLOCKED` 非 0 |
 | LoopX status 不可解析 | 无感知 | `loopx_status_task_graph=not_verified`，整体 `NOT_VERIFIED` 非 0 |
 | change-quality `ok=false` | 只看 `05-evidence` 是否含 `PASSING` | `change_quality_verify=blocked`，整体 `BLOCKED` 非 0；`enforcement_applied=false`/`status=disabled` → `not_applicable`，不冒充已核验 |
@@ -64,7 +64,7 @@
 | A2：复用 `cmd_gate` 不会产生持久写入 | `gate1_user_gate_evidence` 会在 `.loopx/tmp` 建临时文件 | 既有 `wf_run_dir` 的 cleanup trap 在子 shell 退出时删除；测试比较前后 `.loopx` 树哈希为净零 |
 | A3：区分“合法缺失”和“查询失败”不会让命令失效 | 早期阶段没有 PR/收据，若一律 `NOT_VERIFIED` 则投影无用 | 权威源状态含 `absent`/`not_applicable`；只有命令失败/解析失败/schema 漂移才是 `not_verified`；`change-quality disabled` 是 `not_applicable` |
 | A4：`pr-review` 不传 `--goal-id` 仍能给出 readiness | readiness 依赖 Goal-specific review 配置 | W8 明确禁传；readiness 的权威是 LoopX 返回的 `ready`/`blocking_reasons`，投影只展示不裁决 |
-| A5：归档/未知保持 0 与六结果语义不冲突 | 归档态没有五权威源 | 归档/未知是完整终态投影，权威源标 `not_applicable`，整体 `SUCCESS` |
+| A5：归档/未知保持 0 与结果域语义不冲突 | 归档态没有五权威源 | 归档/未知是完整终态投影，权威源标 `not_applicable`，整体 `SUCCESS` |
 | A6：`status --next` 不成为 resume | 有人把推荐命令直接执行 | 命令只打印；不调用 `approve/check/pr/review/merge`；测试断言无写命令 argv |
 
 ## 6. 非目标
