@@ -72,9 +72,9 @@ operation_id = wf-sync:<feature>:<sha12>:<story>
 | 核验点 | diff 基准 | 允许范围 | 失败语义 |
 |---|---|---|---|
 | `todo done` | 本次 `claim` 基线到 `done` 的单任务增量 | 该 Todo 的 `required_write_scopes` | 越界 `FAILED`，Todo 保持未完成 |
-| `check` | `merge-base(resolve_change_quality_base_ref, HEAD)` 到**已提交 HEAD**（工作区必须干净，`.loopx/` 运行态除外） | 本 Feature 所有已同步 Story 的 `required_write_scopes` 并集 ∪ `specs/features/<feature>/**` | 越界 `FAILED`，不写收据 |
+| `check` | `merge-base(resolve_change_quality_base_ref, HEAD)` 到**已提交 HEAD**（工作区必须干净，`.loopx/` 运行态除外） | 本 Feature 所有已同步 Story 的 `required_write_scopes` 并集 ∪ `specs/features/<feature>/**` ∪ `specs/archive/verification-harness/proofs/**` | 越界 `FAILED`，不写收据 |
 
-并集里显式包含 `specs/features/<feature>/**`，因此 `05-evidence.md` 回写合法；单任务增量尺子保证多 Story 并行时不互相误杀。`check` 与现有「脏树 fail-closed」一致，不存在「未提交改动」的基线。
+并集里显式包含 `specs/features/<feature>/**`，因此 `05-evidence.md` 回写合法；显式包含 `specs/archive/verification-harness/proofs/**`，因为 Proof Freshness 会在源码 scope 变化时强制重生该目录，否则 feature PR 必然被误判越界。单任务增量尺子保证多 Story 并行时不互相误杀。`check` 与现有「脏树 fail-closed」一致，不存在「未提交改动」的基线。
 
 ### 决策 7：`--dry-run` 只读
 

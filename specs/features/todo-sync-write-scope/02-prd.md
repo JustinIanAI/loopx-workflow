@@ -33,6 +33,7 @@
 | supersede 审计可写编排层文件 | **否决**：形成第二账本 | 委托原生 `todo supersede`，落 `superseded_by`/`reason` |
 | 未 Gate1 冻结也可先注入 Todo | **否决**：越过断点 1 | 决策 1 增加冻结前置，未冻结非 0 |
 | Todo 可在 `todo done` 上改写 LoopX 判定 | **否决**：违反 `REQ-NATIVE-1` | 决策 9：只做前置守卫 |
+| Proof 生成物不需要纳入 `check` 允许范围 | **已证伪**：源码 scope 变化会强制重生 `specs/archive/verification-harness/proofs/**` | 允许范围增加该路径（ADR-0016 决策 6 修订） |
 
 ## 4. 验收边界
 

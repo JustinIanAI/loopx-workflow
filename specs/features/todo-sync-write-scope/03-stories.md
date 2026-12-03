@@ -40,7 +40,7 @@
 
 ## Story-4 · 双层写范围守卫
 
-**结果**：`todo done` 在委托 `todo complete` 前拒绝单任务越界；`check` 以 Story 并集 ∪ 胶囊目录判定整分支越界；两者都不改写 LoopX 结论。
+**结果**：`todo done` 在委托 `todo complete` 前拒绝单任务越界；`check` 以 Story 并集 ∪ 胶囊目录 ∪ `specs/archive/verification-harness/proofs/**` 判定整分支越界；两者都不改写 LoopX 结论。
 
 **边界**：claim 基线 → HEAD 增量、`merge-base(base, HEAD)` → HEAD、统一 glob 匹配与越界报告。
 

@@ -68,7 +68,7 @@ export interface WriteScopeGuardInput {
 - **I5 降级披露**：`task_domain=code`、真实 remote 派生的 `task_repository`、非空 `required_write_scopes` 三元组缺任一项必须显式披露并退化为全局互斥，不得静默按隔离放行。
 - **I6 supersede 权威**：只接受带归属前缀且非 `done` 的 Todo；委托 `loopx todo supersede --reason wf-sync-drift --successor-todo-id <新 tid>`；审计落 `superseded_by`/`reason`，不写本地账本。
 - **I7 done 只守不改**：`todo done` 的写范围判断发生在 `loopx todo complete` 之前；越界非 0 且 Todo 保持未完成，不得改写/补偿 LoopX 结论。
-- **I8 check 基线**：`check` 只能对 `merge-base(resolve_change_quality_base_ref, HEAD)` → 已提交 HEAD 取 diff；脏树按既有规则 fail-closed。
+- **I8 check 基线**：`check` 只能对 `merge-base(resolve_change_quality_base_ref, HEAD)` → 已提交 HEAD 取 diff；允许范围 = Story scope 并集 ∪ `specs/features/<feature>/**` ∪ `specs/archive/verification-harness/proofs/**`（Proof Freshness 生成的 Proof 属于允许范围）；脏树按既有规则 fail-closed。
 - **I9 零写入 dry-run**：`--dry-run` 不执行 `todo add`、`todo supersede`、registry 或任何胶囊文件写入。
 
 ## 2. Story 执行表（ADR-0016 固定四列）
@@ -116,7 +116,7 @@ export interface WriteScopeGuardInput {
 | 单元（纯函数） | 执行表解析、拓扑排序、`operation_id`、前缀编解码、glob 匹配与越界报告 |
 | 命令（fake CLI） | fake `loopx` 记录 argv：断言冻结前置、`todo add` 参数、`already_exists` 跳过、supersede 参数、done 守卫顺序 |
 | 集成（真实 LoopX Canary） | 隔离 `LOOPX_TMP_DIR` 的临时 Goal：`todo add --operation-id` 两次得到 `already_exists`，`todo supersede` 后 `superseded_by` 可读；主仓库 `.loopx/registry.json` 零残留 |
-| 门禁 | `npm run typecheck && npm run lint && npm run build && npm run test` 全绿；`loopx-flow check` 收据 `ok=true` |
+| 门禁 | `npm run typecheck && npm run lint && npm run build && npm run test` 全绿；`loopx-flow check` 收据 `ok=true`（源码 scope 变化时先重生 `specs/archive/verification-harness/proofs/**` 并纳入允许范围） |
 | 文档一致性 | design §3/§3.1/§10 与 `usage()` 一致；`AGENTS.md` 阶段 5 含 `todo sync`；ADR-0028 编号说明已更新 |
 
 ## 6. 依赖顺序 (Dependency Order)
