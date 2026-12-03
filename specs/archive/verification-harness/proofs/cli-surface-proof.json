@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-03T06:05:34.190Z",
-  "scope_fingerprint": "974215f19e4cf85a11688e96de9bdfefa203f3c1021d1985f4da983ce5155f59",
-  "bound_head": "6a77ac76f8d8896ac6e313f5ae789dc996e26d4c",
-  "bound_tree": "0050fe80d64857e5dad8d76c8c96bd46cf16a2bc",
+  "generated_at": "2026-12-03T06:27:43.321Z",
+  "scope_fingerprint": "e433eeebc7cd2a65edcbda188f450ac97a276941f3455d33e081818a47d43ca9",
+  "bound_head": "3d9049005df575fa051677dd3bf071cb565ec046",
+  "bound_tree": "76e2c7d99553d3bf776f28dc762c061282547e14",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,7 +31,7 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "a3d39a9ca5cb9f2e48f54791611f4aa07ba28432"
+      "blob": "0004697bcd3e2995abf2e86726c0aee3a2eefb44"
     },
     {
       "path": "lib/capability-probe.js",
@@ -56,7 +56,7 @@
     {
       "path": "lib/todo-sync.js",
       "mode": "100644",
-      "blob": "dcc2890ba2379db730446419ddaed8684522f456"
+      "blob": "271273d056d2401088f324213d1b6e6a40a49696"
     },
     {
       "path": "loopx-workflow.config.json",
@@ -539,6 +539,11 @@
       "blob": "251584683d526a9577dac5f350ac8620028cc0dd"
     },
     {
+      "path": "tests/unit/todo-sync-template.test.js",
+      "mode": "100644",
+      "blob": "7b1cd22e2570ef5ed8c3f8dc94f8b13ae4439f30"
+    },
+    {
       "path": "tests/unit/verification-harness.test.js",
       "mode": "100644",
       "blob": "4086471d40c7a0a088bc7577c339e873a5044c51"
@@ -625,7 +630,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-A4E0sz",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-cDeoAV",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
