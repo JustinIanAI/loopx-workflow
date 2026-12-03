@@ -6,7 +6,7 @@
 - **LoopX Goal**: `todo-sync-write-scope-goal`
 - **Current Status**: APPROVED (Stage 5 TDD Ready)
 - **Contract Status**: FROZEN & APPROVED
-- **Spec Anchors**: [ADR-0016](../../adr/0016-todo-sync-and-write-scope-boundary.md)（Accepted，`main@e216a03`）、`REQ-TODO-SYNC-1`、`REQ-FACADE-1`、`REQ-NATIVE-1`、`REQ-LEASE-1`、`REQ-CMD-CONTRACT-1`、`REQ-CHECK-IDENTITY-1`、`REQ-FAILCLOSED-1`
+- **Spec Anchors**: [ADR-0016](../../../docs/adr/0016-todo-sync-and-write-scope-boundary.md)（Accepted，`main@e216a03`）、`REQ-TODO-SYNC-1`、`REQ-FACADE-1`、`REQ-NATIVE-1`、`REQ-LEASE-1`、`REQ-CMD-CONTRACT-1`、`REQ-CHECK-IDENTITY-1`、`REQ-FAILCLOSED-1`
 
 ## 过程文档索引
 1. [01-decisions.md](01-decisions.md) - 阶段 1：本胶囊实现取舍（产品决策见 ADR-0016）

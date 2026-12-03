@@ -5,7 +5,7 @@
 - **feature**: `todo-sync-write-scope`
 - **goal_id**: `todo-sync-write-scope-goal`
 - **goal_status**: `active`
-- **generated_at**: `2026-12-03T10:56:49.245Z`
+- **generated_at**: `2026-12-03T10:57:57.090Z`
 - **runtime_source**: `.loopx/goals/todo-sync-write-scope-goal/ACTIVE_GOAL_STATE.md`
 
 ## State Summary

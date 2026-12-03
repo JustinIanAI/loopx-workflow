@@ -1,6 +1,6 @@
 # Lean PRD: todo-sync-write-scope
 
-> 本文件只列**本胶囊覆盖的需求切片**与验收边界；产品正文见 [PRD](../../prd/loopx-workflow.md) 与 [ADR-0016](../../adr/0016-todo-sync-and-write-scope-boundary.md)。
+> 本文件只列**本胶囊覆盖的需求切片**与验收边界；产品正文见 [PRD](../../../docs/prd/loopx-workflow.md) 与 [ADR-0016](../../../docs/adr/0016-todo-sync-and-write-scope-boundary.md)。
 
 ## 1. 覆盖的需求
 
