@@ -19,6 +19,7 @@
 
 - `operation_id = wf-sync:<feature>:<sha12>:<story>`；写入走 `loopx todo add --operation-id`，返回 `already_exists=true` 即跳过。
 - `--dry-run` 复用 `loopx todo add --dry-run --operation-id`，不另写判重逻辑；`todo list` 只用于展示与归属校验。
+- 若 operation_id 已被既有 Todo 占用但意图不同（LoopX `coordination_operation_identity_mismatch`），同样按「已存在」处理：跳过并 WARN，不改写既有 Todo。自举创建 Todo 时不得复用 canonical operation_id（或必须使用完全相同的文本/参数），否则该槽位会被自举条目永久占用。
 - 明确否决：本地 `operation_id` 索引文件（会与 LoopX 权威分叉）。
 
 ### D3 · 归属凭据用 Todo 文本前缀
@@ -30,6 +31,7 @@
 
 - `Story-A Depends On Story-B` ⇒ 注入 Story-B 时传 `--unblocks-todo-id <Story-A 的 todo_id>`（LoopX 语义：本 Todo 解锁目标 Todo）。
 - 先拓扑排序，再逐个 `todo add`；缺依赖、环依赖、自依赖一律非 0，零部分写入以外的重复写入（已注入项靠幂等跳过）。
+- LoopX 的 `--unblocks-todo-id` 只接受单个值：被多个 Story 依赖时只绑定拓扑序第一个被解锁方，其余边仅由注入/认领顺序保证，并在 stderr 显式 WARN 披露（不静默丢失）。
 
 ### D5 · 写范围守卫位置
 
