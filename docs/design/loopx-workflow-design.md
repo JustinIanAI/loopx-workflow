@@ -315,9 +315,9 @@ PR 正文的逐文件说明来自真实 diff hunk/符号或模型输出；无法
 - **轮次**：按 GitHub 上 `<!-- loopx-flow:review:<pr>@<head> -->` 去重计数；`docs-static` 与 `review-summary` 不计轮。`review.max_rounds` 默认 3（范围 1–5），第 4 次模型复审退出码 2。
 - **carryover**：每份报告尾部写 `<!-- loopx-review-findings: {...} -->`；下一轮自动继承上一条不同 head 的 P0–P2，模型必须逐条裁决 `fixed`/`reproducible`/`obsolete`。轮次 ≥2 但取不到结构化 findings 时 fail-closed。
 - **P3**：不进入 carryover、不改变 verdict；P3-only 时 verdict 为 `APPROVE`，只在正文“非阻塞建议（仅记录一次）”出现。
-- **终局汇总**：第 3 轮修复后的唯一出口是 `review --summary`。summary 不产生新 finding，输出轮次总览、findings 账本（处置/证据）、修复核验与结论；有未闭环 P0–P2 时非 0 且不发布；成功时发布 `<!-- loopx-flow:review-summary:<pr>@<head> -->` 并写 `结论: 可进入 Gate2`。
+- **终局汇总**：第 3 轮修复后的唯一出口是 `review --summary`。summary 不产生新 finding，输出轮次总览、findings 账本（id/首见/最后/严重度/位置/问题/类型/处置/依据/对 main 风险）、修复核验与结论；`类型` 缺省写 `未标注`，不得猜测。末轮 verdict 在账本闭环后只作历史结论展示，正文不得同时出现「本轮要求修改」与「可进入 Gate2」。有未闭环 P0–P2 时非 0 且不发布；成功时发布 `<!-- loopx-flow:review-summary:<pr>@<head> -->` 并写 `结论: 可进入 Gate2`。
 - **合入门禁**：复审 ≥2 轮时，`merge` 要求当前 head 存在 `English verdict: APPROVE` 的 review 报告或 summary 标记。
-- **信任根**：`docs-static`/`review`/`review-summary` 标记只信任 PR 作者或 `accepted_by` 发布的评论；代码 PR 的 summary 必须通过 `loopx change-quality verify --goal-id` 严格收据，`--evidence` 只作补充；人工账本（`--ledger`）必须覆盖全部 review head，`declined` 必须带理由。
+- **信任根**：`docs-static`/`review`/`review-summary` 标记只信任 PR 作者或 `accepted_by` 发布的评论；代码 PR 的 summary 必须通过 `loopx change-quality verify --goal-id` 严格收据，`--evidence` 只作补充。第 3 轮模型复审后的修复裁决通道是 `--ledger`（必须与 `--reports-file` 一起使用，覆盖全部 review head；`fixed` 与 `declined` 都必须带 evidence）；账本裁决条目在 findings 表「处置」列显式标注。非账本的模型 marker 沿用既有口径（`fixed` 自评可关闭，`declined` 必须带理由）。
 
 ### 8.2 证据契约与新鲜度 (ADR-0011)
 
