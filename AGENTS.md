@@ -27,7 +27,7 @@
    - 在 `specs/features/<feature>/04-contract.md` 顶部必须冻结不可变 TypeScript 接口签名与断言不变量。
    - Gate1 = **Specification Authorization**：`loopx-flow approve contract <feature>` 读取 `loopx-workflow.config.json` 的 `authorization_mode`；`single_owner` 默认核验 `accepted_by` 的 GitHub `gate=1` 评论（`--prepare` 打印模板，`--interactive` 回退 TTY）+ 风险接受，`independent` 需 Draft PR 上另一 GitHub 账号的 `gate=1` 评论；核对 01-decisions 存在、内容可审阅且**未被否决**（状态值须落在白名单内，口径见 design §5；其 `APPROVED BY HUMAN` 落款由本命令在人工授权通过后写入，**不作前置**——要求自己尚未产生的输出会死锁）、04-contract 的 AC/Scope/Verification Plan/依赖顺序、每个 story id 在契约 AC 矩阵中的一行、至少一条 REQ/ADR；锁定 04-contract SHA256（`configure-goal --progress-review-contract-revision`）并写 `user_gate` 授权记录后，才写 `Contract-Status: FROZEN & APPROVED`。任一步失败非 0，不得留批准标记。
 4. **多 Agent 任务排他锁与反熵增 (Multi-Agent Concurrency & Anti-Entropy)**：
-   - 并行工作时，必须先通过 `loopx-flow todo claim <todo-id> --goal-id <gid>` 锁定租约（内部完成 register-agent + task-lease acquire --owner --idempotency-key），严禁争抢同一任务。
+   - 并行工作时，先通过 `loopx-flow todo sync <feature>` 从已 Gate1 冻结的 `04-contract.md` Story 执行表幂等注入 Todo，再以 `loopx-flow todo claim <todo-id> --goal-id <gid>` 锁定租约（内部完成 register-agent + task-lease acquire --owner --idempotency-key），严禁争抢同一任务。
    - 多特性分支开发时，合并前必须通过 `loopx integration-branch` 在本地隔离 worktree 提前探测并解决冲突。
    - **反熵增与代码退役 (anti-entropy-governance)**：替换旧逻辑时严格执行 `delete-first`，彻底清理废弃变量、旧分支与孤儿代码，严禁堆砌无意义的第 4 套兜底层。
 5. **本地四大硬门禁与新鲜证据链 (Verifiable Gates & Fresh Evidence)**：
@@ -68,7 +68,7 @@
 - **阶段 2：需求切片** ➔ 对照产品 PRD 列出本胶囊要满足的 `REQ-*`。行为不在 PRD 中则先完成阶段 1 的 ADR，禁止在 `02-prd.md` 另立产品需求。`strategy-red-team` 只攻击本切片的承重假设。
 - **阶段 3：特性拆分** ➔ `user-stories` / `prioritize-features`，按独立可验证的业务结果与边界拆分（不设 PR/Feature Diff 行数上限，禁止纯粹为减小行数切碎代码；增量 PR 必须声明剩余 gap、下一 owner 与独立可测性），产出 `specs/features/<feature>/03-stories.md`。
 - **阶段 4：规格包与断点 1 审批** ➔ 在 `04-contract.md` 固化 TypeScript 签名 + AC 矩阵/Scope/Verification Plan/依赖顺序；`00-INDEX.md` 作为规格包视图；可按 `REQ-PR-LIFECYCLE-1` 创建 Draft PR 展示；人类执行 `loopx-flow approve contract <feature>`：校验规格完整性、单账号评论/第二账号/TTY、锁 SHA 并写 `user_gate` 授权记录后放行。
-- **阶段 5：TDD 循环实现与反熵增** ➔ `loopx-flow todo claim` 认领排他租约 ➔ 红绿重构（单测先写先红）➔ 依 `anti-entropy-governance` 清理退役旧逻辑 ➔ 四大门禁全绿。
+- **阶段 5：TDD 循环实现与反熵增** ➔ `loopx-flow todo sync <feature>` 注入 Story Todo（`--dry-run` 预演、`--supersede` 处置漂移）➔ `loopx-flow todo claim` 认领排他租约 ➔ 红绿重构（单测先写先红）➔ 依 `anti-entropy-governance` 清理退役旧逻辑 ➔ 四大门禁全绿（`todo done` 单任务增量守卫、`check` 全 Feature 并集守卫）。
 - **阶段 6：代码审查与质量收据融合** ➔ 执行 `loopx-flow check`，运行语义审查（选配 OCR）并通过适配器写入 LoopX `change-quality` 严格 Receipt，回写 `specs/features/<feature>/05-evidence.md`。
 - **阶段 7：预集成与交付审查 (L2)** ➔ `loopx-flow integrate` 本地预集成 ➔ `loopx-flow pr ready <pr>` 将阶段 4 的 Draft PR 转为 Ready（不代表合并授权）➔ `loopx-flow review <pr_id>` 发布 formal review（Agent 发 COMMENT，不发 author-owned 批准标题）。
 - **阶段 8：断点 2 审批、原子合入与归档** ➔ **Mode A**：人类非作者在 GitHub 页面点击 Approve；**Mode B**：Owner 执行 `loopx-flow release-approve <pr>`（默认校验 `accepted_by` 的 GitHub `gate=2` 评论；`--prepare` 打印模板，`--interactive` 走 TTY）→ 运行 `loopx-flow merge <pr_id>`：按模式校验审批/readiness（Mode B 用 `blocking_reasons` 三档判定）与二次 HEAD → Squash 合入 → 资产包原子移入 `specs/archive/<feature>/` → Goal 收尾。

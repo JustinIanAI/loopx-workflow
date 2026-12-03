@@ -775,13 +775,42 @@ export interface ${feature//-/}Config {
 }
 \`\`\`
 
-## 2. 任务清单 (Tasks)
+- **Spec Anchors**: \`REQ-*\` / \`ADR-*\`（至少一条；产品行为变更先立 ADR）
+
+## 2. AC 矩阵
+| AC | Story | 可核验断言 |
+|---|---|---|
+| AC-1 | \`Story-1\` | <填写可观察的 before -> after> |
+
+## 3. Scope
+- **In scope**：<列出本胶囊修改的模块/文件>
+- **Out of scope**：<明确不做的邻近能力>
+
+## 4. 五维 Verification Plan
+- **Surface**：\`loopx-flow\` 命令面与 \`usage()\` 一致
+- **Run**：单元测试 + 假 CLI 故障注入
+- **Drive**：真实 CLI 金丝雀（隔离 \`LOOPX_TMP_DIR\`）
+- **Observe**：\`05-evidence.md\` 六状态与 LoopX 收据
+- **Isolate**：\`.loopx/\` 运行态不入 Git，主 registry 零残留
+
+## 5. Story 执行表（ADR-0016 固定四列，列名逐字保留）
+| Story ID | Required Write Scope | Depends On | Validation Command |
+|---|---|---|---|
+| \`Story-1\` |  | — | \`npm run lint\` |
+
+> 必须为每个 Story 填写真实 scope；空 scope 时 \`loopx-flow todo sync\` 会 fail-closed。
+
+## 6. 依赖顺序 (Dependency Order)
+\`Story-1\` → \`Story-2\`（按实际依赖填写；无依赖写「无」）
+
+## 7. 任务清单 (Tasks)
 - [ ] 【 】t1: 阶段 1 架构决策落实 (\`01-decisions.md\`)
 - [ ] 【 】t2: 阶段 2 精益 PRD 与红队攻击 (\`02-prd.md\`)
 - [ ] 【 】t3: 阶段 3 特性故事拆解 (\`03-stories.md\`)
-- [ ] 【 】t4: 阶段 5 TDD 核心实现与单测
-- [ ] 【 】t5: 阶段 6 代码质量与审查收据
-- [ ] 【 】t6: 阶段 7 交付 PR 发起与 L2 报告
+- [ ] 【 】t4: 阶段 4 契约冻结（AC 矩阵 / Scope / Verification / 依赖顺序 / Story 执行表）
+- [ ] 【 】t5: 阶段 5 \`todo sync\` 注入后 TDD 实现与单测
+- [ ] 【 】t6: 阶段 6 代码质量与审查收据
+- [ ] 【 】t7: 阶段 7 交付 PR 发起与 L2 报告
 CONTRACTEOF
     fi
 

@@ -3,7 +3,7 @@
 - **状态**：Accepted
 - **日期**：2026-12-01
 - **关联**：Issue [#79](https://github.com/JustinIanAI/loopx-workflow/issues/79)（W13 专项）、[#78](https://github.com/JustinIanAI/loopx-workflow/issues/78)（超时硬编码）、PR [#80](https://github.com/JustinIanAI/loopx-workflow/pull/80)（可靠性前置）、PR [#89](https://github.com/JustinIanAI/loopx-workflow/pull/89)（Stage 1 执行器，已合入）、PR [#137](https://github.com/JustinIanAI/loopx-workflow/pull/137)（Stage 2 命令面，OPEN）、[ADR-0017](0017-review-pipeline-reliability.md)（可靠性前置：D1–D5 阶段状态/心跳/超时/重试/日志，Proposed）、[ADR-0013](0013-align-review-architecture-with-loopx-philosophy.md)（输入契约与两阶段解耦）、[ADR-0010](0010-command-contracts-and-execution-protocol.md)（命令契约）、[ADR-0026](0026-review-governance.md)（复审轮次与 carryover）、`REQ-REVIEW-5`（本 ADR 新增）、`REQ-REVIEW-1`、`REQ-REVIEW-2`、`REQ-FAILCLOSED-1`
-- **编号说明**：`0016` 由 W9（GitHub #47）预留给 `0016-todo-sync-and-write-scope-boundary.md`，本仓未占用，索引保留 Reserved。`0017` 已由 `0017-review-pipeline-reliability.md`（Proposed，可靠性）占用，本文件不复用该编号。`0028` 为本 ADR 的异步作业编号，**前置依赖 ADR-0017（可靠性）**，两者不是同一编号域。
+- **编号说明**：`0016` 已由 W9（GitHub #47）落库为 [`0016-todo-sync-and-write-scope-boundary.md`](0016-todo-sync-and-write-scope-boundary.md)（Accepted），本文件不复用该编号。`0017` 已由 `0017-review-pipeline-reliability.md`（Proposed，可靠性）占用，本文件不复用该编号。`0028` 为本 ADR 的异步作业编号，**前置依赖 ADR-0017（可靠性）**，两者不是同一编号域。
 
 ## 背景
 
