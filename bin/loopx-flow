@@ -4110,13 +4110,13 @@ cmd_status_next() {
         loopx_out="$(read_loopx_json status --format json status --goal-id "$goal_id" --include-task-graph 2>/dev/null)" || loopx_rc=$?
         cq_out="$(read_loopx_json change-quality.verify change-quality verify --goal-id "$goal_id" --repo-path "$PROJECT_ROOT" --format json 2>/dev/null)" || cq_rc=$?
         local branch_name
-        branch_name="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
+        branch_name="feature/$feature"
         # `gh` 首次 API 调用会写 XDG state 的 device-id；把该状态重定向到 .loopx/tmp 下的临时目录，
         # 避免只读投影污染调用者 HOME（零写入不变量），随后由 .loopx/tmp 净零清理删除。
         # 只重定向 XDG_STATE_HOME，不覆盖 GH_CONFIG_DIR，以免丢掉 gh 既有认证。
         local gh_state_dir="$LOOPX_TMP_DIR/.status-next-gh-state.$$"
         mkdir -p "$gh_state_dir" 2>/dev/null || true
-        gh_out="$(XDG_STATE_HOME="$gh_state_dir" gh pr list --head "$branch_name" --state all --limit 1 --json number,state,isDraft,url,headRefOid,reviewDecision,mergeable 2>/dev/null)" || gh_rc=$?
+        gh_out="$(XDG_STATE_HOME="$gh_state_dir" gh pr list --head "$branch_name" --state all --limit 30 --json number,state,isDraft,url,headRefOid,reviewDecision,mergeable 2>/dev/null)" || gh_rc=$?
         pr_number="$(printf '%s' "$gh_out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s);const p=Array.isArray(a)?a[0]:a;process.stdout.write(p&&p.number?String(p.number):"")}catch(e){}})' 2>/dev/null)"
         pr_head="$(printf '%s' "$gh_out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s);const p=Array.isArray(a)?a[0]:a;process.stdout.write(p&&p.headRefOid?String(p.headRefOid):"")}catch(e){}})' 2>/dev/null)"
         if [[ -n "$pr_number" && -n "$pr_head" ]]; then
@@ -4237,12 +4237,13 @@ if (terminal !== 'active') {
       .concat(Array.isArray(chan.agent_todos) ? chan.agent_todos : []);
     // 契约：chan 无 todo 时 fallback 到 todo_index.items。
     const todoItems = rawTodos.length ? rawTodos : ((loopxData.todo_index && Array.isArray(loopxData.todo_index.items)) ? loopxData.todo_index.items : []);
-    const todos = todoItems.map((t) => ({
+    const sortById = (arr) => [...arr].sort((a,b)=>String(a.todo_id).localeCompare(String(b.todo_id)));
+    const todos = sortById(todoItems.map((t) => ({
       todo_id: String(t.todo_id || t.id || ''),
       status: ['open', 'done', 'blocked', 'deferred'].includes(t.status) ? t.status : 'unknown',
       role: t.role || null, task_class: t.task_class || null, owner: t.owner || t.claimed_by || null,
       unblocks: Array.isArray(t.unblocks) ? t.unblocks.map(String) : []
-    }));
+    })));
     const leases = (Array.isArray(chan.active_leases) ? chan.active_leases : []).map((l) => ({
       todo_id: String(l.todo_id || ''), owner: l.owner || null,
       state: ['active', 'expired', 'released'].includes(l.state) ? l.state : 'unknown',
@@ -4250,17 +4251,18 @@ if (terminal !== 'active') {
     }));
     // 契约：任务图来自 run_history.goals[0].explore_graph（--include-task-graph 提供时）。
     const graphSrc = Array.isArray(g && g.explore_graph) ? g.explore_graph : (Array.isArray(loopxData.explore_graph) ? loopxData.explore_graph : []);
-    const graph = graphSrc.map((n) => ({
+    const graph = sortById(graphSrc.map((n) => ({
       todo_id: String(n.todo_id || n.id || ''),
       depends_on: Array.isArray(n.depends_on) ? n.depends_on.map(String) : [],
       blocked_by: Array.isArray(n.blocked_by) ? n.blocked_by.map(String) : []
-    }));
+    })));
+    const sortedLeases = sortById(leases);
     loopxAuth = authority('loopx_status_task_graph', 'ok', 'loopx status --goal-id ' + goalId + ' --include-task-graph', null, {
       goal_id: goalId, goal_status: (g && g.status) || null, lifecycle_phase: (g && g.lifecycle_phase) || null,
       projection_schema_version: (loopxData.projection_envelope && loopxData.projection_envelope.schema_version) || '',
       todo_index_schema_version: (loopxData.todo_index && loopxData.todo_index.schema_version) || null,
       task_graph_schema_version: graph.length ? 'task_graph_projection_v0' : null,
-      todos, leases, task_graph: graph, next_action: chan.next_action || null
+      todos, leases: sortedLeases, task_graph: graph, next_action: chan.next_action || null
     });
   }
 }
@@ -4296,7 +4298,12 @@ if (terminal !== 'active') {
 let ghAuth;
 const ghData = parse(env.STATUS_NEXT_GH_OUT || '');
 const prList = Array.isArray(ghData) ? ghData : null;
-const pr = prList && prList.length ? prList[0] : null;
+const pr = (() => {
+  if (!prList || !prList.length) return null;
+  const open = prList.filter((x) => x && x.state === 'OPEN');
+  const pool = open.length ? open : prList;
+  return [...pool].sort((a,b)=>((b.number||0)-(a.number||0)))[0] || null;
+})();
 if (terminal !== 'active') {
   ghAuth = authority('github_pr', 'not_applicable', 'gh pr list --head <branch>', null, null);
 } else if (ghRc !== 0 || !prList) {
@@ -4385,6 +4392,9 @@ if (cqAuth.status === 'blocked') blocked.push({ id: 'change-quality', summary: '
 if (ghAuth.data && ghAuth.data.present) completed.push({ id: 'pr', summary: 'PR #' + ghAuth.data.number + ' ' + ghAuth.data.state, authority: 'github_pr', ref: ghAuth.data.url });
 if (prAuth.status === 'blocked') blocked.push({ id: 'pr-review', summary: 'readiness ready=false', authority: 'pr_review', ref: prAuth.data ? prAuth.data.target : null });
 for (const a of auths) if (a.status === 'not_verified') blocked.push({ id: a.source, summary: '权威源不可读', authority: a.source, ref: null });
+// Inv-10 确定性：completed/pending/blocked 按 (source 优先级 + id) 稳定排序，保证同一权威状态下可复现。
+const sourcePriority = { gate1_contract: 0, loopx_status_task_graph: 1, change_quality_verify: 2, github_pr: 3, pr_review: 4, git_capsule: 5 };
+for (const arr of [completed, pending, blocked]) arr.sort((a,b)=>((sourcePriority[a.authority]??5)-(sourcePriority[b.authority]??5)) || String(a.id).localeCompare(String(b.id)));
 
 const projection = {
   schema_version: 'loopx_flow_status_next_v1', feature, goal_id: goalId, branch: null,
