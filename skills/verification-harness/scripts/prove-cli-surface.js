@@ -1500,7 +1500,7 @@ function main() {
         fs.mkdirSync(canaryRuntime, { recursive: true });
         fs.mkdirSync(canaryTmp, { recursive: true });
         fs.mkdirSync(canaryHome, { recursive: true });
-        fs.writeFileSync(path.join(canaryProj, '.gitignore'), '.loopx/\n');
+        fs.copyFileSync(path.join(WORKFLOW_ROOT, '.gitignore'), path.join(canaryProj, '.gitignore'));
         fs.writeFileSync(path.join(canaryProj, 'README.md'), '# canary\n');
         assertCondition(gitText(canaryProj, ['init', '-q']).status === 0, 'canaryProj git init failed');
         assertCondition(gitText(canaryProj, ['config', 'user.email', 'prove@example.com']).status === 0, 'canaryProj git email failed');
