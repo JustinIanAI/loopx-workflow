@@ -1,7 +1,8 @@
 # ADR-0029：Proof 字段清单为增量开放——新增证据字段不触发契约重签
 
-- **状态**：Proposed
+- **状态**：Accepted
 - **日期**：2026-12-02
+- **接受**：JustinIanAI，2026-12-04（Gate2 授权评论待绑定最终 head）
 - **关联**：[ADR-0011](0011-evidence-traceability-and-quality.md)、[ADR-0009](0009-specification-authorization.md)、`REQ-EVIDENCE-FRESH-1`、TRE-192 P3-3
 
 ## 背景
