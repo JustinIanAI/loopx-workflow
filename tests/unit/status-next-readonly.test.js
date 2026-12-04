@@ -1,0 +1,364 @@
+'use strict';
+/**
+ * status-next-readonly：`status --next` 纯只读多权威聚合投影。
+ *
+ * 覆盖契约 specs/features/status-next-readonly/04-contract.md 的 AC-S1..AC-S5：
+ * 七段 JSON/文本、五权威源 ok/absent/blocked/not_verified、Gate1 复用、
+ * 结果域退出码（SUCCESS 0 / NOT_VERIFIED 非 0）、零写入与 PARTIAL 禁止。
+ */
+const { test } = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const h = require('./helpers/m0-sandbox');
+const { HELP_PRELUDE } = require('./helpers/capability-stub');
+
+const FEATURE = 'proj-x';
+
+function sha256(text) {
+  return h.sha256(text);
+}
+
+function contractBody(frozen) {
+  return [
+    '# Contract: ' + FEATURE,
+    '',
+    '- **Contract-Status**: ' + (frozen ? 'FROZEN & APPROVED' : 'DRAFT (Pending Approval)'),
+    '- **AC**: AC-1',
+    '- **Scope**: ' + FEATURE,
+    '- **Verification Plan**: npm test',
+    '- **依赖顺序**: S1',
+    '- **引用**: REQ-STATUS-NEXT-1',
+    ''
+  ].join('\n');
+}
+
+function setup(opts = {}) {
+  const dir = h.makeSandbox('status-next-ro-');
+  const frozen = opts.frozen !== false;
+  const body = contractBody(frozen);
+  h.write(dir, `specs/features/${FEATURE}/04-contract.md`, body);
+  h.write(dir, `specs/features/${FEATURE}/01-decisions.md`, '# Decisions\n\n- **Status**: APPROVED\n');
+  h.write(dir, `specs/features/${FEATURE}/00-INDEX.md`, '# Index\n');
+  h.writeConfig(dir, 'single_owner', { accepted_by: 'owner', accepted_at: '2026-01-01T00:00:00Z' });
+
+  const fileSha = sha256(body);
+  const lockedSha = sha256(h.lockedContractText(body));
+  h.registryWithGoal(dir, `${FEATURE}-goal`, lockedSha);
+
+  const evidence = h.gate1Evidence({ mode: 'single_owner', sha: lockedSha, spec: 'b'.repeat(40), feature: FEATURE, principal: 'owner', risk: 'owner@2026-01-01T00:00:00Z' });
+  const todos = h.userGateTodos(lockedSha, evidence);
+
+  const prJson = h.prViewJson(dir, { number: 7, state: 'OPEN', isDraft: false });
+  const readiness = opts.readiness || JSON.stringify({ schema_version: 'pull_request_merge_readiness_v0', ok: true, ready: true, blocking_reasons: [] });
+
+  const loopx = [
+    'if [[ "$*" == *"todo list"* ]]; then printf \'%s\\n\' ' + JSON.stringify(todos) + '; exit 0; fi',
+    'if [[ "$*" == *"change-quality verify"* ]]; then printf \'%s\\n\' \'' + JSON.stringify(opts.cq || { schema_version: 'change_quality_receipt_verification_v2', ok: true, status: 'enabled', enforcement_applied: true, goal_id: `${FEATURE}-goal` }) + '\'; exit 0; fi',
+    'if [[ "$*" == *"--include-task-graph"* ]]; then printf \'%s\\n\' \'' + JSON.stringify(opts.status || {
+      projection_envelope: { schema_version: 'loopx_projection_envelope_v0' },
+      run_history: { goals: [{ goal_id: `${FEATURE}-goal`, status: 'active', lifecycle_phase: 'implementation' }] },
+      attention_queue: { items: [{ goal_id: `${FEATURE}-goal`, goal_channel_projection: { user_todos: [], agent_todos: [], active_leases: [], next_action: null } }] },
+      goal_channel_projection: { user_todos: [], agent_todos: [], active_leases: [], next_action: null },
+      explore_graph: null
+    }) + '\'; exit 0; fi',
+    'if [[ "$*" == *"pr-review"* && "$*" == *"--check-merge-readiness"* ]]; then printf \'%s\\n\' ' + JSON.stringify(readiness) + '; exit 0; fi',
+    'if [[ "$*" == *"pr-review"* ]]; then printf \'%s\\n\' ' + JSON.stringify(readiness) + '; exit 0; fi'
+  ].join('\n');
+
+  h.mockLoopx(dir, loopx);
+  h.mockGh(dir, [
+    'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "owner"; exit 0; fi',
+    'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+    'if [[ "$1" == "pr" && "$2" == "list" ]]; then echo ' + JSON.stringify('[' + prJson + ']') + '; exit 0; fi',
+    'if [[ "$1" == "pr" && "$2" == "view" ]]; then echo ' + JSON.stringify(prJson) + '; exit 0; fi',
+    'exit 0'
+  ].join('\n'));
+  return { dir, fileSha, lockedSha };
+}
+
+function runJson(dir) {
+  const r = h.run(dir, ['status', '--next', FEATURE, '--format', 'json']);
+  let json = null;
+  try { json = JSON.parse(r.stdout); } catch (_) {}
+  return { r, json };
+}
+
+test('AC-S1-1: JSON 投影恰好七段且 read_only=true', () => {
+  const { dir } = setup();
+  try {
+    const { r, json } = runJson(dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.ok(json, 'stdout 必须是 JSON: ' + r.stdout);
+    assert.strictEqual(json.schema_version, 'loopx_flow_status_next_v1');
+    assert.strictEqual(json.read_only, true);
+    assert.deepStrictEqual(Object.keys(json.segments).sort(), ['authorities', 'blocked', 'completed', 'identity', 'pending', 'recommendation', 'stage']);
+    assert.deepStrictEqual(Object.keys(json.segments.authorities).sort(), ['change_quality_verify', 'gate1_contract', 'github_pr', 'loopx_status_task_graph', 'pr_review']);
+  } finally { h.cleanup(dir); }
+});
+
+test('AC-S1-2: 默认文本含稳定标签', () => {
+  const { dir } = setup();
+  try {
+    const r = h.run(dir, ['status', '--next', FEATURE]);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    for (const label of ['Result:', 'Feature:', 'Stage:', 'Completed:', 'Pending:', 'Blocked:', 'Next:', 'Reason:', 'Authorities:']) {
+      assert.match(r.stdout, new RegExp(label), '缺少标签 ' + label);
+    }
+  } finally { h.cleanup(dir); }
+});
+
+test('AC-S2-1: Gate1 已批准 → ok/approved/SUCCESS 0', () => {
+  const { dir, lockedSha } = setup();
+  try {
+    const { r, json } = runJson(dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    const g = json.segments.authorities.gate1_contract;
+    assert.strictEqual(g.status, 'ok');
+    assert.strictEqual(g.data.approved, true);
+    assert.strictEqual(g.data.reason_code, 'approved');
+    assert.strictEqual(g.data.contract_sha256, lockedSha);
+    assert.strictEqual(json.result, 'SUCCESS');
+  } finally { h.cleanup(dir); }
+});
+
+test('AC-S2-3: 契约未冻结且四源可读 → absent + SUCCESS 0 + human_gate=gate1', () => {
+  const { dir } = setup({ frozen: false });
+  try {
+    const { r, json } = runJson(dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.strictEqual(json.segments.authorities.gate1_contract.status, 'absent');
+    assert.strictEqual(json.result, 'SUCCESS');
+    assert.strictEqual(json.exit_code, 0);
+    assert.strictEqual(json.segments.recommendation.human_gate, 'gate1');
+    assert.match(json.segments.recommendation.command, new RegExp('approve contract ' + FEATURE));
+  } finally { h.cleanup(dir); }
+});
+
+test('Inv-3a: 契约未冻结但 loopx status 不可读 → NOT_VERIFIED 非 0', () => {
+  const { dir } = setup({ frozen: false });
+  try {
+    h.mockLoopx(dir, [
+      'if [[ "$*" == *"status"* ]]; then echo "boom" >&2; exit 1; fi',
+      'exit 0'
+    ].join('\n'));
+    const { r, json } = runJson(dir);
+    assert.notStrictEqual(r.status, 0);
+    assert.ok(json);
+    assert.strictEqual(json.result, 'NOT_VERIFIED');
+    assert.strictEqual(json.segments.authorities.loopx_status_task_graph.status, 'not_verified');
+    assert.strictEqual(json.segments.authorities.loopx_status_task_graph.data, null);
+  } finally { h.cleanup(dir); }
+});
+
+test('AC-S2-2: 契约篡改 → BLOCKED 非 0', () => {
+  const { dir } = setup();
+  try {
+    fs.appendFileSync(path.join(dir, `specs/features/${FEATURE}/04-contract.md`), '\n- tampered\n');
+    const { r, json } = runJson(dir);
+    assert.notStrictEqual(r.status, 0);
+    assert.ok(json);
+    assert.strictEqual(json.segments.authorities.gate1_contract.status, 'blocked');
+    assert.strictEqual(json.result, 'BLOCKED');
+  } finally { h.cleanup(dir); }
+});
+
+test('AC-S3-3: change-quality ok=false → BLOCKED；disabled → not_applicable', () => {
+  const bad = setup({ cq: { schema_version: 'change_quality_receipt_verification_v2', ok: false, status: 'enabled', enforcement_applied: true } });
+  try {
+    const { r, json } = runJson(bad.dir);
+    assert.notStrictEqual(r.status, 0);
+    assert.strictEqual(json.segments.authorities.change_quality_verify.status, 'blocked');
+    assert.strictEqual(json.result, 'BLOCKED');
+  } finally { h.cleanup(bad.dir); }
+  const off = setup({ cq: { schema_version: 'change_quality_receipt_verification_v2', ok: true, status: 'disabled', enforcement_applied: false } });
+  try {
+    const { r, json } = runJson(off.dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.strictEqual(json.segments.authorities.change_quality_verify.status, 'not_applicable');
+  } finally { h.cleanup(off.dir); }
+});
+
+test('AC-S4-2/4: 无 PR → absent；pr-review 不传 --goal-id', () => {
+  const { dir } = setup();
+  try {
+    h.mockGh(dir, [
+      'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "owner"; exit 0; fi',
+      'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "list" ]]; then echo "[]"; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    const { r, json } = runJson(dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.strictEqual(json.segments.authorities.github_pr.status, 'absent');
+    assert.strictEqual(json.segments.authorities.pr_review.status, 'not_applicable');
+  } finally { h.cleanup(dir); }
+  const calls = fs.existsSync(path.join(dir, 'loopx-calls.log')) ? fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8') : '';
+  assert.doesNotMatch(calls, /pr-review[^\n]*--goal-id/);
+});
+
+test('AC-S4-3: gh 失败 → github_pr not_verified 非 0', () => {
+  const { dir } = setup();
+  try {
+    h.mockGh(dir, 'echo "gh down" >&2; exit 1');
+    const { r, json } = runJson(dir);
+    assert.notStrictEqual(r.status, 0);
+    assert.strictEqual(json.segments.authorities.github_pr.status, 'not_verified');
+    assert.strictEqual(json.result, 'NOT_VERIFIED');
+  } finally { h.cleanup(dir); }
+});
+
+test('AC-S5-2: 零写入（Git/HEAD 前后一致，argv 只读）', () => {
+  const { dir } = setup();
+  try {
+    const before = h.headSha(dir);
+    const statusBefore = require('node:child_process').execSync('git status --porcelain', { cwd: dir, encoding: 'utf8' });
+    const { r } = runJson(dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    const after = h.headSha(dir);
+    const statusAfter = require('node:child_process').execSync('git status --porcelain', { cwd: dir, encoding: 'utf8' });
+    assert.strictEqual(before, after);
+    assert.strictEqual(statusBefore, statusAfter);
+    const calls = fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8');
+    assert.doesNotMatch(calls, /\b(todo claim|todo complete|todo add|configure-goal|register-agent|task-lease)\b/);
+  } finally { h.cleanup(dir); }
+});
+
+test('AC-S5-4: 任何路径都不输出 PARTIAL', () => {
+  const { dir } = setup();
+  try {
+    const { r, json } = runJson(dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.notStrictEqual(json.result, 'PARTIAL');
+    assert.doesNotMatch(r.stdout, /"PARTIAL"/);
+  } finally { h.cleanup(dir); }
+});
+
+test('AC-S3-1: loopx status 的 todos/leases/task_graph 映射到投影', () => {
+  const { dir } = setup({
+    status: {
+      projection_envelope: { schema_version: 'loopx_projection_envelope_v0' },
+      run_history: { goals: [{ goal_id: `${FEATURE}-goal`, status: 'active', lifecycle_phase: 'implementation', explore_graph: [{ todo_id: 't2', depends_on: ['t1'], blocked_by: [] }] }] },
+      attention_queue: { items: [{ goal_id: `${FEATURE}-goal`, goal_channel_projection: {
+        user_todos: [{ todo_id: 't1', status: 'done', role: 'user', task_class: 'user_gate', owner: 'owner', unblocks: ['t2'] }],
+        agent_todos: [{ todo_id: 't2', status: 'open', role: 'agent', task_class: 'advancement_task', owner: 'agent-1', unblocks: [] }],
+        active_leases: [{ todo_id: 't2', owner: 'agent-1', state: 'active', expires_at: '2026-12-04T10:00:00Z' }],
+        next_action: 't2'
+      } }] },
+      goal_channel_projection: {},
+      explore_graph: null
+    }
+  });
+  try {
+    const { r, json } = runJson(dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    const d = json.segments.authorities.loopx_status_task_graph;
+    assert.strictEqual(d.status, 'ok');
+    assert.strictEqual(d.data.projection_schema_version, 'loopx_projection_envelope_v0');
+    assert.strictEqual(d.data.task_graph_schema_version, 'task_graph_projection_v0');
+    assert.deepStrictEqual(d.data.todos.map((t) => t.todo_id), ['t1', 't2']);
+    assert.strictEqual(d.data.todos[0].status, 'done');
+    assert.strictEqual(d.data.leases[0].state, 'active');
+    assert.deepStrictEqual(d.data.task_graph[0], { todo_id: 't2', depends_on: ['t1'], blocked_by: [] });
+  } finally { h.cleanup(dir); }
+});
+
+test('AC-S4-1: 有 PR 时投影 number/state/isDraft/headRefOid/reviewDecision/mergeable', () => {
+  const { dir } = setup();
+  try {
+    const prJson = JSON.stringify({ number: 7, state: 'OPEN', isDraft: false, url: 'https://example.test/pr/7', headRefOid: h.headSha(dir), reviewDecision: 'APPROVED', mergeable: 'MERGEABLE' });
+    h.mockGh(dir, [
+      'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "owner"; exit 0; fi',
+      'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "list" ]]; then echo \'[' + prJson + ']\'; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    const { r, json } = runJson(dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    const g = json.segments.authorities.github_pr;
+    assert.strictEqual(g.status, 'ok');
+    assert.strictEqual(g.data.number, 7);
+    assert.strictEqual(g.data.state, 'OPEN');
+    assert.strictEqual(g.data.is_draft, false);
+    assert.strictEqual(g.data.head_ref_oid, h.headSha(dir));
+    assert.strictEqual(g.data.review_decision, 'APPROVED');
+    assert.strictEqual(g.data.mergeable, 'MERGEABLE');
+  } finally { h.cleanup(dir); }
+});
+
+test('AC-S4-4: pr-review argv 不含 --goal-id；ready/blocking_reasons 缺失 → not_verified', () => {
+  const { dir } = setup();
+  try {
+    const { r, json } = runJson(dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    const calls = fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8');
+    assert.doesNotMatch(calls, /pr-review[^\n]*--goal-id/);
+    const bad = setup({ readiness: JSON.stringify({ schema_version: 'pull_request_merge_readiness_v0' }) });
+    try {
+      const { r: rb, json: jb } = runJson(bad.dir);
+      assert.notStrictEqual(rb.status, 0);
+      assert.strictEqual(jb.segments.authorities.pr_review.status, 'not_verified');
+      assert.strictEqual(jb.result, 'NOT_VERIFIED');
+    } finally { h.cleanup(bad.dir); }
+  } finally { h.cleanup(dir); }
+});
+
+test('AC-S5-1: exit_code===0 当且仅当 result==="SUCCESS"', () => {
+  const ok = setup();
+  try {
+    const { r, json } = runJson(ok.dir);
+    assert.strictEqual(json.result, 'SUCCESS');
+    assert.strictEqual(r.status, 0);
+    assert.strictEqual(json.exit_code, 0);
+  } finally { h.cleanup(ok.dir); }
+  const bad = setup();
+  try {
+    h.mockGh(bad.dir, 'echo "gh down" >&2; exit 1');
+    const { r, json } = runJson(bad.dir);
+    assert.notStrictEqual(r.status, 0);
+    assert.strictEqual(json.result, 'NOT_VERIFIED');
+    assert.notStrictEqual(json.exit_code, 0);
+  } finally { h.cleanup(bad.dir); }
+});
+
+test('Gate2 纯审批待办 → NEEDS_HUMAN 非 0 且 human_gate=gate2', () => {
+  const { dir } = setup({
+    readiness: JSON.stringify({ schema_version: 'pull_request_merge_readiness_v0', ok: false, ready: false, blocking_reasons: ['current_head_conclusion_not_approval', 'github_review_decision_not_approved'] })
+  });
+  try {
+    const { r, json } = runJson(dir);
+    assert.notStrictEqual(r.status, 0);
+    assert.strictEqual(json.result, 'NEEDS_HUMAN');
+    assert.strictEqual(json.segments.recommendation.human_gate, 'gate2');
+    assert.strictEqual(json.segments.authorities.pr_review.status, 'blocked');
+  } finally { h.cleanup(dir); }
+});
+
+test('AC-S2-4: cmd_status_next 不重写 SHA/user_gate 解析，Gate1 复用 cmd_gate', () => {
+  const src = fs.readFileSync(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'), 'utf8');
+  const start = src.indexOf('cmd_status_next() {');
+  const end = src.indexOf('\n# Issue 正文的 impact 分级', start);
+  assert.ok(start > 0 && end > start, '应能定位 cmd_status_next 函数体');
+  const body = src.slice(start, end);
+  // Gate1 判定必须委托既有 cmd_gate/gate1_verify_authorization，而不是在本函数里重算：
+  // - 不得直接读取 registry 的 progress_review / contract_revision 做裁决；
+  // - 不得自行 grep user_gate 记录；
+  // - 必须通过子 shell 调用既有 `gate verify contract`。
+  assert.doesNotMatch(body, /progress_review\s*\.|\.contract_revision|todo list[^\n]*user_gate/);
+  assert.doesNotMatch(body, /gate1_verify_authorization\s+"\$feature"/);
+  assert.match(body, /gate verify contract/);
+});
+
+test('归档/未知仍 SUCCESS 0', () => {
+  const dir = h.makeSandbox('status-next-ro-term-');
+  try {
+    fs.mkdirSync(path.join(dir, 'specs/archive', FEATURE), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'specs/archive', FEATURE, '04-contract.md'), '# archived\n');
+    const r1 = h.run(dir, ['status', '--next', FEATURE, '--format', 'json']);
+    assert.strictEqual(r1.status, 0, r1.stdout + r1.stderr);
+    assert.strictEqual(JSON.parse(r1.stdout).result, 'SUCCESS');
+    const r2 = h.run(dir, ['status', '--next', 'no-such', '--format', 'json']);
+    assert.strictEqual(r2.status, 0, r2.stdout + r2.stderr);
+    assert.strictEqual(JSON.parse(r2.stdout).result, 'SUCCESS');
+  } finally { h.cleanup(dir); }
+});
