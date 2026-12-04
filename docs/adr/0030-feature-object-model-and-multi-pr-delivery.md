@@ -1,6 +1,6 @@
 # ADR-0030：Feature 对象模型与多 PR 交付生命周期
 
-- **状态**：Proposed
+- **状态**：Accepted（生效以 Owner `accepted_by=JustinIanAI` 在本 PR 精确 head 发布 `adr-accepted: docs/adr/0030-feature-object-model-and-multi-pr-delivery.md` 授权评论为准）
 - **日期**：2026-12-04
 - **编号说明**：编号 `0029` 已由远端分支 `origin/fix/issue-192`（PR `#150` / `TRE-192`）的 `docs/adr/0029-proof-field-list-additive.md` 占用；参照 [ADR-0028](0028-async-review-execution.md) 避让惯例，本 ADR 使用递增编号 `0030` 避免合入撞号。
 - **审批与生效条件**：本文件只陈述目标态决策；生效条件是 Owner（`accepted_by=JustinIanAI`）在本 PR 的精确 head 上发布 `adr-accepted: docs/adr/0030-feature-object-model-and-multi-pr-delivery.md` 与 `head=<40hex>` 授权评论（按 [ADR-0023](0023-issue-impact-levels-and-fix-delivery.md) 与 [ADR-0026](0026-review-governance.md)，作者自写 `Accepted` 不构成授权）。

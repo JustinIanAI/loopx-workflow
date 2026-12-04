@@ -26,6 +26,8 @@ function makeSandbox(prefix = 'm0-sandbox-') {
   fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/paths.js'), path.join(dir, 'lib/paths.js'));
   fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/capability-probe.js'), path.join(dir, 'lib/capability-probe.js'));
   fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/review-governance.js'), path.join(dir, 'lib/review-governance.js'));
+  fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/feature-identity.js'), path.join(dir, 'lib/feature-identity.js'));
+  fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/contract-spec.js'), path.join(dir, 'lib/contract-spec.js'));
   fs.writeFileSync(path.join(dir, 'README.md'), '# sandbox\n');
   // 替身 CLI 与 HOME 是测试夹具，不属于被测工作区；check 现在要求工作区干净。
   fs.writeFileSync(path.join(dir, '.gitignore'), '.loopx/\n.mockbin/\n.home/\n');
