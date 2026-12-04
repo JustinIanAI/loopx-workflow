@@ -314,6 +314,16 @@ test('2. SKILL.md, loopx-adaptation.md & Feature Map enforce 5-dim model, 4 H2s,
   assert.match(adaptationMd, /04-contract\.md/, 'loopx-adaptation.md must map to 04-contract.md');
   assert.match(adaptationMd, /05-evidence\.md/, 'loopx-adaptation.md must map to 05-evidence.md');
 
+  // PR #147 复审 P3-3: the additive Proof evidence fields must be documented in the
+  // non-frozen skill artifacts (the frozen 04-contract.md bytes are not re-signed
+  // for a field-list clarification), with a pointer to the governing ADR.
+  for (const [label, text] of [['SKILL.md', skillMd], ['loopx-adaptation.md', adaptationMd]]) {
+    for (const field of ['bound_head', 'bound_tree', 'scope_manifest', 'scope_manifest_schema']) {
+      assert.strictEqual(text.includes(field), true, `${label} must document the Proof field ${field}`);
+    }
+    assert.match(text, /ADR-0029/, `${label} must point at ADR-0029 for the additive-field rule`);
+  }
+
   const mapReadme = fs.readFileSync(mapReadmePath, 'utf8');
   assert.match(mapReadme, /cli-surface\.md/, 'features/README.md must index cli-surface.md');
 
@@ -1166,6 +1176,15 @@ test('19. prove:freshness: fresh=0, stale=1 (+[STALE] +both heads), missing/tamp
   assert.strictEqual(tampered.status, 2, `a tampered scope_fingerprint must fail closed (status=${tampered.status})`);
   assert.match(tampered.stderr, /\[FAIL-CLOSED\].*scope_fingerprint/i, 'tampered binding must be named explicitly');
 
+  // 2b. Missing contract_revision (P3-1): still exit 2, but the diagnostic must
+  //     name the field instead of printing the literal `undefined`.
+  writeProof({ contract_revision: undefined });
+  const noContract = run();
+  assert.strictEqual(noContract.status, 2, `a Proof without contract_revision must fail closed (status=${noContract.status})`);
+  assert.match(noContract.stderr, /contract_revision/i, 'missing contract_revision must be named');
+  assert.match(noContract.stderr, /\(missing\)/, 'the diagnostic must mark the field as missing');
+  assert.doesNotMatch(noContract.stderr, /\bundefined\b/, 'the fail-closed diagnostic must not print `undefined`');
+
   // 3. Missing bound_head: the audit field is part of the Proof schema and its
   //    absence removes every PR-time cross-check, so it stays fail-closed.
   writeProof({ bound_head: undefined });
@@ -1184,12 +1203,15 @@ test('19. prove:freshness: fresh=0, stale=1 (+[STALE] +both heads), missing/tamp
   // 4. Unresolvable bound_head (the squash-merged shape) with an intact manifest:
   //    the recorded side is rebuilt from the manifest, so the Proof is still
   //    judgeable — this is the durable path, not a fallback to another object.
+  //    P3-2 option (b): `bound_tree` is audit-only and MAY be absent; the
+  //    authority is `scope_manifest`, so its absence alone must stay FRESH.
   writeProof({ bound_head: 'a'.repeat(40), bound_tree: undefined });
   const durable = run();
   assert.strictEqual(durable.status, 0, `a squash-shaped Proof must stay judgeable via scope_manifest (status=${durable.status}):\n${durable.stdout}\n${durable.stderr}`);
   assert.match(durable.stdout, /\[FRESH\]/, 'manifest-backed verdict must still be reported as fresh');
   assert.match(durable.stdout, /unresolvable/i, 'the verdict must disclose that bound_head is not resolvable here');
   assert.doesNotMatch(durable.stdout, /undefined/, 'the fresh diagnostic must not print `undefined`');
+  assert.doesNotMatch(durable.stderr, /bound_tree|\[FAIL-CLOSED\]/, 'an absent audit-only bound_tree must not fail closed');
 
   // 4b. REAL squash shape (F2): the Proof is committed into the tree, the PR is
   //     squash-merged so the branch commits (and with them bound_head/bound_tree)
@@ -1313,4 +1335,66 @@ test('20. F1 regression: squash-merged Proof is judged from scope_manifest alone
   // Restored: green again (the mutations above touched only the working tree).
   const restoredRun = runFreshness();
   assert.strictEqual(restoredRun.status, 0, `restored Proof must be fresh again (status=${restoredRun.status})`);
+});
+
+// P3-4 (PR #147 复审): a clean committed tree is the ONLY input `prove:freshness` may
+// call FRESH. An uncommitted source-scope edit means the developer is about to
+// deliver something the committed Proof never described, so the local verdict
+// must fail (exit 1, `[DIRTY]`) instead of returning a false green that lets the
+// author skip the re-Prove. Gitignored paths (e.g. `.loopx/tmp`) never count.
+test('21. P3-4: uncommitted source-scope edits report [DIRTY] (exit 1); gitignored paths stay FRESH', () => {
+  const scratchRoot = makeScratch('vh-prove-dirty-');
+  const repo = path.join(scratchRoot, 'repo');
+  const proofsDir = path.join(repo, 'specs/archive/verification-harness/proofs');
+  fs.mkdirSync(path.join(repo, 'lib'), { recursive: true });
+  fs.mkdirSync(proofsDir, { recursive: true });
+  fs.writeFileSync(path.join(repo, 'lib/paths.js'), 'module.exports = 1;\n');
+  fs.writeFileSync(path.join(repo, 'specs/archive/verification-harness/04-contract.md'), '# Contract: fixture\n');
+  fs.writeFileSync(path.join(repo, '.gitignore'), '.loopx/\n');
+  git(repo, ['init', '-q', '-b', 'main']);
+  git(repo, ['config', 'user.email', 'prove-dirty@example.com']);
+  git(repo, ['config', 'user.name', 'prove-dirty']);
+  git(repo, ['config', 'commit.gpgsign', 'false']);
+  const head = commitAll(repo, 'chore: dirty-workspace fixture baseline');
+
+  const scopeRels = PROVE_MODULE.proofScopeRels(FEATURE_NAME);
+  const manifest = PROVE_MODULE.scopeManifestFromRev(repo, scopeRels, head);
+  assert.ok(Array.isArray(manifest) && manifest.length > 0, 'fixture manifest must be non-empty');
+  fs.writeFileSync(path.join(proofsDir, 'cli-surface-proof.json'), `${JSON.stringify({
+    schema_version: 'loopx_verification_harness_proof_v1',
+    scope_manifest_schema: PROVE_MODULE.SCOPE_MANIFEST_SCHEMA,
+    bound_head: head,
+    bound_tree: git(repo, ['rev-parse', 'HEAD^{tree}']),
+    scope_fingerprint: independentScopeFingerprint(repo, head),
+    scope_manifest: manifest,
+    contract_revision: sha256File(path.join(repo, 'specs/archive/verification-harness/04-contract.md')),
+  }, null, 2)}\n`);
+
+  const run = () => spawnSync(process.execPath, [FRESHNESS_SCRIPT], { cwd: repo, encoding: 'utf8', timeout: 60000 });
+
+  // Baseline: committed tree, nothing edited → fresh.
+  const clean = run();
+  assert.strictEqual(clean.status, 0, `clean workspace must stay fresh (status=${clean.status}):\n${clean.stdout}\n${clean.stderr}`);
+  assert.doesNotMatch(clean.stdout, /\[DIRTY\]/);
+
+  // A tracked source-scope file edited without committing → [DIRTY], exit 1,
+  // naming the affected path and telling the author what to do.
+  fs.appendFileSync(path.join(repo, 'lib/paths.js'), '\n// uncommitted local edit\n');
+  const dirty = run();
+  assert.strictEqual(dirty.status, 1, `a dirty source scope must exit 1 (status=${dirty.status}):\n${dirty.stdout}\n${dirty.stderr}`);
+  assert.match(dirty.stdout, /\[DIRTY\]/, 'dirty run must print [DIRTY]');
+  assert.match(dirty.stdout, /lib\/paths\.js/, 'dirty run must list the affected path');
+  assert.match(dirty.stdout, /commit|prove-cli-surface/i, 'dirty run must tell the author to commit or re-run Prove');
+  assert.doesNotMatch(dirty.stdout, /\[FRESH\]/, 'a dirty workspace must never report [FRESH]');
+
+  git(repo, ['checkout', '--', 'lib/paths.js']);
+  const restored = run();
+  assert.strictEqual(restored.status, 0, `restored workspace must be fresh again (status=${restored.status}):\n${restored.stdout}\n${restored.stderr}`);
+
+  // Gitignored scratch paths (the project-local sandbox) must not be reported.
+  fs.mkdirSync(path.join(repo, '.loopx/tmp'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.loopx/tmp/scratch.txt'), 'local runtime artifact\n');
+  const ignored = run();
+  assert.strictEqual(ignored.status, 0, `gitignored paths must not report dirty (status=${ignored.status}):\n${ignored.stdout}\n${ignored.stderr}`);
+  assert.doesNotMatch(ignored.stdout, /\[DIRTY\]/);
 });

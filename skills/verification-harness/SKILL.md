@@ -161,7 +161,9 @@ delivery:
 2. **`npm run prove:freshness` = delivery-time enforcement + scheduled drift
    patrol.** It rebuilds the recorded scope from `scope_manifest`, fingerprints
    it, fingerprints current `HEAD`, and exits `0` fresh / `1` `[STALE]` (printing
-   both heads and the regeneration command) / `2` indeterminate (no Proof,
+   both heads and the regeneration command) / `1` `[DIRTY]` when the working tree
+   has uncommitted changes in the source scope (commit first, then re-run Prove —
+   a local green must describe the delivered tree) / `2` indeterminate (no Proof,
    missing/malformed `scope_manifest`, manifest disagreeing with a resolvable
    `bound_head`, or a recorded fingerprint that does not match its own manifest).
    It runs as the `Proof Freshness` job in
@@ -169,6 +171,21 @@ delivery:
    `main`, on a schedule, and on demand. Making that job a required status check
    on `main` is a repository setting (Owner action), not something a workflow
    file can express.
+
+#### Proof field reference (contract §1 list plus additive evidence fields)
+
+`04-contract.md §1` lists the v1 field set; it is **not** an exhaustive schema.
+The durable freshness binding added by the PR #147 scope_manifest binding records additive fields that do not
+change any contract byte and therefore do not require re-signing the frozen
+contract (rule: [ADR-0029](../../docs/adr/0029-proof-field-list-additive.md)):
+
+| Field | Role |
+|---|---|
+| `scope_fingerprint` | Content-addressed SHA-256 of the non-Markdown source scope (definition unchanged, contract §5). |
+| `scope_manifest` / `scope_manifest_schema` | `{ path, mode, blob }` per scope path — the recorded scope's lossless preimage, rebuildable without any historical git object (squash-merge durable). **Authority** for the recorded side. |
+| `contract_revision` | SHA-256 of the current `04-contract.md`; HARD red in `test 7` and fail-closed here. |
+| `bound_head` | Commit Prove ran on; required by the Proof schema, used for PR-time cross-check, never the freshness authority. |
+| `bound_tree` | Root tree of `bound_head`; **audit-only — MAY be absent**, and its absence alone never reddens `test 7` or `prove:freshness`. |
 
 **Maintenance tax (refresh responsibility).** Any change to non-Markdown source —
 `bin/**`, `lib/**`, `scripts/**`, `skills/**` code, tests' fixtures under the
