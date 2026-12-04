@@ -1544,7 +1544,7 @@ function main() {
         const claimed = spawnSync(
           path.join(WORKFLOW_ROOT, 'bin/loopx-flow'),
           ['todo', 'claim', todoId, '--goal-id', goalId],
-          { cwd: WORKFLOW_ROOT, encoding: 'utf8', timeout: 60000, env: realEnv }
+          { cwd: canaryProj, encoding: 'utf8', timeout: 60000, env: realEnv }
         );
         assertCondition(claimed.status === 0, `loopx-flow todo claim failed: ${claimed.stdout}\n${claimed.stderr}`);
         const claimJson = extractFirstJson(claimed.stdout);
@@ -1561,7 +1561,7 @@ function main() {
         const done = spawnSync(
           path.join(WORKFLOW_ROOT, 'bin/loopx-flow'),
           ['todo', 'done', todoId, '--goal-id', goalId, '--evidence', 'cli-surface cold-start prove'],
-          { cwd: WORKFLOW_ROOT, encoding: 'utf8', timeout: 60000, env: realEnv }
+          { cwd: canaryProj, encoding: 'utf8', timeout: 60000, env: realEnv }
         );
         assertCondition(done.status === 0, `loopx-flow todo done failed: ${done.stdout}\n${done.stderr}`);
         const doneJson = extractFirstJson(done.stdout);
