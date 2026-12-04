@@ -156,16 +156,23 @@ delivery:
    - editing `scope_fingerprint`, swapping/removing manifest entries, or leaving
      the manifest missing/malformed still fails closed;
    - **`contract_revision` remains a HARD red criterion**: it must equal the
-     SHA-256 of the *current* `04-contract.md` (archive dual resolution), and is
-     never replaced or softened by manifest self-consistency.
+     SHA-256 of the `04-contract.md` **in `HEAD`** (archive dual resolution), and
+     is never replaced or softened by manifest self-consistency.
 2. **`npm run prove:freshness` = delivery-time enforcement + scheduled drift
-   patrol.** It rebuilds the recorded scope from `scope_manifest`, fingerprints
-   it, fingerprints current `HEAD`, and exits `0` fresh / `1` `[STALE]` (printing
-   both heads and the regeneration command) / `1` `[DIRTY]` when the working tree
-   has uncommitted changes in the source scope (commit first, then re-run Prove —
-   a local green must describe the delivered tree) / `2` indeterminate (no Proof,
-   missing/malformed `scope_manifest`, manifest disagreeing with a resolvable
-   `bound_head`, or a recorded fingerprint that does not match its own manifest).
+   patrol.** It reads the Proof and `04-contract.md` **from `HEAD`** (never from
+   the working tree), rebuilds the recorded scope from `scope_manifest`,
+   fingerprints it, fingerprints current `HEAD`, and exits `0` fresh / `1` `[STALE]`
+   (printing both heads and the regeneration command) / `1` `[DIRTY]` when the
+   working tree has uncommitted changes in the source scope, in the Proof
+   artifacts, or in `04-contract.md` (commit first, then re-run Prove — a local
+   green must describe the delivered tree; the `[DIRTY]` report names whether each
+   hit is a source, Proof, or contract path) / `2` indeterminate (no Proof in
+   `HEAD`, an unreadable Proof, missing/malformed `scope_manifest`, manifest
+   disagreeing with a resolvable `bound_head`, a `contract_revision` that does not
+   match the `04-contract.md` in `HEAD`, or a recorded fingerprint that does not
+   match its own manifest). Because the verdict is HEAD-bound, a regenerated Proof
+   or an edited contract that is only in the working tree can never produce a
+   false `[FRESH]`.
    It runs as the `Proof Freshness` job in
    `.github/workflows/proof-freshness.yml` on every `pull_request`, on `push` to
    `main`, on a schedule, and on demand. Making that job a required status check
@@ -190,10 +197,12 @@ contract (rule: [ADR-0029](../../docs/adr/0029-proof-field-list-additive.md)):
 **Maintenance tax (refresh responsibility).** Any change to non-Markdown source —
 `bin/**`, `lib/**`, `scripts/**`, `skills/**` code, tests' fixtures under the
 scope — requires re-running `prove-cli-surface.js` for the affected feature and
-committing the regenerated `cli-surface-proof.{json,md}` **in the same PR**, after
-running `npm run prove:freshness` locally. A PR that leaves the committed Proof
-behind will show `Proof Freshness` red (once the context is required) or be
-caught by the `push: main` sweep.
+committing the regenerated `cli-surface-proof.{json,md}` **in the same PR**, then
+running `npm run prove:freshness` locally on that commit. Freshness is judged
+against `HEAD`, so the regeneration commit must land **before** the local green: a
+Proof or contract edit left uncommitted is reported as `[DIRTY]`, not `[FRESH]`.
+A PR that leaves the committed Proof behind will show `Proof Freshness` red (once
+the context is required) or be caught by the `push: main` sweep.
 
 **Contract compatibility.** Nothing above changes a contract byte. `04-contract.md
 §5` describes the *definition and tree properties* of `scope_fingerprint` — "空树

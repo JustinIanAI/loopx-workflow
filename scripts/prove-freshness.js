@@ -34,20 +34,29 @@
  * verdict — the authority for the recorded scope is `scope_manifest`. This matches
  * the `test 7` criterion and the skill docs (PR #147 复审 P3-2, option b).
  *
+ * Both sides of the comparison are COMMITTED data: the Proof JSON and the
+ * `04-contract.md` bytes are read from `HEAD` (`git cat-file blob HEAD:<path>`),
+ * never from the working tree. A Proof or contract that exists only in the
+ * working tree, or has uncommitted edits, can therefore never produce a local
+ * `[FRESH]` — the verdict would describe something other than what is delivered.
+ * A Proof/contract absent or unreadable in `HEAD` is fail-closed (exit 2).
+ *
  * Exit codes (fail-closed contract):
  *   0  FRESH       two independently recomputed fingerprints are identical
  *   1  STALE       they differ ("[STALE]" + both heads + regeneration hint), or
  *                  the recorded scope content drifted so far that the blobs it
  *                  names are gone locally (never reported fresh). Also returned
  *                  for "[DIRTY]": the working tree carries uncommitted changes in
- *                  the source scope, so a local green would certify a tree that
- *                  is not what gets delivered (commit or re-run Prove first).
+ *                  the source scope, the Proof artifacts, or `04-contract.md`, so
+ *                  a local green would certify a tree that is not what gets
+ *                  delivered (commit or re-run Prove first).
  *   2  INDETERMINATE / FAIL-CLOSED
- *                  no Proof, unusable/tampered `scope_manifest`, a manifest that
- *                  disagrees with a resolvable `bound_head`, a `contract_revision`
- *                  that does not match this repository's `04-contract.md`, a
- *                  recorded `scope_fingerprint` that does not match its own
- *                  manifest, or an incomplete repository. Never reported fresh.
+ *                  no Proof in `HEAD`, an unreadable Proof, unusable/tampered
+ *                  `scope_manifest`, a manifest that disagrees with a resolvable
+ *                  `bound_head`, a `contract_revision` that does not match the
+ *                  `04-contract.md` in `HEAD`, a recorded `scope_fingerprint` that
+ *                  does not match its own manifest, or an incomplete repository.
+ *                  Never reported fresh.
  *
  * The two gates this command complements (D2, `tests/unit/verification-harness.test.js`):
  *   - test 7 = self-consistency of the committed Proof against its own
@@ -78,14 +87,15 @@ const {
 const HELP_TEXT = [
   'Usage: node scripts/prove-freshness.js [--feature <name>] [-h|--help]',
   '',
-  'Reads the committed Proof of <name> (default verification-harness), rebuilds the',
-  'scope tree recorded in its `scope_manifest`, recomputes the source-scope',
-  'fingerprint of that tree and of the current HEAD tree, and compares them.',
+  'Reads the Proof committed in HEAD of <name> (default verification-harness) and the',
+  '04-contract.md committed in HEAD, rebuilds the scope tree recorded in its',
+  '`scope_manifest`, recomputes the source-scope fingerprint of that tree and of the',
+  'current HEAD tree, and compares them. The working tree is never used as evidence.',
   '',
   'Exit codes:',
-  '  0  fresh          the committed Proof still describes HEAD and the tree is clean',
-  '  1  stale/dirty    the source scope drifted (or has uncommitted changes); regenerate and commit the Proof',
-  '  2  indeterminate  missing/malformed Proof binding (fail-closed)',
+  '  0  fresh          the committed Proof still describes HEAD and the working tree is clean',
+  '  1  stale/dirty    the source scope drifted, or source/Proof/contract files have uncommitted edits; commit and regenerate/commit the Proof',
+  '  2  indeterminate  missing/malformed committed Proof binding (fail-closed)',
 ].join('\n');
 
 const EXIT_FRESH = 0;
@@ -138,12 +148,36 @@ function fail(message) {
 }
 
 // The Proof lives beside the capsule: specs/features/<f>/proofs while the feature
-// is in flight, specs/archive/<f>/proofs after `loopx-flow merge` moved it.
-function resolveProofPath(root, feature) {
-  const candidates = capsuleRelCandidates(feature).map((rel) => path.join(root, rel, 'proofs', PROOF_JSON_NAME));
-  return candidates.find((candidate) => fs.existsSync(candidate)) || null;
+// is in flight, specs/archive/<f>/proofs after `loopx-flow merge` moved it. The
+// committed (HEAD) copies are authoritative — the working tree is never consulted
+// for the freshness verdict.
+function proofRelCandidates(feature) {
+  return capsuleRelCandidates(feature).map((rel) => `${rel}/proofs/${PROOF_JSON_NAME}`);
 }
 
+function contractRelCandidates(feature) {
+  return capsuleRelCandidates(feature).map((rel) => `${rel}/04-contract.md`);
+}
+
+function resolveHeadRel(root, rels) {
+  for (const rel of rels) {
+    const res = gitText(root, ['cat-file', '-e', `HEAD:${rel}`]);
+    if (res.status === 0) return rel;
+  }
+  return null;
+}
+
+function readHeadBlob(root, rel) {
+  const res = spawnSync('git', ['-C', root, 'cat-file', 'blob', `HEAD:${rel}`], { timeout: 30000 });
+  if (res.status !== 0) {
+    const detail = res.stderr ? res.stderr.toString('utf8').trim() : '';
+    return { ok: false, error: detail || `git cat-file blob HEAD:${rel} failed` };
+  }
+  return { ok: true, buffer: res.stdout };
+}
+
+// Kept as a thin absolute-path helper for call sites that only need the tree
+// location to print a hint; the verdict itself never reads it.
 function resolveProofDir(root, feature) {
   return capsuleRelCandidates(feature)
     .map((rel) => path.join(root, rel, 'proofs'))
@@ -151,34 +185,66 @@ function resolveProofDir(root, feature) {
 }
 
 function describeExpectedProofPath(feature) {
-  return capsuleRelCandidates(feature)
-    .map((rel) => `${rel}/proofs/${PROOF_JSON_NAME}`)
-    .join(' or ');
+  return proofRelCandidates(feature).join(' or ');
 }
 
-// P3-4: a clean committed tree is the only input a local FRESH may describe. The
-// porcelain output is restricted to the same scope pathspec the fingerprint uses
-// (non-Markdown source, excluding the Proof artifacts and `docs/**`), so
-// gitignored runtime artifacts under `.loopx/tmp` never count.
-function sourceScopeDirtyPaths(root, proofsRels) {
-  const res = gitText(root, ['status', '--porcelain', '--untracked-files=all', '--', ...sourceScopePaths(proofsRels)]);
+// P3-4 / Stage B round 2 R-1f7c25d-F1: a clean committed tree is the only input
+// a local FRESH may describe. Checked in two passes so the source scope keeps its
+// fingerprint-aligned pathspec while the Proof directory and the contract — both
+// EXCLUDED from the fingerprint — are inspected explicitly. Uncommitted edits
+// there are the exact false-green the HEAD-bound verdict must refuse. Porcelain
+// is restricted to pathspecs, so gitignored runtime artifacts under `.loopx/tmp`
+// never count.
+function porcelainPaths(root, pathspecs) {
+  const res = gitText(root, ['status', '--porcelain', '--untracked-files=all', '--', ...pathspecs]);
   if (res.status !== 0) {
     return { ok: false, error: `unable to inspect the working tree (git status failed): ${(res.stderr || '').trim()}` };
   }
-  const paths = res.stdout.split('\n').map((line) => line.trimEnd()).filter(Boolean);
+  return { ok: true, paths: res.stdout.split('\n').map((line) => line.trimEnd()).filter(Boolean) };
+}
+
+function scopeDirtyPaths(root, proofsRels, contractRels) {
+  const source = porcelainPaths(root, sourceScopePaths(proofsRels));
+  if (!source.ok) return source;
+  const artifacts = porcelainPaths(root, [...proofsRels, ...contractRels]);
+  if (!artifacts.ok) return artifacts;
+  const seen = new Set();
+  const paths = [];
+  for (const entry of [...source.paths, ...artifacts.paths]) {
+    if (seen.has(entry)) continue;
+    seen.add(entry);
+    paths.push(entry);
+  }
   return { ok: true, paths };
+}
+
+function dirtyPathKind(entry, proofsRels, contractRels) {
+  // `git status --porcelain` lines look like `XY <path>` or, for renames,
+  // `XY <old> -> <new>`.
+  const body = entry.length > 3 ? entry.slice(3) : '';
+  const unquoted = body.replace(/^"|"$/g, '');
+  const target = unquoted.includes(' -> ') ? unquoted.split(' -> ').pop() : unquoted;
+  const rel = target.replace(/^"|"$/g, '');
+  if (contractRels.includes(rel)) return 'contract';
+  if (proofsRels.some((proofRel) => rel === proofRel || rel.startsWith(`${proofRel}/`))) return 'proof';
+  return 'source';
 }
 
 function printDirty(context) {
   const shown = context.paths.slice(0, DIRTY_PATH_LIMIT);
   const lines = [
-    `[DIRTY] working tree has ${context.paths.length} uncommitted change(s) in the Proof source scope:`,
-    ...shown.map((entry) => `  ${entry}`),
+    `[DIRTY] working tree has ${context.paths.length} uncommitted change(s) that the committed Proof does not describe:`,
+    ...shown.map((entry) => {
+      const kind = dirtyPathKind(entry, context.proofsRels, context.contractRels);
+      const label = kind === 'proof' ? 'Proof artifact' : kind === 'contract' ? 'contract' : 'source scope';
+      return `  [${label}] ${entry}`;
+    }),
   ];
   if (context.paths.length > shown.length) lines.push(`  ... and ${context.paths.length - shown.length} more`);
   const proofDir = context.proofDir;
   const outputHint = proofDir ? path.relative(context.root, proofDir).split(path.sep).join('/') : '<capsule>/proofs';
   lines.push(
+    '  Freshness is judged against HEAD, so uncommitted source/Proof/contract edits are not evidence.',
     '  Commit or discard these changes first; a green from an uncommitted tree would not describe what is delivered.',
     '  If they belong in the delivered tree, commit them and re-run Prove:',
     `    node skills/verification-harness/scripts/prove-cli-surface.js${context.feature === DEFAULT_FEATURE ? '' : ` --feature ${context.feature}`} --output-dir ${outputHint}`
@@ -205,24 +271,29 @@ function printStale(context) {
 }
 
 function evaluate(root, feature) {
-  const proofPath = resolveProofPath(root, feature);
-  if (!proofPath) {
-    return { exitCode: fail(`committed Proof not found for feature ${feature}: expected ${describeExpectedProofPath(feature)}. Run node skills/verification-harness/scripts/prove-cli-surface.js --output-dir <capsule>/proofs and commit the artifacts.`) };
+  const proofCandidates = proofRelCandidates(feature);
+  const proofRel = resolveHeadRel(root, proofCandidates);
+  if (!proofRel) {
+    return { exitCode: fail(`committed Proof not found in HEAD for feature ${feature}: expected ${describeExpectedProofPath(feature)}. Freshness is judged against HEAD, so an uncommitted Proof is not evidence. Run node skills/verification-harness/scripts/prove-cli-surface.js --output-dir <capsule>/proofs and commit the artifacts.`) };
   }
 
+  const proofBlob = readHeadBlob(root, proofRel);
+  if (!proofBlob.ok) {
+    return { exitCode: fail(`committed Proof in HEAD is not readable (${proofRel}): ${proofBlob.error}`) };
+  }
   let proof;
   try {
-    proof = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
+    proof = JSON.parse(proofBlob.buffer.toString('utf8'));
   } catch (err) {
-    return { exitCode: fail(`committed Proof is not readable JSON (${path.relative(root, proofPath)}): ${err.message}`) };
+    return { exitCode: fail(`committed Proof is not readable JSON (${proofRel}): ${err.message}`) };
   }
   if (!proof || typeof proof !== 'object' || Array.isArray(proof)) {
-    return { exitCode: fail(`committed Proof is not a JSON object: ${path.relative(root, proofPath)}`) };
+    return { exitCode: fail(`committed Proof is not a JSON object: ${proofRel}`) };
   }
 
   const recordedFingerprint = proof.scope_fingerprint;
   if (typeof recordedFingerprint !== 'string' || !SCOPE_FINGERPRINT_RE.test(recordedFingerprint)) {
-    return { exitCode: fail(`committed Proof has no usable scope_fingerprint (${path.relative(root, proofPath)}); the Proof cannot be judged fresh.`) };
+    return { exitCode: fail(`committed Proof has no usable scope_fingerprint (${proofRel}); the Proof cannot be judged fresh.`) };
   }
   const recordedHead = typeof proof.bound_head === 'string' && HEX_DIGEST_RE.test(proof.bound_head) ? proof.bound_head : null;
 
@@ -232,6 +303,7 @@ function evaluate(root, feature) {
   }
   const currentHead = currentHeadRes.stdout.trim();
   const proofsRels = proofScopeRels(feature);
+  const contractRels = contractRelCandidates(feature);
   const proofDir = resolveProofDir(root, feature);
 
   // Recorded side #1: the manifest must be well-formed and, when `bound_head`
@@ -243,21 +315,23 @@ function evaluate(root, feature) {
 
   // Binding self-consistency #2: the Proof also binds the contract bytes. That
   // `contract_revision` is test 7's HARD red criterion; here it is a fail-closed
-  // consistency check, so a Proof whose contract binding does not match this
-  // repository is never reported fresh (it must be regenerated in the round that
-  // changes the contract).
-  const contractPath = capsuleRelCandidates(feature)
-    .map((rel) => path.join(root, rel, '04-contract.md'))
-    .find((candidate) => fs.existsSync(candidate));
-  if (!contractPath) {
-    return { exitCode: fail(`no 04-contract.md found for feature ${feature} (looked in ${capsuleRelCandidates(feature).join(' and ')}); the committed Proof cannot be judged fresh.`) };
+  // consistency check against the contract IN HEAD, so a Proof whose contract
+  // binding does not match the committed repository is never reported fresh (it
+  // must be regenerated in the round that changes the contract).
+  const contractRel = resolveHeadRel(root, contractRels);
+  if (!contractRel) {
+    return { exitCode: fail(`no 04-contract.md found in HEAD for feature ${feature} (looked in ${contractRels.join(' and ')}); the committed Proof cannot be judged fresh.`) };
   }
-  const currentContractRevision = crypto.createHash('sha256').update(fs.readFileSync(contractPath)).digest('hex');
+  const contractBlob = readHeadBlob(root, contractRel);
+  if (!contractBlob.ok) {
+    return { exitCode: fail(`04-contract.md in HEAD is not readable (${contractRel}): ${contractBlob.error}`) };
+  }
+  const currentContractRevision = crypto.createHash('sha256').update(contractBlob.buffer).digest('hex');
   const recordedContractRevision = typeof proof.contract_revision === 'string' && proof.contract_revision.trim() !== ''
     ? proof.contract_revision
     : '(missing)';
   if (recordedContractRevision !== currentContractRevision) {
-    return { exitCode: fail(`committed Proof contract_revision ${recordedContractRevision} does not match the current ${path.relative(root, contractPath)} (${currentContractRevision}); regenerate and commit the Proof in the same round as the contract change.`) };
+    return { exitCode: fail(`committed Proof contract_revision ${recordedContractRevision} does not match the ${contractRel} in HEAD (${currentContractRevision}); regenerate and commit the Proof in the same round as the contract change.`) };
   }
 
   // Recorded side #2: rebuild the scope-only tree from the manifest and
@@ -293,17 +367,18 @@ function evaluate(root, feature) {
     return { exitCode: fail(`committed Proof scope_fingerprint does not match its own scope_manifest (rebuilt tree ${recordedScope.tree}); the Proof is corrupted or was edited. Regenerate and commit it.`) };
   }
 
-  // P3-4: the recorded Proof is internally sound; now decide whether a local
-  // FRESH would be honest. Uncommitted source-scope edits mean the tree the
+  // P3-4 / Stage B round 2 R-1f7c25d-F1: the recorded Proof is internally sound;
+  // now decide whether a local FRESH would be honest. Uncommitted edits in the
+  // source scope, in the Proof artifacts, or in `04-contract.md` mean the tree the
   // developer is about to deliver is not the tree HEAD describes, so report
   // [DIRTY] (exit 1) instead of a false green. CI is unaffected: its checkout is
   // clean, so only a genuinely stale Proof can fail there.
-  const dirty = sourceScopeDirtyPaths(root, proofsRels);
+  const dirty = scopeDirtyPaths(root, proofsRels, contractRels);
   if (!dirty.ok) {
     return { exitCode: fail(dirty.error) };
   }
   if (dirty.paths.length > 0) {
-    printDirty({ root, feature, proofDir, paths: dirty.paths });
+    printDirty({ root, feature, proofDir, paths: dirty.paths, proofsRels, contractRels });
     return { exitCode: EXIT_STALE };
   }
 
@@ -365,7 +440,9 @@ if (require.main === module) {
 
 module.exports = {
   parseArgs,
-  resolveProofPath,
+  proofRelCandidates,
+  contractRelCandidates,
+  resolveProofDir,
   evaluate,
   EXIT_FRESH,
   EXIT_STALE,

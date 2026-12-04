@@ -1160,6 +1160,10 @@ test('19. prove:freshness: fresh=0, stale=1 (+[STALE] +both heads), missing/tamp
       ...overrides,
     };
     fs.writeFileSync(proofPath, `${JSON.stringify(proof, null, 2)}\n`);
+    // Freshness is judged against HEAD, so every fixture Proof must be committed
+    // before it can be evidence. Committing only touches the proofs dir, which the
+    // scope fingerprint excludes.
+    commitAll(repo, 'chore: commit fixture Proof');
   };
   const run = () => spawnSync(process.execPath, [FRESHNESS_SCRIPT], { cwd: repo, encoding: 'utf8', timeout: 60000 });
 
@@ -1250,8 +1254,11 @@ test('19. prove:freshness: fresh=0, stale=1 (+[STALE] +both heads), missing/tamp
   assert.ok(stale.stdout.includes(headB), 'stale run must print the current head');
   assert.match(stale.stdout, /prove-cli-surface\.js/, 'stale run must print the regeneration command');
 
-  // 6. No committed Proof at all: fail closed.
+  // 6. No committed Proof at all: fail closed. The deletion must be committed —
+  //    a worktree-only deletion is a [DIRTY] proof edit, and HEAD would still
+  //    carry the old Proof.
   fs.rmSync(proofPath);
+  commitAll(repo, 'chore: drop fixture Proof');
   const absent = run();
   assert.strictEqual(absent.status, 2, `a missing Proof must fail closed (status=${absent.status})`);
   assert.match(absent.stderr, /\[FAIL-CLOSED\].*Proof not found/i, 'missing Proof must be named explicitly');
@@ -1268,8 +1275,12 @@ test('19. prove:freshness: fresh=0, stale=1 (+[STALE] +both heads), missing/tamp
 test('20. F1 regression: squash-merged Proof is judged from scope_manifest alone; removed/swapped manifest entries fail closed', () => {
   const fixture = makeSquashMergedProofFixture('vh-f1-regression-');
   const readProof = () => JSON.parse(fs.readFileSync(fixture.proofPath, 'utf8'));
-  const writeProof = (proof) => fs.writeFileSync(fixture.proofPath, `${JSON.stringify(proof, null, 2)}\n`);
-  const restoreProof = () => git(fixture.fresh, ['checkout', '--', fixture.proofRel]);
+  // Freshness reads the Proof from HEAD, so a mutation must be committed to be
+  // visible as a Proof verdict (an uncommitted edit is [DIRTY] instead).
+  const writeProof = (proof, message = 'test: commit Proof mutation') => {
+    fs.writeFileSync(fixture.proofPath, `${JSON.stringify(proof, null, 2)}\n`);
+    commitAll(fixture.fresh, message);
+  };
   const runFreshness = () => spawnSync(process.execPath, [FRESHNESS_SCRIPT], { cwd: fixture.fresh, encoding: 'utf8', timeout: 60000 });
 
   // Premises of the squash shape (previously the whole fixture was missing them).
@@ -1283,6 +1294,7 @@ test('20. F1 regression: squash-merged Proof is judged from scope_manifest alone
   }
 
   const committed = readProof();
+  const restoreProof = () => writeProof(committed, 'test: restore committed Proof');
   // The manifest describes the DELIVERED tree, entry for entry (independent Oracle).
   assert.deepStrictEqual(committed.scope_manifest, independentScopeManifest(fixture.fresh, 'HEAD'), 'scope_manifest must describe the delivered source scope');
   assert.ok(committed.scope_manifest.length >= 2, 'fixture must cover more than one scope path so a blob swap is a real mutation');
@@ -1369,6 +1381,8 @@ test('21. P3-4: uncommitted source-scope edits report [DIRTY] (exit 1); gitignor
     scope_manifest: manifest,
     contract_revision: sha256File(path.join(repo, 'specs/archive/verification-harness/04-contract.md')),
   }, null, 2)}\n`);
+  // Freshness is judged against HEAD: the fixture Proof must be committed.
+  commitAll(repo, 'chore: commit fixture Proof');
 
   const run = () => spawnSync(process.execPath, [FRESHNESS_SCRIPT], { cwd: repo, encoding: 'utf8', timeout: 60000 });
 
@@ -1397,4 +1411,140 @@ test('21. P3-4: uncommitted source-scope edits report [DIRTY] (exit 1); gitignor
   const ignored = run();
   assert.strictEqual(ignored.status, 0, `gitignored paths must not report dirty (status=${ignored.status}):\n${ignored.stdout}\n${ignored.stderr}`);
   assert.doesNotMatch(ignored.stdout, /\[DIRTY\]/);
+});
+
+// Stage B round 2 R-1f7c25d-F1 (P1): freshness must be judged against HEAD. A
+// Proof regenerated in the working tree but never committed used to be read by the
+// script, so a stale HEAD looked green locally. Now the committed Proof is the
+// only evidence: an uncommitted regeneration is [DIRTY] (exit 1), while a clean
+// tree whose HEAD Proof is genuinely stale stays [STALE] (exit 1).
+test('22. P1: a regenerated Proof left uncommitted reports [DIRTY] (exit 1), never [FRESH]', () => {
+  const scratchRoot = makeScratch('vh-prove-uncommitted-proof-');
+  const repo = path.join(scratchRoot, 'repo');
+  const proofsDir = path.join(repo, 'specs/archive/verification-harness/proofs');
+  const contractRel = 'specs/archive/verification-harness/04-contract.md';
+  const proofRel = 'specs/archive/verification-harness/proofs/cli-surface-proof.json';
+  fs.mkdirSync(path.join(repo, 'lib'), { recursive: true });
+  fs.mkdirSync(proofsDir, { recursive: true });
+  fs.writeFileSync(path.join(repo, 'lib/paths.js'), 'module.exports = 1;\n');
+  fs.writeFileSync(path.join(repo, contractRel), '# Contract: fixture\n');
+  fs.writeFileSync(path.join(repo, '.gitignore'), '.loopx/\n');
+  git(repo, ['init', '-q', '-b', 'main']);
+  git(repo, ['config', 'user.email', 'prove-p1@example.com']);
+  git(repo, ['config', 'user.name', 'prove-p1']);
+  git(repo, ['config', 'commit.gpgsign', 'false']);
+  const headA = commitAll(repo, 'chore: fixture baseline');
+
+  const scopeRels = PROVE_MODULE.proofScopeRels(FEATURE_NAME);
+  const writeProofFor = (rev) => {
+    const manifest = PROVE_MODULE.scopeManifestFromRev(repo, scopeRels, rev);
+    assert.ok(Array.isArray(manifest) && manifest.length > 0, 'fixture manifest must be non-empty');
+    fs.writeFileSync(path.join(repo, proofRel), `${JSON.stringify({
+      schema_version: 'loopx_verification_harness_proof_v1',
+      scope_manifest_schema: PROVE_MODULE.SCOPE_MANIFEST_SCHEMA,
+      bound_head: rev,
+      bound_tree: git(repo, ['rev-parse', `${rev}^{tree}`]),
+      scope_fingerprint: independentScopeFingerprint(repo, rev),
+      scope_manifest: manifest,
+      contract_revision: sha256File(path.join(repo, contractRel)),
+    }, null, 2)}\n`);
+  };
+  const run = () => spawnSync(process.execPath, [FRESHNESS_SCRIPT], { cwd: repo, encoding: 'utf8', timeout: 60000 });
+
+  writeProofFor(headA);
+  commitAll(repo, 'chore: commit fixture Proof');
+  const cleanRun = run();
+  assert.strictEqual(cleanRun.status, 0, `clean committed tree must be fresh (status=${cleanRun.status}):\n${cleanRun.stdout}\n${cleanRun.stderr}`);
+  assert.match(cleanRun.stdout, /\[FRESH\]/);
+
+  // Move HEAD with a committed source change: the committed Proof is now stale.
+  fs.appendFileSync(path.join(repo, 'lib/paths.js'), '\n// committed source drift\n');
+  const headB = commitAll(repo, 'feat: committed source drift');
+
+  // Clean tree, stale Proof in HEAD → [STALE] (regression: HEAD binding still
+  // compares the recorded scope against HEAD, not against the worktree).
+  const stale = run();
+  assert.strictEqual(stale.status, 1, `a clean tree with a stale HEAD Proof must exit 1 (status=${stale.status}):\n${stale.stdout}\n${stale.stderr}`);
+  assert.match(stale.stdout, /\[STALE\]/);
+  assert.ok(stale.stdout.includes(headB), 'the stale verdict must print the current head');
+
+  // Regenerate the Proof for the NEW HEAD but leave it uncommitted. This is the
+  // exact false-green sequence the pre-fix script reported as [FRESH].
+  writeProofFor(headB);
+  const uncommittedProof = run();
+  assert.strictEqual(uncommittedProof.status, 1, `an uncommitted regenerated Proof must exit 1 (status=${uncommittedProof.status}):\n${uncommittedProof.stdout}\n${uncommittedProof.stderr}`);
+  assert.match(uncommittedProof.stdout, /\[DIRTY\]/, 'the verdict must be [DIRTY]');
+  assert.match(uncommittedProof.stdout, /cli-surface-proof\.json/, 'the verdict must name the Proof artifact');
+  assert.match(uncommittedProof.stdout, /Proof artifact/, 'the verdict must label the hit as a Proof artifact');
+  assert.doesNotMatch(uncommittedProof.stdout, /\[FRESH\]/, 'an uncommitted Proof must never report [FRESH]');
+
+  // Committing exactly that Proof makes the same tree fresh.
+  commitAll(repo, 'chore: commit regenerated Proof');
+  const freshAfterCommit = run();
+  assert.strictEqual(freshAfterCommit.status, 0, `the committed regenerated Proof must be fresh (status=${freshAfterCommit.status}):\n${freshAfterCommit.stdout}\n${freshAfterCommit.stderr}`);
+  assert.match(freshAfterCommit.stdout, /\[FRESH\]/);
+});
+
+// Stage B round 2 R-1f7c25d-F1 (P1), contract half: `contract_revision` must be
+// checked against the contract bytes IN HEAD. Editing `04-contract.md` in the
+// working tree and re-proving against those uncommitted bytes used to look fresh;
+// it is now [DIRTY] (exit 1), naming the contract path.
+test('23. P1: an edited 04-contract.md left uncommitted reports [DIRTY] (exit 1), never [FRESH]', () => {
+  const scratchRoot = makeScratch('vh-prove-uncommitted-contract-');
+  const repo = path.join(scratchRoot, 'repo');
+  const proofsDir = path.join(repo, 'specs/archive/verification-harness/proofs');
+  const contractRel = 'specs/archive/verification-harness/04-contract.md';
+  const proofRel = 'specs/archive/verification-harness/proofs/cli-surface-proof.json';
+  const contractPath = path.join(repo, contractRel);
+  const proofPath = path.join(repo, proofRel);
+  fs.mkdirSync(path.join(repo, 'lib'), { recursive: true });
+  fs.mkdirSync(proofsDir, { recursive: true });
+  fs.writeFileSync(path.join(repo, 'lib/paths.js'), 'module.exports = 1;\n');
+  fs.writeFileSync(contractPath, '# Contract: fixture\n');
+  fs.writeFileSync(path.join(repo, '.gitignore'), '.loopx/\n');
+  git(repo, ['init', '-q', '-b', 'main']);
+  git(repo, ['config', 'user.email', 'prove-p1-contract@example.com']);
+  git(repo, ['config', 'user.name', 'prove-p1-contract']);
+  git(repo, ['config', 'commit.gpgsign', 'false']);
+  const head = commitAll(repo, 'chore: fixture baseline');
+
+  const scopeRels = PROVE_MODULE.proofScopeRels(FEATURE_NAME);
+  const manifest = PROVE_MODULE.scopeManifestFromRev(repo, scopeRels, head);
+  assert.ok(Array.isArray(manifest) && manifest.length > 0, 'fixture manifest must be non-empty');
+  const proof = {
+    schema_version: 'loopx_verification_harness_proof_v1',
+    scope_manifest_schema: PROVE_MODULE.SCOPE_MANIFEST_SCHEMA,
+    bound_head: head,
+    bound_tree: git(repo, ['rev-parse', 'HEAD^{tree}']),
+    scope_fingerprint: independentScopeFingerprint(repo, head),
+    scope_manifest: manifest,
+    contract_revision: sha256File(contractPath),
+  };
+  fs.writeFileSync(proofPath, `${JSON.stringify(proof, null, 2)}\n`);
+  commitAll(repo, 'chore: commit fixture Proof');
+  const run = () => spawnSync(process.execPath, [FRESHNESS_SCRIPT], { cwd: repo, encoding: 'utf8', timeout: 60000 });
+
+  const cleanRun = run();
+  assert.strictEqual(cleanRun.status, 0, `clean committed tree must be fresh (status=${cleanRun.status}):\n${cleanRun.stdout}\n${cleanRun.stderr}`);
+  assert.match(cleanRun.stdout, /\[FRESH\]/);
+
+  // Recreate the false-green sequence: edit the contract in the working tree AND
+  // rewrite the working-tree Proof's `contract_revision` to the edited bytes (what
+  // a local re-Prove does), leaving both uncommitted. The pre-fix script read both
+  // from the worktree and reported [FRESH].
+  fs.writeFileSync(contractPath, `${fs.readFileSync(contractPath, 'utf8')}\n<!-- uncommitted contract edit -->\n`);
+  fs.writeFileSync(proofPath, `${JSON.stringify({ ...proof, contract_revision: sha256File(contractPath) }, null, 2)}\n`);
+
+  const dirty = run();
+  assert.strictEqual(dirty.status, 1, `an uncommitted contract edit must exit 1 (status=${dirty.status}):\n${dirty.stdout}\n${dirty.stderr}`);
+  assert.match(dirty.stdout, /\[DIRTY\]/, 'the verdict must be [DIRTY]');
+  assert.match(dirty.stdout, /04-contract\.md/, 'the verdict must name the contract');
+  assert.match(dirty.stdout, /\[contract\]/, 'the verdict must label the hit as a contract');
+  assert.doesNotMatch(dirty.stdout, /\[FRESH\]/, 'an uncommitted contract edit must never report [FRESH]');
+
+  // Restoring both to HEAD is fresh again.
+  git(repo, ['checkout', '--', contractRel, proofRel]);
+  const restored = run();
+  assert.strictEqual(restored.status, 0, `restored tree must be fresh (status=${restored.status}):\n${restored.stdout}\n${restored.stderr}`);
+  assert.match(restored.stdout, /\[FRESH\]/);
 });
