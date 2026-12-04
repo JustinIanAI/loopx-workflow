@@ -3,14 +3,14 @@
 - **Schema Version**: `loopx_verification_harness_proof_v1`
 - **Feature Map**: `skills/verification-harness/features/cli-surface.md`
 - **Upstream Baseline**: `cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)`
-- **Scope Fingerprint**: `aad30420b9abe56589d45e95116d939213630e1fd6ce9c1660e6e5403b6ef89b`
-- **Bound Head**: `d758c4831151be12c931d29125b15a1235da62f3`
-- **Bound Tree**: `f241bf1ec54933d82666ae96b31d95f3d704a7dc`
-- **Scope Manifest**: `116 path(s), loopx_scope_manifest_v1 (durable: rebuilt without historical git objects)`
+- **Scope Fingerprint**: `2c60beda6c21076d6d96cb23f2d4397e3b7b26d9afc876d23f4e3195fc3524c4`
+- **Bound Head**: `33ad19d060a1388b03dd7d108dbb14e225a60573`
+- **Bound Tree**: `84760fcace62bc338e87f0969edeea6dc0b734d4`
+- **Scope Manifest**: `113 path(s), loopx_scope_manifest_v1 (durable: rebuilt without historical git objects)`
 - **Source Dirty**: `false`
 - **Contract Revision**: `9058f94255a4a8d34555f1c705d1fd7ba9361e142854b0425f2aefb91cb6fdfc`
 - **Overall Status**: `passed`
-- **Generated At**: `2026-12-04T12:45:53.712Z`
+- **Generated At**: `2026-12-04T13:39:57.968Z`
 - **Sandbox Removed**: `true`
 - **Proof Survived Cleanup**: `true`
 - **Main Repo Registry Unchanged**: `true`
@@ -22,7 +22,7 @@
 
 | Sub-feature ID | Status | Real-vs-Mock | Command / Surface | Key State & Side-Effect Observations |
 |---|---|---|---|---|
-| `cli-help-surface` | `passed` | `real` | `bin/loopx-flow --help` | exit_code === 0<br>stdout contains orchestrator banner + core subcommand signatures (approve contract / gate verify / todo claim / todo done) |
+| `cli-help-surface` | `passed` | `real` | `bin/loopx-flow --help` | exit_code === 0<br>stdout contains orchestrator banner + core subcommand signatures (approve contract / gate verify / todo plan / todo claim / todo done) |
 | `cli-init-and-subdir-anchor` | `passed` | `real+contract_fake` | `bin/loopx-flow init + bin/loopx-flow status --next (from subdir/nested)` | non-TTY init without config rejected fail-closed (exit=1)<br>init with explicit config created repo-root .loopx tmp sandbox and .git/hooks/pre-commit (exit=0)<br>status --next from subdir/nested anchored REPO_ROOT cleanly with zero subdir/nested/.loopx leak |
 | `cli-feature-and-gate1-negative` | `passed` | `real+contract_fake` | `bin/loopx-flow feature + pre-commit main guard + gate verify/approve (negative)` | pre-commit hook blocked direct main commit (exit=1)<br>switched to branch feature/demo-slice and generated all 6 capsule files<br>premature gate verify contract exited 1 and approve contract exited 1 with zero FROZEN & APPROVED leak |
 | `cli-gate1-approve-and-tamper-detect` | `passed` | `real+contract_fake` | `bin/loopx-flow approve contract + gate verify contract (lock & tamper detect)` | single_owner headless authorize: missing comment and non-accepted_by author both failed closed; accepted_by gate=1 comment locked golden SHA-256 c251991ee4103d85... (exit=0, no TTY)<br>independent second-principal gate=1 comment locked the same golden SHA (exit=0)<br>locked bytes === golden fixture; registry contract_revision === on-disk SHA-256 c251991ee4103d85... (exit=0)<br>gate verify contract passed (exit=0) when intact and blocked with CONTRACT_TAMPERED (exit!=0) after 1-line edit<br>audited 18 cross-process gh CLI invocations |
