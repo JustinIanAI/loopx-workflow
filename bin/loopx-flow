@@ -4105,7 +4105,7 @@ cmd_status_next() {
     fi
 
     local loopx_rc=0 loopx_out="" cq_rc=0 cq_out="" gh_rc=0 gh_out="" pr_rc=0 pr_out=""
-    local pr_number="" pr_head=""
+    local pr_number="" pr_head="" pr_sel=""
     if [[ "$terminal" == "active" ]]; then
         loopx_out="$(read_loopx_json status --format json status --goal-id "$goal_id" --include-task-graph 2>/dev/null)" || loopx_rc=$?
         cq_out="$(read_loopx_json change-quality.verify change-quality verify --goal-id "$goal_id" --repo-path "$PROJECT_ROOT" --format json 2>/dev/null)" || cq_rc=$?
@@ -4117,8 +4117,13 @@ cmd_status_next() {
         local gh_state_dir="$LOOPX_TMP_DIR/.status-next-gh-state.$$"
         mkdir -p "$gh_state_dir" 2>/dev/null || true
         gh_out="$(XDG_STATE_HOME="$gh_state_dir" gh pr list --head "$branch_name" --state all --limit 30 --json number,state,isDraft,url,headRefOid,reviewDecision,mergeable 2>/dev/null)" || gh_rc=$?
-        pr_number="$(printf '%s' "$gh_out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s);const p=Array.isArray(a)?a[0]:a;process.stdout.write(p&&p.number?String(p.number):"")}catch(e){}})' 2>/dev/null)"
-        pr_head="$(printf '%s' "$gh_out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s);const p=Array.isArray(a)?a[0]:a;process.stdout.write(p&&p.headRefOid?String(p.headRefOid):"")}catch(e){}})' 2>/dev/null)"
+        # Shell 侧与 Node 侧 github_pr 权威（下方 pr 对象）同规则：优先 OPEN，按 number DESC 取最大。
+        # 单次计算同时产出 number 与 headRefOid，避免两次独立解析产生不一致的 pr-review 目标。
+        pr_sel="$(printf '%s' "$gh_out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s);if(!Array.isArray(a)||!a.length)return;const open=a.filter(x=>x&&x.state==="OPEN");const pool=open.length?open:a;const p=[...pool].sort((x,y)=>((y.number||0)-(x.number||0)))[0];if(p)process.stdout.write(String(p.number||"")+" "+String(p.headRefOid||""))}catch(e){}})' 2>/dev/null)"
+        pr_number="${pr_sel%% *}"
+        pr_head="${pr_sel#* }"
+        [[ "$pr_sel" == " "* ]] && { pr_number=""; pr_head=""; }
+        [[ -z "$pr_sel" ]] && { pr_number=""; pr_head=""; }
         if [[ -n "$pr_number" && -n "$pr_head" ]]; then
             # pr-review 不在 schema_version 白名单（Inv-7）：由调用点判定 ok/ready/blocking_reasons，不经过 read_loopx_json。
             pr_out="$(run_loopx --format json pr-review --check-merge-readiness "$pr_number@$pr_head" --format json 2>/dev/null)" || pr_rc=$?

@@ -288,6 +288,27 @@ test('AC-S4-1: 有 PR 时投影 number/state/isDraft/headRefOid/reviewDecision/m
   } finally { h.cleanup(dir); }
 });
 
+test('AC-S4-5: shell 侧 PR 选择与 Node 侧同规则（OPEN 优先 + number DESC）', () => {
+  const { dir } = setup();
+  try {
+    const head = h.headSha(dir);
+    const mk = (number, state) => ({ number, state, isDraft: false, url: 'https://example.test/pr/' + number, headRefOid: head, reviewDecision: 'APPROVED', mergeable: 'MERGEABLE' });
+    const list = JSON.stringify([mk(99, 'CLOSED'), mk(12, 'OPEN'), mk(20, 'OPEN')]);
+    h.mockGh(dir, [
+      'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "owner"; exit 0; fi',
+      'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "list" ]]; then echo \'' + list + '\'; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    const { r, json } = runJson(dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    const g = json.segments.authorities.github_pr;
+    const pv = json.segments.authorities.pr_review;
+    assert.strictEqual(g.data.number, 20);
+    assert.strictEqual(pv.data.target, '20@' + head);
+  } finally { h.cleanup(dir); }
+});
+
 test('AC-S4-4: pr-review argv 不含 --goal-id；ready/blocking_reasons 缺失 → not_verified', () => {
   const { dir } = setup();
   try {
