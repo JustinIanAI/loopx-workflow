@@ -6,6 +6,7 @@
 - **关联**：[ADR-0006](0006-document-code-change-governance.md)（Docs-only 静态路径）、[ADR-0007](0007-environment-governance.md)（Worktree 隔离）、[ADR-0008](0008-application-orchestration-layer.md)（编排层定位）、[ADR-0010](0010-command-contracts-and-execution-protocol.md)（L0 命令契约）、[ADR-0012](0012-delivery-authorization-and-recovery.md)（交付授权）、[ADR-0014](0014-temp-artifact-path-remediation-and-history-sanitization.md)（沙箱与路径）、[ADR-0015](0015-todo-managed-execution-and-capability-probe.md)（受管 Todo 执行）、[ADR-0023](0023-issue-impact-levels-and-fix-delivery.md)（影响分级）、[ADR-0026](0026-review-governance.md)（PR 主题与复审）、[ADR-0027](0027-canonical-project-registry-for-linked-worktrees.md)（canonical registry）
 - **需求锚点**：`REQ-FACADE-1`、`REQ-FACADE-2`、`REQ-NATIVE-1`、`REQ-LEASE-1`、`REQ-TRACE-1`、`REQ-L0-PROTOCOL-1`、`REQ-CAPSULE-1`、`REQ-CHECK-IDENTITY-1`、`REQ-FAILCLOSED-1`，本 ADR 新增 `REQ-TODO-SYNC-1`
 - **落地排期**：W10（GitHub `#48`，Multica TRE-95）一次性实现命令、`04-contract.md` 模板升级与双层越界核验。本 ADR 合入时 `main` **没有** `todo sync` 子命令，设计正文按目标态标注。
+- **演进说明**：决策 1/2/3/5/7/8（Story 执行表机械注入 Todo）按 [ADR-0030](0030-feature-object-model-and-multi-pr-delivery.md) 计划在 M2 一步 `delete-first` 退役，保留决策 4（隔离三元组）、决策 6（双层写范围原则，重锚至 `Contract Allowed Write Scope`）与决策 9（`todo done` 前置守卫）。
 
 ## 背景
 
