@@ -4938,31 +4938,61 @@ cmd_merge() {
                     (cd "$PROJECT_ROOT" && git add -A -- "specs/archive/$feature" >/dev/null 2>&1 || true)
                     (cd "$PROJECT_ROOT" && git ls-files --error-unmatch "specs/features/$feature" >/dev/null 2>&1 && git rm -r -q --cached --ignore-unmatch "specs/features/$feature" || true)
                     if (cd "$PROJECT_ROOT" && ! git diff --cached --quiet); then
+                        local archive_branch="chore/archive-$feature" archive_pr_url="" direct_pushed="false"
                         if (cd "$PROJECT_ROOT" && git commit -m "chore($feature): archive capsule after merge" >/dev/null 2>&1); then
                             if (cd "$PROJECT_ROOT" && git push origin "$base_branch" >/dev/null 2>&1); then
+                                direct_pushed="true"
                                 step_names+=("push"); step_states+=("done"); step_details+=("")
                                 echo -e "    ${GREEN}[✓] 本地 $base_branch 已同步并推送 archive 移动。${NC}"
-                            else
-                                local archive_branch="chore/archive-$feature" archive_pr_url=""
-                                if (cd "$PROJECT_ROOT" && git checkout -B "$archive_branch" >/dev/null 2>&1 && git push -f -u origin "$archive_branch" >/dev/null 2>&1); then
-                                    archive_pr_url="$(cd "$PROJECT_ROOT" && gh pr create --base "$base_branch" --head "$archive_branch" --title "chore($feature): archive capsule after merge" --body "Automated capsule archival after PR #$pr_id squash merge." 2>/dev/null || true)"
+                            fi
+                        else
+                            # base 分支的 pre-commit 钩子/分支保护拒绝直提：这是可预期的保护，
+                            # 不是终态失败。归档改动仍在暂存区，改在临时分支提交并走 archive-PR fallback。
+                            echo -e "    ${YELLOW}[i] $base_branch 拒绝直提（pre-commit/分支保护），改走归档分支 PR 闭环。${NC}"
+                        fi
+                        if [[ "$direct_pushed" != "true" ]]; then
+                            local archive_commit_ok="true"
+                            if (cd "$PROJECT_ROOT" && git checkout -B "$archive_branch" >/dev/null 2>&1); then
+                                # 直提被拒时改动仍在暂存区，需要在归档分支上重新提交；
+                                # push 被拒时归档提交已存在，不得重复提交。
+                                if (cd "$PROJECT_ROOT" && ! git diff --cached --quiet); then
+                                    (cd "$PROJECT_ROOT" && git commit -m "chore($feature): archive capsule after merge" >/dev/null 2>&1) || archive_commit_ok="false"
+                                fi
+                                if [[ "$archive_commit_ok" != "true" ]]; then
                                     (cd "$PROJECT_ROOT" && git checkout "$base_branch" >/dev/null 2>&1 && git reset --hard "origin/$base_branch" >/dev/null 2>&1 || true)
-                                    if [[ -n "$archive_pr_url" ]]; then
-                                        step_names+=("push"); step_states+=("pr_created"); step_details+=("$archive_pr_url")
-                                        echo -e "    ${YELLOW}[i] 远端 $base_branch 受保护拦截直推，已创建归档 PR: $archive_pr_url${NC}"
-                                    else
+                                    failed=1
+                                    step_names+=("push"); step_states+=("failed"); step_details+=("archive branch commit failed")
+                                elif (cd "$PROJECT_ROOT" && git push -f -u origin "$archive_branch" >/dev/null 2>&1); then
+                                    local existing_archive_pr="" archive_pr_query_ok="true"
+                                    existing_archive_pr="$(cd "$PROJECT_ROOT" && gh pr list --head "$archive_branch" --state open --json url --jq '.[0].url // ""' 2>/dev/null)" || archive_pr_query_ok="false"
+                                    (cd "$PROJECT_ROOT" && git checkout "$base_branch" >/dev/null 2>&1 && git reset --hard "origin/$base_branch" >/dev/null 2>&1 || true)
+                                    if [[ "$archive_pr_query_ok" != "true" ]]; then
                                         failed=1
-                                        step_names+=("push"); step_states+=("failed"); step_details+=("archive PR create failed")
+                                        step_names+=("push"); step_states+=("failed"); step_details+=("archive PR query failed")
+                                    elif [[ -n "$existing_archive_pr" ]]; then
+                                        # 重跑补偿：归档分支与 PR 已在上一轮产出，复用既有 PR，不再 create。
+                                        step_names+=("push"); step_states+=("pr_reused"); step_details+=("$existing_archive_pr")
+                                        echo -e "    ${YELLOW}[i] 归档 PR 已存在，复用: $existing_archive_pr${NC}"
+                                    else
+                                        archive_pr_url="$(cd "$PROJECT_ROOT" && gh pr create --base "$base_branch" --head "$archive_branch" --title "chore($feature): archive capsule after merge" --body "Automated capsule archival after PR #$pr_id squash merge." 2>/dev/null || true)"
+                                        if [[ -n "$archive_pr_url" ]]; then
+                                            step_names+=("push"); step_states+=("pr_created"); step_details+=("$archive_pr_url")
+                                            echo -e "    ${YELLOW}[i] 远端 $base_branch 受保护拦截直推，已创建归档 PR: $archive_pr_url${NC}"
+                                        else
+                                            failed=1
+                                            step_names+=("push"); step_states+=("failed"); step_details+=("archive PR create failed")
+                                        fi
                                     fi
                                 else
                                     (cd "$PROJECT_ROOT" && git checkout "$base_branch" >/dev/null 2>&1 && git reset --hard "origin/$base_branch" >/dev/null 2>&1 || true)
                                     failed=1
-                                    step_names+=("push"); step_states+=("failed"); step_details+=("push and archive branch push failed")
+                                    step_names+=("push"); step_states+=("failed"); step_details+=("archive branch push failed")
                                 fi
+                            else
+                                (cd "$PROJECT_ROOT" && git checkout "$base_branch" >/dev/null 2>&1 && git reset --hard "origin/$base_branch" >/dev/null 2>&1 || true)
+                                failed=1
+                                step_names+=("push"); step_states+=("failed"); step_details+=("archive branch checkout failed")
                             fi
-                        else
-                            failed=1
-                            step_names+=("push"); step_states+=("failed"); step_details+=("archive commit failed")
                         fi
                     else
                         step_names+=("push"); step_states+=("skipped"); step_details+=("no archive diff")
@@ -5140,10 +5170,18 @@ cmd_context() {
 write_archive_state_snapshot() {
     local feature="$1" goal_id="$2" archive_dir="$3"
     local reg_file="$LOOPX_REGISTRY_PATH"
+    # 快照时间必须是稳定值：取胶囊来源提交时间（首次引入该目录的提交）。用运行时钟会让
+    # 每次重跑都写出不同的 generated_at，`git diff --cached` 永远非空，归档永不幂等（GitHub #156）。
+    local snapshot_at=""
+    snapshot_at="$(git -C "$PROJECT_ROOT" log -1 --diff-filter=A --format=%cI -- "specs/features/$feature" 2>/dev/null | head -n 1 || true)"
+    if [[ -z "$snapshot_at" ]]; then
+        snapshot_at="$(git -C "$PROJECT_ROOT" log -1 --diff-filter=A --format=%cI -- "specs/archive/$feature" 2>/dev/null | head -n 1 || true)"
+    fi
+    [[ -n "$snapshot_at" ]] || snapshot_at="not_recorded"
     node -e '
 const fs = require("fs");
 const path = require("path");
-const [projectRoot, feature, goalId, archiveDir, regFile] = process.argv.slice(1);
+const [projectRoot, feature, goalId, archiveDir, regFile, snapshotAt] = process.argv.slice(1);
 if (!fs.existsSync(archiveDir)) process.exit(0);
 let stateFile = "";
 let goalStatus = "stopped";
@@ -5152,7 +5190,11 @@ try {
   const g = (reg.goals || []).find((item) => item && (item.id === goalId || item.goal_id === goalId || item.id === feature + "-feature"));
   if (g) {
     if (g.state_file) stateFile = g.state_file;
-    if (g.status) goalStatus = String(g.status);
+    // goal-lifecycle 停机写的是 activation.state（loopx_goal_activation_v1），
+    // 顶层 status 可能仍是遗留的 active；快照必须报告实际停机结果，不能与补偿日志矛盾。
+    const activationState = g.activation && typeof g.activation === "object" ? g.activation.state : "";
+    if (activationState) goalStatus = String(activationState);
+    else if (g.status) goalStatus = String(g.status);
   }
 } catch (_) {}
 const candidates = [
@@ -5183,7 +5225,7 @@ const body = [
   "- **feature**: `" + feature + "`",
   "- **goal_id**: `" + goalId + "`",
   "- **goal_status**: `" + goalStatus + "`",
-  "- **generated_at**: `" + new Date().toISOString() + "`",
+  "- **generated_at**: `" + snapshotAt + "`",
   "- **runtime_source**: `" + (sourcePath ? path.relative(projectRoot, sourcePath) : "not_found") + "`",
   "",
   "## State Summary",
@@ -5192,7 +5234,7 @@ const body = [
   ""
 ].join("\n");
 fs.writeFileSync(snapPath, body, "utf8");
-' "$PROJECT_ROOT" "$feature" "$goal_id" "$archive_dir" "$reg_file"
+' "$PROJECT_ROOT" "$feature" "$goal_id" "$archive_dir" "$reg_file" "$snapshot_at"
 }
 
 cmd_archive() {
