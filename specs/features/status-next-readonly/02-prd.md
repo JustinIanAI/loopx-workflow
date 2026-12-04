@@ -4,7 +4,7 @@
 
 - **Feature**: `status-next-readonly`
 - **Goal**: `status-next-readonly-goal`
-- **Branch**: `feature/status-next-readonly`（基线 `aef3794`）
+- **Branch**: `feature/status-next-readonly`（基线 `ee8fea1`）
 - **产品依据**: `REQ-STATUS-NEXT-1`、`REQ-L0-PROTOCOL-1`、`REQ-AUTHORITY-1`、`REQ-CAPABILITY-1`
 - **设计依据**: [ADR-0010](../../../docs/adr/0010-command-contracts-and-execution-protocol.md)、[ADR-0008](../../../docs/adr/0008-application-orchestration-layer.md)、[ADR-0011](../../../docs/adr/0011-evidence-traceability-and-quality.md)、[ADR-0015](../../../docs/adr/0015-todo-managed-execution-and-capability-probe.md)
 
@@ -25,7 +25,7 @@
 | `REQ-L0-PROTOCOL-1` | 结果域取 L0 六结果中的五成员 `SUCCESS/FAILED/BLOCKED/NEEDS_HUMAN/NOT_VERIFIED`；只有 `SUCCESS` 退 0；`PARTIAL` 不在本命令结果域 | 退出码不变量；结果域每个成员至少一条测试 |
 | `REQ-AUTHORITY-1` | 只做跨 Git/LoopX/GitHub 的绑定、校验与投影，不裁决 | 五权威源各自带 `query`/`observed_at`/`status`；不写第二状态 |
 | `REQ-CAPABILITY-1` | 消费 LoopX JSON 统一走 `read_loopx_json`；schema 白名单外 `NOT_VERIFIED` | 注入未知/缺失 schema → 非 0 + 诊断 |
-| `REQ-CHECKPOINT-1`（只读引用） | Gate1 状态复用 `cmd_gate` / `gate1_verify_authorization`，不重写授权 | 契约未冻结/缺失 → `SUCCESS` 0 + `human_gate=gate1`，推荐 `approve contract`；篡改/缺授权 → `BLOCKED` |
+| `REQ-CHECKPOINT-1`（只读引用） | Gate1 状态复用 `cmd_gate` / `gate1_verify_authorization`，不重写授权 | 契约未冻结/缺失且其余四源可读 → `SUCCESS` 0 + `human_gate=gate1`，推荐 `approve contract`；其余源不可读 → `NOT_VERIFIED` 非 0；篡改/缺授权 → `BLOCKED` |
 
 本切片**不**新增 `REQ-*`，**不**修改 PRD/Design，**不**创建 ADR。
 
@@ -35,7 +35,7 @@
 2. 命令解析当前分支/feature，读回 Git 胶囊、Gate1、LoopX Task Graph、change-quality、GitHub PR、`pr-review`。
 3. 若任一必需源不可读，返回 `NOT_VERIFIED` 非 0；Conductor 停机，不猜测“没有待办”。
 4. 若全部可读，返回七段投影：
-   - 契约未冻结/缺失 → `SUCCESS` 退出码 0，推荐 `loopx-flow approve contract <feature>`，并标 `recommendation.human_gate=gate1`；
+   - 契约未冻结/缺失且其余四源可读 → `SUCCESS` 退出码 0，推荐 `loopx-flow approve contract <feature>`，并标 `recommendation.human_gate=gate1`；其余任一必需源不可读 → `NOT_VERIFIED` 非 0；
    - 契约已批准但实现未完成 → 推荐 Todo/实现步骤；
    - 证据未形成/收据失效 → 推荐 `loopx-flow check`；
    - PR 未 Ready/未审查 → 推荐 `pr ready` / `review`；
@@ -48,7 +48,7 @@
 | 场景 | Before（现码） | After（本切片目标） |
 |---|---|---|
 | 五源齐全、Gate1 已批准 | 仅依据 `FROZEN & APPROVED` + `PASSING` 文本给建议 | 七段投影，权威源逐项 `ok`，推荐命令带权威引用 |
-| 契约未冻结/缺失 | 返回 0，建议 approve | 保持 `SUCCESS` 0，建议 approve，明确 `human_gate=gate1` |
+| 契约未冻结/缺失且其余四源可读 | 返回 0，建议 approve | 保持 `SUCCESS` 0，建议 approve，明确 `human_gate=gate1`；其余源不可读则 `NOT_VERIFIED` 非 0 |
 | 契约被篡改 | 仍因文本含 `FROZEN & APPROVED` 而通过 | `gate1_contract=blocked`，整体 `BLOCKED` 非 0 |
 | LoopX status 不可解析 | 无感知 | `loopx_status_task_graph=not_verified`，整体 `NOT_VERIFIED` 非 0 |
 | change-quality `ok=false` | 只看 `05-evidence` 是否含 `PASSING` | `change_quality_verify=blocked`，整体 `BLOCKED` 非 0；`enforcement_applied=false`/`status=disabled` → `not_applicable`，不冒充已核验 |

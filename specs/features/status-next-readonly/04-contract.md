@@ -2,7 +2,7 @@
 
 - **Contract-Status**: DRAFT (Pending Approval)
 - **Feature**: `status-next-readonly`
-- **Feature Branch**: `feature/status-next-readonly`（基线 `aef3794`）
+- **Feature Branch**: `feature/status-next-readonly`（基线 `ee8fea1`）
 - **LoopX Goal**: `status-next-readonly-goal`
 - **产品追溯**: [`REQ-STATUS-NEXT-1`](../../../docs/prd/loopx-workflow.md)（只读投影 + 建议）、[`REQ-L0-PROTOCOL-1`](../../../docs/prd/loopx-workflow.md)（L0 结果语义）、[`REQ-AUTHORITY-1`](../../../docs/prd/loopx-workflow.md)（跨权威绑定/投影）、[`REQ-CAPABILITY-1`](../../../docs/prd/loopx-workflow.md)（能力与 schema Fail-Closed）
 - **设计追溯**: [ADR-0010](../../../docs/adr/0010-command-contracts-and-execution-protocol.md)（`status --next` 只读、L0 六结果、只有 SUCCESS=0）、[ADR-0008](../../../docs/adr/0008-application-orchestration-layer.md)（不建第二权威状态）、[ADR-0011](../../../docs/adr/0011-evidence-traceability-and-quality.md)（change-quality 唯一质量裁决）、[ADR-0015](../../../docs/adr/0015-todo-managed-execution-and-capability-probe.md)（三层探针）
@@ -14,6 +14,7 @@
 - **Inv-1 只读**: 命令只读五类权威源并输出投影；不执行推荐命令，不写 Git 工作树、胶囊、`.loopx` 持久文件、Registry、Goal/Todo/Lease/Gate。
 - **Inv-2 七段固定**: JSON 投影恰好包含 `identity`、`stage`、`completed`、`pending`、`blocked`、`recommendation`、`authorities` 七段；文本输出来自同一投影对象。
 - **Inv-3 缺失不伪造**: 任一必需权威源查询失败、载荷不可解析或 `schema_version` 漂移时，该源 `status="not_verified"` 且 `data=null`；整体 `result="NOT_VERIFIED"`，不得输出空段冒充“无待办”。
+  - **Inv-3a `absent` 前提（仅 Gate1）**: `gate1_contract=absent`（Gate1 未冻结/契约缺失）只有在其余四个权威源（`loopx_status_task_graph`、`change_quality_verify`、`github_pr`、`pr_review`）均可读且非 `not_verified` 时才视为合法缺失，整体 `SUCCESS` 退 0，推荐 `approve contract` 并标 `human_gate=gate1`；若其余任一必需源不可读，仍按 Inv-3 输出 `NOT_VERIFIED` 非 0。本前提只适用于 Gate1，不适用于 Gate2 等人工门。
 - **Inv-4 退出码**: `exit_code === 0` 当且仅当 `result === "SUCCESS"`；其余结果一律非 0。结果域成员不是多个数字退出码。
 - **Inv-5 权威源固定**: `authorities` 恰好包含五个键：`gate1_contract`、`loopx_status_task_graph`、`change_quality_verify`、`github_pr`、`pr_review`；不得新增第二套权威。
 - **Inv-6 Gate1 单实现**: Gate1 结论必须来自既有 `cmd_gate verify contract` / `gate1_verify_authorization` 路径；不得在 `cmd_status_next` 内重写 SHA256、`contract_revision` 或 `user_gate` 判断。
@@ -267,14 +268,14 @@ export interface StatusNextProjection {
 
 | 结果 | 退出码 | 触发条件 | 投影要求 |
 |---|---|---|---|
-| `SUCCESS` | `0` | 五源均成功查询/解析；无 `not_verified`、无 `blocked`。若唯一待办是 Gate1 未冻结/契约缺失，仍为 `SUCCESS` | 七段完整；`Next: loopx-flow approve contract <feature>`（`human_gate=gate1`）或下一条非 Gate 命令或 `Next: none` |
+| `SUCCESS` | `0` | 五源均成功查询/解析；无 `not_verified`、无 `blocked`。若唯一待办是 Gate1 未冻结/契约缺失，且**其余四源可读**（Inv-3a），仍为 `SUCCESS` | 七段完整；`Next: loopx-flow approve contract <feature>`（`human_gate=gate1`）或下一条非 Gate 命令或 `Next: none` |
 | `NEEDS_HUMAN` | 非 `0` | 投影完整；唯一未满足项是 Gate2 等其他人工授权（Mode B 待 `release-approve`、Mode A 待人工 Approve）；**不含 Gate1 未冻结** | `recommendation.human_gate` 必须为 `gate2`；命令为对应审批/准备命令 |
 | `BLOCKED` | 非 `0` | 投影完整；存在已核实的阻断事实（契约篡改、缺授权记录、change-quality `ok=false`、`pr-review ready=false`、CI/冲突） | `blocked[]` 必须列出可追溯的权威项；推荐修复命令 |
 | `NOT_VERIFIED` | 非 `0` | 任一必需权威源查询失败、JSON 不可解析、schema 漂移、必需字段缺失 | 对应 authority `status="not_verified"`、`data=null`；不得把缺失当空 |
 | `FAILED` | 非 0 | 无法解析 feature/branch，或投影计算本身失败 | 输出最小诊断；不得伪造七段 |
 
 - L0 协议六结果包含 `PARTIAL`；本命令为纯只读投影，永不产生部分副作用，故 `StatusNextResult` 不暴露 `PARTIAL`，任何路径都不得输出该值。
-- Gate1 未冻结/契约缺失不改变退出码：`gate1_contract=absent`、整体 `SUCCESS`、`exit_code=0`、推荐 `loopx-flow approve contract <feature>` 且 `recommendation.human_gate="gate1"`。
+- Gate1 未冻结/契约缺失在**其余四源可读**时不改变退出码（Inv-3a）：`gate1_contract=absent`、整体 `SUCCESS`、`exit_code=0`、推荐 `loopx-flow approve contract <feature>` 且 `recommendation.human_gate="gate1"`；其余任一必需源不可读时仍为 `NOT_VERIFIED` 非 0。
 - 只有 Gate2 等其他人工门是 `NEEDS_HUMAN` 非 0。
 - 优先级：`NOT_VERIFIED` > `BLOCKED` > `NEEDS_HUMAN` > `SUCCESS`。
 - `exit_code === 0` 当且仅当 `result === "SUCCESS"`；不为结果域成员分配不同数字退出码（ADR-0010 决策 6 / `REQ-L0-PROTOCOL-1`）。
@@ -301,7 +302,7 @@ export interface StatusNextProjection {
 ## 7. Gate1 复用约束
 
 - **必须复用**: `cmd_gate verify contract <feature>` 与 `gate1_verify_authorization` 是 Gate1 的唯一判断实现。
-- **必须共享**: 若 P5 为结构化 reason_code 抽取只读 helper，`cmd_gate` 与 `status --next` 必须调用同一 helper；不得出现两份 SHA/`contract_revision`/`user_gate` 解析。
+- **必须共享（仅限同文件）**: 若 P5 为结构化 reason_code 抽取只读 helper，只允许在 `bin/loopx-flow` 同文件内抽取函数，`cmd_gate` 与 `status --next` 必须调用同一函数；不得抽到 `lib/`，不得出现两份 SHA/`contract_revision`/`user_gate` 解析。
 - **禁止**: 在 `cmd_status_next` 内 `node -e` 重算 `sha256`、直接 `JSON.parse` registry 取 `progress_review.contract_revision`、或自行过滤 `todo list --role user` 的 `user_gate` 记录。
 - **验证**: 静态守卫扫描 `cmd_status_next` 函数体，断言不含 `sha256`/`contract_revision`/`user_gate` 解析；运行时测试断言 Gate1 结论与 `loopx-flow gate verify contract` 一致。
 
@@ -313,7 +314,7 @@ export interface StatusNextProjection {
 | `Story-S1` | `AC-S1-2` | Given 默认文本模式，When 五源可读，Then 文本含 `Result/Feature/Stage/Completed/Pending/Blocked/Next/Reason/Authorities` 标签 | `REQ-STATUS-NEXT-1` | stdout 正则断言 |
 | `Story-S2` | `AC-S2-1` | Given Gate1 已批准，When 投影运行，Then `gate1_contract.status=ok`、`approved=true`、`reason_code=approved`，整体 `SUCCESS` 退出 0 | `REQ-STATUS-NEXT-1`、`REQ-CHECKPOINT-1`、ADR-0010 | fake registry/user_gate + 与 `gate verify contract` 退出码对齐 |
 | `Story-S2` | `AC-S2-2` | Given 契约含批准标记但被篡改/缺 `user_gate`，When 投影运行，Then `gate1_contract.status=blocked`，整体 `BLOCKED` 非 0 | `REQ-STATUS-NEXT-1`、ADR-0010 | fake 契约 SHA 漂移/空 `user_gate`；断言非 0 |
-| `Story-S2` | `AC-S2-3` | Given 契约未冻结/缺失，When 投影运行，Then `gate1_contract.status=absent`，整体 `SUCCESS` 退出码 0，`Next: loopx-flow approve contract <feature>`，`human_gate=gate1` | `REQ-STATUS-NEXT-1`、`REQ-CHECKPOINT-1`、ADR-0010 | 未冻结/缺失契约 + 断言退出码 0 与 `human_gate=gate1` |
+| `Story-S2` | `AC-S2-3` | Given 契约未冻结/缺失且其余四源可读（Inv-3a），When 投影运行，Then `gate1_contract.status=absent`，整体 `SUCCESS` 退出码 0，`Next: loopx-flow approve contract <feature>`，`human_gate=gate1`；若其余任一必需源不可读，则整体 `NOT_VERIFIED` 非 0 | `REQ-STATUS-NEXT-1`、`REQ-CHECKPOINT-1`、ADR-0010 | 未冻结/缺失契约 + 四源可读断言 0；再注入一源失败断言非 0 |
 | `Story-S2` | `AC-S2-4` | Given 实现完成，When 静态扫描 `cmd_status_next`，Then 无新增 SHA256/`contract_revision`/`user_gate` 解析，且 Gate1 路径调用 `cmd_gate`/共享 helper | ADR-0010、ADR-0008 | 源码静态断言 |
 | `Story-S3` | `AC-S3-1` | Given `loopx status` 返回信封 + task graph，When 投影运行，Then `todos`/`leases`/`task_graph` 映射到七段并带 authority 引用 | `REQ-STATUS-NEXT-1`、`REQ-AUTHORITY-1` | fake LoopX JSON 字段断言 |
 | `Story-S3` | `AC-S3-2` | Given `status` 命令失败/JSON 损坏/schema 漂移，When 投影运行，Then `loopx_status_task_graph=not_verified`，整体 `NOT_VERIFIED` 非 0 | `REQ-STATUS-NEXT-1`、`REQ-CAPABILITY-1`、ADR-0015 | 注入损坏载荷；断言 `data=null` + 非 0 |
@@ -324,7 +325,7 @@ export interface StatusNextProjection {
 | `Story-S4` | `AC-S4-4` | Given `pr-review` 调用，When 投影运行，Then argv 不含 `--goal-id`，且 `ready`/`blocking_reasons` 缺失或类型错误 → `not_verified` | `REQ-STATUS-NEXT-1`、ADR-0010 | fake `loopx` argv 记录 + 字段类型断言 |
 | `Story-S5` | `AC-S5-1` | Given 结果域各场景，When 投影运行，Then `exit_code===0 <=> result==="SUCCESS"`，`NOT_VERIFIED` 必非 0 | `REQ-L0-PROTOCOL-1`、ADR-0010 | 参数化退出码断言 |
 | `Story-S5` | `AC-S5-2` | Given 运行前后，When 投影结束，Then Git/HEAD/`.loopx` 树/Registry 哈希一致，fake CLI argv 仅含只读子命令 | `REQ-STATUS-NEXT-1`、ADR-0010 T1 | 前后快照 + argv 白名单 |
-| `Story-S5` | `AC-S5-3` | Given 归档/未知/活跃未授权，When 投影运行，Then 三者均 `SUCCESS` 退出码 0；活跃未授权带 `human_gate=gate1` 并推荐 `approve contract` | `REQ-STATUS-NEXT-1`、`REQ-CHECKPOINT-1`、ADR-0010 | 现有归档/未知/活跃未授权用例保持 0 断言 |
+| `Story-S5` | `AC-S5-3` | Given 归档/未知/活跃未授权且其余四源可读（Inv-3a），When 投影运行，Then 三者均 `SUCCESS` 退出码 0；活跃未授权带 `human_gate=gate1` 并推荐 `approve contract` | `REQ-STATUS-NEXT-1`、`REQ-CHECKPOINT-1`、ADR-0010 | 现有归档/未知/活跃未授权用例保持 0 断言；活跃用例须注入 fake 四源可读 |
 | `Story-S5` | `AC-S5-4` | Given 任意路径，When 投影运行，Then 输出永不包含 `result="PARTIAL"` | ADR-0010 | 全场景 stdout/JSON 扫描 |
 
 ## 9. Scope
@@ -354,7 +355,7 @@ export interface StatusNextProjection {
 | argv 白名单 | fake `loopx`/`gh` 记录 argv；只允许 `status`、`change-quality verify`、`pr-review --check-merge-readiness`、`gh pr list/view`、`gh repo view` 等只读子命令 | fake CLI 日志断言 |
 | Schema 负向 | 缺失/未知 `schema_version`、坏 JSON、字段类型错误 → `NOT_VERIFIED` 非 0 | fake 载荷断言 |
 | Gate1 对齐 | 同一 feature 下 `status --next` 的 Gate1 结论与 `loopx-flow gate verify contract <feature>` 退出码一致 | 集成断言 |
-| 现有回归 | 归档/未知/活跃未授权均保持 `SUCCESS` 0；活跃未授权推荐 `approve contract` 且 `human_gate=gate1`，既有断言保持 0 | `tests/unit/status-next-archive.test.js` |
+| 现有回归 | 归档/未知/活跃未授权均保持 `SUCCESS` 0；活跃未授权推荐 `approve contract` 且 `human_gate=gate1`，既有断言保持 0。**不得修改该用例的 0 断言**；P5 需为其注入 fake `loopx status`/registry（或等价隔离），使活跃用例的其余四源可读，满足 Inv-3a | `tests/unit/status-next-archive.test.js` |
 | 四大门禁 | 交付前全绿 | `npm run typecheck && npm run lint && npm run build && npm run test` |
 | 真实 canary（P6） | 在 `.loopx/tmp` 隔离 registry 运行本机真实 `loopx`/`gh`，比较项目快照；主仓库 `.loopx/registry.json` 0 残留 | P6 证据，不阻塞 Gate1 |
 
@@ -380,7 +381,8 @@ Gate1 前只允许规格包与测试计划；Gate1 通过后才进入 P5 实现�
 | `status` JSON 损坏 / schema 漂移 | `loopx_status_task_graph=not_verified` | `NOT_VERIFIED` | 非 0；输出诊断摘要 |
 | `change-quality` 命令失败/不可解析 | `change_quality_verify=not_verified` | `NOT_VERIFIED` | 非 0；不把失败当“无收据” |
 | `change-quality ok=false` | `change_quality_verify=blocked` | `BLOCKED` | 非 0；推荐 `loopx-flow check` |
-| 契约未冻结/缺失 | `gate1_contract=absent` | `SUCCESS` | 0；推荐 `approve contract`，`human_gate=gate1` |
+| 契约未冻结/缺失（其余四源可读） | `gate1_contract=absent` | `SUCCESS` | 0；推荐 `approve contract`，`human_gate=gate1` |
+| 契约未冻结/缺失且任一其余必需源不可读 | `gate1_contract=absent` + 该源 `not_verified` | `NOT_VERIFIED` | 非 0；Inv-3 优先于 Inv-3a |
 | 契约篡改/缺 `user_gate` | `gate1_contract=blocked` | `BLOCKED` | 非 0；提示重新授权/还原 |
 | 分支无 PR | `github_pr=absent`、`pr_review=not_applicable` | 按阶段 `SUCCESS`/`NEEDS_HUMAN`（`NEEDS_HUMAN` 仅限 Gate2 等人工门） | 不因合法缺失变 `NOT_VERIFIED` |
 | `gh` 失败/PR JSON 损坏 | `github_pr=not_verified` | `NOT_VERIFIED` | 非 0；不猜 PR 状态 |
@@ -398,3 +400,13 @@ Gate1 前只允许规格包与测试计划；Gate1 通过后才进入 P5 实现�
 - [ ] `t5`（`Story-S5`）实现结果域与退出码不变量、零写入快照测试、argv 白名单与归档/未知/活跃回归。
 - [ ] `t6` 运行四大硬门禁并生成 `05-evidence.md`（Gate1 后 P5/P6）。
 - [ ] `t7` 预集成、Draft→Ready、经 coordinator 送审（P7，Gate1 后）。
+
+## 14. Story 执行表
+
+| Story ID | Required Write Scope | Depends On | Validation Command |
+|---|---|---|---|
+| `Story-S1` | `bin/loopx-flow`, `tests/unit/status-next-readonly.test.js` | — | `npm run test -- --test-name-pattern="status-next"` |
+| `Story-S2` | `bin/loopx-flow`, `tests/unit/status-next-readonly.test.js` | `Story-S1` | `npm run test -- --test-name-pattern="status-next"` |
+| `Story-S3` | `bin/loopx-flow`, `tests/unit/status-next-readonly.test.js` | `Story-S1` | `npm run test -- --test-name-pattern="status-next"` |
+| `Story-S4` | `bin/loopx-flow`, `tests/unit/status-next-readonly.test.js` | `Story-S1` | `npm run test -- --test-name-pattern="status-next"` |
+| `Story-S5` | `bin/loopx-flow`, `tests/unit/status-next-readonly.test.js`, `tests/unit/status-next-archive.test.js` | `Story-S1`, `Story-S2`, `Story-S3`, `Story-S4` | `npm run test -- --test-name-pattern="status-next"` |

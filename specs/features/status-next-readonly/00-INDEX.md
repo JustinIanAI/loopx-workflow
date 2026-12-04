@@ -1,7 +1,7 @@
 # Feature Capsule: status-next-readonly
 
 - **Feature**: `status-next-readonly`
-- **Branch**: `feature/status-next-readonly`（基线 `aef3794`）
+- **Branch**: `feature/status-next-readonly`（基线 `ee8fea1`）
 - **LoopX Goal**: `status-next-readonly-goal`
 - **Current Status**: `STAGE 1-4 COMPLETE / GATE1 PENDING`
 - **Contract Status**: `DRAFT (Pending Approval)`（内容已冻结；Gate1 后由命令写入批准落款）
@@ -34,8 +34,8 @@
 
 ## 3. 契约冻结摘要
 
-- `04-contract.md` 当前文件 SHA256：`ef4fb9020af62226a01070fa82b3cf046dc210c8af9afd7349756117bc8b8df6`
-- Gate1 归一化 SHA256（把 `Contract-Status` 替换为 `FROZEN & APPROVED` 后的字节）：`6d66ff9dbcbd21f6c59d5f6bb568355b0593a1f94225b6aca98a1c59a5b854c5`
+- `04-contract.md` 当前文件 SHA256：`f60094d979c95264757eb2ffcc17b23baf95e77c1c3aa7c9b9ef8408728bbe7e`
+- Gate1 归一化 SHA256（把 `Contract-Status` 替换为 `FROZEN & APPROVED` 后的字节）：`38ff80b3ae1952d48dfa22572f1c8c07582f7fbd1f348fd38edb79876d6481aa`
   - 该值必须与 `loopx-flow approve contract status-next-readonly --prepare` 输出的 `contract_sha` 一致；若不一致，说明契约在冻结后被修改，必须停止并重走 Gate1。
 - 契约内容在提交后冻结；Gate1 前不改动 `04-contract.md`。Gate1 后如需变更，停止并回到人工重新审批路径。
 
@@ -49,7 +49,7 @@
 - **D6 GitHub**: 无 PR 是合法 `absent`；`gh` 失败/坏 JSON 才是 `not_verified`。
 - **D7 阶段**: 由 Git 胶囊与权威源推导，不持久化。
 - **D8 输出**: 默认文本；`--format json` 输出 `loopx_flow_status_next_v1`。
-- **D9 兼容**: 归档/未知/活跃未授权均保持 `SUCCESS` 退出码 0；Gate1 前活跃特性推荐 `loopx-flow approve contract <feature>` 并设置 `recommendation.human_gate=gate1`。
+- **D9 兼容**: 归档/未知保持 `SUCCESS` 退出码 0；Gate1 前活跃特性在其余四源可读时保持 `SUCCESS` 0，推荐 `loopx-flow approve contract <feature>` 并设置 `recommendation.human_gate=gate1`；其余任一必需源不可读则 `NOT_VERIFIED` 非 0。
   只有 Gate2 等其他人工门仍为 `NEEDS_HUMAN` 非 0。
 - **D10 零写入**: Git/HEAD/`.loopx`/Registry/Goal/Todo/Lease/Gate 前后净零；临时目录只允许 `.loopx/tmp/` 并由 trap 清理。
 

@@ -3,7 +3,7 @@
 - **Status**: DRAFT (Pending Human Approval)
 - **Feature**: `status-next-readonly`
 - **Goal**: `status-next-readonly-goal`
-- **Branch**: `feature/status-next-readonly`（基线 `aef3794`）
+- **Branch**: `feature/status-next-readonly`（基线 `ee8fea1`）
 - **产品依据**: [REQ-STATUS-NEXT-1](../../../docs/prd/loopx-workflow.md)（唯一产品正文；本胶囊不另立产品需求）
 - **关联 ADR**: [ADR-0010](../../../docs/adr/0010-command-contracts-and-execution-protocol.md)（L0/L1 命令契约、六结果语义、`status --next` 只读语义）、[ADR-0008](../../../docs/adr/0008-application-orchestration-layer.md)（应用编排层与三权威边界）、[ADR-0011](../../../docs/adr/0011-evidence-traceability-and-quality.md)（change-quality 是唯一质量裁决）、[ADR-0015](../../../docs/adr/0015-todo-managed-execution-and-capability-probe.md)（三层能力探针与受管 Todo 只读读回）
 - **历史设计**: `docs/research/2026-11-19-pstack-magpie-loopx-integration-validation.md` 的 A-5 / R-1 / M3.1；`docs/plans/2026-11-20-pstack-loopx-adr-closure-implementation-plan.md` 的 W8；`docs/research/state-evidence-boundary.md`
@@ -30,7 +30,7 @@
 
 ### D2. 结果域按流水线下一步映射，只有 SUCCESS 退 0
 
-- `SUCCESS`（0）：五权威源均可查询/解析，七段投影完整；流水线可能仍有待办，但投影本身成功（含 `Archived` / `Unknown feature`）。Gate1 前活跃特性契约未冻结/缺失也属于完整投影：`gate1_contract=absent`，推荐 `loopx-flow approve contract <feature>` 并标 `human_gate=gate1`，**退出码保持 0**。
+- `SUCCESS`（0）：五权威源均可查询/解析，七段投影完整；流水线可能仍有待办，但投影本身成功（含 `Archived` / `Unknown feature`）。Gate1 前活跃特性契约未冻结/缺失，且其余四源可读时属于完整投影：`gate1_contract=absent`，推荐 `loopx-flow approve contract <feature>` 并标 `human_gate=gate1`，**退出码保持 0**；若其余任一必需源不可读，仍按 Inv-3 输出 `NOT_VERIFIED` 非 0。
 - `NEEDS_HUMAN`（非 0）：投影完整，唯一未满足项是 Gate2 等其他人工授权；不含 Gate1 未冻结。
 - `BLOCKED`（非 0）：投影完整，但存在已核实的阻断事实（契约篡改、change-quality `ok=false`、`pr-review ready=false`、CI/冲突等）。
 - `NOT_VERIFIED`（非 0）：任一必需权威源查询失败、载荷不可解析或 `schema_version` 漂移；不得把缺失/异常当成“状态为空”。
@@ -96,7 +96,7 @@ loopx --format json pr-review --check-merge-readiness <pr>@<headRefOid> --format
 ### D9. 兼容性：归档/未知/活跃未授权均保持 0
 
 - `Archived (delivered)` 与 `Unknown feature` 是完整的终态/缺失事实投影，保持 `SUCCESS` 退出码 0（现有 `tests/unit/status-next-archive.test.js` 的归档/未知用例保持不变）。
-- 活跃特性在 Gate1 前（契约未冻结/缺失）同样保持 `SUCCESS` 退出码 0：这是 L1 只读诊断正常完成投影，等待 Gate1 用 `recommendation.human_gate=gate1` 表达，推荐 `loopx-flow approve contract <feature>`。现有 `tests/unit/status-next-archive.test.js:50` 的活跃未授权断言保持 0，不修改其退出码期望。
+- 活跃特性在 Gate1 前（契约未冻结/缺失）且其余四源可读时保持 `SUCCESS` 退出码 0（Inv-3a）：这是 L1 只读诊断正常完成投影，等待 Gate1 用 `recommendation.human_gate=gate1` 表达，推荐 `loopx-flow approve contract <feature>`。若其余任一必需源不可读，仍为 `NOT_VERIFIED` 非 0。现有 `tests/unit/status-next-archive.test.js:50` 的活跃未授权断言保持 0，不修改其退出码期望；P5 需为其注入 fake `loopx status`/registry 使四源可读。
 - 只有 Gate2 等其他人工门保持 `NEEDS_HUMAN` 非 0；Gate1 未冻结不扩面到该结果。
 
 ### D10. 零持久化写入
