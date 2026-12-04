@@ -37,7 +37,7 @@
    const GATE_TIMEOUT_DEFAULTS_MS = { typecheck: 300000, lint: 300000, build: 300000, test: 900000 };
    ```
    `test` 默认 `900000ms`（15 分钟）：相对 766.8s 的本轮实测余量 133s（约 17%），相对 604s / 586s 的历史观测余量约 296s / 314s（约 49% / 54%）；其余门禁维持 300s。机器更慢时用覆盖变量上调，不靠改代码。
-2. 支持 `AUTHENTIC_REVIEW_GATE_TIMEOUT_TEST_MS` 覆盖 `test` 预算：必须是 `<= 1800000` 的正整数；非法值 fail-closed（`[FAIL-CLOSED]` + 非 0 退出），不得静默回落到默认值。
+2. 支持 `AUTHENTIC_REVIEW_GATE_TIMEOUT_TEST_MS` 覆盖 `test` 预算：必须匹配 `/^[1-9]\d*$/` 的严格十进制正整数（先校验再 `Number()`），且 `<= 1800000`；空串、纯空白、`1e6`、`0x10`、`1_000`、`900.5`、`Infinity` 等一律 fail-closed（`[FAIL-CLOSED]` + 非 0 退出），不得静默回落到默认值。`resolveGateTimeouts()` 返回冻结对象，`gates()` 只做显式表查找，不再有 `||` 回退分支。
 3. `spawnSync` 超时（`error.code === 'ETIMEDOUT'`，`status=null`）记为 `FAILED (timeout)`，与 `FAILED (exit n)` 可区分；`[gate]` 日志打印每个门禁的实际耗时与所用预算。
 4. **超时仍然阻断**。`evidence-builder.js` 的 `parseGateOutcome` 对 `FAILED (timeout)` 仍判 `ran=true / passed=false`，矩阵行仍为 `failed` 并带失败归因。本次不做「超时 → `not_proven`」的映射变更，见第 4 节。
 
@@ -59,3 +59,15 @@
 - **PRD**：不改 `REQ-*` 正文；本决策只影响 `REQ-REVIEW-2` 的证据记录方式，不改变其要求。
 - **设计**：在 `docs/design/loopx-workflow-design.md` §8 增加一句门禁预算与超时口径。
 - **退役**：无。`authentic-review.js` 内原有的「test 单独 600s」注释随常量表替换。
+
+## 6. 运维提示：非法覆盖值在模块加载期退出
+
+`resolveGateTimeouts()` 在模块加载期执行，非法覆盖值会让任何 `require` 该模块的进程立刻以 `[FAIL-CLOSED]` 退出（`process.exit(1)`），包括单测进程和只做只读导入的脚本。这是有意的 fail-closed：配置错误必须在加载期暴露，而不是静默回落到默认预算后产出无法解释的门禁结果。
+
+排查时先确认变量未设置，或为 `1..1800000` 内的严格十进制正整数：
+
+```bash
+env | grep AUTHENTIC_REVIEW_GATE_TIMEOUT || echo "unset"
+```
+
+空串、纯空白、`1e6`、`0x10`、`1_000`、`900.5`、`Infinity` 在 shell 里都合法但被本模块判为非法；需要自定义预算时写完整十进制（如 `1200000`）。

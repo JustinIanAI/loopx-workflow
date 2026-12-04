@@ -80,33 +80,53 @@ describe('Issue #174 gate timeout budget', () => {
     }
   });
 
-  test('valid override is applied to the test gate budget', () => {
-    const dir = makeTmpDir();
-    try {
-      const mock = writeMockGateBin(dir, 'exit 0');
-      const res = runDriver({
-        AUTHENTIC_REVIEW_GATES_BIN: mock,
-        [ENV_NAME]: '1800000',
-      }, [
-        'const mod = require(process.argv[2]);',
-        "process.stdout.write(JSON.stringify(mod.gates({ noCache: true, env: process.env })));",
-      ].join('\n'));
-      assert.strictEqual(res.status, 0, res.stderr);
-      const out = JSON.parse(res.stdout);
-      assert.strictEqual(out.test, 'PASSED');
-      assert.match(res.stderr, /\[gate\] test PASSED elapsed_ms=\d+ budget_ms=1800000/);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+  test('valid overrides 1 / 1200000 / 1800000 are parsed exactly', () => {
+    const mod = require(SCRIPT);
+    for (const [raw, expected] of [['1', 1], ['1200000', 1200000], ['1800000', 1800000]]) {
+      assert.strictEqual(mod.resolveGateTimeouts({ [ENV_NAME]: raw }).test, expected, `override ${raw}`);
     }
   });
 
-  for (const bad of ['0', '-1', '1800001', 'abc', '900.5']) {
-    test(`invalid ${ENV_NAME}=${bad} fails closed instead of falling back to default`, () => {
+  for (const good of ['1200000', '1800000']) {
+    test(`valid override ${ENV_NAME}=${good} is applied unchanged to the test gate budget`, () => {
+      const dir = makeTmpDir();
+      try {
+        const mock = writeMockGateBin(dir, 'exit 0');
+        const res = runDriver({
+          AUTHENTIC_REVIEW_GATES_BIN: mock,
+          [ENV_NAME]: good,
+        }, [
+          'const mod = require(process.argv[2]);',
+          "process.stdout.write(JSON.stringify(mod.gates({ noCache: true, env: process.env })));",
+        ].join('\n'));
+        assert.strictEqual(res.status, 0, res.stderr);
+        const out = JSON.parse(res.stdout);
+        assert.strictEqual(out.test, 'PASSED');
+        assert.match(res.stderr, new RegExp(`\\[gate\\] test PASSED elapsed_ms=\\d+ budget_ms=${good}\\b`));
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+
+  // 复审 round 1 finding：`Number()` 会把这些写法静默换算成合法预算
+  // （`''`/空白 → 0 被放过或回落默认、`1e6` → 1000000、`0x10` → 16、`'  1200000  '` → 1200000）。
+  // 覆盖率值必须是严格十进制正整数，其余一律 fail-closed，不得回落默认值。
+  for (const bad of ['', '   ', '1e6', '0x10', '1_000', 'Infinity', '  1200000  ', '1200000 ', '+1200000', '1.0', '0', '-1', '1800001', 'abc', '900.5']) {
+    test(`invalid ${ENV_NAME}=${JSON.stringify(bad)} fails closed instead of falling back to default`, () => {
       const res = runDriver({ [ENV_NAME]: bad }, 'require(process.argv[2]);');
-      assert.strictEqual(res.status, 1, `expected fail-closed exit 1 for ${bad}: ${res.stderr}`);
+      assert.strictEqual(res.status, 1, `expected fail-closed exit 1 for ${JSON.stringify(bad)}: ${res.stderr}`);
       assert.match(res.stderr, /\[FAIL-CLOSED\] AUTHENTIC_REVIEW_GATE_TIMEOUT_TEST_MS/);
     });
   }
+
+  test('GATE_TIMEOUTS is frozen so a zeroed value cannot silently become the default budget', () => {
+    const mod = require(SCRIPT);
+    assert.ok(Object.isFrozen(mod.GATE_TIMEOUTS), 'GATE_TIMEOUTS must be frozen');
+    assert.ok(Object.isFrozen(mod.resolveGateTimeouts({})), 'resolveGateTimeouts() must return a frozen object');
+    assert.throws(() => { mod.GATE_TIMEOUTS.test = 0; }, TypeError);
+    assert.strictEqual(mod.GATE_TIMEOUTS.test, 900000);
+  });
 
   test('FAILED (timeout) stays a blocking failed row in the validation matrix', () => {
     const { buildValidationMatrix } = require(EVIDENCE_BUILDER);
