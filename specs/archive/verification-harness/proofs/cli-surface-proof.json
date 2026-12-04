@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-04T12:48:55.231Z",
-  "scope_fingerprint": "1c27d49dd6d821ee4f0a6c43a013cf858eed12a17689ecfa5e2938e9fac354c4",
-  "bound_head": "94ee0f116240dde8f6134e690ed604bcc2dab730",
-  "bound_tree": "c7efeb3fb7bf7a8dd43f2ea68082d6cd8c9f0def",
+  "generated_at": "2026-12-04T19:19:44.971Z",
+  "scope_fingerprint": "fca48a51e37f4d7f5e47c6ca486f00e378d0dddc05f055a6ca98496cd27cf0f8",
+  "bound_head": "cd1eb14387cfbb996a546a838a329eadf625005c",
+  "bound_tree": "ab6da35dc0b80a6bf299a765ce79b4b839dedaf5",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -146,7 +146,7 @@
     {
       "path": "skills/code-review/scripts/authentic-review.js",
       "mode": "100644",
-      "blob": "70eb30623c0a423c0deacccfe520360893a33f24"
+      "blob": "9f714fdd085664af6b0beb829dd5a0add8264d69"
     },
     {
       "path": "skills/code-review/scripts/evidence-builder.js",
@@ -242,6 +242,11 @@
       "path": "tests/unit/authentic-review-evidence.test.js",
       "mode": "100644",
       "blob": "714332c4c62dd8b81da8f7962e4afa7c099336d2"
+    },
+    {
+      "path": "tests/unit/authentic-review-gate-timeout.test.js",
+      "mode": "100644",
+      "blob": "deb2ac233c388319d783c1892dca0bf414579242"
     },
     {
       "path": "tests/unit/authentic-review-pipeline.test.js",
@@ -635,7 +640,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-u5B7zK",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-NbWKpD",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
