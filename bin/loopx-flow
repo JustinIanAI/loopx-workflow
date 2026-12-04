@@ -4111,11 +4111,12 @@ cmd_status_next() {
         cq_out="$(read_loopx_json change-quality.verify change-quality verify --goal-id "$goal_id" --repo-path "$PROJECT_ROOT" --format json 2>/dev/null)" || cq_rc=$?
         local branch_name
         branch_name="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
-        # `gh` 首次 API 调用会写 XDG state 的 device-id；把 HOME 派生状态重定向到 .loopx/tmp
-        # 下的临时目录，避免只读投影污染调用者 HOME（零写入不变量），随后由 .loopx/tmp 净零清理删除。
+        # `gh` 首次 API 调用会写 XDG state 的 device-id；把该状态重定向到 .loopx/tmp 下的临时目录，
+        # 避免只读投影污染调用者 HOME（零写入不变量），随后由 .loopx/tmp 净零清理删除。
+        # 只重定向 XDG_STATE_HOME，不覆盖 GH_CONFIG_DIR，以免丢掉 gh 既有认证。
         local gh_state_dir="$LOOPX_TMP_DIR/.status-next-gh-state.$$"
         mkdir -p "$gh_state_dir" 2>/dev/null || true
-        gh_out="$(XDG_STATE_HOME="$gh_state_dir" GH_CONFIG_DIR="$gh_state_dir/config" gh pr list --head "$branch_name" --state all --limit 1 --json number,state,isDraft,url,headRefOid,reviewDecision,mergeable 2>/dev/null)" || gh_rc=$?
+        gh_out="$(XDG_STATE_HOME="$gh_state_dir" gh pr list --head "$branch_name" --state all --limit 1 --json number,state,isDraft,url,headRefOid,reviewDecision,mergeable 2>/dev/null)" || gh_rc=$?
         pr_number="$(printf '%s' "$gh_out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s);const p=Array.isArray(a)?a[0]:a;process.stdout.write(p&&p.number?String(p.number):"")}catch(e){}})' 2>/dev/null)"
         pr_head="$(printf '%s' "$gh_out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s);const p=Array.isArray(a)?a[0]:a;process.stdout.write(p&&p.headRefOid?String(p.headRefOid):"")}catch(e){}})' 2>/dev/null)"
         if [[ -n "$pr_number" && -n "$pr_head" ]]; then
