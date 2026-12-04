@@ -1,6 +1,6 @@
 # Feature Contract & Tasks: status-next-readonly
 
-- **Contract-Status**: DRAFT (Pending Approval)
+- **Contract-Status**: FROZEN & APPROVED
 - **Feature**: `status-next-readonly`
 - **Feature Branch**: `feature/status-next-readonly`（基线 `ee8fea1`）
 - **LoopX Goal**: `status-next-readonly-goal`

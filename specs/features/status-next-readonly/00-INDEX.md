@@ -3,8 +3,8 @@
 - **Feature**: `status-next-readonly`
 - **Branch**: `feature/status-next-readonly`（基线 `ee8fea1`）
 - **LoopX Goal**: `status-next-readonly-goal`
-- **Current Status**: `STAGE 1-4 COMPLETE / GATE1 PENDING`
-- **Contract Status**: `DRAFT (Pending Approval)`（内容已冻结；Gate1 后由命令写入批准落款）
+- **Current Status**: APPROVED (Stage 5 TDD Ready)
+- **Contract Status**: FROZEN & APPROVED
 - **Product Basis**: [`REQ-STATUS-NEXT-1`](../../../docs/prd/loopx-workflow.md)
 - **Design Basis**: [ADR-0010](../../../docs/adr/0010-command-contracts-and-execution-protocol.md)、[ADR-0008](../../../docs/adr/0008-application-orchestration-layer.md)、[ADR-0011](../../../docs/adr/0011-evidence-traceability-and-quality.md)、[ADR-0015](../../../docs/adr/0015-todo-managed-execution-and-capability-probe.md)
 - **ADR**: 无新增 ADR（普通 Feature 重构，行为由既有 REQ/ADR 裁决）
@@ -34,8 +34,8 @@
 
 ## 3. 契约冻结摘要
 
-- `04-contract.md` 当前文件 SHA256：`f60094d979c95264757eb2ffcc17b23baf95e77c1c3aa7c9b9ef8408728bbe7e`
-- Gate1 归一化 SHA256（把 `Contract-Status` 替换为 `FROZEN & APPROVED` 后的字节）：`38ff80b3ae1952d48dfa22572f1c8c07582f7fbd1f348fd38edb79876d6481aa`
+- `04-contract.md` 当前文件 SHA256（Gate1 冻结后）：`38ff80b3ae1952d48dfa22572f1c8c07582f7fbd1f348fd38edb79876d6481aa`
+- Gate1 归一化 SHA256（`Contract-Status` 为 `FROZEN & APPROVED` 的字节）：`38ff80b3ae1952d48dfa22572f1c8c07582f7fbd1f348fd38edb79876d6481aa`
   - 该值必须与 `loopx-flow approve contract status-next-readonly --prepare` 输出的 `contract_sha` 一致；若不一致，说明契约在冻结后被修改，必须停止并重走 Gate1。
 - 契约内容在提交后冻结；Gate1 前不改动 `04-contract.md`。Gate1 后如需变更，停止并回到人工重新审批路径。
 
