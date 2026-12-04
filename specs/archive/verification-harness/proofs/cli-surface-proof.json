@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-04T12:41:56.803Z",
-  "scope_fingerprint": "0706dbcc2b8ad7949fb24aa571dcff4b6aaf642ac8c81880f8f05ce6561b030f",
-  "bound_head": "864a7413fa3a60ed05eef70183831f3b994bff0a",
-  "bound_tree": "be5b4fa4ca2755c0d301b8616dcf22f627440cb5",
+  "generated_at": "2026-12-04T12:48:55.231Z",
+  "scope_fingerprint": "1c27d49dd6d821ee4f0a6c43a013cf858eed12a17689ecfa5e2938e9fac354c4",
+  "bound_head": "94ee0f116240dde8f6134e690ed604bcc2dab730",
+  "bound_tree": "c7efeb3fb7bf7a8dd43f2ea68082d6cd8c9f0def",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -186,7 +186,7 @@
     {
       "path": "skills/verification-harness/scripts/prove-cli-surface.js",
       "mode": "100755",
-      "blob": "90bc8c3184924dca0a14242283361f77072fccfd"
+      "blob": "318da60cf2995c56940392cc10261fce89bbd6af"
     },
     {
       "path": "specs/archive/.gitkeep",
@@ -635,7 +635,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-zsri3C",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-u5B7zK",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
