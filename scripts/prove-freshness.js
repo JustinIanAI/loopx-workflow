@@ -32,7 +32,7 @@
  * schema and its absence is fail-closed (it would remove every PR-time
  * cross-check); `bound_tree` MAY be absent and its absence alone never reddens a
  * verdict — the authority for the recorded scope is `scope_manifest`. This matches
- * the `test 7` criterion and the skill docs (TRE-192 P3-2, option b).
+ * the `test 7` criterion and the skill docs (PR #147 复审 P3-2, option b).
  *
  * Exit codes (fail-closed contract):
  *   0  FRESH       two independently recomputed fingerprints are identical

@@ -24,7 +24,7 @@
 #                 "Four Gates" + "Proof Freshness", strict); 不得要求 >=1 approving review
 #   两者共同: enforce_admins=true, allow_force_pushes=false, allow_deletions=false
 #
-# required status checks 分工 (TRE-174 D5, drift detection per TRE-192 P3-0):
+# required status checks 分工 (PR #147 前序门禁加固 D5, drift detection per PR #147 复审 P3-0):
 #   - "Four Gates"    : 必需检查, --check 强制判定 (语义零改动), --apply 始终写入。
 #   - "Proof Freshness": --apply 始终连同 "Four Gates" 写入。它是否**应当**为 required
 #                        取决于仓库是否已引入产出该 check run 的 workflow:
@@ -155,7 +155,7 @@ case "$MODE" in
 esac
 
 # ---------------------------------------------------------------------------
-# "Proof Freshness" required 状态的收敛检测 (TRE-192 P3-0)
+# "Proof Freshness" required 状态的收敛检测 (PR #147 复审 P3-0)
 # 只有当检出的树已携带产出该 check run 的 workflow 文件时才要求它:
 #   - 合入前 (文件不存在): 不要求, 避免对永不产出 check run 的仓库误报;
 #   - 合入后 (文件存在):   要求, 任何人把 context 摘掉都会被 --check 检出。
@@ -263,7 +263,7 @@ if ((parseFailed || !protection || typeof protection !== "object" || Array.isArr
     if (requiredStatusChecks.strict !== true && !rulesetStrict) reasons.push("status_check_not_strict");
   }
 
-  // Drift detection (TRE-192 P3-0): once the repository carries the workflow that
+  // Drift detection (PR #147 复审 P3-0): once the repository carries the workflow that
   // produces the "Proof Freshness" check run, dropping that context from the
   // required set is a real regression. Before the workflow exists it is not
   // required, so a pre-merge main never reports a false failure.

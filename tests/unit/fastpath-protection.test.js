@@ -262,7 +262,7 @@ esac
   });
 });
 
-// TRE-192 P3-0: `--check` must detect drift of the `Proof Freshness` required
+// PR #147 复审 P3-0: `--check` must detect drift of the `Proof Freshness` required
 // context once the workflow that produces it is part of the checked tree. Before
 // that workflow exists (pre-merge main) requiring it would only create永久
 // pending PRs, so absence of the workflow keeps the legacy `Four Gates` baseline.
