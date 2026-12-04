@@ -314,7 +314,7 @@ test('2. SKILL.md, loopx-adaptation.md & Feature Map enforce 5-dim model, 4 H2s,
   assert.match(adaptationMd, /04-contract\.md/, 'loopx-adaptation.md must map to 04-contract.md');
   assert.match(adaptationMd, /05-evidence\.md/, 'loopx-adaptation.md must map to 05-evidence.md');
 
-  // TRE-192 P3-3: the additive Proof evidence fields must be documented in the
+  // PR #147 复审 P3-3: the additive Proof evidence fields must be documented in the
   // non-frozen skill artifacts (the frozen 04-contract.md bytes are not re-signed
   // for a field-list clarification), with a pointer to the governing ADR.
   for (const [label, text] of [['SKILL.md', skillMd], ['loopx-adaptation.md', adaptationMd]]) {
@@ -1337,7 +1337,7 @@ test('20. F1 regression: squash-merged Proof is judged from scope_manifest alone
   assert.strictEqual(restoredRun.status, 0, `restored Proof must be fresh again (status=${restoredRun.status})`);
 });
 
-// P3-4 (TRE-192): a clean committed tree is the ONLY input `prove:freshness` may
+// P3-4 (PR #147 复审): a clean committed tree is the ONLY input `prove:freshness` may
 // call FRESH. An uncommitted source-scope edit means the developer is about to
 // deliver something the committed Proof never described, so the local verdict
 // must fail (exit 1, `[DIRTY]`) instead of returning a false green that lets the

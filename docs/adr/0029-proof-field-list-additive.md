@@ -3,12 +3,12 @@
 - **状态**：Accepted
 - **日期**：2026-12-02
 - **接受**：JustinIanAI，2026-12-04（Gate2 授权评论待绑定最终 head）
-- **关联**：[ADR-0011](0011-evidence-traceability-and-quality.md)、[ADR-0009](0009-specification-authorization.md)、`REQ-EVIDENCE-FRESH-1`、TRE-192 P3-3
+- **关联**：[ADR-0011](0011-evidence-traceability-and-quality.md)、[ADR-0009](0009-specification-authorization.md)、`REQ-EVIDENCE-FRESH-1`、PR #147 复审 P3-3
 
 ## 背景
 
 `specs/archive/verification-harness/04-contract.md §1` 的 `VerificationHarnessProofV1`
-接口是 W5 首批交付时冻结的 v1 字段基线。此后 TRE-185 为实现 squash 合入后仍可复算的
+接口是 W5 首批交付时冻结的 v1 字段基线。此后为支持 squash 合入后仍可复算的
 证据绑定，在 Proof 中新增了 `bound_head`、`bound_tree`、`scope_manifest`、
 `scope_manifest_schema` 四个字段（`scope_fingerprint` 与 `contract_revision` 的语义
 未变）。
@@ -18,7 +18,7 @@
 「Proof 违反契约」。把契约字段清单视为**穷举 schema** 会带来两种坏结果：
 
 1. 每个纯增量的证据字段都要走 `approve contract` 重签 + 同轮重跑 Prove，而归档胶囊
-   的 Gate1 通道本身尚待补齐（TRE-193），极易触发主干永久红的死锁；
+   的 Gate1 通道本身尚待补齐（归档胶囊 Gate1 通道缺口），极易触发主干永久红的死锁；
 2. 或者反过来，把契约当成「可以随手改的文档」，削弱 Gate1 的冻结意义。
 
 两种结果都不可接受，因此需要一条明确的解释规则，而不是改契约字节。
@@ -55,7 +55,7 @@
 ## 否决
 
 - **为新字段改冻结契约字节并重签 Gate1**：字段是纯增量，重签只会制造轮次成本，且
-  在归档胶囊 Gate1 通道补齐前会形成死锁（TRE-193）。
+  在归档胶囊 Gate1 通道补齐前会形成死锁（归档胶囊 Gate1 通道缺口）。
 - **把契约字段清单当作穷举 schema**：任何证据元数据增量都被判违约，结论与
   ADR-0011 决策 5 的实际演进冲突。
 - **在契约之外的第三处再写一份「权威字段清单」**：产生第二事实源。字段参考表只做
@@ -72,4 +72,4 @@
 - 不改变 `scope_fingerprint` 的 pathspec、空树基线或取值。
 - 不改变 `test 7`（自洽阻断 + `contract_revision` hard red）与
   `prove:freshness`（交付期强制 + 定时巡检）的判据分工。
-- 不为归档胶囊新增第二条 Gate1 授权通道；那是 TRE-193 的范围。
+- 不为归档胶囊新增第二条 Gate1 授权通道；那属于归档胶囊 Gate1 通道补齐的范围。

@@ -175,7 +175,7 @@ delivery:
 #### Proof field reference (contract §1 list plus additive evidence fields)
 
 `04-contract.md §1` lists the v1 field set; it is **not** an exhaustive schema.
-The durable freshness binding added by TRE-185 records additive fields that do not
+The durable freshness binding added by the PR #147 scope_manifest binding records additive fields that do not
 change any contract byte and therefore do not require re-signing the frozen
 contract (rule: [ADR-0029](../../docs/adr/0029-proof-field-list-additive.md)):
 
