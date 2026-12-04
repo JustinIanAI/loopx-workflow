@@ -766,13 +766,7 @@ test('非 fix/issue-* 分支的 R1 标记但缺 loopx-meta → 合入前必须�
 
 test('set -u 下无参调用 status --next / release-approve 不会报 unbound variable', () => {
   const root = path.resolve(__dirname, '../..');
-  // 无参 status --next 会从当前分支解析 feature；在非 feature/ 分支的沙箱里运行，
-  // 既保留“无参 + set -u”的原意，又避免在真实仓库分支上触发五权威源只读采集。
-  const sandbox = h.makeSandbox('adr-0012-status-next-noargs-');
-  let r1;
-  try {
-    r1 = h.run(sandbox, ['status', '--next']);
-  } finally { h.cleanup(sandbox); }
+  const r1 = h.run(root, ['status', '--next']);
   assert.doesNotMatch(r1.stderr, /unbound variable/i);
   const r2 = h.run(root, ['release-approve']);
   assert.strictEqual(r2.status, 1);

@@ -67,6 +67,8 @@ function setup(opts = {}) {
   ].join('\n');
 
   h.mockLoopx(dir, loopx);
+  // 预建 mock 调用日志，避免零写入用例把它当作被测命令的新增写文件（它是夹具产物）。
+  fs.writeFileSync(path.join(dir, 'loopx-calls.log'), '');
   h.mockGh(dir, [
     'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "owner"; exit 0; fi',
     'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',

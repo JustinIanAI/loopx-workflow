@@ -28,7 +28,7 @@ function makeSandbox(prefix = 'm0-sandbox-') {
   fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/review-governance.js'), path.join(dir, 'lib/review-governance.js'));
   fs.writeFileSync(path.join(dir, 'README.md'), '# sandbox\n');
   // 替身 CLI 与 HOME 是测试夹具，不属于被测工作区；check 现在要求工作区干净。
-  fs.writeFileSync(path.join(dir, '.gitignore'), '.loopx/\n.mockbin/\n.home/\nloopx-calls.log\n');
+  fs.writeFileSync(path.join(dir, '.gitignore'), '.loopx/\n.mockbin/\n.home/\n');
   fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
   execSync('git init -q && git config user.email sandbox@example.com && git config user.name sandbox && git add -A && git commit -qm sandbox-init', { cwd: dir, stdio: 'ignore' });
   return dir;
