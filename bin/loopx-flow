@@ -4963,14 +4963,25 @@ cmd_merge() {
                                     failed=1
                                     step_names+=("push"); step_states+=("failed"); step_details+=("archive branch commit failed")
                                 elif (cd "$PROJECT_ROOT" && git push -f -u origin "$archive_branch" >/dev/null 2>&1); then
-                                    archive_pr_url="$(cd "$PROJECT_ROOT" && gh pr create --base "$base_branch" --head "$archive_branch" --title "chore($feature): archive capsule after merge" --body "Automated capsule archival after PR #$pr_id squash merge." 2>/dev/null || true)"
+                                    local existing_archive_pr="" archive_pr_query_ok="true"
+                                    existing_archive_pr="$(cd "$PROJECT_ROOT" && gh pr list --head "$archive_branch" --state open --json url --jq '.[0].url // ""' 2>/dev/null)" || archive_pr_query_ok="false"
                                     (cd "$PROJECT_ROOT" && git checkout "$base_branch" >/dev/null 2>&1 && git reset --hard "origin/$base_branch" >/dev/null 2>&1 || true)
-                                    if [[ -n "$archive_pr_url" ]]; then
-                                        step_names+=("push"); step_states+=("pr_created"); step_details+=("$archive_pr_url")
-                                        echo -e "    ${YELLOW}[i] 远端 $base_branch 受保护拦截直推，已创建归档 PR: $archive_pr_url${NC}"
-                                    else
+                                    if [[ "$archive_pr_query_ok" != "true" ]]; then
                                         failed=1
-                                        step_names+=("push"); step_states+=("failed"); step_details+=("archive PR create failed")
+                                        step_names+=("push"); step_states+=("failed"); step_details+=("archive PR query failed")
+                                    elif [[ -n "$existing_archive_pr" ]]; then
+                                        # 重跑补偿：归档分支与 PR 已在上一轮产出，复用既有 PR，不再 create。
+                                        step_names+=("push"); step_states+=("pr_reused"); step_details+=("$existing_archive_pr")
+                                        echo -e "    ${YELLOW}[i] 归档 PR 已存在，复用: $existing_archive_pr${NC}"
+                                    else
+                                        archive_pr_url="$(cd "$PROJECT_ROOT" && gh pr create --base "$base_branch" --head "$archive_branch" --title "chore($feature): archive capsule after merge" --body "Automated capsule archival after PR #$pr_id squash merge." 2>/dev/null || true)"
+                                        if [[ -n "$archive_pr_url" ]]; then
+                                            step_names+=("push"); step_states+=("pr_created"); step_details+=("$archive_pr_url")
+                                            echo -e "    ${YELLOW}[i] 远端 $base_branch 受保护拦截直推，已创建归档 PR: $archive_pr_url${NC}"
+                                        else
+                                            failed=1
+                                            step_names+=("push"); step_states+=("failed"); step_details+=("archive PR create failed")
+                                        fi
                                     fi
                                 else
                                     (cd "$PROJECT_ROOT" && git checkout "$base_branch" >/dev/null 2>&1 && git reset --hard "origin/$base_branch" >/dev/null 2>&1 || true)

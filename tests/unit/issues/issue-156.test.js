@@ -35,6 +35,7 @@ function buildRepo(feature, hookMode) {
   const work = path.join(root, 'work');
   const mockBin = path.join(root, 'mockbin');
   const prLog = path.join(root, 'pr-create.log');
+  const prState = path.join(root, 'pr-state.txt');
 
   execSync(`git init --bare -q -b main "${remote}"`);
   execSync(`git clone -q "${remote}" "${seed}"`);
@@ -85,8 +86,13 @@ if [[ "$1" == "pr" && "$2" == "view" ]]; then
   fi
   echo "${HEAD_SHA}"; exit 0
 fi
+if [[ "$1" == "pr" && "$2" == "list" ]]; then
+  if [[ -s "\${PR_STATE_FILE}" ]]; then sed -n '1p' "\${PR_STATE_FILE}"; fi
+  exit 0
+fi
 if [[ "$1" == "pr" && "$2" == "create" ]]; then
   echo "$*" >> "\${PR_LOG}"
+  echo "https://github.com/owner/repo/pull/999" >> "\${PR_STATE_FILE}"
   echo "https://github.com/owner/repo/pull/999"
   exit 0
 fi
@@ -97,14 +103,20 @@ ${HELP_PRELUDE}
 exit 0
 `, { mode: 0o755 });
 
-  return { root, remote, work, mockBin, prLog };
+  return { root, remote, work, mockBin, prLog, prState };
 }
 
 function runMerge(ctx, feature, envExtra = {}) {
   return spawnSync(path.join(ctx.work, 'bin/loopx-flow'), ['merge', '88', feature], {
     cwd: ctx.work,
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${ctx.mockBin}:${process.env.PATH}`, PR_LOG: ctx.prLog, ...envExtra },
+    env: {
+      ...process.env,
+      PATH: `${ctx.mockBin}:${process.env.PATH}`,
+      PR_LOG: ctx.prLog,
+      PR_STATE_FILE: ctx.prState,
+      ...envExtra,
+    },
     timeout: 60000,
   });
 }
@@ -200,6 +212,27 @@ test('4. 归档分支提交也失败时 fail-closed 非 0 且不建 PR', () => {
     assert.match(r.stdout, /push: failed \(archive branch commit failed\)/);
     assert.match(r.stdout + r.stderr, /未闭环/);
     assert.strictEqual(fs.existsSync(ctx.prLog), false, '失败路径不得创建归档 PR');
+  } finally {
+    fs.rmSync(ctx.root, { recursive: true, force: true });
+  }
+});
+
+test('5. 归档 PR 已存在时 fallback 重跑复用，不重复创建也不报 already exists', () => {
+  const feature = 'issue156-pr-reuse';
+  const ctx = buildRepo(feature, 'main');
+  try {
+    const first = runMerge(ctx, feature);
+    assert.strictEqual(first.status, 0, first.stdout + first.stderr);
+    assert.match(first.stdout, /push: pr_created/);
+    assert.strictEqual(fs.readFileSync(ctx.prLog, 'utf8').trim().split('\n').length, 1);
+
+    const second = runMerge(ctx, feature);
+    assert.strictEqual(second.status, 0, second.stdout + second.stderr);
+    assert.match(second.stdout, /push: pr_reused/);
+    assert.match(second.stdout, /归档 PR 已存在，复用/);
+    assert.doesNotMatch(second.stdout + second.stderr, /already exists|push failed/);
+    assert.strictEqual(fs.readFileSync(ctx.prLog, 'utf8').trim().split('\n').length, 1,
+      '第二次必须复用既有 PR，不得再次调用 gh pr create');
   } finally {
     fs.rmSync(ctx.root, { recursive: true, force: true });
   }
