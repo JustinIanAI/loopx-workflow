@@ -290,6 +290,7 @@ AGENTS 管线 B 的规程必须在 `REQ-ISSUE-PIPELINE-1` 内执行，不能把 
 - 审查者使用本机默认模型的 CLI（主路径是 `codex exec`，不在编排器里写死型号）。CLI 不存在、执行失败、输出缺 `review_body` / verdict / declaration，均 `NOT_VERIFIED`。
 - 代码类变更要在「具体改动」下有 `### 关键代码讲解`。
 - 仅当原生 `check-result` 的 `ok === true` 才发布。
+- **门禁预算与超时可辨认性 (ADR-0031)**：四门禁单命令预算 `typecheck` / `lint` / `build` 各 300s、`test` 900s；`AUTHENTIC_REVIEW_GATE_TIMEOUT_TEST_MS` 可覆盖 `test` 预算（正整数，`<= 1800000`，非法值 fail-closed）。`spawnSync` 超时记 `FAILED (timeout)` 并在 `[gate]` 日志打印实际耗时与预算；该值仍映射为失败并阻断，不得当作通过或未验证。
 - PR 准入遵循 LoopX「结果锚定 + 证据核验 + 边界声明」三判据：核验可观察的 `before -> after`、逐条标注 `implemented`/`deferred`/`out_of_scope`/`not_met`（杜绝 `not_met`）及增量 PR 的剩余 gap / 下一 owner / 独立可测性；禁止以代码行数（LOC）评判质量或拒绝有效 PR，禁止要求仅为减小行数而切碎代码；测试文件超过 500 行的提醒仅作人工 Review Prompt，绝非自动阻断门禁。
 - 复审：上轮 findings 必须逐条判定 `fixed` / `reproducible` / `obsolete`，并在 `check-result` **之前**进入 `review_body`；`reproducible` 未清时 verdict 上限 `REQUEST_CHANGES`。
 - 审查者 CLI 缺失时不得隐式改用另一个 CLI；只有显式 `--agent-bin` / `--cross-validate` 才换审查者。Reviewer 行与证据必须记录实际使用的模型。

@@ -77,6 +77,32 @@ if (!_budgetValid) {
 }
 const REVIEW_CACHE_SCHEMA_V1 = 'loopx_flow_review_cache_v1';
 
+// ADR-0031 / Issue #174：四门禁单命令预算。本仓库 `npm run test` 实测约 586–604s，
+// 原先 test 的 600s 预算贴住上沿，波动即超时并被记成假失败。test 单独放宽到 900s
+// （约 33% 余量），其余门禁维持 300s。可用 AUTHENTIC_REVIEW_GATE_TIMEOUT_TEST_MS 覆盖
+// （正整数、<= 1800000，非法值 fail-closed）。超时记 `FAILED (timeout)`：仍阻断，
+// 但与 `FAILED (exit n)` 可区分；不放宽任何断言或用例。
+const GATE_TIMEOUT_DEFAULTS_MS = Object.freeze({ typecheck: 300000, lint: 300000, build: 300000, test: 900000 });
+const GATE_TIMEOUT_MAX_MS = 1800000;
+const GATE_TIMEOUT_ENV_NAMES = Object.freeze({ test: 'AUTHENTIC_REVIEW_GATE_TIMEOUT_TEST_MS' });
+
+function resolveGateTimeouts(env = process.env) {
+  const out = { ...GATE_TIMEOUT_DEFAULTS_MS };
+  for (const [gate, name] of Object.entries(GATE_TIMEOUT_ENV_NAMES)) {
+    const raw = env[name];
+    if (raw === undefined || raw === '') continue;
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed) || parsed <= 0 || parsed > GATE_TIMEOUT_MAX_MS) {
+      console.error(`[-] [FAIL-CLOSED] ${name} 必须是 >0 且 <= ${GATE_TIMEOUT_MAX_MS} 的有限整数（当前值: ${raw}）。`);
+      process.exit(1);
+    }
+    out[gate] = parsed;
+  }
+  return out;
+}
+
+const GATE_TIMEOUTS = resolveGateTimeouts();
+
 // ADR-0017：阶段重试总预算上限。单次预算 × 最大重试次数会让最长等待放大到 3×（默认 30 分钟）。
 // 默认只允许「首轮 + 至多一轮完整重试」；仍可通过 REVIEW_RETRY_BUDGET_MS 显式放宽，非法值 Fail-Closed。
 const _retryBudgetRaw = process.env.REVIEW_RETRY_BUDGET_MS;
@@ -1137,10 +1163,16 @@ function gates(opts = {}) {
   const out = {};
   const gateEnv = isolatedGateEnv(opts.env || process.env);
   for (const g of names) {
-    // `npm test` 在本仓库已稳定超过 5 分钟；test 门禁单独放宽到 10 分钟，
-    // 其余门禁维持 5 分钟。超时会被记录为 exit null（假失败），不能作为证据。
-    const r = sh(bin, ['run', g], g === 'test' ? 600000 : 300000, gateEnv);
-    out[g] = r.status === 0 ? 'PASSED' : `FAILED (exit ${r.status})`;
+    // test 预算来自 GATE_TIMEOUTS（默认 900s，ADR-0031）。超时与断言失败在记录上可区分：
+    // `spawnSync` 超时 status=null 且 error.code=ETIMEDOUT，记 `FAILED (timeout)`；
+    // 其余非 0 退出记 `FAILED (exit n)`。两者都阻断（映射语义不变）。
+    const budgetMs = GATE_TIMEOUTS[g] || GATE_TIMEOUT_DEFAULTS_MS[g] || 300000;
+    const startedMs = Date.now();
+    const r = sh(bin, ['run', g], budgetMs, gateEnv);
+    const elapsedMs = Date.now() - startedMs;
+    const timedOut = Boolean(r.error && r.error.code === 'ETIMEDOUT');
+    out[g] = r.status === 0 ? 'PASSED' : (timedOut ? 'FAILED (timeout)' : `FAILED (exit ${r.status})`);
+    console.error(`[gate] ${g} ${out[g]} elapsed_ms=${elapsedMs} budget_ms=${budgetMs}`);
   }
   if (!opts.noCache) GATES_CACHE = out;
   return out;
@@ -2922,6 +2954,9 @@ module.exports = {
   TIMEOUT_MS,
   MAX_TIMEOUT_MS,
   BUDGET_MS,
+  GATE_TIMEOUTS,
+  GATE_TIMEOUT_MAX_MS,
+  resolveGateTimeouts,
   reviewAgentArgs,
   materializeReviewSandbox,
   formatArtifactManifest,

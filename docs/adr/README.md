@@ -49,3 +49,4 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 | 0016 | [0016-todo-sync-and-write-scope-boundary.md](0016-todo-sync-and-write-scope-boundary.md) | 独立 todo sync 与双层写范围边界 | Accepted |
 | 0017 | [0017-review-pipeline-reliability.md](0017-review-pipeline-reliability.md) | 审查管线可靠性、复用边界与原生能力消费 | Proposed |
 | 0028 | [0028-async-review-execution.md](0028-async-review-execution.md) | 审查管线异步执行（后台作业、状态机、完成标记） | Accepted |
+| 0031 | [0031-review-gate-timeout-budget.md](0031-review-gate-timeout-budget.md) | 审查四门禁单命令超时预算与超时可辨认性 | Proposed |
