@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-02T06:51:22.030Z",
-  "scope_fingerprint": "b3eb46f00253e2e1037cf2037fec3ba3f4e4854a6b8f4688ea92321e7676c2ca",
-  "bound_head": "eaa75b87c2e70abcd7384b0bf69d011adcb735ce",
-  "bound_tree": "5bee52fd5b05df0167a5be7c5b6cee94e32c943e",
+  "generated_at": "2026-12-04T10:10:41.074Z",
+  "scope_fingerprint": "61e6ead423535a99d1f981c662bfb69fac5b45273d99d66543116f199ee098cd",
+  "bound_head": "38eeba2cd40196ca85088a702e302819896d9900",
+  "bound_tree": "10c021988d3820e2e5c892b7e7df304d628ee195",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,17 +31,17 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "0d404c2c2667a408d297e7fa21c628ca7ec735ba"
+      "blob": "e5265c0782d406d90f593c52136f772a6c23506b"
     },
     {
       "path": "lib/capability-probe.js",
       "mode": "100644",
-      "blob": "53011247c3de80cd498f48bb3877202ee27d26cf"
+      "blob": "330e9421c9feea9fd0aea561db37d34294b2dbc5"
     },
     {
       "path": "lib/paths.js",
       "mode": "100644",
-      "blob": "640a72b8021565db6e1aeb6ceb31237d771d8a66"
+      "blob": "6485906e63137f3da8eb1b4338fbc1ad993993ea"
     },
     {
       "path": "lib/paths.sh",
@@ -51,7 +51,12 @@
     {
       "path": "lib/review-governance.js",
       "mode": "100644",
-      "blob": "53fb7078a500a4651559fadc9f9f8d083fe58dee"
+      "blob": "cd7cd97980e3307013ce86e196cac99357a6a882"
+    },
+    {
+      "path": "lib/todo-sync.js",
+      "mode": "100644",
+      "blob": "6dfd5fb7be1500dfc84d0a961de2a0fc5aacfcb4"
     },
     {
       "path": "loopx-workflow.config.json",
@@ -131,7 +136,7 @@
     {
       "path": "skills/code-review/scripts/authentic-review.js",
       "mode": "100644",
-      "blob": "d68cc6f113582bdf733bf338bbf92bd744a3df73"
+      "blob": "70eb30623c0a423c0deacccfe520360893a33f24"
     },
     {
       "path": "skills/code-review/scripts/evidence-builder.js",
@@ -184,6 +189,21 @@
       "blob": "0d30d58ad6892d79f8a417e9b4bdfaeb77bc53a4"
     },
     {
+      "path": "tests/fixtures/goal-acceptance/verify-executed-failed.json",
+      "mode": "100644",
+      "blob": "e0df577f00e721814121e3fa8c8625550cae81ff"
+    },
+    {
+      "path": "tests/fixtures/goal-acceptance/verify-executed-passed.json",
+      "mode": "100644",
+      "blob": "ce71bf446e7da56e52ac15c33b74a061020ff6f6"
+    },
+    {
+      "path": "tests/fixtures/goal-acceptance/verify-planned.json",
+      "mode": "100644",
+      "blob": "100e7de862ac9e971e5c35aebcfd9b2681462692"
+    },
+    {
       "path": "tests/research/adr-0009-reference.js",
       "mode": "100644",
       "blob": "ce709b48dd255d8dcc17a56180dab53963ea7fb4"
@@ -201,7 +221,7 @@
     {
       "path": "tests/unit/adr-0012-gate2.test.js",
       "mode": "100644",
-      "blob": "fd6564fbfdf95419f5b89d69b6d1105cd41bcfea"
+      "blob": "39ffa0e7b17c4b460705458213dcb2615e546023"
     },
     {
       "path": "tests/unit/authentic-review-evidence.test.js",
@@ -211,7 +231,7 @@
     {
       "path": "tests/unit/authentic-review-pipeline.test.js",
       "mode": "100644",
-      "blob": "19ad3e32d005ee59f6e51cb1edfa846ff96442c3"
+      "blob": "6d83900232a47f350949d597ad3fbbd481df26a5"
     },
     {
       "path": "tests/unit/baseline-hygiene-guards.test.js",
@@ -226,7 +246,7 @@
     {
       "path": "tests/unit/capability-probe.test.js",
       "mode": "100644",
-      "blob": "7bfd90cf4bec35b53d34a9b0d4292b1323e4adb4"
+      "blob": "9966477829719420b54358e8d171a6914359506c"
     },
     {
       "path": "tests/unit/change-quality-baseline.test.js",
@@ -316,7 +336,7 @@
     {
       "path": "tests/unit/helpers/capability-stub.js",
       "mode": "100644",
-      "blob": "c29f378dfa460227e7f5bb81b062cc7216724ff2"
+      "blob": "327636f732ae7da6390c81827338983a24c54cf3"
     },
     {
       "path": "tests/unit/helpers/hermetic-repo.js",
@@ -337,6 +357,11 @@
       "path": "tests/unit/ingest-gate-results.test.js",
       "mode": "100644",
       "blob": "f5c9e3659751fa5be397d7e109ebb26693734da6"
+    },
+    {
+      "path": "tests/unit/integrate-configure.test.js",
+      "mode": "100644",
+      "blob": "fbb35559ac4b4e7212deec46d05048b9931fe0db"
     },
     {
       "path": "tests/unit/issue-check-inference.test.js",
@@ -374,6 +399,11 @@
       "blob": "7b901835655899afd49f727c87c4c3d80f7786a3"
     },
     {
+      "path": "tests/unit/issues/issue-161.test.js",
+      "mode": "100644",
+      "blob": "4b39eea26592b8bfb094a77f02e1bc6afda8b2c6"
+    },
+    {
       "path": "tests/unit/issues/issue-19.test.js",
       "mode": "100644",
       "blob": "642dec27c6ae4d5c8a6b99a24f36af9aff8861f4"
@@ -404,6 +434,11 @@
       "blob": "6db9d3ae0e9f30d3c86ae404e20f7e77b3c676aa"
     },
     {
+      "path": "tests/unit/paths.test.js",
+      "mode": "100644",
+      "blob": "8af95f3971f22b73e14762ac9b762cdf85d16248"
+    },
+    {
       "path": "tests/unit/pipeline-pr.test.js",
       "mode": "100644",
       "blob": "b58e186f2d96bbfd93f223b2c014faa1901b0ab7"
@@ -426,7 +461,7 @@
     {
       "path": "tests/unit/review-async-executor.test.js",
       "mode": "100644",
-      "blob": "e5c4829240c1bd68f326707dbe422c1e20233cd9"
+      "blob": "85dcb10a93d1bb2ad8a090fc28245d4888167179"
     },
     {
       "path": "tests/unit/review-entry-guard.test.js",
@@ -436,12 +471,12 @@
     {
       "path": "tests/unit/review-governance-cli.test.js",
       "mode": "100644",
-      "blob": "a76fa5ec342a7e5d6d188939d00351d0137ac3dd"
+      "blob": "d321f35599281a6e5e59893b82be4a9b4affefae"
     },
     {
       "path": "tests/unit/review-governance.test.js",
       "mode": "100644",
-      "blob": "ab59be80a906be6db840aca2867fa76c08073003"
+      "blob": "5192574b8f389e5366e2975cafe3da9968edb7bc"
     },
     {
       "path": "tests/unit/review-model-effort-passthrough.test.js",
@@ -482,6 +517,31 @@
       "path": "tests/unit/todo-managed-execution.test.js",
       "mode": "100644",
       "blob": "f62ee972bc99db69c489007f6636ac02f669a097"
+    },
+    {
+      "path": "tests/unit/todo-sync-command.test.js",
+      "mode": "100644",
+      "blob": "64643d6c46e68e721121fe4a6474882932bd1c28"
+    },
+    {
+      "path": "tests/unit/todo-sync-plan.test.js",
+      "mode": "100644",
+      "blob": "3a8a731970dea64e078e968ec13972b930818e7d"
+    },
+    {
+      "path": "tests/unit/todo-sync-scope-guard.test.js",
+      "mode": "100644",
+      "blob": "7338318e534a0480fc03b0e15f18553d0be8d862"
+    },
+    {
+      "path": "tests/unit/todo-sync-supersede.test.js",
+      "mode": "100644",
+      "blob": "6bcb5a345fa174c6ec6ab2810e4aac55193292cd"
+    },
+    {
+      "path": "tests/unit/todo-sync-template.test.js",
+      "mode": "100644",
+      "blob": "7b1cd22e2570ef5ed8c3f8dc94f8b13ae4439f30"
     },
     {
       "path": "tests/unit/verification-harness.test.js",
@@ -570,7 +630,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-Rel62w",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-lrWGn8",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
