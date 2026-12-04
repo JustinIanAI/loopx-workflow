@@ -2,7 +2,7 @@
 
 - **状态**：Accepted
 - **日期**：2026-12-02
-- **接受**：JustinIanAI，2026-12-04（Gate2 授权评论待绑定最终 head）
+- **接受**：JustinIanAI，2026-12-04
 - **关联**：[ADR-0011](0011-evidence-traceability-and-quality.md)、[ADR-0009](0009-specification-authorization.md)、`REQ-EVIDENCE-FRESH-1`、PR #147 复审 P3-3
 
 ## 背景
