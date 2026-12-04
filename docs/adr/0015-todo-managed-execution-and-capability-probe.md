@@ -97,7 +97,7 @@
        - **Todo 事务**：`loopx_coordination_todo_claim_result_v0`、`loopx_coordination_todo_update_result_v0`、`loopx_coordination_todo_terminal_lifecycle_result_v0`；
        - **状态与任务图**：`task_graph_projection_v0`、`agent_lane_next_action_projection_v0`；
        - **质量与审查**：`change_quality_prepare_packet_v2`、`change_quality_receipt_v2`、`change_quality_receipt_verification_v2`、`pull_request_review_execution_contract_v2`、`pull_request_review_result_v1`；
-       - **可选扩展**：`goal-acceptance` 在启用时同样须通过其白名单 `schema_version` 校验。
+       - **可选扩展（无 `schema_version` 例外）**：`goal-acceptance` 在启用时**不**走 `schema_version` 白名单。`loopx 2.3.0` 的 `loopx goal-acceptance verify --execute` 真实载荷（`control_plane/goals/acceptance.py` 的 `public_goal_acceptance` 与 `verify_goal_acceptance`）**没有顶层 `schema_version` 字段**，改由真实字段结构契约校验：`ok`（布尔）、`status`（落在 `loaded` / `applied` / `recovered` / `replayed` / `planned` / `no_change` 枚举内）、`executed`（布尔），以及 `executed=true` 时的 `checks_passed` / `acceptance_ready`（均为布尔）；`ok=false` 视为上游错误包。结构失配（缺字段、类型不符、状态枚举外、`executed=false` 但 `status!=planned`）与白名单失配同等 **Fail-Closed**，由调用点归类为 `schema_drift` / `contract_unrecognized`，并与验收未通过（`acceptance_failed`）、CLI 故障（`cli_error`）区分输出 `blocking_reasons`。
      - 一旦出现未知 `schema_version`、缺失 `schema_version` 或非预期 JSON 结构，立即 **Fail-Closed 非 0 退出**，并输出结构化 **《LoopX 升级契约差异诊断卡》**（含当前 `loopx --version`、触发命令、期望与实际 Flag/`schema_version`、影响范围与适配定位），严禁静默降级或 fail-open。
    - **第 3 层：版本号软提示（Soft Advisory，非阻断）**
      - 读取 `loopx --version` 并与当前已验证锚点（`2.3.0` / `loopx-project/loopx@f4c5d6d7`）比对：若版本号变化但第 1 层 Flag 签名与第 2 层 `schema_version` 白名单全部通过，仅输出 `WARN` 软提示（建议执行本地金丝雀自测），**不阻断命令执行**。
@@ -147,10 +147,16 @@
 - **退役**：
   - 退役 `bin/loopx-flow` 手工 `task-lease inspect/acquire/release`、SHA-256 幂等键派生及无子命令 `loopx todo --status done` 的旧设计口径（对应代码删除在下游 `W3` `#41` 执行）。
 
+### 修订记录
+
+| revision | 日期 | 原因 |
+|---|---|---|
+| r1 | 2026-12-02 | W11b 对齐 `loopx 2.3.0` 真实载荷：`goal-acceptance` 的 `--execute` 载荷无顶层 `schema_version`，第 2 层探针对该可选扩展改由真实字段结构契约校验（见「决策 4」第 2 层「可选扩展（无 `schema_version` 例外）」）。不改写其它决策，保留历史上下文与既有否决项。 |
+
 ## 不做什么
 
 - 不在本 ADR（`W2` 纯文档批次）修改任何代码、脚本、测试或 `.loopx/` 运行态文件；代码实现交由下游 `W3`（`#41`）与 `W4`（`#42`）实施。
 - 不在本 ADR 定义独立命令 `loopx-flow todo sync <feature>`、`04-contract.md` Story 执行表及双层写范围越界核验（归独立 `ADR-0016` / `W9` `#47` 与 `W10` `#48`）。
-- 不在本 ADR 实现 `status --next` 只读投影（归 `W8` `#46`）或 `cmd_merge` 可选 `goal-acceptance` 校验开关（归 `W11b` `#51`，其将复用本 ADR 的三层探针与 `schema_version` 白名单）。
+- 不在本 ADR 实现 `status --next` 只读投影（归 `W8` `#46`）或 `cmd_merge` 可选 `goal-acceptance` 校验开关（归 `W11b` `#51`，其复用本 ADR 的三层探针；`goal-acceptance` 走真实字段结构契约而非 `schema_version` 白名单）。
 - 不修改 LoopX 上游控制面源码，也不在 LoopX 状态模型中假设或新增自定义字段。
 - 不修改展示类 HTML 页面（`docs/guides/loopx-workflow-architecture.html`）。
