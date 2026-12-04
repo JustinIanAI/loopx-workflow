@@ -1500,6 +1500,13 @@ function main() {
         fs.mkdirSync(canaryRuntime, { recursive: true });
         fs.mkdirSync(canaryTmp, { recursive: true });
         fs.mkdirSync(canaryHome, { recursive: true });
+        fs.writeFileSync(path.join(canaryProj, '.gitignore'), '.loopx/\n');
+        fs.writeFileSync(path.join(canaryProj, 'README.md'), '# canary\n');
+        assertCondition(gitText(canaryProj, ['init', '-q']).status === 0, 'canaryProj git init failed');
+        assertCondition(gitText(canaryProj, ['config', 'user.email', 'prove@example.com']).status === 0, 'canaryProj git email failed');
+        assertCondition(gitText(canaryProj, ['config', 'user.name', 'prove']).status === 0, 'canaryProj git name failed');
+        assertCondition(gitText(canaryProj, ['add', '.gitignore', 'README.md']).status === 0, 'canaryProj git add failed');
+        assertCondition(gitText(canaryProj, ['commit', '-q', '-m', 'canary init']).status === 0, 'canaryProj git commit failed');
 
         const realEnv = {
           ...process.env,
