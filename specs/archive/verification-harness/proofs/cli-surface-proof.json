@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-04T13:39:57.968Z",
-  "scope_fingerprint": "2c60beda6c21076d6d96cb23f2d4397e3b7b26d9afc876d23f4e3195fc3524c4",
-  "bound_head": "33ad19d060a1388b03dd7d108dbb14e225a60573",
-  "bound_tree": "84760fcace62bc338e87f0969edeea6dc0b734d4",
+  "generated_at": "2026-12-04T16:42:53.657Z",
+  "scope_fingerprint": "e6996a7472f044f7a2ad5bec3c1a46487c1f60ef926d8ed2cc96814035f8ee6a",
+  "bound_head": "5467ca1b039c8cf00ec680425777daf361b2bba0",
+  "bound_tree": "61c17c3bbac1895448da380903ab62cea3c96655",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -121,7 +121,7 @@
     {
       "path": "scripts/prove-freshness.js",
       "mode": "100755",
-      "blob": "d13dcc6414a0ef91da873964d5078d3ed19caf3f"
+      "blob": "e5f8a4ebb1e07f43d72e4c63778e4c03f2671c59"
     },
     {
       "path": "scripts/run-ocr-audit.sh",
@@ -546,7 +546,7 @@
     {
       "path": "tests/unit/verification-harness.test.js",
       "mode": "100644",
-      "blob": "80ca0fd008885031034d3cfaf6103c314c3010aa"
+      "blob": "c3de0116ac7c10190c0865942a56da11636da30c"
     },
     {
       "path": "tests/unit/workflow.test.js",
@@ -635,19 +635,19 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-SZBdVv",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-kgJygi",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
   },
   "isolation": {
-    "main_repo_registry_present": true,
+    "main_repo_registry_present": false,
     "host_global_registry_present": true,
     "main_repo_registry_unchanged": true,
     "host_global_registry_unchanged": true,
     "caller_repo_git_status_unchanged": true,
     "caller_repo_loopx_manifest_unchanged": true,
-    "caller_repo_loopx_file_count": 4
+    "caller_repo_loopx_file_count": 0
   },
   "triage": {
     "outcome": "clean",
