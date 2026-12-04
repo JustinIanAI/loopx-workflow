@@ -20,10 +20,10 @@
 
 ## 仓库关键陷阱
 
-- **Pre-flight 三档分级**：**只读**（查代码/读文档/分析 ADR）无需跑环境修复；**改代码**前确认测试环境可用；进入**正式管线**（Feature/Issue/Gate/Merge）前必须先跑 `loopx-flow doctor` 或 `./scripts/preflight-check.sh`（未就绪时 `--fix`）。
+- **Pre-flight 三档分级**：**只读**（查代码/读文档/分析 ADR）免跑环境修复；**改代码**或进入**正式管线**（Feature/Issue/Gate/Merge）前必须先跑 `loopx-flow doctor` 或 `./scripts/preflight-check.sh`（未就绪时 `--fix`），严禁在未就绪环境中裸跑。
 - **临时沙箱与测试隔离**：业务脚本严禁硬编码系统 `/tmp/<固定名>`，临时工件统一写入 `.loopx/tmp/`（`LOOPX_TMP_DIR` 可覆盖，文件名带唯一标识）；涉及分支/配置/Goal 的单测必须用 `createHermeticRepo()`。详见 `docs/agents/temp-artifacts.md`。
 - **非纯文档边界**：仅当完整文件集全部为 `docs/**/*.md` 或 `specs/**/*.md` 时才可走 `docs-static` 免模型审查；`AGENTS.md`、`README.md`、`skills/**/*.md`、`.github/**` 属于行为指令面，**不是纯文档**，必须走完整门禁与 Receipt。
-- **评审格式唯一权威**：评审与回应只使用 LoopX `pr-review` 原生 `review_template`，严禁自造 Block 模板；复审轮次、终局汇总、同主题单 PR 与准入细则见 Design §8。阿里 OCR（`open-code-review`）仅作选配，非默认阻塞。
+- **评审格式唯一权威**：评审与回应只使用 LoopX `pr-review` 原生 `review_template`，严禁自造 Block 模板；复审轮次、终局汇总与准入细则见 Design §8，同主题单 PR 规则见 `REQ-PR-TOPIC-1` 与 `docs/adr/0026-review-governance.md`。阿里 OCR（`open-code-review`）仅作选配，非默认阻塞。
 
 ---
 
