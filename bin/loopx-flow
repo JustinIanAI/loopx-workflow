@@ -465,6 +465,23 @@ process.stdout.write([...new Set(bad)].join(" "))
 }
 
 # change-quality 资格与默认基线诊断（GitHub Issue #13）：阶段 0 体检，WARN 不硬阻断。
+# ADR-0030 M1：统一从分支名提取 feature / slice（支持 feature/<name> 与 feature/<name>/<slice>）。
+wf_feature_from_branch() {
+    local branch="${1:-}" out=""
+    [[ -n "$branch" ]] || return 1
+    out="$(node "$WORKFLOW_ROOT/lib/feature-identity.js" parse-branch "$branch" --field feature 2>/dev/null || true)"
+    [[ -n "$out" ]] || return 1
+    printf '%s' "$out"
+}
+
+wf_slice_from_branch() {
+    local branch="${1:-}" out=""
+    [[ -n "$branch" ]] || return 1
+    out="$(node "$WORKFLOW_ROOT/lib/feature-identity.js" parse-branch "$branch" --field slice_id 2>/dev/null || true)"
+    [[ -n "$out" ]] || return 1
+    printf '%s' "$out"
+}
+
 cmd_doctor_change_quality() {
     local fail=0 goal="" branch base_ref
     echo -e "\n${BLUE}==> change-quality 资格与远程默认基线诊断 (GitHub Issue #13)...${NC}"
@@ -480,8 +497,9 @@ cmd_doctor_change_quality() {
         return "$fail"
     fi
     branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
-    if [[ "$branch" =~ ^feature/(.+) ]]; then
-        goal="${BASH_REMATCH[1]}-goal"
+    local _bf=""
+    if _bf="$(wf_feature_from_branch "$branch")"; then
+        goal="${_bf}-goal"
     fi
     if [[ -z "$goal" ]]; then
         echo -e "${YELLOW}[i] 当前非 feature/<name> 分支，跳过 Goal 资格诊断（可用: loopx-flow check --goal-id <id> 触发）${NC}"
@@ -673,13 +691,36 @@ sync_global_required() {
 
 cmd_feature() {
     require_goal_project_root || exit 1
-    local feature="${1:-}"
+    local feature="" slice=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --slice)
+                [[ -n "${2:-}" && "${2:-}" != --* ]] || { echo -e "${RED}[-] 错误: --slice 需要取值${NC}" >&2; exit 1; }
+                slice="$2"
+                shift 2
+                ;;
+            -*)
+                echo -e "${RED}[-] 错误: 未知参数 $1（用法: loopx-flow feature <name> [--slice <slice>]）${NC}" >&2
+                exit 1
+                ;;
+            *)
+                if [[ -z "$feature" ]]; then feature="$1"; shift; else echo -e "${RED}[-] 错误: 多余参数 $1${NC}" >&2; exit 1; fi
+                ;;
+        esac
+    done
     if [[ -z "$feature" ]]; then
-        echo -e "${RED}[-] 错误: 请指定特性名称，例如: loopx-flow feature user-auth${NC}" >&2
+        echo -e "${RED}[-] 错误: 请指定特性名称，例如: loopx-flow feature user-auth [--slice slice-a]${NC}" >&2
+        exit 1
+    fi
+    if ! node "$WORKFLOW_ROOT/lib/feature-identity.js" resolve --feature "$feature" ${slice:+--slice "$slice"} >/dev/null 2>&1; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 非法特性名或切片名: feature=${feature}${slice:+ slice=$slice}${NC}" >&2
         exit 1
     fi
 
     local branch_name="feature/$feature"
+    if [[ -n "$slice" ]]; then
+        branch_name="feature/$feature/$slice"
+    fi
     local goal_id="${feature}-goal"
 
     echo -e "${BLUE}==> [1/3] 检查并切换特性分支: $branch_name ...${NC}"
@@ -753,6 +794,8 @@ PRDEOF
     if [[ ! -f "$spec_dir/03-stories.md" ]]; then
         cat << STORYEOF > "$spec_dir/03-stories.md"
 # User Stories & Sizing: $feature
+> Story 为可选需求建模单元（0..N，支持 User / Job / Technical Story；单一技术改造可留 0 Story 并在 04-contract.md 声明 Technical Requirement + Feature-level AC + Allowed Write Scope）。
+
 - **Story 1**: 完成核心接口契约固化与类型安全定义。
 - **Story 2**: TDD 红绿循环实现与单测覆盖。
 STORYEOF
@@ -785,6 +828,7 @@ export interface ${feature//-/}Config {
 ## 3. Scope
 - **In scope**：<列出本胶囊修改的模块/文件>
 - **Out of scope**：<明确不做的邻近能力>
+- **Allowed Write Scope**：<填写仓库相对 glob，例如 \`lib/**, bin/loopx-flow\`；空值或占位符将在 Gate1 阻断并同步至 LoopX coordination.write_scope>
 
 ## 4. 五维 Verification Plan
 - **Surface**：\`loopx-flow\` 命令面与 \`usage()\` 一致
@@ -926,44 +970,7 @@ gate1_spec_complete() {
     local contract="$PROJECT_ROOT/specs/features/$feature/04-contract.md"
     local stories="$PROJECT_ROOT/specs/features/$feature/03-stories.md"
     [[ -f "$contract" ]] || return 1
-    grep -Eqi '(^|[^A-Za-z])AC([^A-Za-z]|$)|AC[[:space:]]*矩阵|Acceptance Criteria' "$contract" || return 1
-    grep -Eqi '(^|[^A-Za-z])Scope([^A-Za-z]|$)' "$contract" || return 1
-    grep -Eqi '(^|[^A-Za-z])Verification([^A-Za-z]|$)' "$contract" || return 1
-    grep -Eqi '依赖|Dependency|Order' "$contract" || return 1
-    grep -Eq 'REQ-|ADR-' "$contract" || return 1
-    if [[ -f "$stories" ]] && grep -qi 'Story' "$stories"; then
-        grep -Eqi '(^|[^A-Za-z])AC([^A-Za-z]|$)|Acceptance Criteria' "$stories" || return 1
-        # ADR-0009 决策 5③：每个 story id 必须在契约 AC 矩阵里占一行，不能只在故事文件里搜到 AC。
-        node -e '
-const fs = require("fs");
-const stories = fs.readFileSync(process.argv[1], "utf8");
-const contract = fs.readFileSync(process.argv[2], "utf8");
-const ids = [...new Set([...stories.matchAll(/\bStory-[A-Za-z0-9_-]+\b/g)].map((m) => m[0]))];
-if (!ids.length) process.exit(0);
-let matrix = "";
-const heading = contract.search(/^#{1,6}[^\n]*(?:AC\s*矩阵|Acceptance Criteria)/im);
-if (heading >= 0) {
-  const rest = contract.slice(heading);
-  const next = rest.slice(1).search(/\n#{1,6} /);
-  matrix = next >= 0 ? rest.slice(0, next + 1) : rest;
-} else {
-  const acHeading = contract.search(/^#{1,6}[^\n]*\bAC\b/im);
-  if (acHeading >= 0) {
-    const rest = contract.slice(acHeading);
-    const next = rest.slice(1).search(/\n#{1,6} /);
-    matrix = next >= 0 ? rest.slice(0, next + 1) : rest;
-  } else {
-    matrix = contract.split(/\n/).filter((line) => /\*\*AC\*\*|\bAC-\d+/i.test(line)).join("\n");
-  }
-}
-const missing = ids.filter((id) => !new RegExp("\\b" + id + "\\b").test(matrix));
-if (missing.length) {
-  console.error("AC 矩阵缺少 story: " + missing.join(","));
-  process.exit(1);
-}
-' "$stories" "$contract" || return 1
-    fi
-    return 0
+    node "$WORKFLOW_ROOT/lib/contract-spec.js" verify --contract "$contract" --stories "$stories"
 }
 
 # presentation 状态文件（阶段 4 pr create --draft 的持久投影，位于不入 Git 的 .loopx/）
@@ -983,11 +990,17 @@ gate1_publication_preflight() {
         return 1
     }
 
-    for f in 01-decisions.md 03-stories.md 04-contract.md; do
+    for f in 01-decisions.md 04-contract.md; do
         if ! git -C "$PROJECT_ROOT" ls-files --error-unmatch "$spec_dir/$f" >/dev/null 2>&1; then
             missing+=("$spec_dir/$f")
         fi
     done
+    # ADR-0030 M1：03-stories.md 允许 0 Story 省略；但若文件存在，必须已被 Git 跟踪。
+    if [[ -f "$PROJECT_ROOT/$spec_dir/03-stories.md" ]]; then
+        if ! git -C "$PROJECT_ROOT" ls-files --error-unmatch "$spec_dir/03-stories.md" >/dev/null 2>&1; then
+            missing+=("$spec_dir/03-stories.md")
+        fi
+    fi
     if [[ "${#missing[@]}" -gt 0 ]]; then
         echo "[-] [FAIL-CLOSED] Gate1 发布前置失败: 规格包未被 Git 跟踪: ${missing[*]}" >&2
         echo "💡 为什么阻断？审批人不在执行 Agent 的机器上，只有被跟踪并推送的规格包才能进入 PR 被审阅。" >&2
@@ -1142,17 +1155,20 @@ current_branch_pr() {
     gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty' 2>/dev/null | head -n1
 }
 
-# ADR-0019：解析 PR 对应 feature。优先 feature/<name> 分支，其次 PR body 的 loopx-meta goal_id（<feature>-goal）。
+# ADR-0019 / ADR-0030 M1：解析 PR 对应 feature。支持 feature/<name>[/<slice>] 分支与 PR body loopx-meta。
 resolve_pr_feature() {
-    local pr_id="$1" head_ref="$2" feature="" goal=""
+    local pr_id="$1" head_ref="$2" feature="" goal="" meta=""
     # Issue 修复不接受 Feature 胶囊：fix/issue-<id> 与 issue-<id>-goal 一律返回空 feature，
     # 否则 issue-<id> 会被误读成特性名并去找不存在的 specs/features/issue-<id>/。
     if [[ "$head_ref" =~ ^fix/issue-[0-9]+ ]]; then printf ''; return 0; fi
-    if [[ "$head_ref" =~ ^feature/(.+) ]]; then feature="${BASH_REMATCH[1]}"; fi
+    feature="$(wf_feature_from_branch "$head_ref" || true)"
     if [[ -z "$feature" ]]; then
-        goal="$(resolve_pr_goal_id "$pr_id")" || return 2
-        if [[ "$goal" =~ ^issue-[0-9]+-goal$ ]]; then printf ''; return 0; fi
-        if [[ "$goal" == *-goal ]]; then feature="${goal%-goal}"; fi
+        meta="$(pr_meta_marker_json "$pr_id")" || return 2
+        if [[ -n "$meta" ]]; then
+            feature="$(node "$WORKFLOW_ROOT/lib/feature-identity.js" resolve --pr-meta-json "$meta" --branch "$head_ref" --field feature 2>/dev/null || true)"
+            goal="$(node "$WORKFLOW_ROOT/lib/feature-identity.js" resolve --pr-meta-json "$meta" --branch "$head_ref" --field goal_id 2>/dev/null || true)"
+            if [[ "$goal" =~ ^issue-[0-9]+-goal$ ]]; then printf ''; return 0; fi
+        fi
     fi
     printf '%s' "$feature"
 }
@@ -1743,7 +1759,7 @@ cmd_approve() {
     if [[ -z "$feature" ]]; then
         local branch
         branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
-        if [[ "$branch" =~ ^feature/(.+) ]]; then feature="${BASH_REMATCH[1]}"; fi
+        feature="$(wf_feature_from_branch "$branch" || true)"
     fi
     if [[ -z "$feature" ]]; then
         echo "[-] 错误: 请指定特性名称，例如: loopx-flow approve contract user-auth" >&2
@@ -1925,8 +1941,19 @@ fs.writeFileSync(dst, text);
 
     echo "    契约 SHA256 指纹: $contract_sha (mode=$mode, principal=$principal)"
     local goal_id="$feature-goal"
+    local -a write_scope_args=()
+    local _ws_lines="" _ws_item=""
+    if _ws_lines="$(node "$WORKFLOW_ROOT/lib/contract-spec.js" write-scopes --contract "$temp_contract" 2>/dev/null)"; then
+        while IFS= read -r _ws_item; do
+            [[ -n "$_ws_item" ]] || continue
+            write_scope_args+=(--write-scope "$_ws_item")
+        done <<< "$_ws_lines"
+        if [[ "${#write_scope_args[@]}" -gt 0 ]]; then
+            write_scope_args+=(--replace-write-scope)
+        fi
+    fi
     local configure_out
-    if ! configure_out="$(run_loopx configure-goal --goal-id "$goal_id" --progress-review-contract-revision "$contract_sha" --execute 2>&1)"; then
+    if ! configure_out="$(run_loopx configure-goal --goal-id "$goal_id" --progress-review-contract-revision "$contract_sha" ${write_scope_args[@]+"${write_scope_args[@]}"} --execute 2>&1)"; then
         rm -f "$temp_contract"; wf_unregister_temp_file "$temp_contract"
         echo "[-] [FAIL-CLOSED] 契约 SHA256 物理锁定失败: $configure_out" >&2
         exit 1
@@ -2038,8 +2065,8 @@ cmd_check() {
 
     local branch
     branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
-    if [[ -z "$feature" && "$branch" =~ ^feature/(.+) ]]; then
-        feature="${BASH_REMATCH[1]}"
+    if [[ -z "$feature" ]]; then
+        feature="$(wf_feature_from_branch "$branch" || true)"
     fi
     # Issue 修复分支直接绑定每 Issue Goal；feature 保持为空，不写 05-evidence。
     if [[ -z "$feature" && -z "$goal_id" && "$branch" =~ ^fix/issue-([0-9]+) ]]; then
@@ -2428,9 +2455,7 @@ review_run_docs_static() {
 review_emit_summary() {
     local pr="$1" head="$2" docs_only="$3" evidence_file="$4" reports_file="$5" goal_id="$6" use_ledger="${7:-false}"
     local reports_json tmp_reports tmp_evidence out rc result ok body count feature=""
-    if [[ "$(git branch --show-current 2>/dev/null || true)" =~ ^feature/(.+) ]]; then
-        feature="${BASH_REMATCH[1]}"
-    fi
+    feature="$(wf_feature_from_branch "$(git branch --show-current 2>/dev/null || true)" || true)"
     if [[ -n "$reports_file" ]]; then
         [[ -f "$reports_file" ]] || { echo -e "${RED}[-] --reports-file 不存在: $reports_file${NC}" >&2; return 1; }
         reports_json="$(cat "$reports_file")"
@@ -2941,9 +2966,7 @@ HELPTXT
     local feature=""
     local cur_branch
     cur_branch="$(git branch --show-current 2>/dev/null || echo "")"
-    if [[ "$cur_branch" =~ ^feature/(.+) ]]; then
-        feature="${BASH_REMATCH[1]}"
-    fi
+    feature="$(wf_feature_from_branch "$cur_branch" || true)"
 
     local args=(--pr "$pr_id" --repo "$repo")
     [[ -n "$feature" ]] && args+=(--feature "$feature")
@@ -3235,8 +3258,8 @@ HELPTXT
         preview)
             feature="${1:-}"
             if [[ -z "$feature" ]]; then
-                if [[ "$current_branch" =~ ^feature/(.+) ]]; then
-                    feature="${BASH_REMATCH[1]}"
+                if feature="$(wf_feature_from_branch "$current_branch")"; then
+                    :
                 elif [[ "$current_branch" =~ ^fix/(.+) ]]; then
                     feature="${BASH_REMATCH[1]}"
                 fi
@@ -3441,8 +3464,8 @@ HELPTXT
                     exit 1
                 fi
             elif [[ -z "$feature" ]]; then
-                if [[ "$current_branch" =~ ^feature/(.+) ]]; then
-                    feature="${BASH_REMATCH[1]}"
+                if feature="$(wf_feature_from_branch "$current_branch")"; then
+                    :
                 elif [[ "$current_branch" =~ ^fix/(.+) ]]; then
                     feature="${BASH_REMATCH[1]}"
                 fi
@@ -3616,8 +3639,8 @@ fs.writeFileSync(file, JSON.stringify({
                 upd_issue="${BASH_REMATCH[1]}"
             fi
             if [[ -z "$feature" && -z "$upd_issue" ]]; then
-                if [[ "$current_branch" =~ ^feature/(.+) ]]; then
-                    feature="${BASH_REMATCH[1]}"
+                if feature="$(wf_feature_from_branch "$current_branch")"; then
+                    :
                 elif [[ "$current_branch" =~ ^fix/(.+) ]]; then
                     feature="${BASH_REMATCH[1]}"
                 fi
@@ -4058,7 +4081,7 @@ cmd_status_next() {
     if [[ -z "$feature" ]]; then
         local branch
         branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
-        if [[ "$branch" =~ ^feature/(.+) ]]; then feature="${BASH_REMATCH[1]}"; fi
+        feature="$(wf_feature_from_branch "$branch" || true)"
     fi
     [[ -n "$feature" ]] || { echo "[-] 无法解析 feature；请指定 status --next <feature>" >&2; exit 1; }
     echo "Feature: $feature"
@@ -4535,8 +4558,8 @@ cmd_merge() {
     fi
     IFS="%" read -r state merged_at decision head_oid head_ref base_ref <<< "$pr_view"
 
-    if [[ -z "$feature" && "$head_ref" =~ ^feature/(.+) ]]; then
-        feature="${BASH_REMATCH[1]}"
+    if [[ -z "$feature" ]]; then
+        feature="$(wf_feature_from_branch "$head_ref" || true)"
     fi
     if [[ -z "$feature" && ! "$head_ref" =~ ^fix/issue-[0-9]+ ]]; then
         feature="$(resolve_pr_feature "$pr_id" "$head_ref")" || {
@@ -6037,10 +6060,10 @@ resolve_goal_id() {
         echo "$explicit_goal"
         return 0
     fi
-    local branch
+    local branch _bf=""
     branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
-    if [[ "$branch" =~ ^feature/(.+) ]]; then
-        echo "${BASH_REMATCH[1]}-goal"
+    if _bf="$(wf_feature_from_branch "$branch")"; then
+        echo "${_bf}-goal"
         return 0
     fi
     return 1
