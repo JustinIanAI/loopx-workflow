@@ -21,6 +21,7 @@ const HELP_SIGNATURE = [
   '           --operation-id OPERATION_ID --claim-operation-id CLAIM_OPERATION_ID',
   '           --task-class {advancement_task,continuous_monitor,user_gate,user_action,blocker}',
   '           --decision-scope DECISION_SCOPE --decision-outcome {approve,reject,cancel} --global-gate',
+  '  todo plan --goal-id GOAL_ID --agent-id AGENT_ID --text TEXT',
   '  change-quality prepare --goal-id GOAL_ID --base-ref BASE_REF [--repo-path REPO_PATH]',
   '  change-quality record --goal-id GOAL_ID --result-json RESULT_JSON --execute --base-ref BASE_REF',
   '  change-quality verify --goal-id GOAL_ID [--repo-path REPO_PATH] [--base-ref BASE_REF]',
