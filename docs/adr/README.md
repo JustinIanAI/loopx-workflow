@@ -46,6 +46,6 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 | 编号 | 文件 | 标题 | 状态 |
 |------|------|------|------|
 | 0001 | [0001-product-source-of-truth.md](0001-product-source-of-truth.md) | 产品正文唯一与 Feature 胶囊边界 | Accepted |
-| 0016 | 预留 | `0016-todo-sync-and-write-scope-boundary.md` 由 W9 #47 预留，本仓未占用 | Reserved |
+| 0016 | [0016-todo-sync-and-write-scope-boundary.md](0016-todo-sync-and-write-scope-boundary.md) | 独立 todo sync 与双层写范围边界 | Accepted |
 | 0017 | [0017-review-pipeline-reliability.md](0017-review-pipeline-reliability.md) | 审查管线可靠性、复用边界与原生能力消费 | Proposed |
 | 0028 | [0028-async-review-execution.md](0028-async-review-execution.md) | 审查管线异步执行（后台作业、状态机、完成标记） | Accepted |
