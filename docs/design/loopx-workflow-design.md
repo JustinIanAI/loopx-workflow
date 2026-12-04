@@ -119,6 +119,10 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 
 **`goal.acceptance` 全局启用边界（有意设计，非缺陷）**：在 `loopx-workflow.config.json` 设 `merge_goal_acceptance.enabled=true` 后，`merge` 对无法解析目标 Goal 的 PR（`--goal-id` 缺失且无法从 PR 推导）一律 Fail-Closed 阻断并输出 `blocking_reasons: goal-acceptance enabled but goal_id unresolved`；R0/纯文档 PR 同样被阻断，必须显式 `--no-goal-acceptance` 才能放行。这是有意的 fail-closed 设计，不做 R0 自动豁免。
 
+> **目标态演进指针（[ADR-0030](../adr/0030-feature-object-model-and-multi-pr-delivery.md) Proposed，待 M1–M5 落地）**：
+> - **M2 命令与探针演进**：计划退役 `todo sync` 并将 `check` 写范围重锚至 `Contract Allowed Write Scope` + `PR Declared Slice Scope`；新增只读 `todo plan`（探测 `loopx todo plan --help`），`goal-acceptance verify --execute` 主战场迁至 `close <feature>`；多 PR 快照契约校验 `loopx_pr_program_snapshot_v0`（不探不存在的 `loopx pr-program` 子命令）。
+> - **M4 终验收口命令**：新增 L0 命令 `close <feature>` 承载 Feature Final Acceptance 8 项核验、汇总 `05-evidence.md` 与 Goal `stop/retire/sync` + 归档。
+
 `feature` 在分支成功后创建尚不存在的胶囊文件，并注册 Goal。它不代替阶段 1–4 的正文；契约审批与 `gate verify contract` 会按 `REQ-TRACE-2` 检查契约是否引用至少一条 REQ/ADR。
 
 ### 3.2 L0 7 步执行协议及六结果语义 (ADR-0010 / REQ-L0-PROTOCOL-1)
@@ -220,6 +224,8 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 
 断点 1 之前改契约，等于还没锁定。断点 1 之后改契约，下一次 `gate verify contract` 会因 SHA256 不一致失败，直到决策者再次 `approve contract`。
 
+> **目标态演进指针（[ADR-0030](../adr/0030-feature-object-model-and-multi-pr-delivery.md) Proposed，M1–M5 落地）**：多 PR 模式下引入 Spec Anchor PR 承载 `00~04` 与 Gate1 评论入主干，后续并行/堆叠/顺序 Slice PR 共享同一 `goal_id`（含多 linked worktree 共享主 checkout canonical registry）并仅写各自切片证据，终验收敛于 `close <feature>`；单 PR 模式保持向后兼容。
+
 ## 5. 契约双重锁定
 
 `gate verify contract` 的顺序：
@@ -253,6 +259,8 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 9. 只有 stop/retire/sync/archive 全部完成才打印“交付闭环完成”。部分失败打印“已合入、未闭环”与重跑命令。
 
 squash 不可回滚，merge 只做前向补偿；补偿以 PR/Goal/目录的可观测状态为准，不新增独立状态机。
+
+> **目标态演进指针（[ADR-0030](../adr/0030-feature-object-model-and-multi-pr-delivery.md) Proposed，M4 落地）**：`merge <pr>` 将收敛为单 PR Gate2 + Squash 合入 + PR Program 投影刷新（单 PR Feature 兼容 `--close-feature`），Goal Closeout 与归档前向补偿统一由 `close <feature>` 在 Feature Final Acceptance 全部通过后执行。
 
 ## 7. 管线 B：Issue
 
@@ -419,7 +427,10 @@ docs/prd/loopx-workflow.md
 docs/design/loopx-workflow-design.md
 docs/adr/NNNN-title.md
 .loopx/jobs/             # 异步审查作业句柄与配对日志（运行态，不入 Git；ADR-0028）
+.loopx/cache/pr-program/<feature>/ # 多 PR 交付快照与 delta（运行态，不入 Git；目标态 ADR-0030）
 ```
+
+> **目标态资产说明（[ADR-0030](../adr/0030-feature-object-model-and-multi-pr-delivery.md) Proposed）**：多 PR 并行期间可在 `specs/features/<feature>/evidence/pr-<n>.md` 隔离记录单 PR 证据，由 `close <feature>` 统一汇总生成 `05-evidence.md`；`04-contract.md` 计划引入 `Allowed Write Scope` 并退役 Story 执行表的 Todo 生成职责。
 
 胶囊可以随特性归档。PRD、本文、ADR 不归档、不按 feature 拆分。
 
@@ -503,6 +514,10 @@ Goal 标识：`cmd_feature` 使用 `<feature>-goal`。契约核验同时接受 `
 | Mode B `blocking_reasons` 缺失/解析失败/命中允许列表 | `merge` | `BLOCKED` / `NOT_VERIFIED` | 非 0 |
 | 四门禁结果缺失或 receipt 失效 | `check` | `NOT_VERIFIED` / `FAILED` | 非 0，不写 passed |
 | 四门禁被标 `not_applicable` | `check` | `FAILED` | 非 0 |
+| **目标态（ADR-0030）**：同 Delivery Slice 重复 OPEN PR 或改 `slice_id` 但 `covers_acs`/`write_scopes` 实质重叠 | `pr create` / `pr update` | `BLOCKED` | 退出码 2，要求 `--stack-on` 或显式 `supersede` |
+| **目标态（ADR-0030）**：PR Program 快照 `complete=false` 或 `scope` 指纹失配 | `close` / PR Program 投影 | `NOT_VERIFIED` | 非 0，禁止推进监控基线或放行关闭 |
+| **目标态（ADR-0030）**：Feature AC 未全满足、`coverage != complete` 或 `goal-acceptance` 未通过 | `close` | `BLOCKED` / `FAILED` | 非 0，禁止停机、退役与归档 |
+| **目标态（ADR-0030）**：合同中途修订 `v1 → v2` 未声明受影响 `REQ / AC` 导致历史证据失配 | `approve contract` / `close` | `BLOCKED` | 非 0，受影响 AC 须基于新 SHA 补证 |
 
 
 ## 11. 需求到现有胶囊
