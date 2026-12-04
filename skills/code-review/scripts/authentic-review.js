@@ -78,7 +78,8 @@ if (!_budgetValid) {
 const REVIEW_CACHE_SCHEMA_V1 = 'loopx_flow_review_cache_v1';
 
 // ADR-0017：阶段重试总预算上限。单次预算 × 最大重试次数会让最长等待放大到 3×（默认 30 分钟）。
-// 默认只允许「首轮 + 至多一轮完整重试」；仍可通过 REVIEW_RETRY_BUDGET_MS 显式放宽，非法值 Fail-Closed。
+// 默认总预算 = 2 × 单次预算（「首轮 + 至多一轮完整重试」）。REVIEW_RETRY_BUDGET_MS 可显式改写，
+// 它同时是**总墙钟上限与每轮上限**：小于单次预算时首轮也会被裁剪，耗尽后不再重试；非法值 Fail-Closed。
 const _retryBudgetRaw = process.env.REVIEW_RETRY_BUDGET_MS;
 if (_retryBudgetRaw !== undefined && _retryBudgetRaw !== '') {
   const parsed = Number(_retryBudgetRaw);
@@ -87,9 +88,20 @@ if (_retryBudgetRaw !== undefined && _retryBudgetRaw !== '') {
     process.exit(1);
   }
 }
+// 按「配置值:单次预算」去重：同一进程内多阶段解析同一配置时只提醒一次。
+const _retryBudgetShrinkWarned = new Set();
 function resolveRetryBudgetMs(budgetMs) {
   const override = Number(process.env.REVIEW_RETRY_BUDGET_MS);
-  if (Number.isFinite(override) && override > 0) return override;
+  if (Number.isFinite(override) && override > 0) {
+    // 显式配置小于单次预算时不是「放宽」而是「收紧」：首轮被裁剪、耗尽后不再重试，
+    // 必须显式告警，避免被误解成 ordinary 的预算放宽（#105 复审 minor）。
+    const shrinkKey = `${override}:${budgetMs}`;
+    if (override < budgetMs && !_retryBudgetShrinkWarned.has(shrinkKey)) {
+      _retryBudgetShrinkWarned.add(shrinkKey);
+      console.warn(`[WARN] REVIEW_RETRY_BUDGET_MS (${override}ms) 小于单次预算 (${budgetMs}ms)：首轮会被裁到该上限，且耗尽后不再重试（ADR-0017 D2）。`);
+    }
+    return override;
+  }
   return budgetMs * 2;
 }
 let _legacyCacheNoticePrinted = false;
@@ -219,6 +231,9 @@ const STAGE_STATE_SCHEMA = 'loopx_flow_review_stage_state_v1';
 const MAX_STAGE_ATTEMPTS = 3;
 const RETRY_BACKOFF_BASE_MS = 2000;
 const RETRY_BACKOFF_CAP_MS = 30000;
+// 重试下限：剩余额度低于 min(60s, 10% 单次预算) 时不再发车——那只会换来一条必失败的
+// 「ETIMEDOUT after Nms」，白花一次 agent 进程启动。上限 60s 保证默认 600s 预算下不为几秒额度重启进程。
+const RETRY_MIN_TIMEOUT_MS = 60000;
 const HEARTBEAT_INTERVAL_MS = 15000;
 
 function reviewStateDir(repoRoot, pr) {
@@ -487,6 +502,13 @@ async function runStageWithState(options) {
   let retryBudgetExhausted = false;
   const retryBudgetMs = resolveRetryBudgetMs(budgetMs);
   const stageStartedMs = Date.now();
+  // 每轮实际可用超时：首轮也受 `retryBudgetMs` 约束（REVIEW_RETRY_BUDGET_MS 小于单次预算时
+  // 上限必须真正生效），重试轮按剩余总预算裁剪，让 `retryBudgetMs` 保持硬上限（ADR-0017 D2），
+  // 而不是「剩余为正就再发一整份」。
+  let attemptTimeoutMs = Math.min(budgetMs, retryBudgetMs);
+  // 退化重试下限：剩余额度小到注定只会换来一条「ETIMEDOUT after Nms」时不再发车，
+  // 避免浪费一次 agent 进程启动并把与配置无关的数字暴露给使用者（#105 复审 P2）。
+  const minRetryTimeoutMs = Math.min(RETRY_MIN_TIMEOUT_MS, budgetMs * 0.1);
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     attemptsUsed = attempt;
     const startedMs = Date.now();
@@ -509,18 +531,18 @@ async function runStageWithState(options) {
       output_bytes: 0,
       partial_output_path: null,
       partial_output_bytes: 0,
-      timeout_ms: budgetMs,
-      deadline_at: new Date(startedMs + budgetMs).toISOString(),
+      timeout_ms: attemptTimeoutMs,
+      deadline_at: new Date(startedMs + attemptTimeoutMs).toISOString(),
       agent_bin: agentBin,
       resumed: sameIdentity,
     });
     appendPipelineLog(repoRoot, pr,
-      `stage=${stage} attempt=${attempt} event=start head=${headOid} prompt_sha256=${promptSha} timeout_ms=${budgetMs} deadline_at=${new Date(startedMs + budgetMs).toISOString()}`);
+      `stage=${stage} attempt=${attempt} event=start head=${headOid} prompt_sha256=${promptSha} configured_timeout_ms=${budgetMs} timeout_ms=${attemptTimeoutMs} deadline_at=${new Date(startedMs + attemptTimeoutMs).toISOString()}`);
 
     const hb = startStageHeartbeat(repoRoot, pr, stage, attempt, startedMs, heartbeatIntervalMs);
     let run;
     try {
-      const maybePromise = execStage(agentBin, prompt, timeoutMs, runDir, diffText, selection);
+      const maybePromise = execStage(agentBin, prompt, attemptTimeoutMs, runDir, diffText, selection);
       run = maybePromise && typeof maybePromise.then === 'function' ? await maybePromise : maybePromise;
     } finally {
       stopStageHeartbeat(hb);
@@ -530,7 +552,7 @@ async function runStageWithState(options) {
       // wait-out 证据：慢推理在既有预算内被等待完成（或按预算终止），
       // 同窗口内心跳行可证明等待期间调用方事件循环未被阻塞。
       appendPipelineLog(repoRoot, pr,
-        `stage=${stage} attempt=${attempt} event=wait_out elapsed_ms=${elapsed} heartbeat_interval_ms=${heartbeatIntervalMs} timeout_ms=${budgetMs} outcome=${(run && (run.error || run.timed_out)) ? 'failed' : 'ok'}`);
+        `stage=${stage} attempt=${attempt} event=wait_out elapsed_ms=${elapsed} heartbeat_interval_ms=${heartbeatIntervalMs} timeout_ms=${attemptTimeoutMs} outcome=${(run && (run.error || run.timed_out)) ? 'failed' : 'ok'}`);
     }
 
     if (run.unavailable) {
@@ -568,7 +590,7 @@ async function runStageWithState(options) {
 
     const errorClass = classifyStageFailure(run);
     const partial = readPartialStageOutput(run);
-    const detail = formatStageError(run, budgetMs, attempt, maxAttempts);
+    const detail = formatStageError(run, attemptTimeoutMs, attempt, maxAttempts);
     lastFailure = { error_class: errorClass, error: detail, attempts: attempt };
 
     writeStageState(repoRoot, pr, stage, {
@@ -582,7 +604,7 @@ async function runStageWithState(options) {
       partial_output_bytes: partial.bytes,
     });
     appendPipelineLog(repoRoot, pr,
-      `stage=${stage} attempt=${attempt} event=failed error_class=${errorClass} elapsed_ms=${elapsed} detail="${detail}" raw_error="${String(run.error || '').slice(0, 200)}" signal=${run.signal || '-'} timeout_ms=${budgetMs} partial_output=${partial.path || '-'} partial_bytes=${partial.bytes}`);
+      `stage=${stage} attempt=${attempt} event=failed error_class=${errorClass} elapsed_ms=${elapsed} detail="${detail}" raw_error="${String(run.error || '').slice(0, 200)}" signal=${run.signal || '-'} timeout_ms=${attemptTimeoutMs} partial_output=${partial.path || '-'} partial_bytes=${partial.bytes}`);
 
     if (partial.salvaged) {
       fs.writeFileSync(outputPath, partial.text, 'utf8');
@@ -600,17 +622,23 @@ async function runStageWithState(options) {
 
     if (errorClass !== 'ETIMEDOUT' || attempt >= maxAttempts) break;
 
-    // 总预算闸门：再来一轮最多再花 budgetMs；超出上限就停机，不把 3× 模型预算当成默认。
+    // 总预算闸门：以「还剩多少总额」判定，而不是拿一次满额预算去比。
+    // 真实超时后 elapsedTotal 必然包含毫秒级开销，用 `elapsedTotal + budgetMs > retryBudgetMs`
+    // 会让「首轮 + 一轮完整重试」在开销 > 0 时永远不成立——差几毫秒就从重试变成停机。
+    // 同时把下一轮超时裁到剩余额度：`retryBudgetMs` 仍是硬上限（ADR-0017 D2），
+    // 而不是「剩余为正就再发一整份预算」。
     const elapsedTotal = Date.now() - stageStartedMs;
-    if (elapsedTotal + budgetMs > retryBudgetMs) {
+    // 退避发生在下一轮之前，必须计入硬上限；否则真实墙钟会越过 retryBudgetMs。
+    const backoff = Math.min(backoffBaseMs * Math.pow(2, attempt - 1), RETRY_BACKOFF_CAP_MS);
+    const remainingBudgetMs = retryBudgetMs - elapsedTotal - backoff;
+    if (remainingBudgetMs <= minRetryTimeoutMs) {
       retryBudgetExhausted = true;
       writeStageState(repoRoot, pr, stage, { status: 'failed', error_class: errorClass, error_detail: detail, elapsed_ms: elapsed });
       appendPipelineLog(repoRoot, pr,
-        `stage=${stage} attempt=${attempt} event=retry_budget_exhausted elapsed_total_ms=${elapsedTotal} retry_budget_ms=${retryBudgetMs} next_budget_ms=${budgetMs} reason=would_exceed_total_budget`);
+        `stage=${stage} attempt=${attempt} event=retry_budget_exhausted elapsed_total_ms=${elapsedTotal} retry_budget_ms=${retryBudgetMs} backoff_ms=${backoff} min_retry_timeout_ms=${minRetryTimeoutMs} next_budget_ms=${remainingBudgetMs} reason=insufficient_remaining_budget`);
       break;
     }
-
-    const backoff = Math.min(backoffBaseMs * Math.pow(2, attempt - 1), RETRY_BACKOFF_CAP_MS);
+    attemptTimeoutMs = Math.min(budgetMs, remainingBudgetMs);
     writeStageState(repoRoot, pr, stage, {
       status: 'retried',
       error_class: errorClass,
@@ -618,7 +646,7 @@ async function runStageWithState(options) {
       elapsed_ms: elapsed,
     });
     appendPipelineLog(repoRoot, pr,
-      `stage=${stage} attempt=${attempt} event=retry trigger=${errorClass} before_status=failed after_status=retrying next_attempt=${attempt + 1} backoff_ms=${backoff} elapsed_ms=${elapsed}`);
+      `stage=${stage} attempt=${attempt} event=retry trigger=${errorClass} before_status=failed after_status=retrying next_attempt=${attempt + 1} backoff_ms=${backoff} next_timeout_ms=${attemptTimeoutMs} elapsed_ms=${elapsed}`);
     if (backoff > 0) await new Promise((resolve) => setTimeout(resolve, backoff));
   }
 
