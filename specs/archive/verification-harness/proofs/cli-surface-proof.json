@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-04T12:48:55.231Z",
-  "scope_fingerprint": "1c27d49dd6d821ee4f0a6c43a013cf858eed12a17689ecfa5e2938e9fac354c4",
-  "bound_head": "94ee0f116240dde8f6134e690ed604bcc2dab730",
-  "bound_tree": "c7efeb3fb7bf7a8dd43f2ea68082d6cd8c9f0def",
+  "generated_at": "2026-12-04T16:42:53.657Z",
+  "scope_fingerprint": "e6996a7472f044f7a2ad5bec3c1a46487c1f60ef926d8ed2cc96814035f8ee6a",
+  "bound_head": "5467ca1b039c8cf00ec680425777daf361b2bba0",
+  "bound_tree": "61c17c3bbac1895448da380903ab62cea3c96655",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -121,7 +121,7 @@
     {
       "path": "scripts/prove-freshness.js",
       "mode": "100755",
-      "blob": "1ef58916163785dfff15f00d092bd9979070d58b"
+      "blob": "e5f8a4ebb1e07f43d72e4c63778e4c03f2671c59"
     },
     {
       "path": "scripts/run-ocr-audit.sh",
@@ -136,7 +136,7 @@
     {
       "path": "scripts/setup-branch-protection.sh",
       "mode": "100755",
-      "blob": "8e28b1dcedc32e681399779826db5e4c347f6e15"
+      "blob": "65ac5bd5f50930161d945cdf8398a8a3a4dc3759"
     },
     {
       "path": "scripts/workflow-init.sh",
@@ -311,7 +311,7 @@
     {
       "path": "tests/unit/fastpath-protection.test.js",
       "mode": "100644",
-      "blob": "06d3e40c279159448a93c93e1f340212540345b8"
+      "blob": "22a5597db4a038d079e042d8885cd237d6f56db9"
     },
     {
       "path": "tests/unit/feature-identity.test.js",
@@ -546,7 +546,7 @@
     {
       "path": "tests/unit/verification-harness.test.js",
       "mode": "100644",
-      "blob": "4086471d40c7a0a088bc7577c339e873a5044c51"
+      "blob": "c3de0116ac7c10190c0865942a56da11636da30c"
     },
     {
       "path": "tests/unit/workflow.test.js",
@@ -635,7 +635,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-u5B7zK",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-kgJygi",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
