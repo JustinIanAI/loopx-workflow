@@ -4269,11 +4269,11 @@ cmd_status_next() {
     # 或另一次 loopx-flow 新建的沙箱会被误判为本次产物并删除（并行多 Agent 场景下的静默破坏）。
     mkdir -p "$LOOPX_TMP_DIR" 2>/dev/null || true
     local caller_tmp="$LOOPX_TMP_DIR"
-    local status_next_tmp=""
-    if ! status_next_tmp="$(mktemp -d "$caller_tmp/status-next.XXXXXX" 2>/dev/null)"; then
+    if ! wf_run_dir status-next; then
         echo "[-] 无法创建 status --next 私有临时目录: $caller_tmp" >&2
         exit 1
     fi
+    local status_next_tmp="$WF_RUN_DIR"
     export LOOPX_TMP_DIR="$status_next_tmp"
     local gate_rc=0 gate_out=""
     if [[ "$contract_present" == "true" ]]; then
@@ -4629,6 +4629,7 @@ NODE
     local status_next_rc=$?
     LOOPX_TMP_DIR="$caller_tmp"
     rm -rf -- "$status_next_tmp" 2>/dev/null || true
+    WF_RUN_DIR=""
     return "$status_next_rc"
 }
 
