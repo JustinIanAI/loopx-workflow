@@ -56,6 +56,12 @@ const ANCHOR_HELP = {
     '  --decision-outcome {approve,reject,cancel}',
     '  --global-gate'
   ].join('\n'),
+  'todo plan --help': [
+    'usage: loopx todo plan --goal-id GOAL_ID [options]',
+    '  --goal-id GOAL_ID',
+    '  --agent-id AGENT_ID',
+    '  --text TEXT'
+  ].join('\n'),
   'change-quality prepare --help': [
     'usage: loopx change-quality prepare [-h] [--format {markdown,json}] --goal-id GOAL_ID',
     '                                   [--repo-path REPO_PATH] [--base-ref BASE_REF]'

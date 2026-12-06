@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-04T10:16:26.150Z",
-  "scope_fingerprint": "b4d3408ea12055a7f3748cd233c59f1eddb1d9ec18b02f0d69d710325a53e855",
-  "bound_head": "5ee95a7173ce64917cede012ac9fb97affe056da",
-  "bound_tree": "4abf07898a385b023c932ca9cf7ce807e6682f35",
+  "generated_at": "2026-12-05T08:39:57.237Z",
+  "scope_fingerprint": "cd4618477c4d716ce4407ba0c541bc9c69f37cdc9206c42abdb680a8bbcc27a8",
+  "bound_head": "e67c671d3354f2f3c54d78c4b641d55dde6a8aa3",
+  "bound_tree": "b76816d77b171281a39acde834563d5e74547516",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,12 +31,22 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "15bc30dc7a8f5e8a079cf6eb2b9997925654c88f"
+      "blob": "772f916e84dfee3d255f269c4c3ad1a23d2a4df0"
     },
     {
       "path": "lib/capability-probe.js",
       "mode": "100644",
-      "blob": "330e9421c9feea9fd0aea561db37d34294b2dbc5"
+      "blob": "8d1f0703d1d8af7e9a81e4cb55cb3c0b9b52eca3"
+    },
+    {
+      "path": "lib/contract-spec.js",
+      "mode": "100644",
+      "blob": "b74ba8cfbc1f016cd1f23fffac3b1d76597d03f8"
+    },
+    {
+      "path": "lib/feature-identity.js",
+      "mode": "100644",
+      "blob": "91e62588f8077c8e8f262b3ef9ef072331fd4dcb"
     },
     {
       "path": "lib/paths.js",
@@ -49,14 +59,19 @@
       "blob": "248248770aae398f14d01f3ef19fd5d49848514d"
     },
     {
-      "path": "lib/review-governance.js",
+      "path": "lib/pr-program.js",
       "mode": "100644",
-      "blob": "cd7cd97980e3307013ce86e196cac99357a6a882"
+      "blob": "5abf54cb61b6e84fe2ec65564743ccc4fa11b5b5"
     },
     {
-      "path": "lib/todo-sync.js",
+      "path": "lib/review-governance.js",
       "mode": "100644",
-      "blob": "6dfd5fb7be1500dfc84d0a961de2a0fc5aacfcb4"
+      "blob": "75556c630bc7ccae90bcd272c238567557ff7227"
+    },
+    {
+      "path": "lib/write-scope-guard.js",
+      "mode": "100644",
+      "blob": "3a6920aea8c2bdbd754aea9731dff60ca55b072d"
     },
     {
       "path": "loopx-workflow.config.json",
@@ -146,7 +161,7 @@
     {
       "path": "skills/code-review/scripts/ingest-to-loopx-quality.js",
       "mode": "100755",
-      "blob": "039eaafa7bce9ba2905a21532dd4502ce1296600"
+      "blob": "3f85744b36480f7a8d34b64d4ba85c6e0c934d78"
     },
     {
       "path": "skills/code-review/scripts/respond-report.js",
@@ -176,7 +191,7 @@
     {
       "path": "skills/verification-harness/scripts/prove-cli-surface.js",
       "mode": "100755",
-      "blob": "a69cfd1a904e6905c5b436326f42977cbec9a539"
+      "blob": "318da60cf2995c56940392cc10261fce89bbd6af"
     },
     {
       "path": "specs/archive/.gitkeep",
@@ -224,6 +239,16 @@
       "blob": "39ffa0e7b17c4b460705458213dcb2615e546023"
     },
     {
+      "path": "tests/unit/adr-0030-m1-contract-gate1.test.js",
+      "mode": "100644",
+      "blob": "8c7d14a2ede41d55cf948213b0dc7e0238e99777"
+    },
+    {
+      "path": "tests/unit/adr-0030-m3-multi-pr-topic.test.js",
+      "mode": "100644",
+      "blob": "8a041826c6786b9b9f8aaf5739a1a55da9c50e75"
+    },
+    {
       "path": "tests/unit/authentic-review-evidence.test.js",
       "mode": "100644",
       "blob": "714332c4c62dd8b81da8f7962e4afa7c099336d2"
@@ -246,7 +271,7 @@
     {
       "path": "tests/unit/capability-probe.test.js",
       "mode": "100644",
-      "blob": "9966477829719420b54358e8d171a6914359506c"
+      "blob": "67666b4708648f398947f7a81217dd189fde2610"
     },
     {
       "path": "tests/unit/change-quality-baseline.test.js",
@@ -299,6 +324,11 @@
       "blob": "06d3e40c279159448a93c93e1f340212540345b8"
     },
     {
+      "path": "tests/unit/feature-identity.test.js",
+      "mode": "100644",
+      "blob": "b52f55dd718e6f63343f782ea7b085343a263e01"
+    },
+    {
       "path": "tests/unit/gate-child-env.test.js",
       "mode": "100644",
       "blob": "01b7d8204663eb0d066c0c04e6e5e44bfc7046ed"
@@ -336,7 +366,7 @@
     {
       "path": "tests/unit/helpers/capability-stub.js",
       "mode": "100644",
-      "blob": "327636f732ae7da6390c81827338983a24c54cf3"
+      "blob": "4bab37b33afa7cd88f771ecc63ecc8972bb5a3ee"
     },
     {
       "path": "tests/unit/helpers/hermetic-repo.js",
@@ -346,7 +376,7 @@
     {
       "path": "tests/unit/helpers/m0-sandbox.js",
       "mode": "100644",
-      "blob": "edd2e59ed01fc028b55329d93fe4f9dc2e9a7324"
+      "blob": "fbc44df8c5b7442c2bdcef8c34a3547815c31ba8"
     },
     {
       "path": "tests/unit/helpers/registry-audit.js",
@@ -391,7 +421,7 @@
     {
       "path": "tests/unit/issues/issue-12.test.js",
       "mode": "100644",
-      "blob": "5fad9ef2d41d15020fbac06ce5381d98fcbc48fe"
+      "blob": "b12cc7e787f8deb3232cf2d962e3e7c600e4a3b8"
     },
     {
       "path": "tests/unit/issues/issue-139.test.js",
@@ -431,7 +461,7 @@
     {
       "path": "tests/unit/native-dispatch.test.js",
       "mode": "100644",
-      "blob": "6db9d3ae0e9f30d3c86ae404e20f7e77b3c676aa"
+      "blob": "001945c1369694d660e2d174e825d668ec953249"
     },
     {
       "path": "tests/unit/paths.test.js",
@@ -442,6 +472,11 @@
       "path": "tests/unit/pipeline-pr.test.js",
       "mode": "100644",
       "blob": "b58e186f2d96bbfd93f223b2c014faa1901b0ab7"
+    },
+    {
+      "path": "tests/unit/pr-program.test.js",
+      "mode": "100644",
+      "blob": "a3985cd997256203962efa10382abb5c1d46d137"
     },
     {
       "path": "tests/unit/registry-default-resolution.test.js",
@@ -491,7 +526,7 @@
     {
       "path": "tests/unit/review-pipeline-throttle.test.js",
       "mode": "100644",
-      "blob": "bcd5c1b4156ac9c905ffd0a2dd8ec34a0e209b16"
+      "blob": "3ac1394bbeeabf5797b99767ae79e606f0ca5728"
     },
     {
       "path": "tests/unit/review-retry-budget.test.js",
@@ -511,42 +546,17 @@
     {
       "path": "tests/unit/status-next-archive.test.js",
       "mode": "100644",
-      "blob": "3ec2f039de06e84425960c4d83fbf3a3994b13aa"
-    },
-    {
-      "path": "tests/unit/status-next-readonly.test.js",
-      "mode": "100644",
-      "blob": "37cded9ef4e2a70e794038fae43360fc594e4e46"
+      "blob": "a9b17922af2ae4ce51f544fead4ab8b8a0f67681"
     },
     {
       "path": "tests/unit/todo-managed-execution.test.js",
       "mode": "100644",
-      "blob": "f62ee972bc99db69c489007f6636ac02f669a097"
+      "blob": "3913f4a2cbbdd70250fc3def6e91ee3347610c8e"
     },
     {
-      "path": "tests/unit/todo-sync-command.test.js",
+      "path": "tests/unit/todo-plan.test.js",
       "mode": "100644",
-      "blob": "64643d6c46e68e721121fe4a6474882932bd1c28"
-    },
-    {
-      "path": "tests/unit/todo-sync-plan.test.js",
-      "mode": "100644",
-      "blob": "3a8a731970dea64e078e968ec13972b930818e7d"
-    },
-    {
-      "path": "tests/unit/todo-sync-scope-guard.test.js",
-      "mode": "100644",
-      "blob": "7338318e534a0480fc03b0e15f18553d0be8d862"
-    },
-    {
-      "path": "tests/unit/todo-sync-supersede.test.js",
-      "mode": "100644",
-      "blob": "6bcb5a345fa174c6ec6ab2810e4aac55193292cd"
-    },
-    {
-      "path": "tests/unit/todo-sync-template.test.js",
-      "mode": "100644",
-      "blob": "7b1cd22e2570ef5ed8c3f8dc94f8b13ae4439f30"
+      "blob": "c8ec98b8f8528893c5fbd9d7ef863edc8f08bd15"
     },
     {
       "path": "tests/unit/verification-harness.test.js",
@@ -562,6 +572,11 @@
       "path": "tests/unit/worktree-registry-isolation.test.js",
       "mode": "100644",
       "blob": "f6f73b2763aa38c70468d5ebaa7b37482c3d5cc7"
+    },
+    {
+      "path": "tests/unit/write-scope-guard.test.js",
+      "mode": "100644",
+      "blob": "ca17ebda703f5997feb1ccafc351ae3e3f03c8c7"
     },
     {
       "path": "tsconfig.json",
@@ -585,7 +600,7 @@
       "real_vs_mock": "real",
       "observations": [
         "exit_code === 0",
-        "stdout contains orchestrator banner + core subcommand signatures (approve contract / gate verify / todo claim / todo done)"
+        "stdout contains orchestrator banner + core subcommand signatures (approve contract / gate verify / todo plan / todo claim / todo done)"
       ]
     },
     {
@@ -635,7 +650,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-E9lFDM",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-WLpT4K",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
@@ -647,7 +662,7 @@
     "host_global_registry_unchanged": true,
     "caller_repo_git_status_unchanged": true,
     "caller_repo_loopx_manifest_unchanged": true,
-    "caller_repo_loopx_file_count": 8
+    "caller_repo_loopx_file_count": 0
   },
   "triage": {
     "outcome": "clean",
