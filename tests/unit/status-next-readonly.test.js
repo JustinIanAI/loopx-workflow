@@ -423,6 +423,67 @@ test('R-4c4aa49-F4: enforcement_applied 缺失/非布尔 → NOT_VERIFIED，不�
     assert.strictEqual(json.segments.authorities.change_quality_verify.status, 'not_verified');
     assert.strictEqual(json.segments.authorities.change_quality_verify.data, null);
     assert.strictEqual(json.result, 'NOT_VERIFIED');
+    // 契约 §5/§12：非 SUCCESS 也要给出可执行诊断命令，不能 Next: none。
+    assert.match(String(json.segments.recommendation.command), /doctor/);
+  } finally { h.cleanup(dir); }
+});
+
+test('R-ab54b79-F1: Draft PR 的 draft_pull_request 不是阻断，SUCCESS 建议 pr ready', () => {
+  const { dir } = setup({
+    readiness: JSON.stringify({ schema_version: 'pull_request_merge_readiness_v0', ok: false, ready: false, blocking_reasons: ['draft_pull_request'] })
+  });
+  try {
+    h.write(dir, `specs/features/${FEATURE}/05-evidence.md`, '# Evidence\n- **Status**: PASSING\n');
+    h.mockGh(dir, [
+      'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "owner"; exit 0; fi',
+      'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "list" ]]; then echo ' + JSON.stringify('[' + h.prViewJson(dir, { number: 7, state: 'OPEN', isDraft: true }) + ']') + '; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    const { r, json } = runJson(dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.strictEqual(json.result, 'SUCCESS');
+    assert.match(json.segments.recommendation.command, /pr ready 7/);
+  } finally { h.cleanup(dir); }
+});
+
+test('R-ab54b79-F2: 尚未审查不是 Gate2 审批待办，BLOCKED 建议先 review', () => {
+  const { dir } = setup({
+    readiness: JSON.stringify({ schema_version: 'pull_request_merge_readiness_v0', ok: false, ready: false, blocking_reasons: ['current_head_review_missing_or_invalid'] })
+  });
+  try {
+    h.write(dir, `specs/features/${FEATURE}/05-evidence.md`, '# Evidence\n- **Status**: PASSING\n');
+    const { r, json } = runJson(dir);
+    assert.notStrictEqual(r.status, 0);
+    assert.notStrictEqual(json.result, 'NEEDS_HUMAN');
+    assert.strictEqual(json.segments.recommendation.human_gate, null);
+    assert.match(String(json.segments.recommendation.command), /review 7/);
+  } finally { h.cleanup(dir); }
+});
+
+test('R-ab54b79-F4: 显式 feature 且 PR 在切片分支时仍能定位 PR', () => {
+  const { dir } = setup();
+  try {
+    const { execFileSync } = require('node:child_process');
+    const base = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+    execFileSync('git', ['checkout', '-q', '-b', `feature/${FEATURE}/s1`], { cwd: dir });
+    execFileSync('git', ['checkout', '-q', base], { cwd: dir });
+    const slicePr = JSON.parse(h.prViewJson(dir, { number: 11, state: 'OPEN', isDraft: false }));
+    slicePr.headRefName = `feature/${FEATURE}/s1`;
+    h.mockGh(dir, [
+      'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "owner"; exit 0; fi',
+      'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "list" ]]; then',
+      '  if [[ "$*" == *"--head feature/' + FEATURE + '"* ]]; then echo "[]"; exit 0; fi',
+      '  echo ' + JSON.stringify('[' + JSON.stringify(slicePr) + ']') + '; exit 0',
+      'fi',
+      'exit 0'
+    ].join('\n'));
+    const { r, json } = runJson(dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.strictEqual(json.segments.authorities.github_pr.status, 'ok');
+    assert.strictEqual(json.segments.authorities.github_pr.data.number, 11);
+    assert.strictEqual(json.branch, `feature/${FEATURE}/s1`);
   } finally { h.cleanup(dir); }
 });
 

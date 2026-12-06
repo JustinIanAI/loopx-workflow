@@ -4302,11 +4302,26 @@ cmd_status_next() {
         gh_out="$(XDG_STATE_HOME="$gh_state_dir" gh pr list --head "$branch_name" --state all --limit 30 --json number,state,isDraft,url,headRefOid,reviewDecision,mergeable 2>/dev/null)" || gh_rc=$?
         # Shell 侧与 Node 侧 github_pr 权威（下方 pr 对象）同规则：优先 OPEN，按 number DESC 取最大。
         # 单次计算同时产出 number 与 headRefOid，避免两次独立解析产生不一致的 pr-review 目标。
-        pr_sel="$(printf '%s' "$gh_out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s);if(!Array.isArray(a)||!a.length)return;const open=a.filter(x=>x&&x.state==="OPEN");const pool=open.length?open:a;const p=[...pool].sort((x,y)=>((y.number||0)-(x.number||0)))[0];if(p)process.stdout.write(String(p.number||"")+" "+String(p.headRefOid||""))}catch(e){}})' 2>/dev/null)"
+        status_next_select_pr() { printf '%s' "$1" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s);if(!Array.isArray(a)||!a.length)return;const open=a.filter(x=>x&&x.state==="OPEN");const pool=open.length?open:a;const p=[...pool].sort((x,y)=>((y.number||0)-(x.number||0)))[0];if(p)process.stdout.write(String(p.number||"")+" "+String(p.headRefOid||"")+" "+String(p.headRefName||""))}catch(e){}})' 2>/dev/null; }
+        pr_sel="$(status_next_select_pr "$gh_out")"
+        # ADR-0030：显式传入 feature 且当前 checkout 不在其分支上时，PR 可能挂在切片分支
+        # feature/<feature>/<slice>。按 feature 前缀再检索一次，避免误报「无 PR」。
+        if [[ -z "$pr_sel" && "$branch_name" == "feature/$feature" ]]; then
+            local gh_wide gh_filtered
+            gh_wide="$(XDG_STATE_HOME="$gh_state_dir" gh pr list --state all --limit 100 --json number,state,isDraft,url,headRefOid,reviewDecision,mergeable,headRefName 2>/dev/null)" || gh_wide=""
+            gh_filtered="$(printf '%s' "$gh_wide" | FEATURE="$feature" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let a=[];try{a=JSON.parse(s)}catch(e){process.stdout.write("[]");return}const f=process.env.FEATURE;const keep=(Array.isArray(a)?a:[]).filter(x=>x&&typeof x.headRefName==="string"&&(x.headRefName===`feature/${f}`||x.headRefName.startsWith(`feature/${f}/`)));process.stdout.write(JSON.stringify(keep))})' 2>/dev/null)"
+            if [[ -n "$gh_filtered" && "$gh_filtered" != "[]" ]]; then
+                gh_out="$gh_filtered"
+                pr_sel="$(status_next_select_pr "$gh_out")"
+            fi
+        fi
         pr_number="${pr_sel%% *}"
         pr_head="${pr_sel#* }"
-        [[ "$pr_sel" == " "* ]] && { pr_number=""; pr_head=""; }
-        [[ -z "$pr_sel" ]] && { pr_number=""; pr_head=""; }
+        pr_head="${pr_head%% *}"
+        local pr_branch="${pr_sel##* }"
+        pr_branch="${pr_branch# }"
+        [[ -z "$pr_sel" || "$pr_sel" == " "* ]] && { pr_number=""; pr_head=""; pr_branch=""; }
+        [[ -n "$pr_branch" ]] && branch_name="$pr_branch"
         if [[ -n "$pr_number" && -n "$pr_head" ]]; then
             # pr-review 不在 schema_version 白名单（Inv-7）：由调用点判定 ok/ready/blocking_reasons，不经过 read_loopx_json。
             pr_out="$(run_loopx --format json pr-review --check-merge-readiness "$pr_number@$pr_head" --format json 2>/dev/null)" || pr_rc=$?
@@ -4527,10 +4542,15 @@ const auths = [gate1, loopxAuth, cqAuth, ghAuth, prAuth];
 const anyNotVerified = auths.some((a) => a.status === 'not_verified');
 // Gate2 等人工授权待办：pr-review 仅因「尚未审批」不 ready，而不是 CI/冲突等实质阻断。
 // 与 merge 的 Mode B readiness 忽略列表对齐（ADR-0012），只把纯审批待办提升为 NEEDS_HUMAN。
-const gate2ApprovalReasons = new Set(['current_head_review_missing_or_invalid', 'current_head_conclusion_not_approval', 'github_review_decision_not_approved']);
+// 「尚未审查」不是审批待办，必须先跑 review；只有审批结论类原因才提升为 Gate2。
+const gate2ApprovalReasons = new Set(['current_head_conclusion_not_approval', 'github_review_decision_not_approved']);
+// Draft 是流程阶段而不是阻断：排除后 SUCCESS 分支才能给出 `pr ready` 建议。
+const draftOnlyReasons = new Set(['draft_pull_request']);
 const prAuthGate2Only = prAuth.status === 'blocked' && prAuth.data && Array.isArray(prAuth.data.blocking_reasons)
   && prAuth.data.blocking_reasons.length > 0 && prAuth.data.blocking_reasons.every((r) => gate2ApprovalReasons.has(r));
-const anyBlocked = auths.some((a) => a.status === 'blocked' && !(a.source === 'pr_review' && prAuthGate2Only));
+const prAuthDraftOnly = prAuth.status === 'blocked' && prAuth.data && Array.isArray(prAuth.data.blocking_reasons)
+  && prAuth.data.blocking_reasons.length > 0 && prAuth.data.blocking_reasons.every((r) => draftOnlyReasons.has(r));
+const anyBlocked = auths.some((a) => a.status === 'blocked' && !(a.source === 'pr_review' && (prAuthGate2Only || prAuthDraftOnly)));
 const gate1Absent = gate1.status === 'absent' && terminal === 'active';
 const gate2Pending = prAuthGate2Only && ghAuth.status === 'ok' && ghAuth.data && ghAuth.data.present === true && ghAuth.data.is_draft === false;
 let result, exitCode, humanGate = null, command = null, reason = '';
@@ -4539,9 +4559,15 @@ if (terminal === 'unknown') {
 } else if (terminal === 'archived') {
   result = 'SUCCESS'; exitCode = 0; command = null; reason = '该特性已交付并归档到 specs/archive/' + feature + '/。';
 } else if (anyNotVerified) {
-  result = 'NOT_VERIFIED'; exitCode = 1; reason = '存在不可读/不可解析的必需权威源，禁止把缺失当空。';
+  result = 'NOT_VERIFIED'; exitCode = 1; command = 'loopx-flow doctor';
+  reason = '存在不可读/不可解析的必需权威源，禁止把缺失当空。';
 } else if (anyBlocked) {
   result = 'BLOCKED'; exitCode = 1; reason = '存在已核实的阻断事实。';
+  // 契约 §5/§12：BLOCKED 必须给出可追溯的修复命令，不能只打印 Next: none。
+  if (gate1.status === 'blocked') command = 'loopx-flow approve contract ' + feature;
+  else if (cqAuth.status === 'blocked') command = 'loopx-flow check';
+  else if (prAuth.status === 'blocked') command = prNumber ? 'loopx-flow review ' + prNumber : null;
+  else command = 'loopx-flow doctor';
 } else if (gate2Pending) {
   result = 'NEEDS_HUMAN'; exitCode = 1; humanGate = 'gate2';
   command = mode === 'single_owner' ? 'loopx-flow release-approve ' + prNumber : 'GitHub: Approve PR #' + prNumber;
