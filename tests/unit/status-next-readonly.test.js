@@ -354,6 +354,110 @@ test('Gate2 纯审批待办 → NEEDS_HUMAN 非 0 且 human_gate=gate2', () => {
     assert.strictEqual(json.result, 'NEEDS_HUMAN');
     assert.strictEqual(json.segments.recommendation.human_gate, 'gate2');
     assert.strictEqual(json.segments.authorities.pr_review.status, 'blocked');
+    // stage 必须与 Next 一致：仅剩 Gate2 授权时不能还停在 5_implementation。
+    assert.strictEqual(json.segments.stage.stage, 'gate2');
+  } finally { h.cleanup(dir); }
+});
+
+test('R-4c4aa49-F2: stage 随证据/PR 推进（5_implementation → 6_evidence → 7_review）', () => {
+  const noEvidence = setup();
+  try {
+    const { json } = runJson(noEvidence.dir);
+    assert.strictEqual(json.segments.stage.stage, '5_implementation');
+    assert.match(json.segments.recommendation.command, /check/);
+  } finally { h.cleanup(noEvidence.dir); }
+
+  const draft = setup();
+  try {
+    h.write(draft.dir, `specs/features/${FEATURE}/05-evidence.md`, '# Evidence\n- **Status**: PASSING\n');
+    h.mockGh(draft.dir, [
+      'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "owner"; exit 0; fi',
+      'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "list" ]]; then echo ' + JSON.stringify('[' + h.prViewJson(draft.dir, { number: 7, state: 'OPEN', isDraft: true }) + ']') + '; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    const { json } = runJson(draft.dir);
+    assert.strictEqual(json.segments.stage.stage, '6_evidence');
+    assert.match(json.segments.recommendation.command, /pr ready/);
+  } finally { h.cleanup(draft.dir); }
+
+  const ready = setup();
+  try {
+    h.write(ready.dir, `specs/features/${FEATURE}/05-evidence.md`, '# Evidence\n- **Status**: PASSING\n');
+    const { json } = runJson(ready.dir);
+    assert.strictEqual(json.segments.stage.stage, '7_review');
+  } finally { h.cleanup(ready.dir); }
+});
+
+test('R-4c4aa49-F3: 切片分支按真实分支定位 PR，identity.branch 不再是 null', () => {
+  const { dir } = setup();
+  try {
+    const { execFileSync } = require('node:child_process');
+    execFileSync('git', ['checkout', '-q', '-b', `${FEATURE}/s1`], { cwd: dir });
+    execFileSync('git', ['branch', '-q', '-m', `feature/${FEATURE}/s1`], { cwd: dir });
+    const branch = `feature/${FEATURE}/s1`;
+    h.mockGh(dir, [
+      'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "owner"; exit 0; fi',
+      'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "list" ]]; then',
+      '  if [[ "$*" == *"--head ' + branch + '"* ]]; then echo ' + JSON.stringify('[' + h.prViewJson(dir, { number: 9, state: 'OPEN', isDraft: false }) + ']') + '; exit 0; fi',
+      '  echo "[]"; exit 0',
+      'fi',
+      'exit 0'
+    ].join('\n'));
+    const r = h.run(dir, ['status', '--next', '--format', 'json']);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    const json = JSON.parse(r.stdout);
+    assert.strictEqual(json.branch, branch);
+    assert.strictEqual(json.segments.identity.branch, branch);
+    assert.strictEqual(json.segments.authorities.github_pr.status, 'ok');
+    assert.strictEqual(json.segments.authorities.github_pr.data.number, 9);
+  } finally { h.cleanup(dir); }
+});
+
+test('R-4c4aa49-F4: enforcement_applied 缺失/非布尔 → NOT_VERIFIED，不伪造 true', () => {
+  const { dir } = setup({ cq: { schema_version: 'change_quality_receipt_verification_v2', ok: true, status: 'enabled' } });
+  try {
+    const { r, json } = runJson(dir);
+    assert.notStrictEqual(r.status, 0);
+    assert.strictEqual(json.segments.authorities.change_quality_verify.status, 'not_verified');
+    assert.strictEqual(json.segments.authorities.change_quality_verify.data, null);
+    assert.strictEqual(json.result, 'NOT_VERIFIED');
+  } finally { h.cleanup(dir); }
+});
+
+test('R-4c4aa49-F5: 未知 PR state 不被默认化成 OPEN', () => {
+  const { dir } = setup();
+  try {
+    h.mockGh(dir, [
+      'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "owner"; exit 0; fi',
+      'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "list" ]]; then echo ' + JSON.stringify('[{"number":7,"state":"WEIRD","isDraft":false,"url":"u","headRefOid":"' + 'c'.repeat(40) + '"}]') + '; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    const { r, json } = runJson(dir);
+    assert.notStrictEqual(r.status, 0);
+    assert.strictEqual(json.segments.authorities.github_pr.status, 'not_verified');
+    assert.strictEqual(json.segments.authorities.github_pr.data, null);
+  } finally { h.cleanup(dir); }
+});
+
+test('R-4c4aa49-F1: 运行窗口内其他进程的 .loopx/tmp 沙箱不被删除', () => {
+  const { dir } = setup();
+  try {
+    // 模拟并行 Agent：在本次投影的采集窗口内于 .loopx/tmp 下新建沙箱目录。
+    h.mockLoopx(dir, [
+      'if [[ "$*" == *"change-quality verify"* ]]; then mkdir -p .loopx/tmp/peer-agent-sandbox; printf \'%s\\n\' \'' + JSON.stringify({ schema_version: 'change_quality_receipt_verification_v2', ok: true, status: 'enabled', enforcement_applied: true }) + '\'; exit 0; fi',
+      'if [[ "$*" == *"todo list"* ]]; then printf \'%s\\n\' ' + JSON.stringify(h.userGateTodos(h.sha256(h.lockedContractText(contractBody(true))), h.gate1Evidence({ mode: 'single_owner', sha: h.sha256(h.lockedContractText(contractBody(true))), spec: 'b'.repeat(40), feature: FEATURE, principal: 'owner', risk: 'owner@2026-01-01T00:00:00Z' }))) + '; exit 0; fi',
+      'if [[ "$*" == *"--include-task-graph"* ]]; then printf \'%s\\n\' \'' + JSON.stringify({ projection_envelope: { schema_version: 'loopx_projection_envelope_v0' }, run_history: { goals: [{ goal_id: `${FEATURE}-goal`, status: 'active' }] }, attention_queue: { items: [{ goal_id: `${FEATURE}-goal`, goal_channel_projection: { user_todos: [], agent_todos: [], active_leases: [] } }] } }) + '\'; exit 0; fi',
+      'if [[ "$*" == *"pr-review"* ]]; then printf \'%s\\n\' \'' + JSON.stringify({ schema_version: 'pull_request_merge_readiness_v0', ok: true, ready: true, blocking_reasons: [] }) + '\'; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    const { r } = runJson(dir);
+    assert.ok(r.status === 0 || r.status === 1, r.stdout + r.stderr);
+    assert.ok(fs.existsSync(path.join(dir, '.loopx/tmp/peer-agent-sandbox')), '其他进程的沙箱不应被删除');
+    const leftovers = fs.readdirSync(path.join(dir, '.loopx/tmp')).filter((n) => n.startsWith('status-next.'));
+    assert.deepStrictEqual(leftovers, [], '本次投影的私有沙箱必须自我清理');
   } finally { h.cleanup(dir); }
 });
 
