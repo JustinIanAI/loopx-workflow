@@ -22,11 +22,27 @@ const {
   resolveLoopxExecutable,
   sanitizeEvidenceText,
 } = require('../../../lib/paths');
+const { parseBranchIdentity } = require('../../../lib/feature-identity');
+
+const SAFE_SLICE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function evidenceRelPath(feature, slice) {
+  if (!feature) return '';
+  const s = String(slice || '').trim();
+  if (s && s !== 'full' && s !== 'spec') {
+    if (!SAFE_SLICE_RE.test(s)) {
+      throw new Error(`非法 slice 名称: ${JSON.stringify(s)}`);
+    }
+    return `specs/features/${feature}/evidence/${s}.md`;
+  }
+  return `specs/features/${feature}/05-evidence.md`;
+}
 
 function parseArgs() {
   const args = process.argv.slice(2);
   const options = {
     feature: '',
+    slice: '',
     goalId: '',
     reviewJson: '',
     ocrJson: '',
@@ -39,6 +55,8 @@ function parseArgs() {
     const arg = args[i];
     if (arg === '--feature' && args[i + 1]) {
       options.feature = args[++i];
+    } else if (arg === '--slice' && args[i + 1]) {
+      options.slice = args[++i];
     } else if (arg === '--goal-id' && args[i + 1]) {
       options.goalId = args[++i];
     } else if (arg === '--review-json' && args[i + 1]) {
@@ -52,15 +70,19 @@ function parseArgs() {
     }
   }
 
-  // Infer feature from git branch if omitted
-  if (!options.feature) {
+  // Infer feature & slice from git branch if omitted (ADR-0030: feature/<name>[/<slice>])
+  if (!options.feature || !options.slice) {
     try {
       const branch = execFileSync('git', ['-C', resolveRepoRoot(process.cwd()), 'rev-parse', '--abbrev-ref', 'HEAD'], {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
       }).trim();
-      if (branch.startsWith('feature/')) {
-        options.feature = branch.replace('feature/', '');
+      const parsed = parseBranchIdentity(branch);
+      if (parsed && parsed.ok) {
+        if (!options.feature) options.feature = parsed.feature;
+        if (!options.slice && parsed.slice_id && parsed.feature === options.feature) {
+          options.slice = parsed.slice_id;
+        }
       }
     } catch (_) {}
   }
@@ -338,11 +360,15 @@ function buildEvidenceContent(context) {
     ? `- **Gate Results Warning**: \`${context.gateSnapshot.error}\`\n`
     : '';
 
-  return `# Quality & Verification Evidence: ${context.feature}
+  const sliceLine = context.slice && context.slice !== 'full' && context.slice !== 'spec'
+    ? `- **Delivery Slice**: \`${context.slice}\`\n`
+    : '';
+
+  return `# Quality & Verification Evidence: ${context.feature}${context.slice && context.slice !== 'full' && context.slice !== 'spec' ? ` (slice: ${context.slice})` : ''}
 
 ## 1. LoopX 质量凭据 (Change Quality Receipt)
 - **Status**: \`${receiptStatusLabel(context.gateVerdict)}\`
-- **Review Engine**: \`${context.reviewSource}\`
+${sliceLine}- **Review Engine**: \`${context.reviewSource}\`
 - **Diff SHA256 (scan scope)**: \`${context.diffSha256}\`
 - **Receipt Chain**: \`Fail-Closed (prepare -> record -> verify, gate re-verified in check [3/3])\`
 - **LoopX Scope Fingerprint**: see the LoopX change-quality receipt
@@ -364,13 +390,16 @@ ${gateRows}
 `;
 }
 
-// 仅在 feature 胶囊目录存在时写 05-evidence（与既有 fail-closed 行为一致）。
+// 仅在 feature 胶囊目录存在时写证据；多 PR 切片写 specs/features/<f>/evidence/<slice>.md 避免并发争写 05-evidence.md（ADR-0030 决策 7）。
 function writeEvidence(opts, content, repoRoot) {
   const root = repoRoot || resolveRepoRoot(process.cwd());
-  const evidencePath = path.join(root, 'specs', 'features', opts.feature, '05-evidence.md');
-  if (!fs.existsSync(path.dirname(evidencePath))) {
+  const capsuleDir = path.join(root, 'specs', 'features', opts.feature);
+  if (!fs.existsSync(capsuleDir)) {
     return '';
   }
+  const rel = evidenceRelPath(opts.feature, opts.slice);
+  const evidencePath = path.join(root, rel);
+  fs.mkdirSync(path.dirname(evidencePath), { recursive: true });
   fs.writeFileSync(evidencePath, sanitizeEvidenceText(content, { repoRoot: root }), 'utf8');
   return evidencePath;
 }
@@ -405,9 +434,13 @@ function main() {
   // 资格未启用时前置 fail-closed，不必等到 record 阶段才失败。
   if (qualificationDiagnostic(opts.goalId, scope)) process.exit(1);
   const scopeDiff = getScopeDiff(scope && scope.baseCommit, repoRoot);
-  const evidenceRel = opts.feature ? `specs/features/${opts.feature}/05-evidence.md` : '';
+  const evidenceRel = evidenceRelPath(opts.feature, opts.slice);
   const hashedDiff = diffExcludingEvidence(scopeDiff, evidenceRel);
   const diffSha256 = crypto.createHash('sha256').update(hashedDiff || 'clean').digest('hex');
+  let headOid = '';
+  try {
+    headOid = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch (_) {}
 
   // 1. Process Alibaba OCR JSON if provided
   if (opts.ocrJson && fs.existsSync(opts.ocrJson)) {
@@ -487,6 +520,8 @@ function main() {
   const gateVerdict = summarizeGateVerdict(gates);
   const evidenceContext = {
     feature: opts.feature,
+    slice: opts.slice,
+    headOid,
     reviewSource,
     blockerCount,
     warningCount,
@@ -533,8 +568,8 @@ function main() {
     console.error('[BLOCKED] Issue 修复路径没有可锚定的变更文件（committed/changed 均为空），拒绝用 package.json 冒充证据。');
     process.exit(1);
   }
-  const fallbackRefs = opts.feature
-    ? [`path:specs/features/${opts.feature}/05-evidence.md`]
+  const fallbackRefs = evidenceRel
+    ? [`path:${evidenceRel}`]
     : [];
   const groundedRefs = committedFiles.length > 0
     ? committedFiles.slice(0, 3).map(f => `path:${f}`)
@@ -653,4 +688,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { isRuntimeArtifact, committedScopeFiles, discoverBaseRef, resolveTmpDir, allocateTempArtifactPath };
+module.exports = { isRuntimeArtifact, committedScopeFiles, discoverBaseRef, resolveTmpDir, allocateTempArtifactPath, evidenceRelPath };

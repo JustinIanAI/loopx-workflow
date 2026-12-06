@@ -283,8 +283,8 @@ usage() {
                           未注册则 Fail-Closed，并打印 loopx register-agent ... --execute
   todo done <tid>         受管完成 Todo (loopx todo complete)，优先复用 --claim-operation-id 或缓存凭证
                           缓存缺失/失效时仅在有效且同 Owner 时自动补领；过期/释放/转让/deferred 一律停机
-  todo sync <feature>     按 04-contract.md 的 Story 执行表幂等注入受管 Todo（ADR-0016）
-                          --dry-run 只预览计划；--supersede <tid> 显式替换合同漂移的旧 Todo
+  todo plan [feature]     只读规划检查点（ADR-0030）：校验冻结契约后调用原生 loopx todo plan（零写入）
+                          输出契约 Allowed Write Scope / 隔离三元组与当前 frontier 供原生 loopx todo add 规划
   help, --help, -h        显示本帮助信息
 
 USAGETXT
@@ -465,6 +465,23 @@ process.stdout.write([...new Set(bad)].join(" "))
 }
 
 # change-quality 资格与默认基线诊断（GitHub Issue #13）：阶段 0 体检，WARN 不硬阻断。
+# ADR-0030 M1：统一从分支名提取 feature / slice（支持 feature/<name> 与 feature/<name>/<slice>）。
+wf_feature_from_branch() {
+    local branch="${1:-}" out=""
+    [[ -n "$branch" ]] || return 1
+    out="$(node "$WORKFLOW_ROOT/lib/feature-identity.js" parse-branch "$branch" --field feature 2>/dev/null || true)"
+    [[ -n "$out" ]] || return 1
+    printf '%s' "$out"
+}
+
+wf_slice_from_branch() {
+    local branch="${1:-}" out=""
+    [[ -n "$branch" ]] || return 1
+    out="$(node "$WORKFLOW_ROOT/lib/feature-identity.js" parse-branch "$branch" --field slice_id 2>/dev/null || true)"
+    [[ -n "$out" ]] || return 1
+    printf '%s' "$out"
+}
+
 cmd_doctor_change_quality() {
     local fail=0 goal="" branch base_ref
     echo -e "\n${BLUE}==> change-quality 资格与远程默认基线诊断 (GitHub Issue #13)...${NC}"
@@ -480,8 +497,9 @@ cmd_doctor_change_quality() {
         return "$fail"
     fi
     branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
-    if [[ "$branch" =~ ^feature/(.+) ]]; then
-        goal="${BASH_REMATCH[1]}-goal"
+    local _bf=""
+    if _bf="$(wf_feature_from_branch "$branch")"; then
+        goal="${_bf}-goal"
     fi
     if [[ -z "$goal" ]]; then
         echo -e "${YELLOW}[i] 当前非 feature/<name> 分支，跳过 Goal 资格诊断（可用: loopx-flow check --goal-id <id> 触发）${NC}"
@@ -673,13 +691,36 @@ sync_global_required() {
 
 cmd_feature() {
     require_goal_project_root || exit 1
-    local feature="${1:-}"
+    local feature="" slice=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --slice)
+                [[ -n "${2:-}" && "${2:-}" != --* ]] || { echo -e "${RED}[-] 错误: --slice 需要取值${NC}" >&2; exit 1; }
+                slice="$2"
+                shift 2
+                ;;
+            -*)
+                echo -e "${RED}[-] 错误: 未知参数 $1（用法: loopx-flow feature <name> [--slice <slice>]）${NC}" >&2
+                exit 1
+                ;;
+            *)
+                if [[ -z "$feature" ]]; then feature="$1"; shift; else echo -e "${RED}[-] 错误: 多余参数 $1${NC}" >&2; exit 1; fi
+                ;;
+        esac
+    done
     if [[ -z "$feature" ]]; then
-        echo -e "${RED}[-] 错误: 请指定特性名称，例如: loopx-flow feature user-auth${NC}" >&2
+        echo -e "${RED}[-] 错误: 请指定特性名称，例如: loopx-flow feature user-auth [--slice slice-a]${NC}" >&2
+        exit 1
+    fi
+    if ! node "$WORKFLOW_ROOT/lib/feature-identity.js" resolve --feature "$feature" ${slice:+--slice "$slice"} >/dev/null 2>&1; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 非法特性名或切片名: feature=${feature}${slice:+ slice=$slice}${NC}" >&2
         exit 1
     fi
 
     local branch_name="feature/$feature"
+    if [[ -n "$slice" ]]; then
+        branch_name="feature/$feature/$slice"
+    fi
     local goal_id="${feature}-goal"
 
     echo -e "${BLUE}==> [1/3] 检查并切换特性分支: $branch_name ...${NC}"
@@ -753,6 +794,8 @@ PRDEOF
     if [[ ! -f "$spec_dir/03-stories.md" ]]; then
         cat << STORYEOF > "$spec_dir/03-stories.md"
 # User Stories & Sizing: $feature
+> Story 为可选需求建模单元（0..N，支持 User / Job / Technical Story；单一技术改造可留 0 Story 并在 04-contract.md 声明 Technical Requirement + Feature-level AC + Allowed Write Scope）。
+
 - **Story 1**: 完成核心接口契约固化与类型安全定义。
 - **Story 2**: TDD 红绿循环实现与单测覆盖。
 STORYEOF
@@ -785,6 +828,7 @@ export interface ${feature//-/}Config {
 ## 3. Scope
 - **In scope**：<列出本胶囊修改的模块/文件>
 - **Out of scope**：<明确不做的邻近能力>
+- **Allowed Write Scope**：<填写仓库相对 glob，例如 \`lib/**, bin/loopx-flow\`；空值或占位符将在 Gate1 阻断并同步至 LoopX coordination.write_scope>
 
 ## 4. 五维 Verification Plan
 - **Surface**：\`loopx-flow\` 命令面与 \`usage()\` 一致
@@ -793,22 +837,15 @@ export interface ${feature//-/}Config {
 - **Observe**：\`05-evidence.md\` 六状态与 LoopX 收据
 - **Isolate**：\`.loopx/\` 运行态不入 Git，主 registry 零残留
 
-## 5. Story 执行表（ADR-0016 固定四列，列名逐字保留）
-| Story ID | Required Write Scope | Depends On | Validation Command |
-|---|---|---|---|
-| \`Story-1\` |  | — | \`npm run lint\` |
+## 5. 依赖顺序 (Dependency Order)
+\`Story-1\` → \`Story-2\`（按实际依赖填写；0 Story 或无依赖写「无」）
 
-> 必须为每个 Story 填写真实 scope；空 scope 时 \`loopx-flow todo sync\` 会 fail-closed。
-
-## 6. 依赖顺序 (Dependency Order)
-\`Story-1\` → \`Story-2\`（按实际依赖填写；无依赖写「无」）
-
-## 7. 任务清单 (Tasks)
+## 6. 任务清单 (Tasks)
 - [ ] 【 】t1: 阶段 1 架构决策落实 (\`01-decisions.md\`)
 - [ ] 【 】t2: 阶段 2 精益 PRD 与红队攻击 (\`02-prd.md\`)
-- [ ] 【 】t3: 阶段 3 特性故事拆解 (\`03-stories.md\`)
-- [ ] 【 】t4: 阶段 4 契约冻结（AC 矩阵 / Scope / Verification / 依赖顺序 / Story 执行表）
-- [ ] 【 】t5: 阶段 5 \`todo sync\` 注入后 TDD 实现与单测
+- [ ] 【 】t3: 阶段 3 需求与故事拆解 (\`03-stories.md\`，允许 0 Story)
+- [ ] 【 】t4: 阶段 4 契约冻结（AC 矩阵 / Scope / Allowed Write Scope / Verification / 依赖顺序）
+- [ ] 【 】t5: 阶段 5 \`todo plan\` 规划 + 原生 \`loopx todo add\` / \`todo claim\` TDD 实现与单测
 - [ ] 【 】t6: 阶段 6 代码质量与审查收据
 - [ ] 【 】t7: 阶段 7 交付 PR 发起与 L2 报告
 CONTRACTEOF
@@ -926,44 +963,7 @@ gate1_spec_complete() {
     local contract="$PROJECT_ROOT/specs/features/$feature/04-contract.md"
     local stories="$PROJECT_ROOT/specs/features/$feature/03-stories.md"
     [[ -f "$contract" ]] || return 1
-    grep -Eqi '(^|[^A-Za-z])AC([^A-Za-z]|$)|AC[[:space:]]*矩阵|Acceptance Criteria' "$contract" || return 1
-    grep -Eqi '(^|[^A-Za-z])Scope([^A-Za-z]|$)' "$contract" || return 1
-    grep -Eqi '(^|[^A-Za-z])Verification([^A-Za-z]|$)' "$contract" || return 1
-    grep -Eqi '依赖|Dependency|Order' "$contract" || return 1
-    grep -Eq 'REQ-|ADR-' "$contract" || return 1
-    if [[ -f "$stories" ]] && grep -qi 'Story' "$stories"; then
-        grep -Eqi '(^|[^A-Za-z])AC([^A-Za-z]|$)|Acceptance Criteria' "$stories" || return 1
-        # ADR-0009 决策 5③：每个 story id 必须在契约 AC 矩阵里占一行，不能只在故事文件里搜到 AC。
-        node -e '
-const fs = require("fs");
-const stories = fs.readFileSync(process.argv[1], "utf8");
-const contract = fs.readFileSync(process.argv[2], "utf8");
-const ids = [...new Set([...stories.matchAll(/\bStory-[A-Za-z0-9_-]+\b/g)].map((m) => m[0]))];
-if (!ids.length) process.exit(0);
-let matrix = "";
-const heading = contract.search(/^#{1,6}[^\n]*(?:AC\s*矩阵|Acceptance Criteria)/im);
-if (heading >= 0) {
-  const rest = contract.slice(heading);
-  const next = rest.slice(1).search(/\n#{1,6} /);
-  matrix = next >= 0 ? rest.slice(0, next + 1) : rest;
-} else {
-  const acHeading = contract.search(/^#{1,6}[^\n]*\bAC\b/im);
-  if (acHeading >= 0) {
-    const rest = contract.slice(acHeading);
-    const next = rest.slice(1).search(/\n#{1,6} /);
-    matrix = next >= 0 ? rest.slice(0, next + 1) : rest;
-  } else {
-    matrix = contract.split(/\n/).filter((line) => /\*\*AC\*\*|\bAC-\d+/i.test(line)).join("\n");
-  }
-}
-const missing = ids.filter((id) => !new RegExp("\\b" + id + "\\b").test(matrix));
-if (missing.length) {
-  console.error("AC 矩阵缺少 story: " + missing.join(","));
-  process.exit(1);
-}
-' "$stories" "$contract" || return 1
-    fi
-    return 0
+    node "$WORKFLOW_ROOT/lib/contract-spec.js" verify --contract "$contract" --stories "$stories"
 }
 
 # presentation 状态文件（阶段 4 pr create --draft 的持久投影，位于不入 Git 的 .loopx/）
@@ -983,11 +983,17 @@ gate1_publication_preflight() {
         return 1
     }
 
-    for f in 01-decisions.md 03-stories.md 04-contract.md; do
+    for f in 01-decisions.md 04-contract.md; do
         if ! git -C "$PROJECT_ROOT" ls-files --error-unmatch "$spec_dir/$f" >/dev/null 2>&1; then
             missing+=("$spec_dir/$f")
         fi
     done
+    # ADR-0030 M1：03-stories.md 允许 0 Story 省略；但若文件存在，必须已被 Git 跟踪。
+    if [[ -f "$PROJECT_ROOT/$spec_dir/03-stories.md" ]]; then
+        if ! git -C "$PROJECT_ROOT" ls-files --error-unmatch "$spec_dir/03-stories.md" >/dev/null 2>&1; then
+            missing+=("$spec_dir/03-stories.md")
+        fi
+    fi
     if [[ "${#missing[@]}" -gt 0 ]]; then
         echo "[-] [FAIL-CLOSED] Gate1 发布前置失败: 规格包未被 Git 跟踪: ${missing[*]}" >&2
         echo "💡 为什么阻断？审批人不在执行 Agent 的机器上，只有被跟踪并推送的规格包才能进入 PR 被审阅。" >&2
@@ -1142,17 +1148,20 @@ current_branch_pr() {
     gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty' 2>/dev/null | head -n1
 }
 
-# ADR-0019：解析 PR 对应 feature。优先 feature/<name> 分支，其次 PR body 的 loopx-meta goal_id（<feature>-goal）。
+# ADR-0019 / ADR-0030 M1：解析 PR 对应 feature。支持 feature/<name>[/<slice>] 分支与 PR body loopx-meta。
 resolve_pr_feature() {
-    local pr_id="$1" head_ref="$2" feature="" goal=""
+    local pr_id="$1" head_ref="$2" feature="" goal="" meta=""
     # Issue 修复不接受 Feature 胶囊：fix/issue-<id> 与 issue-<id>-goal 一律返回空 feature，
     # 否则 issue-<id> 会被误读成特性名并去找不存在的 specs/features/issue-<id>/。
     if [[ "$head_ref" =~ ^fix/issue-[0-9]+ ]]; then printf ''; return 0; fi
-    if [[ "$head_ref" =~ ^feature/(.+) ]]; then feature="${BASH_REMATCH[1]}"; fi
+    feature="$(wf_feature_from_branch "$head_ref" || true)"
     if [[ -z "$feature" ]]; then
-        goal="$(resolve_pr_goal_id "$pr_id")" || return 2
-        if [[ "$goal" =~ ^issue-[0-9]+-goal$ ]]; then printf ''; return 0; fi
-        if [[ "$goal" == *-goal ]]; then feature="${goal%-goal}"; fi
+        meta="$(pr_meta_marker_json "$pr_id")" || return 2
+        if [[ -n "$meta" ]]; then
+            feature="$(node "$WORKFLOW_ROOT/lib/feature-identity.js" resolve --pr-meta-json "$meta" --branch "$head_ref" --field feature 2>/dev/null || true)"
+            goal="$(node "$WORKFLOW_ROOT/lib/feature-identity.js" resolve --pr-meta-json "$meta" --branch "$head_ref" --field goal_id 2>/dev/null || true)"
+            if [[ "$goal" =~ ^issue-[0-9]+-goal$ ]]; then printf ''; return 0; fi
+        fi
     fi
     printf '%s' "$feature"
 }
@@ -1743,7 +1752,7 @@ cmd_approve() {
     if [[ -z "$feature" ]]; then
         local branch
         branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
-        if [[ "$branch" =~ ^feature/(.+) ]]; then feature="${BASH_REMATCH[1]}"; fi
+        feature="$(wf_feature_from_branch "$branch" || true)"
     fi
     if [[ -z "$feature" ]]; then
         echo "[-] 错误: 请指定特性名称，例如: loopx-flow approve contract user-auth" >&2
@@ -1925,8 +1934,19 @@ fs.writeFileSync(dst, text);
 
     echo "    契约 SHA256 指纹: $contract_sha (mode=$mode, principal=$principal)"
     local goal_id="$feature-goal"
+    local -a write_scope_args=()
+    local _ws_lines="" _ws_item=""
+    if _ws_lines="$(node "$WORKFLOW_ROOT/lib/contract-spec.js" write-scopes --contract "$temp_contract" 2>/dev/null)"; then
+        while IFS= read -r _ws_item; do
+            [[ -n "$_ws_item" ]] || continue
+            write_scope_args+=(--write-scope "$_ws_item")
+        done <<< "$_ws_lines"
+        if [[ "${#write_scope_args[@]}" -gt 0 ]]; then
+            write_scope_args+=(--replace-write-scope)
+        fi
+    fi
     local configure_out
-    if ! configure_out="$(run_loopx configure-goal --goal-id "$goal_id" --progress-review-contract-revision "$contract_sha" --execute 2>&1)"; then
+    if ! configure_out="$(run_loopx configure-goal --goal-id "$goal_id" --progress-review-contract-revision "$contract_sha" ${write_scope_args[@]+"${write_scope_args[@]}"} --execute 2>&1)"; then
         rm -f "$temp_contract"; wf_unregister_temp_file "$temp_contract"
         echo "[-] [FAIL-CLOSED] 契约 SHA256 物理锁定失败: $configure_out" >&2
         exit 1
@@ -2018,7 +2038,7 @@ fs.writeFileSync(file,text);
 }
 
 cmd_check() {
-    local with_ocr=false feature="" goal_id=""
+    local with_ocr=false feature="" goal_id="" slice_id="" slice_write_scopes="${LOOPX_SLICE_WRITE_SCOPES:-}"
     local -a args=("$@")
     local i arg
     for ((i=0; i<${#args[@]}; i++)); do
@@ -2027,6 +2047,23 @@ cmd_check() {
             --with-ocr) with_ocr=true ;;
             --goal-id)
                 goal_id="${args[$((i+1))]:-}"
+                i=$((i+1))
+                ;;
+            --slice)
+                slice_id="${args[$((i+1))]:-}"
+                if [[ -z "$slice_id" || "$slice_id" == -* ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] --slice 需要非空切片标识。${NC}" >&2
+                    exit 2
+                fi
+                i=$((i+1))
+                ;;
+            --write-scope)
+                local _ws="${args[$((i+1))]:-}"
+                if [[ -z "$_ws" || "$_ws" == -* ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] --write-scope 需要非空路径/glob 取值。${NC}" >&2
+                    exit 2
+                fi
+                slice_write_scopes="${slice_write_scopes:+$slice_write_scopes,}$_ws"
                 i=$((i+1))
                 ;;
             -*) ;;
@@ -2038,8 +2075,11 @@ cmd_check() {
 
     local branch
     branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
-    if [[ -z "$feature" && "$branch" =~ ^feature/(.+) ]]; then
-        feature="${BASH_REMATCH[1]}"
+    if [[ -z "$feature" ]]; then
+        feature="$(wf_feature_from_branch "$branch" || true)"
+    fi
+    if [[ -z "$slice_id" && -n "$feature" ]]; then
+        slice_id="$(wf_slice_from_branch "$branch" || true)"
     fi
     # Issue 修复分支直接绑定每 Issue Goal；feature 保持为空，不写 05-evidence。
     if [[ -z "$feature" && -z "$goal_id" && "$branch" =~ ^fix/issue-([0-9]+) ]]; then
@@ -2085,10 +2125,10 @@ cmd_check() {
         exit 1
     fi
 
-    # 双层写范围：check 用「Story scope 并集 ∪ 胶囊目录 ∪ Proof 目录」核验已提交 diff，
-    # 与 todo done 的单任务增量尺子分离（ADR-0016 决策 6）。
+    # 双层写范围（ADR-0030 决策 6）：check 校验「PR Declared Slice Scope ⊆ Contract Allowed Write Scope」
+    # ∪ 胶囊/Proof/ADR 白名单，与 todo done 的单任务增量尺子分离。
     if [[ -n "$feature" ]]; then
-        if ! todo_check_scope_guard "$feature" "$cq_base_ref"; then
+        if ! todo_check_scope_guard "$feature" "$cq_base_ref" "$slice_write_scopes"; then
             exit 1
         fi
     fi
@@ -2180,7 +2220,7 @@ for (const dst of dsts) fs.writeFileSync(dst, JSON.stringify(d, null, 2));
         "$WORKFLOW_ROOT/skills/open-code-review/run-ocr.sh" "$cq_base_ref" "$feature" "$gate_results_file"
     else
         echo -e "    调用默认语义契约审查并送入 LoopX Quality 适配器..."
-        node "$WORKFLOW_ROOT/skills/code-review/scripts/ingest-to-loopx-quality.js" ${feature:+--feature "$feature"} --goal-id "$resolved_goal" --base-ref "$cq_base_ref" --gate-results "$gate_results_file"
+        node "$WORKFLOW_ROOT/skills/code-review/scripts/ingest-to-loopx-quality.js" ${feature:+--feature "$feature"} ${slice_id:+--slice "$slice_id"} --goal-id "$resolved_goal" --base-ref "$cq_base_ref" --gate-results "$gate_results_file"
     fi
     if [[ "$gate_failed" -ne 0 ]]; then
         if [[ -n "$feature" ]]; then
@@ -2216,7 +2256,11 @@ process.stdout.write(d.ok === true ? "true" : "false");
     echo -e "${GREEN}======================================================================${NC}"
     echo -e "${GREEN}[✓] 本地门禁、代码审查与质量收据 100% 通过！${NC}"
     if [[ -n "$feature" && -d "$PROJECT_ROOT/specs/features/$feature" ]]; then
-        echo -e "${GREEN}    凭据已同步写入: specs/features/$feature/05-evidence.md${NC}"
+        if [[ -n "$slice_id" && "$slice_id" != "full" && "$slice_id" != "spec" ]]; then
+            echo -e "${GREEN}    切片凭据已隔离写入: specs/features/$feature/evidence/$slice_id.md${NC}"
+        else
+            echo -e "${GREEN}    凭据已同步写入: specs/features/$feature/05-evidence.md${NC}"
+        fi
     else
         echo -e "${GREEN}    严格收据已记录到 Goal: $resolved_goal (无 feature 胶囊，未写 05-evidence)${NC}"
     fi
@@ -2428,9 +2472,7 @@ review_run_docs_static() {
 review_emit_summary() {
     local pr="$1" head="$2" docs_only="$3" evidence_file="$4" reports_file="$5" goal_id="$6" use_ledger="${7:-false}"
     local reports_json tmp_reports tmp_evidence out rc result ok body count feature=""
-    if [[ "$(git branch --show-current 2>/dev/null || true)" =~ ^feature/(.+) ]]; then
-        feature="${BASH_REMATCH[1]}"
-    fi
+    feature="$(wf_feature_from_branch "$(git branch --show-current 2>/dev/null || true)" || true)"
     if [[ -n "$reports_file" ]]; then
         [[ -f "$reports_file" ]] || { echo -e "${RED}[-] --reports-file 不存在: $reports_file${NC}" >&2; return 1; }
         reports_json="$(cat "$reports_file")"
@@ -2941,9 +2983,7 @@ HELPTXT
     local feature=""
     local cur_branch
     cur_branch="$(git branch --show-current 2>/dev/null || echo "")"
-    if [[ "$cur_branch" =~ ^feature/(.+) ]]; then
-        feature="${BASH_REMATCH[1]}"
-    fi
+    feature="$(wf_feature_from_branch "$cur_branch" || true)"
 
     local args=(--pr "$pr_id" --repo "$repo")
     [[ -n "$feature" ]] && args+=(--feature "$feature")
@@ -3206,11 +3246,12 @@ cmd_pr() {
         cat << 'HELPTXT'
 用法:
   loopx-flow pr create [feature] [--title "feat(...)"] [--base "main"] [--draft]
+                       [--slice <id>] [--role spec_anchor|slice|full] [--covers-ac <AC>] [--write-scope <glob>]
   loopx-flow pr create --issue <id> [--goal-id <gid>] [--impact R0|R1|R2]
   loopx-flow pr create ... [--stack-on <pr>]   声明堆叠父 PR（仅当父 head 是当前 HEAD 祖先）
   loopx-flow pr supersede <pr> [--reason "..."] 同作者关闭旧 PR 并声明被后续交付取代
   loopx-flow pr preview [feature]
-  loopx-flow pr update <pr_id> [feature]
+  loopx-flow pr update <pr_id> [feature] [--slice <id>] [--role ...] [--covers-ac ...] [--write-scope ...]
   loopx-flow pr ready <pr_id>
 
 说明:
@@ -3235,8 +3276,8 @@ HELPTXT
         preview)
             feature="${1:-}"
             if [[ -z "$feature" ]]; then
-                if [[ "$current_branch" =~ ^feature/(.+) ]]; then
-                    feature="${BASH_REMATCH[1]}"
+                if feature="$(wf_feature_from_branch "$current_branch")"; then
+                    :
                 elif [[ "$current_branch" =~ ^fix/(.+) ]]; then
                     feature="${BASH_REMATCH[1]}"
                 fi
@@ -3252,6 +3293,7 @@ HELPTXT
             local draft="false"
             local issue_id="" goal_id="" impact="" impact_explicit="false" contract_rationale="" rollback_note=""
             local stack_on=""
+            local slice_id="" pr_role="" covers_ac_csv="" slice_write_scopes=""
             local -a regressions=()
             local contract_impact="none"
             local -a adrs=()
@@ -3276,6 +3318,26 @@ HELPTXT
                     --goal-id)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --goal-id 需要取值${NC}" >&2; exit 1; }
                         goal_id="$2"
+                        shift 2
+                        ;;
+                    --slice)
+                        [[ -n "${2:-}" && "${2:-}" != -* ]] || { echo -e "${RED}[-] 错误: --slice 需要非空切片标识${NC}" >&2; exit 2; }
+                        slice_id="$2"
+                        shift 2
+                        ;;
+                    --role)
+                        [[ -n "${2:-}" && "${2:-}" =~ ^(spec_anchor|slice|full)$ ]] || { echo -e "${RED}[-] 错误: --role 只接受 spec_anchor|slice|full${NC}" >&2; exit 2; }
+                        pr_role="$2"
+                        shift 2
+                        ;;
+                    --covers-ac)
+                        [[ -n "${2:-}" && "${2:-}" != -* ]] || { echo -e "${RED}[-] 错误: --covers-ac 需要 AC 编号${NC}" >&2; exit 2; }
+                        covers_ac_csv="${covers_ac_csv:+$covers_ac_csv,}$2"
+                        shift 2
+                        ;;
+                    --write-scope)
+                        [[ -n "${2:-}" && "${2:-}" != -* ]] || { echo -e "${RED}[-] 错误: --write-scope 需要路径/glob${NC}" >&2; exit 2; }
+                        slice_write_scopes="${slice_write_scopes:+$slice_write_scopes,}$2"
                         shift 2
                         ;;
                     --impact)
@@ -3342,9 +3404,26 @@ HELPTXT
                 echo -e "    ${YELLOW}[i] 检测到分支 ${current_branch}：按 Issue #${issue_id} 生成 PR 正文（等价 --issue ${issue_id}）。${NC}" >&2
             fi
 
-            # ADR-0026 决策 3：同一主题只允许一条在途 PR（authority roots 重叠）。
+            # ADR-0030 M3：提前解析 Feature / Slice 身份，供 Spec Anchor 保护、子集校验与 loopx_topic_v2 冲突检查共用。
+            if [[ -z "$issue_id" ]]; then
+                if [[ -z "$feature" ]]; then
+                    if feature="$(wf_feature_from_branch "$current_branch")"; then
+                        :
+                    elif [[ "$current_branch" =~ ^fix/(.+) ]]; then
+                        feature="${BASH_REMATCH[1]}"
+                    fi
+                fi
+                if [[ -z "$slice_id" && -n "$feature" ]]; then
+                    slice_id="$(wf_slice_from_branch "$current_branch" || true)"
+                fi
+                if [[ -n "$slice_id" && -z "$pr_role" ]]; then
+                    if [[ "$slice_id" == "spec" ]]; then pr_role="spec_anchor"; else pr_role="slice"; fi
+                fi
+            fi
+
+            # ADR-0026 / ADR-0030 决策 10：同主题与防改名绕过冲突检查（loopx_topic_v2）。
             # 必须在生成正文/创建 PR 之前完成，避免冲突时产生半成品。
-            local changed_files conflict_json topic_marker stack_head
+            local changed_files conflict_json topic_marker stack_head feature_contract_sha=""
             changed_files="$(git diff --name-only "origin/${base}...HEAD" 2>/dev/null || git diff --name-only "${base}...HEAD" 2>/dev/null || true)"
             if [[ -z "$changed_files" ]]; then
                 # 新仓库/单提交分支没有可用的 base：退化为 HEAD 提交的文件集。
@@ -3353,8 +3432,46 @@ HELPTXT
             if [[ -z "$changed_files" ]]; then
                 echo -e "${YELLOW}[WARN] 无法计算变更文件集；本次跳过同主题检查。${NC}" >&2
             fi
+
+            # ADR-0030 决策 7：Spec Anchor 已合入主干后，Slice PR 严禁修改 specs/features/<f>/01~04。
+            if [[ -z "$issue_id" && -n "$feature" ]]; then
+                local _contract_path="$PROJECT_ROOT/specs/features/$feature/04-contract.md"
+                if [[ -f "$_contract_path" ]]; then
+                    feature_contract_sha="$(shasum -a 256 "$_contract_path" | awk '{print $1}')"
+                fi
+                if [[ "$pr_role" == "slice" ]]; then
+                    if git -C "$PROJECT_ROOT" cat-file -e "origin/${base}:specs/features/${feature}/04-contract.md" 2>/dev/null || \
+                       git -C "$PROJECT_ROOT" cat-file -e "${base}:specs/features/${feature}/04-contract.md" 2>/dev/null; then
+                        local spec_touch=""
+                        spec_touch="$(printf '%s\n' "$changed_files" | grep -E "^specs/features/${feature}/0[1-4]-.*\.md$" || true)"
+                        if [[ -n "$spec_touch" ]]; then
+                            echo -e "${RED}[-] [FAIL-CLOSED] Spec Anchor 已合入基线分支 (${base})，Slice PR 严禁修改 specs/features/${feature}/01~04：${NC}" >&2
+                            printf '    - %s\n' $spec_touch >&2
+                            echo -e "    🛠️ 如需修订契约，请单独发起 Spec 修订 PR 并重新通过 Gate1（ADR-0030 决策 7）。" >&2
+                            exit 2
+                        fi
+                    fi
+                fi
+                if [[ -n "$slice_write_scopes" && -f "$_contract_path" ]]; then
+                    local subset_out="" subset_rc=0
+                    subset_out="$(node "$WORKFLOW_ROOT/lib/write-scope-guard.js" check-subset --contract "$_contract_path" --slice-scopes "$slice_write_scopes")" || subset_rc=$?
+                    if [[ "$subset_rc" -ne 0 ]]; then
+                        echo -e "${RED}[-] [FAIL-CLOSED] --write-scope 超出契约冻结的 Allowed Write Scope（ADR-0030 决策 6）：${NC}" >&2
+                        printf '%s\n' "$subset_out" >&2
+                        exit 2
+                    fi
+                fi
+            fi
+
             wf_run_dir pr-topic
-            printf '%s\n' "$changed_files" | review_governance_lib candidate --files - --stack-parent "${stack_on:-0}" --issue "${issue_id:-0}" > "$WF_RUN_DIR/candidate.json"
+            local -a cand_args=(candidate --files - --stack-parent "${stack_on:-0}" --issue "${issue_id:-0}")
+            if [[ -z "$issue_id" && -n "$feature" && -n "$slice_id" ]]; then
+                local resolved_goal_for_topic="${goal_id:-${feature}-goal}"
+                cand_args+=(--feature "$feature" --goal-id "$resolved_goal_for_topic" --contract-sha "${feature_contract_sha:-}" --slice "$slice_id" --role "${pr_role:-slice}")
+                [[ -n "$covers_ac_csv" ]] && cand_args+=(--covers-ac "$covers_ac_csv")
+                [[ -n "$slice_write_scopes" ]] && cand_args+=(--write-scope "$slice_write_scopes")
+            fi
+            printf '%s\n' "$changed_files" | review_governance_lib "${cand_args[@]}" > "$WF_RUN_DIR/candidate.json"
             gh pr list --state open --json number,body,files --limit 100 > "$WF_RUN_DIR/open.json" 2>/dev/null || printf '[]\n' > "$WF_RUN_DIR/open.json"
             [[ -s "$WF_RUN_DIR/open.json" ]] || printf '[]\n' > "$WF_RUN_DIR/open.json"
             if ! grep -Eq '^[[:space:]]*\[' "$WF_RUN_DIR/open.json" 2>/dev/null; then
@@ -3366,6 +3483,7 @@ HELPTXT
             if [[ "$(printf '%s' "$conflict_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).conflict')" == "true" ]]; then
                 echo -e "${RED}[-] [FAIL-CLOSED] 同一主题已有在途 PR：$(printf '%s' "$conflict_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).with.map(n=>"#"+n).join(", ")')${NC}" >&2
                 echo -e "    共享 authority roots: $(printf '%s' "$conflict_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).shared.join(", ")')" >&2
+                printf '%s' "$conflict_json" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); for(const r of (d.reasons||[])) console.error(`    - 冲突原因 (#${r.pr}): ${r.reason} (${r.detail})`);'
                 echo -e "    🛠️ 如属堆叠，使用 --stack-on <pr>；如属替代，先运行 loopx-flow pr supersede <old_pr>" >&2
                 exit 2
             fi
@@ -3441,8 +3559,8 @@ HELPTXT
                     exit 1
                 fi
             elif [[ -z "$feature" ]]; then
-                if [[ "$current_branch" =~ ^feature/(.+) ]]; then
-                    feature="${BASH_REMATCH[1]}"
+                if feature="$(wf_feature_from_branch "$current_branch")"; then
+                    :
                 elif [[ "$current_branch" =~ ^fix/(.+) ]]; then
                     feature="${BASH_REMATCH[1]}"
                 fi
@@ -3509,6 +3627,18 @@ HELPTXT
 ${meta_marker}<!-- loopx-impact: ${impact_marker_json} -->"
             else
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature")"
+                if [[ -n "$slice_id" || -n "$pr_role" ]]; then
+                    local f_meta_json
+                    f_meta_json="$(FEATURE="$feature" GOAL="${goal_id:-${feature}-goal}" CSHA="${feature_contract_sha:-}" SLICE="${slice_id:-}" ROLE="${pr_role:-full}" node -e '
+const obj = { feature: process.env.FEATURE, goal_id: process.env.GOAL, pr_role: process.env.ROLE };
+if (process.env.CSHA) obj.contract_sha = process.env.CSHA;
+if (process.env.SLICE) obj.slice_id = process.env.SLICE;
+process.stdout.write(JSON.stringify(obj));
+')"
+                    pr_body="${pr_body}
+
+<!-- loopx-meta: ${f_meta_json} -->"
+                fi
             fi
 
             topic_marker="$(review_governance_lib topic-marker --candidate "$WF_RUN_DIR/candidate.json")"
@@ -3571,6 +3701,7 @@ fs.writeFileSync(file, JSON.stringify({
         update)
             local upd_issue="" upd_goal="" upd_impact="" upd_contract="none" upd_title=""
             local upd_impact_explicit="false" upd_contract_explicit="false" upd_rationale="" upd_rollback=""
+            local upd_slice="" upd_role="" upd_covers_ac="" upd_write_scopes=""
             local -a upd_adrs=() upd_regressions=()
             while [[ $# -gt 0 ]]; do
                 case "$1" in
@@ -3580,6 +3711,18 @@ fs.writeFileSync(file, JSON.stringify({
                     --goal-id)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --goal-id 需要取值${NC}" >&2; exit 1; }
                         upd_goal="$2"; shift 2 ;;
+                    --slice)
+                        [[ -n "${2:-}" && "${2:-}" != -* ]] || { echo -e "${RED}[-] 错误: --slice 需要非空切片标识${NC}" >&2; exit 2; }
+                        upd_slice="$2"; shift 2 ;;
+                    --role)
+                        [[ -n "${2:-}" && "${2:-}" =~ ^(spec_anchor|slice|full)$ ]] || { echo -e "${RED}[-] 错误: --role 只接受 spec_anchor|slice|full${NC}" >&2; exit 2; }
+                        upd_role="$2"; shift 2 ;;
+                    --covers-ac)
+                        [[ -n "${2:-}" && "${2:-}" != -* ]] || { echo -e "${RED}[-] 错误: --covers-ac 需要 AC 编号${NC}" >&2; exit 2; }
+                        upd_covers_ac="${upd_covers_ac:+$upd_covers_ac,}$2"; shift 2 ;;
+                    --write-scope)
+                        [[ -n "${2:-}" && "${2:-}" != -* ]] || { echo -e "${RED}[-] 错误: --write-scope 需要路径/glob${NC}" >&2; exit 2; }
+                        upd_write_scopes="${upd_write_scopes:+$upd_write_scopes,}$2"; shift 2 ;;
                     --impact)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --impact 需要取值 R0|R1|R2${NC}" >&2; exit 1; }
                         upd_impact="$2"; upd_impact_explicit="true"; shift 2 ;;
@@ -3616,8 +3759,8 @@ fs.writeFileSync(file, JSON.stringify({
                 upd_issue="${BASH_REMATCH[1]}"
             fi
             if [[ -z "$feature" && -z "$upd_issue" ]]; then
-                if [[ "$current_branch" =~ ^feature/(.+) ]]; then
-                    feature="${BASH_REMATCH[1]}"
+                if feature="$(wf_feature_from_branch "$current_branch")"; then
+                    :
                 elif [[ "$current_branch" =~ ^fix/(.+) ]]; then
                     feature="${BASH_REMATCH[1]}"
                 fi
@@ -3818,14 +3961,37 @@ fs.writeFileSync(file, JSON.stringify({
 ${upd_meta_marker}<!-- loopx-impact: ${upd_marker_json} -->"
             else
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature")"
+                if [[ -n "$slice_id" || -n "$pr_role" ]]; then
+                    local f_meta_json
+                    f_meta_json="$(FEATURE="$feature" GOAL="${goal_id:-${feature}-goal}" CSHA="${feature_contract_sha:-}" SLICE="${slice_id:-}" ROLE="${pr_role:-full}" node -e '
+const obj = { feature: process.env.FEATURE, goal_id: process.env.GOAL, pr_role: process.env.ROLE };
+if (process.env.CSHA) obj.contract_sha = process.env.CSHA;
+if (process.env.SLICE) obj.slice_id = process.env.SLICE;
+process.stdout.write(JSON.stringify(obj));
+')"
+                    pr_body="${pr_body}
+
+<!-- loopx-meta: ${f_meta_json} -->"
+                fi
             fi
 
-            # ADR-0026：pr update 必须刷新 loopx-topic，否则文件集变化后冲突判定使用过期 roots。
+            # ADR-0026 / ADR-0030：pr update 必须刷新 loopx-topic，否则文件集变化后冲突判定使用过期 roots/slice。
             local upd_base upd_changed upd_topic
             wf_run_dir pr-update
             upd_base="$(gh pr view "$pr_id" --json baseRefName --jq .baseRefName 2>/dev/null || echo main)"
             upd_changed="$(git diff --name-only "origin/${upd_base}...HEAD" 2>/dev/null || git show --pretty=format: --name-only HEAD 2>/dev/null || true)"
-            printf '%s\n' "$upd_changed" | review_governance_lib candidate --files - > "$WF_RUN_DIR/candidate.json"
+            if [[ -z "$upd_slice" && -z "$upd_issue" && -n "$feature" ]]; then
+                upd_slice="$(wf_slice_from_branch "$current_branch" || true)"
+            fi
+            local -a upd_cand_args=(candidate --files - --issue "${upd_issue:-0}")
+            if [[ -z "$upd_issue" && -n "$feature" && -n "$upd_slice" ]]; then
+                local upd_csha=""
+                [[ -f "$PROJECT_ROOT/specs/features/$feature/04-contract.md" ]] && upd_csha="$(shasum -a 256 "$PROJECT_ROOT/specs/features/$feature/04-contract.md" | awk '{print $1}')"
+                upd_cand_args+=(--feature "$feature" --goal-id "${upd_goal:-${feature}-goal}" --contract-sha "$upd_csha" --slice "$upd_slice" --role "${upd_role:-slice}")
+                [[ -n "$upd_covers_ac" ]] && upd_cand_args+=(--covers-ac "$upd_covers_ac")
+                [[ -n "$upd_write_scopes" ]] && upd_cand_args+=(--write-scope "$upd_write_scopes")
+            fi
+            printf '%s\n' "$upd_changed" | review_governance_lib "${upd_cand_args[@]}" > "$WF_RUN_DIR/candidate.json"
             upd_topic="$(review_governance_lib topic-marker --candidate "$WF_RUN_DIR/candidate.json")"
             pr_body="${pr_body}
 
@@ -4058,7 +4224,7 @@ cmd_status_next() {
     if [[ -z "$feature" ]]; then
         local branch
         branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
-        if [[ "$branch" =~ ^feature/(.+) ]]; then feature="${BASH_REMATCH[1]}"; fi
+        feature="$(wf_feature_from_branch "$branch" || true)"
     fi
     [[ -n "$feature" ]] || { echo "[-] 无法解析 feature；请指定 status --next <feature>" >&2; exit 1; }
     echo "Feature: $feature"
@@ -4535,8 +4701,8 @@ cmd_merge() {
     fi
     IFS="%" read -r state merged_at decision head_oid head_ref base_ref <<< "$pr_view"
 
-    if [[ -z "$feature" && "$head_ref" =~ ^feature/(.+) ]]; then
-        feature="${BASH_REMATCH[1]}"
+    if [[ -z "$feature" ]]; then
+        feature="$(wf_feature_from_branch "$head_ref" || true)"
     fi
     if [[ -z "$feature" && ! "$head_ref" =~ ^fix/issue-[0-9]+ ]]; then
         feature="$(resolve_pr_feature "$pr_id" "$head_ref")" || {
@@ -4673,6 +4839,23 @@ cmd_merge() {
         fi
     else
         echo -e "${BOLD}[1/4] 正在校验 GitHub PR 决议与 HEAD SHA...${NC}"
+        # ADR-0030 决策 7 / T12：Stacked PR 在父 PR 合入前不得进入 Gate2 合入（须待父 PR 合入并 rebase 重跑精确收据）。
+        local stacked_parent=""
+        stacked_parent="$(gh pr view "$pr_id" --json body --jq '.body // ""' 2>/dev/null | node -e '
+const fs = require("fs");
+const rg = require(process.argv[1]);
+const m = rg.parseTopicMarker(fs.readFileSync(0, "utf8"));
+if (m && Number.isInteger(m.stack_parent) && m.stack_parent > 0) process.stdout.write(String(m.stack_parent));
+' "$WORKFLOW_ROOT/lib/review-governance.js" 2>/dev/null || true)"
+        if [[ -n "$stacked_parent" ]]; then
+            local parent_state=""
+            parent_state="$(gh pr view "$stacked_parent" --json state --jq .state 2>/dev/null || echo "")"
+            if [[ "$parent_state" != "MERGED" ]]; then
+                echo -e "${RED}[-] [FAIL-CLOSED] Stacked PR #${pr_id} 依赖父 PR #${stacked_parent}（当前状态: ${parent_state:-UNKNOWN}），父 PR 未合入前禁止合入子 PR（ADR-0030 T12）。${NC}" >&2
+                echo -e "    🛠️ 修复指令: 先合入父 PR #${stacked_parent}，再将当前分支 rebase 到最新主干并重跑 loopx-flow check 生成精确收据后进入 Gate2。" >&2
+                exit 1
+            fi
+        fi
         if [[ -n "$auth_mode_val" ]]; then
             if pr_is_draft "$pr_id"; then
                 echo -e "${RED}[-] [FAIL-CLOSED] PR #$pr_id 仍为 Draft：先 loopx-flow pr ready，再走 Gate2。${NC}" >&2
@@ -6079,10 +6262,10 @@ resolve_goal_id() {
         echo "$explicit_goal"
         return 0
     fi
-    local branch
+    local branch _bf=""
     branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
-    if [[ "$branch" =~ ^feature/(.+) ]]; then
-        echo "${BASH_REMATCH[1]}-goal"
+    if _bf="$(wf_feature_from_branch "$branch")"; then
+        echo "${_bf}-goal"
         return 0
     fi
     return 1
@@ -6104,8 +6287,14 @@ cmd_todo() {
         claim|done)
             cmd_todo_lease "$subaction" "$@"
             ;;
+        plan)
+            cmd_todo_plan "$@"
+            ;;
         sync)
-            cmd_todo_sync "$@"
+            echo -e "${RED}[-] [FAIL-CLOSED] todo sync 已按 ADR-0030 决策 5 退役（delete-first）。${NC}" >&2
+            echo -e "💡 为什么阻断？Story 机械注入已废除；Todo 必须在 Goal 上下文中动态规划并经原生 CLI 产生。${NC}" >&2
+            echo -e "🛠️ 替代路径: 先执行 loopx-flow todo plan <feature> 获取规划检查点，再使用原生 loopx todo add --goal-id <gid> --role agent --task-domain code --task-repository <repo> --required-write-scope <glob> 创建受管 Todo。${NC}" >&2
+            exit 2
             ;;
         *)
             run_loopx todo "$subaction" "$@"
@@ -6114,10 +6303,10 @@ cmd_todo() {
 }
 
 # ==============================================================================
-# ADR-0016 / REQ-TODO-SYNC-1：04-contract.md Story 执行表 → LoopX 受管 Todo
-# 解析/拓扑/漂移判定在 lib/todo-sync.js；本函数只做能力门、Gate1 校验与原生调用。
+# ADR-0030 / REQ-GOAL-PLANNING-1：只读规划检查点 `todo plan` 与双层写范围守卫
+# 写范围校验在 lib/write-scope-guard.js；本段只做能力门、Gate1 校验与原生调用。
 # ==============================================================================
-todo_sync_task_repository() {
+todo_task_repository() {
     local url
     url="$(git -C "$PROJECT_ROOT" remote get-url origin 2>/dev/null || true)"
     [[ -n "$url" ]] || return 1
@@ -6131,30 +6320,42 @@ process.stdout.write("git:" + m[1] + "/" + m[2]);
 ' "$url" 2>/dev/null
 }
 
-cmd_todo_sync() {
-    local feature="" goal_id="" dry_run="false" supersede_csv=""
+cmd_todo_plan() {
+    local feature="" goal_id="" agent_id="" plan_text="" format_json="false"
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --dry-run) dry_run="true"; shift ;;
+            --feature)
+                [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --feature 需要取值${NC}" >&2; exit 2; }
+                feature="$2"; shift 2 ;;
             --goal-id)
                 [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --goal-id 需要取值${NC}" >&2; exit 2; }
                 goal_id="$2"; shift 2 ;;
-            --supersede)
-                [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --supersede 需要 todo_id${NC}" >&2; exit 2; }
-                supersede_csv="${supersede_csv:+$supersede_csv,}$2"; shift 2 ;;
+            --agent-id)
+                [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --agent-id 需要取值${NC}" >&2; exit 2; }
+                agent_id="$2"; shift 2 ;;
+            --text)
+                [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --text 需要取值${NC}" >&2; exit 2; }
+                plan_text="$2"; shift 2 ;;
+            --json)
+                format_json="true"; shift ;;
             --*)
-                echo -e "${RED}[-] [FAIL-CLOSED] todo sync 未知参数: $1${NC}" >&2; exit 2 ;;
+                echo -e "${RED}[-] [FAIL-CLOSED] todo plan 未知参数: $1${NC}" >&2; exit 2 ;;
             *)
                 if [[ -z "$feature" ]]; then feature="$1"; shift
-                else echo -e "${RED}[-] [FAIL-CLOSED] todo sync 只接受一个 <feature>，多余参数: $1${NC}" >&2; exit 2; fi ;;
+                else echo -e "${RED}[-] [FAIL-CLOSED] todo plan 只接受一个 <feature>，多余参数: $1${NC}" >&2; exit 2; fi ;;
         esac
     done
 
+    local branch
+    branch="$(git -C "$PROJECT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
     if [[ -z "$feature" ]]; then
-        echo -e "${RED}[-] 错误: 请指定 <feature>，例如: loopx-flow todo sync user-auth${NC}" >&2
+        feature="$(wf_feature_from_branch "$branch" || true)"
+    fi
+    if [[ -z "$feature" ]]; then
+        echo -e "${RED}[-] [FAIL-CLOSED] todo plan 无法解析 Feature 身份：请指定 <feature> 或检出 feature/<name>[/<slice>] 分支。${NC}" >&2
         exit 2
     fi
-    goal_id="${goal_id:-${feature}-goal}"
+
     local contract="$PROJECT_ROOT/specs/features/$feature/04-contract.md"
     local stories="$PROJECT_ROOT/specs/features/$feature/03-stories.md"
     if [[ ! -f "$contract" ]]; then
@@ -6162,240 +6363,110 @@ cmd_todo_sync() {
         exit 1
     fi
 
+    local spec_json="" spec_rc=0
+    spec_json="$(node "$WORKFLOW_ROOT/lib/contract-spec.js" verify --contract "$contract" --stories "$stories" --json 2>/dev/null)" || spec_rc=$?
+    local contract_goal_id=""
+    contract_goal_id="$(printf '%s' "$spec_json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).goal_id||""))}catch(_){}})')"
+    goal_id="${goal_id:-${contract_goal_id:-${feature}-goal}}"
+
     if ! require_loopx_capabilities todo; then
-        echo -e "${RED}[-] [FAIL-CLOSED] todo sync 需要 todo.lease / todo.user_gate 能力；当前 LoopX CLI 不满足。${NC}" >&2
+        echo -e "${RED}[-] [FAIL-CLOSED] todo plan 需要 todo.plan / todo.lease / todo.user_gate 能力；当前 LoopX CLI 不满足。${NC}" >&2
         exit 1
     fi
 
-    # ADR-0016 决策 1：未通过 Gate1 冻结的契约不得注入 Todo（与 check 同一前置）。
-    if ! "$WORKFLOW_ROOT/bin/loopx-flow" ${REGISTRY_ARGS[@]+"${REGISTRY_ARGS[@]}"} gate verify contract "$feature"; then
-        echo -e "${RED}[-] [FAIL-CLOSED] todo sync 需要 Gate1 已冻结且指纹一致的契约；先执行: loopx-flow approve contract $feature${NC}" >&2
+    # ADR-0030 决策 5：仅允许在 Gate1 已冻结且契约未篡改的前提下进入 Goal Planning 检查点。
+    if ! "$WORKFLOW_ROOT/bin/loopx-flow" ${REGISTRY_ARGS[@]+"${REGISTRY_ARGS[@]}"} gate verify contract "$feature" >/dev/null; then
+        echo -e "${RED}[-] [FAIL-CLOSED] todo plan 需要 Gate1 已冻结且指纹一致的契约；先执行: loopx-flow approve contract $feature${NC}" >&2
         exit 1
     fi
 
-    local plan plan_rc=0
-    plan="$(node "$WORKFLOW_ROOT/lib/todo-sync.js" plan --feature "$feature" --contract "$contract" --stories "$stories")" || plan_rc=$?
+    if [[ -n "$agent_id" ]]; then
+        agent_id="$(LOOPX_AGENT_ID="$agent_id" resolve_claim_owner "$goal_id")" || exit 1
+    else
+        agent_id="$(resolve_claim_owner "$goal_id")" || exit 1
+    fi
+
+    if [[ -z "$plan_text" ]]; then
+        plan_text="Plan execution todos for feature ${feature} under frozen contract"
+    fi
+
+    local plan_out="" plan_rc=0
+    plan_out="$(read_loopx_json todo.plan --format json todo plan --goal-id "$goal_id" --agent-id "$agent_id" --text "$plan_text")" || plan_rc=$?
     if [[ "$plan_rc" -ne 0 ]]; then
-        printf '%s' "$plan" | node -e '
-let s = "";
-process.stdin.on("data", (d) => { s += d; }).on("end", () => {
-  try {
-    const d = JSON.parse(s);
-    console.error("[-] [FAIL-CLOSED] " + (d.message || "Story 执行表解析失败"));
-    for (const x of (d.details || [])) console.error("    - " + x);
-  } catch (_) { console.error(s); }
-});'
+        echo -e "${RED}[-] [FAIL-CLOSED] 原生 loopx todo plan 调用失败或返回契约不匹配（期望 schema_version=loopx_task_planning_v0）。${NC}" >&2
+        printf '%s\n' "$plan_out" >&2
         exit 1
     fi
 
-    wf_run_dir todo-sync
-    local plan_file="$WF_RUN_DIR/plan.json" list_file="$WF_RUN_DIR/list.json"
-    printf '%s\n' "$plan" > "$plan_file"
+    local contract_sha="" repo_id=""
+    contract_sha="$(shasum -a 256 "$contract" | awk '{print $1}')"
+    repo_id="$(todo_task_repository || true)"
 
-    local list list_rc=0
-    list="$(read_loopx_json todo.list --format json todo list --goal-id "$goal_id")" || list_rc=$?
-    if [[ "$list_rc" -ne 0 ]]; then
-        echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 Goal $goal_id 的 Todo 列表，禁止在未知既有状态下注入。${NC}" >&2
-        printf '%s\n' "$list" >&2
-        exit 1
-    fi
-    printf '%s\n' "$list" > "$list_file"
+    PLAN_RAW="$plan_out" SPEC_RAW="$spec_json" FEATURE="$feature" GOAL_ID="$goal_id" AGENT_ID="$agent_id" \
+        CONTRACT_SHA="$contract_sha" TASK_REPO="$repo_id" FORMAT_JSON="$format_json" node <<'NODE'
+const planRaw = process.env.PLAN_RAW || '';
+const specRaw = process.env.SPEC_RAW || '{}';
+const feature = process.env.FEATURE || '';
+const goalId = process.env.GOAL_ID || '';
+const agentId = process.env.AGENT_ID || '';
+const contractSha = process.env.CONTRACT_SHA || '';
+const taskRepo = process.env.TASK_REPO || '';
+const formatJson = process.env.FORMAT_JSON === 'true';
 
-    local -a drift_args=(check-drift --plan "$plan_file" --list "$list_file")
-    [[ -n "$supersede_csv" ]] && drift_args+=(--supersede "$supersede_csv")
-    local drift drift_rc=0
-    drift="$(node "$WORKFLOW_ROOT/lib/todo-sync.js" "${drift_args[@]}")" || drift_rc=$?
-    if [[ "$drift_rc" -ne 0 ]]; then
-        echo -e "${RED}[-] [FAIL-CLOSED] 漂移判定失败。${NC}" >&2
-        printf '%s\n' "$drift" >&2
-        exit 1
-    fi
+let plan;
+try { plan = JSON.parse(planRaw); }
+catch (err) {
+  console.error(`[-] [FAIL-CLOSED] loopx todo plan 输出非有效 JSON: ${err.message}`);
+  process.exit(1);
+}
+if (!plan || plan.ok !== true || plan.read_only !== true) {
+  console.error(`[-] [FAIL-CLOSED] loopx todo plan 未确认只读成功 (ok=${plan && plan.ok}, read_only=${plan && plan.read_only})`);
+  process.exit(1);
+}
+let spec = {};
+try { spec = JSON.parse(specRaw); } catch (_) { spec = {}; }
 
-    local drift_ok
-    drift_ok="$(printf '%s' "$drift" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).ok))}catch(_){process.stdout.write("false")}})')"
-    if [[ "$drift_ok" != "true" ]]; then
-        if [[ "$dry_run" == "true" ]]; then
-            printf '%s' "$drift" | node -e '
-let s = "";
-process.stdin.on("data", (d) => { s += d; }).on("end", () => {
-  const d = JSON.parse(s);
-  console.error("[!] WARN 存在合同漂移（dry-run 只读预览，未写入）：");
-  for (const x of (d.unrequested || [])) console.error("    - 需显式 --supersede: " + x);
-  for (const x of (d.invalid || [])) console.error("    - 非法 supersede 目标: " + x);
-});'
-        else
-            printf '%s' "$drift" | node -e '
-let s = "";
-process.stdin.on("data", (d) => { s += d; }).on("end", () => {
-  const d = JSON.parse(s);
-  console.error("[-] [FAIL-CLOSED] 合同修订导致 Todo 漂移；必须显式 --supersede <tid> 后才能继续：");
-  for (const x of (d.unrequested || [])) console.error("    - 未 supersede: " + x);
-  for (const x of (d.invalid || [])) console.error("    - 非法 supersede 目标（非本 feature 漂移 Todo 或已 done）: " + x);
-});'
-            exit 1
-        fi
-    fi
+const summary = {
+  ok: true,
+  read_only: true,
+  feature,
+  goal_id: goalId,
+  agent_id: agentId,
+  contract_sha: contractSha,
+  task_domain: 'code',
+  task_repository: taskRepo || null,
+  contract_summary: {
+    zero_story: Boolean(spec.zero_story),
+    story_ids: Array.isArray(spec.story_ids) ? spec.story_ids : [],
+    allowed_write_scopes: Array.isArray(spec.allowed_write_scopes) ? spec.allowed_write_scopes : []
+  },
+  loopx_plan: plan
+};
 
-    if [[ "$dry_run" == "true" ]]; then
-        local dry_repo_id="" dry_degraded="false"
-        dry_repo_id="$(todo_sync_task_repository || true)"
-        [[ -z "$dry_repo_id" ]] && dry_degraded="true"
-        echo -e "${BLUE}[i] todo sync: $feature (dry-run，原生 todo add --dry-run 判重)${NC}"
-        local would_inject=0 would_skip=0
-        while IFS=$'\t' read -r story_id todo_id op_id scopes validation unblocks; do
-            [[ -n "$story_id" ]] || continue
-            local -a add_args=(--format json todo add --dry-run --goal-id "$goal_id" --role agent --text "[wf-sync:$feature] $story_id" --operation-id "$op_id")
-            local -a scope_arr=()
-            IFS=',' read -r -a scope_arr <<< "$scopes"
-            local scope
-            for scope in "${scope_arr[@]}"; do
-                [[ -n "$scope" ]] && add_args+=(--required-write-scope "$scope")
-            done
-            if [[ "$dry_degraded" == "false" ]]; then
-                add_args+=(--task-domain code --task-repository "$dry_repo_id")
-            fi
-            [[ -n "$validation" ]] && add_args+=(--validation-command "$validation")
-            [[ -n "$unblocks" ]] && add_args+=(--unblocks-todo-id "${unblocks%%,*}")
-            local out dry_rc=0
-            out="$(read_loopx_json todo.add "${add_args[@]}")" || dry_rc=$?
-            if [[ "$dry_rc" -ne 0 ]]; then
-                echo -e "${RED}[-] [FAIL-CLOSED] dry-run 判重失败: $story_id${NC}" >&2
-                printf '%s\n' "$out" >&2
-                exit 1
-            fi
-            local already
-            already="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).already_exists === true))}catch(_){process.stdout.write("false")}})')"
-            if [[ "$already" == "true" ]]; then
-                would_skip=$((would_skip + 1))
-                echo -e "    [=] $story_id 已存在（将跳过，todo_id=${todo_id}）"
-            else
-                would_inject=$((would_inject + 1))
-                echo -e "    [+] $story_id 将注入 -> $todo_id"
-            fi
-        done < <(node "$WORKFLOW_ROOT/lib/todo-sync.js" render --feature "$feature" --contract "$contract" --stories "$stories")
-        echo -e "${GREEN}[✓] todo sync dry-run 完成: would_inject=$would_inject would_skip=${would_skip}（零写入）${NC}"
-        exit 0
-    fi
-
-    # 漂移旧 Todo 的审计委托原生 todo supersede（reason 为权威审计字段）。
-    # LoopX 2.3.0 约束：supersede 的 successor 必须已存在，而新 Todo 的同文本 add 又与
-    # 仍 active 的旧 Todo 冲突（todo_semantic_duplicate_conflict）——因此必须先 supersede
-    # 旧 Todo，再注入新 Todo；successor 以 `reason=wf-sync-drift successor=<tid>` 记录。
-    local supersede_count
-    supersede_count="$(printf '%s' "$drift" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{const d=JSON.parse(s);process.stdout.write(String((d.supersede||[]).length))})')"
-    if [[ "$supersede_count" != "0" ]]; then
-        while IFS=$'\t' read -r old_tid new_tid; do
-            [[ -n "$old_tid" ]] || continue
-            local lease_json lease_active lease_key lease_ver inspect_rc=0
-            lease_json="$(read_loopx_json task-lease.inspect --format json task-lease inspect --goal-id "$goal_id" --todo-id "$old_tid")" || inspect_rc=$?
-            if [[ "$inspect_rc" -ne 0 ]]; then
-                echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 Todo $old_tid 的租约状态，禁止 supersede。${NC}" >&2
-                exit 1
-            fi
-            lease_active="$(printf '%s' "$lease_json" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{const d=JSON.parse(s);process.stdout.write(String(d.active===true || (d.lease&&d.lease.status==="active")))}catch(_){process.stdout.write("false")}})')"
-            if [[ "$lease_active" != "true" ]]; then
-                if ! "$WORKFLOW_ROOT/bin/loopx-flow" ${REGISTRY_ARGS[@]+"${REGISTRY_ARGS[@]}"} todo claim "$old_tid" --goal-id "$goal_id" >/dev/null; then
-                    echo -e "${RED}[-] [FAIL-CLOSED] 无法认领漂移旧 Todo $old_tid，拒绝 supersede。${NC}" >&2
-                    exit 1
-                fi
-                inspect_rc=0
-                lease_json="$(read_loopx_json task-lease.inspect --format json task-lease inspect --goal-id "$goal_id" --todo-id "$old_tid")" || inspect_rc=$?
-                if [[ "$inspect_rc" -ne 0 ]]; then
-                    echo -e "${RED}[-] [FAIL-CLOSED] 认领后仍无法读取 Todo $old_tid 的租约。${NC}" >&2
-                    exit 1
-                fi
-            fi
-            local lease_owner
-            lease_owner="$(printf '%s' "$lease_json" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String((JSON.parse(s).lease||{}).owner||""))}catch(_){}})')"
-            lease_key="$(printf '%s' "$lease_json" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String((JSON.parse(s).lease||{}).idempotency_key||""))}catch(_){}})')"
-            lease_ver="$(printf '%s' "$lease_json" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String((JSON.parse(s).lease||{}).version||""))}catch(_){}})')"
-            if [[ -z "$lease_owner" || -z "$lease_key" || -z "$lease_ver" ]]; then
-                echo -e "${RED}[-] [FAIL-CLOSED] Todo $old_tid 缺少租约栅栏（owner/idempotency_key/version），拒绝 supersede。${NC}" >&2
-                exit 1
-            fi
-            local reason="wf-sync-drift${new_tid:+ successor=$new_tid}"
-            local -a sup_args=(--format json todo supersede --goal-id "$goal_id" --todo-id "$old_tid" --agent-id "$lease_owner" --reason "$reason" --task-lease-idempotency-key "$lease_key" --task-lease-expected-version "$lease_ver")
-            if ! run_loopx "${sup_args[@]}" >/dev/null; then
-                echo -e "${RED}[-] [FAIL-CLOSED] 原生 todo supersede 失败: $old_tid${NC}" >&2
-                exit 1
-            fi
-            echo -e "    [~] superseded: $old_tid${new_tid:+ (successor=$new_tid)}"
-        done < <(printf '%s' "$drift" | node -e '
-let s = "";
-process.stdin.on("data", (d) => { s += d; }).on("end", () => {
-  for (const x of (JSON.parse(s).supersede || [])) {
-    console.log(x.todo_id + "\t" + (x.successor_todo_id || ""));
-  }
-});')
-    fi
-
-    local repo_id="" degraded_scope="false"
-    repo_id="$(todo_sync_task_repository || true)"
-    if [[ -z "$repo_id" ]]; then
-        degraded_scope="true"
-        echo -e "${YELLOW}[!] WARN 无法从 origin remote 解析 task_repository：三元组不完整，按 ADR-0016 退化为全局 write_scope 互斥（不启用 Worktree 物理隔离）。${NC}" >&2
-    fi
-
-    local injected=0 skipped=0
-    while IFS=$'\t' read -r story_id todo_id op_id scopes validation unblocks; do
-        [[ -n "$story_id" ]] || continue
-        local -a add_args=(--format json todo add --goal-id "$goal_id" --role agent --text "[wf-sync:$feature] $story_id" --operation-id "$op_id")
-        local -a scope_arr=()
-        IFS=',' read -r -a scope_arr <<< "$scopes"
-        local scope
-        for scope in "${scope_arr[@]}"; do
-            [[ -n "$scope" ]] && add_args+=(--required-write-scope "$scope")
-        done
-        if [[ "$degraded_scope" == "false" ]]; then
-            add_args+=(--task-domain code --task-repository "$repo_id")
-        fi
-        [[ -n "$validation" ]] && add_args+=(--validation-command "$validation")
-        if [[ -n "$unblocks" ]]; then
-            add_args+=(--unblocks-todo-id "${unblocks%%,*}")
-            if [[ "$unblocks" == *,* ]]; then
-                echo -e "${YELLOW}[!] WARN $story_id 被多个 Story 依赖，LoopX 仅支持单个 --unblocks-todo-id；已绑定 ${unblocks%%,*}，其余链接仅由拓扑序保证（已披露退化）。${NC}" >&2
-            fi
-        fi
-
-        local out add_rc=0
-        out="$(read_loopx_json todo.add "${add_args[@]}")" || add_rc=$?
-        if [[ "$add_rc" -ne 0 ]]; then
-            local add_error_code
-            add_error_code="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).error_code||""))}catch(_){}})')"
-            if [[ "$add_error_code" == "coordination_operation_identity_mismatch" ]]; then
-                # operation_id 已占用即视为该 Story 的槽位已存在（ADR-0016 决策 2：不改写既有 Todo）。
-                skipped=$((skipped + 1))
-                echo -e "${YELLOW}[!] WARN $story_id 的 operation_id 已被既有 Todo 占用且意图不同（${todo_id}）；按幂等跳过、不改写。如需重置请人工核对该 Todo。${NC}" >&2
-            else
-                echo -e "${RED}[-] [FAIL-CLOSED] todo add 失败: $story_id${NC}" >&2
-                printf '%s\n' "$out" >&2
-                exit 1
-            fi
-        fi
-        if [[ "$add_rc" -eq 0 ]]; then
-            local returned_tid
-            returned_tid="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{const d=JSON.parse(s);process.stdout.write(String(d.todo_id || (d.todo && d.todo.todo_id) || ""))}catch(_){}})')"
-            if [[ -n "$returned_tid" && "$returned_tid" != "$todo_id" ]]; then
-                echo -e "${RED}[-] [FAIL-CLOSED] LoopX 返回的 todo_id ($returned_tid) 与确定性派生 ($todo_id) 不一致；依赖边会指向错误目标，拒绝继续。${NC}" >&2
-                exit 1
-            fi
-            [[ -z "$returned_tid" ]] && echo -e "${YELLOW}[!] WARN $story_id 的 todo add 未返回 todo_id，无法校验确定性派生（已披露）。${NC}" >&2
-            local already
-            already="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).already_exists === true))}catch(_){process.stdout.write("false")}})')"
-            if [[ "$already" == "true" ]]; then
-                skipped=$((skipped + 1))
-                echo -e "    [=] $story_id 已存在（幂等跳过，todo_id=${todo_id}）"
-            else
-                injected=$((injected + 1))
-                echo -e "    [+] $story_id -> $todo_id"
-            fi
-        fi
-    done < <(node "$WORKFLOW_ROOT/lib/todo-sync.js" render --feature "$feature" --contract "$contract" --stories "$stories")
-
-    echo -e "${GREEN}[✓] todo sync 完成: injected=$injected skipped=$skipped goal=$goal_id${NC}"
+if (formatJson) {
+  process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
+  process.exit(0);
 }
 
-todo_sync_todo_scope_info() {
+const scopes = summary.contract_summary.allowed_write_scopes;
+const stories = summary.contract_summary.story_ids;
+const existing = Array.isArray(plan.existing_todos) ? plan.existing_todos.length : 0;
+const runnable = Array.isArray(plan.runnable_todo_ids) ? plan.runnable_todo_ids.length : 0;
+const blocking = Array.isArray(plan.blocking_todo_ids) ? plan.blocking_todo_ids.length : 0;
+console.log(`[✓] todo plan 只读检查点完成（零 Todo 写入）`);
+console.log(`    Feature        : ${feature}`);
+console.log(`    Goal           : ${goalId}`);
+console.log(`    Agent          : ${agentId}`);
+console.log(`    Contract SHA   : ${contractSha}`);
+console.log(`    Stories        : ${stories.length ? stories.join(', ') : '(0 Story / Technical Requirement)'}`);
+console.log(`    Write Scopes   : ${scopes.length ? scopes.join(', ') : '(未声明)'}`);
+console.log(`    Task Repository: ${taskRepo || '(未解析到 origin remote)'}`);
+console.log(`    LoopX Frontier : existing=${existing}, runnable=${runnable}, blocking=${blocking}, input_digest=${plan.input_digest || ''}`);
+console.log(`    下一步         : 使用原生 loopx todo add --goal-id ${goalId} --role agent --task-domain code${taskRepo ? ` --task-repository ${taskRepo}` : ''} --required-write-scope <glob> --text '<task>' 创建受管 Todo。`);
+NODE
+}
+
+todo_scope_info() {
     local goal_id="$1" todo_id="$2" list
     list="$(read_loopx_json todo.list --format json todo list --goal-id "$goal_id" --todo-id "$todo_id")" || return 1
     printf '%s' "$list" | node -e '
@@ -6403,7 +6474,9 @@ let s = "";
 process.stdin.on("data", (d) => { s += d; }).on("end", () => {
   try {
     const d = JSON.parse(s);
-    const t = (d.todos || []).find((x) => x.todo_id === process.argv[1]);
+    const arr = Array.isArray(d.todos) ? d.todos : [];
+    const t = arr.find((x) => x && x.todo_id === process.argv[1])
+      || (d.todo && d.todo.todo_id === process.argv[1] ? d.todo : null);
     const role = (t && t.role) || "unknown";
     const scopes = ((t && t.required_write_scopes) || []).join(",");
     process.stdout.write(role + "|" + scopes);
@@ -6411,7 +6484,7 @@ process.stdin.on("data", (d) => { s += d; }).on("end", () => {
 });' "$todo_id"
 }
 
-todo_sync_paths_since() {
+todo_paths_since() {
     local from="$1" to="${2:-}"
     if [[ -n "$to" ]]; then
         git -C "$PROJECT_ROOT" diff --name-only "$from" "$to" -- 2>/dev/null || true
@@ -6421,20 +6494,24 @@ todo_sync_paths_since() {
     fi
 }
 
-# 用法: todo_sync_scope_guard <scopes-csv> <paths-newline>
-todo_sync_scope_guard() {
-    local scopes="$1" paths="$2" out ok
+# 用法: write_scope_match_guard <scopes-csv> <paths-newline>
+write_scope_match_guard() {
+    local scopes="$1" paths="$2" out ok rc=0
     if [[ -z "$scopes" ]]; then
         echo -e "${YELLOW}[!] WARN Todo 未声明 required_write_scopes，无法核验写范围（已披露跳过）。${NC}" >&2
         return 0
     fi
-    out="$(printf '%s\n' "$paths" | node "$WORKFLOW_ROOT/lib/todo-sync.js" match-scopes --scopes "$scopes")" || return 1
+    out="$(printf '%s\n' "$paths" | node "$WORKFLOW_ROOT/lib/write-scope-guard.js" match-scopes --scopes "$scopes")" || rc=$?
     ok="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).ok===true))}catch(_){process.stdout.write("false")}})')"
-    if [[ "$ok" != "true" ]]; then
+    if [[ "$rc" -ne 0 || "$ok" != "true" ]]; then
         printf '%s' "$out" | node -e '
 let s = "";
 process.stdin.on("data", (d) => { s += d; }).on("end", () => {
-  for (const v of (JSON.parse(s).violations || [])) console.error("    - 越界: " + v);
+  try {
+    for (const v of (JSON.parse(s).violations || [])) console.error("    - 越界: " + v);
+  } catch (_) {
+    if (s.trim()) console.error(s.trim());
+  }
 });'
         return 1
     fi
@@ -6446,7 +6523,7 @@ todo_done_scope_guard() {
     cache_path="$(todo_claim_cache_path "$goal_id" "$todo_id")" || return 0
     if [[ ! -f "$cache_path" ]]; then
         local missing_role
-        missing_role="$(todo_sync_todo_scope_info "$goal_id" "$todo_id" 2>/dev/null | cut -d'|' -f1 || true)"
+        missing_role="$(todo_scope_info "$goal_id" "$todo_id" 2>/dev/null | cut -d'|' -f1 || true)"
         if [[ "$missing_role" == "agent" ]]; then
             echo -e "${RED}[-] [FAIL-CLOSED] agent Todo $todo_id 缺少 claim 凭证（无 baseline_head），无法核验单任务增量。${NC}" >&2
             echo -e "🛠️ 修复指令: 先 loopx-flow todo claim $todo_id --goal-id $goal_id（幂等）记录基线，再 done。${NC}" >&2
@@ -6461,7 +6538,7 @@ todo_done_scope_guard() {
         return 1
     fi
     local scope_info role
-    scope_info="$(todo_sync_todo_scope_info "$goal_id" "$todo_id")" || {
+    scope_info="$(todo_scope_info "$goal_id" "$todo_id")" || {
         echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 Todo $todo_id 的投影（role/required_write_scopes）。${NC}" >&2
         return 1
     }
@@ -6473,41 +6550,59 @@ todo_done_scope_guard() {
     fi
     if [[ -z "$scopes" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] agent Todo $todo_id 未声明 required_write_scopes，无法核验单任务增量（不得 fail-open）。${NC}" >&2
-        echo -e "🛠️ 修复指令: 用 loopx-flow todo sync 注入（带 scope），或由 Owner 补齐该 Todo 的写范围后重试。${NC}" >&2
+        echo -e "🛠️ 修复指令: 先执行 loopx-flow todo plan <feature> 规划，再用原生 loopx todo add --required-write-scope <glob> 创建带写范围的 Todo（或补齐写范围后重试）。${NC}" >&2
         return 1
     fi
-    paths="$(todo_sync_paths_since "$baseline")"
-    todo_sync_scope_guard "$scopes" "$paths"
+    paths="$(todo_paths_since "$baseline")"
+    write_scope_match_guard "$scopes" "$paths"
 }
 
 todo_check_scope_guard() {
-    local feature="$1" base_ref="$2" contract allow merge_base paths
+    local feature="$1" base_ref="$2" slice_scopes="${3:-}" contract merge_base paths verdict rc=0
     contract="$PROJECT_ROOT/specs/features/$feature/04-contract.md"
     [[ -f "$contract" ]] || return 0
-    if ! grep -q '| Story ID | Required Write Scope | Depends On | Validation Command |' "$contract"; then
-        echo -e "${YELLOW}[!] WARN 契约未包含 Story 执行表（历史胶囊）；跳过 check 写范围核验（不按空集合误杀）。${NC}" >&2
-        return 0
-    fi
-    allow="$(node "$WORKFLOW_ROOT/lib/todo-sync.js" allowlist --feature "$feature" --contract "$contract" --repo "$PROJECT_ROOT")" || {
-        echo -e "${RED}[-] [FAIL-CLOSED] 无法从契约生成 check 允许范围（Story 执行表缺失或非法）。${NC}" >&2
-        return 1
-    }
     merge_base="$(git -C "$PROJECT_ROOT" merge-base "$base_ref" HEAD 2>/dev/null || true)"
     if [[ -z "$merge_base" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] 无法计算 $base_ref 与 HEAD 的 merge-base。${NC}" >&2
         return 1
     fi
     paths="$(git -C "$PROJECT_ROOT" diff --name-only "$merge_base" HEAD -- 2>/dev/null || true)"
-    # 产品正文只在「本 PR 变更了契约」时放行（契约修订必须回写 PRD/Design）。
-    if printf '%s\n' "$paths" | grep -qx "specs/features/$feature/04-contract.md"; then
-        [[ -f "$PROJECT_ROOT/docs/prd/loopx-workflow.md" ]] && allow="$allow,docs/prd/loopx-workflow.md"
-        [[ -f "$PROJECT_ROOT/docs/design/loopx-workflow-design.md" ]] && allow="$allow,docs/design/loopx-workflow-design.md"
-    fi
-    if ! todo_sync_scope_guard "$allow" "$paths"; then
-        echo -e "${RED}[-] [FAILED] 全分支 diff 越出「Story scope 并集 ∪ 胶囊目录 ∪ Proof 目录」，不写收据。${NC}" >&2
+    local -a guard_args=(check-branch --feature "$feature" --contract "$contract" --repo "$PROJECT_ROOT")
+    [[ -n "$slice_scopes" ]] && guard_args+=(--slice-scopes "$slice_scopes")
+    verdict="$(printf '%s\n' "$paths" | node "$WORKFLOW_ROOT/lib/write-scope-guard.js" "${guard_args[@]}")" || rc=$?
+    local status_line
+    status_line="$(printf '%s' "$verdict" | node -e '
+let s = "";
+process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+  try {
+    const d = JSON.parse(s);
+    if (d.ok && d.skipped) {
+      console.error("[!] WARN " + (d.message || "跳过写范围核验"));
+      process.stdout.write("SKIP");
+    } else if (d.ok) {
+      process.stdout.write("PASS|" + (d.source || ""));
+    } else {
+      console.error("[-] [FAILED] " + (d.message || "写范围核验失败") + "，不写收据。");
+      for (const v of (d.slice_violations || [])) console.error("    - Slice 越出契约 Allowed Write Scope: " + v);
+      for (const v of (d.path_violations || [])) console.error("    - 越界: " + v);
+      process.stdout.write("FAIL");
+    }
+  } catch (_) {
+    console.error("[-] [FAIL-CLOSED] 写范围守卫返回异常: " + s);
+    process.stdout.write("FAIL");
+  }
+});')"
+    if [[ "$rc" -ne 0 || "$status_line" == "FAIL" ]]; then
         return 1
     fi
-    echo -e "${GREEN}[✓] 写范围核验通过（Story 并集 ∪ 胶囊目录 ∪ Proof 目录）${NC}"
+    if [[ "$status_line" == PASS\|* ]]; then
+        local src="${status_line#PASS|}"
+        if [[ "$src" == "contract_allowed_write_scope" ]]; then
+            echo -e "${GREEN}[✓] 写范围核验通过（Slice Scope ⊆ Contract Allowed Write Scope ∪ 胶囊/Proof/ADR 白名单）${NC}"
+        else
+            echo -e "${GREEN}[✓] 写范围核验通过（历史 Story 执行表兼容 ∪ 胶囊/Proof/ADR 白名单）${NC}"
+        fi
+    fi
     return 0
 }
 
