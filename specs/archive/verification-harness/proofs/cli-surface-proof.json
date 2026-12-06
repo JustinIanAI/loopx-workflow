@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-06T08:03:29.746Z",
-  "scope_fingerprint": "5325ebc10af0c392d023a65be0d965298541a05c8bcc3a6c548ea20ed7ee06a3",
-  "bound_head": "ec0306a6079c8bc5ad9849fac61b86571bb39df8",
-  "bound_tree": "9c41829ec39c9d0653a15589d81e97a435f477f5",
+  "generated_at": "2026-12-06T06:54:28.614Z",
+  "scope_fingerprint": "1964b97e23534d68af484bdec7dc04695060ec1ac832814d18cac367578b5bd6",
+  "bound_head": "fdbb6fae84e4cd6c21adc3050bffe09b6946892b",
+  "bound_tree": "384d194ac7d2d1d0c26f024f9a5cd5f7562c405f",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,7 +31,7 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "9239fd5a7e55351caf30a14349c737959a0d62e3"
+      "blob": "b2888e6d1e877c7ae44b29f51b5f5743ac997fea"
     },
     {
       "path": "lib/capability-probe.js",
@@ -126,7 +126,7 @@
     {
       "path": "scripts/prove-freshness.js",
       "mode": "100755",
-      "blob": "1ef58916163785dfff15f00d092bd9979070d58b"
+      "blob": "e5f8a4ebb1e07f43d72e4c63778e4c03f2671c59"
     },
     {
       "path": "scripts/run-ocr-audit.sh",
@@ -141,7 +141,7 @@
     {
       "path": "scripts/setup-branch-protection.sh",
       "mode": "100755",
-      "blob": "8e28b1dcedc32e681399779826db5e4c347f6e15"
+      "blob": "65ac5bd5f50930161d945cdf8398a8a3a4dc3759"
     },
     {
       "path": "scripts/workflow-init.sh",
@@ -321,7 +321,7 @@
     {
       "path": "tests/unit/fastpath-protection.test.js",
       "mode": "100644",
-      "blob": "06d3e40c279159448a93c93e1f340212540345b8"
+      "blob": "22a5597db4a038d079e042d8885cd237d6f56db9"
     },
     {
       "path": "tests/unit/feature-identity.test.js",
@@ -427,6 +427,11 @@
       "path": "tests/unit/issues/issue-139.test.js",
       "mode": "100644",
       "blob": "7b901835655899afd49f727c87c4c3d80f7786a3"
+    },
+    {
+      "path": "tests/unit/issues/issue-156.test.js",
+      "mode": "100644",
+      "blob": "f2b9bf552dc17b5b038cfe0a7bc372af07df171e"
     },
     {
       "path": "tests/unit/issues/issue-161.test.js",
@@ -546,12 +551,7 @@
     {
       "path": "tests/unit/status-next-archive.test.js",
       "mode": "100644",
-      "blob": "3ec2f039de06e84425960c4d83fbf3a3994b13aa"
-    },
-    {
-      "path": "tests/unit/status-next-readonly.test.js",
-      "mode": "100644",
-      "blob": "43b4218921d82d8222934f5a358941547acf87b8"
+      "blob": "a9b17922af2ae4ce51f544fead4ab8b8a0f67681"
     },
     {
       "path": "tests/unit/todo-managed-execution.test.js",
@@ -566,7 +566,7 @@
     {
       "path": "tests/unit/verification-harness.test.js",
       "mode": "100644",
-      "blob": "4086471d40c7a0a088bc7577c339e873a5044c51"
+      "blob": "c3de0116ac7c10190c0865942a56da11636da30c"
     },
     {
       "path": "tests/unit/workflow.test.js",
@@ -655,7 +655,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-FtHGoj",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-irI8Vm",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true

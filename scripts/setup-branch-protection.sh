@@ -24,13 +24,16 @@
 #                 "Four Gates" + "Proof Freshness", strict); 不得要求 >=1 approving review
 #   两者共同: enforce_admins=true, allow_force_pushes=false, allow_deletions=false
 #
-# required status checks 分工 (TRE-174 D5):
+# required status checks 分工 (PR #147 前序门禁加固 D5, drift detection per PR #147 复审 P3-0):
 #   - "Four Gates"    : 必需检查, --check 强制判定 (语义零改动), --apply 始终写入。
-#   - "Proof Freshness": --apply 始终连同 "Four Gates" 写入, 避免下次重跑本脚本把新
-#                        required context 静默冲掉; 其真正成为 required 属 GitHub 仓库
-#                        设置, 由 Owner 在本 PR 于 PR head 上真实产出同名 check run 后执行。
-#                        因此 --check 仍以 "Four Gates" 为强制基线: 在仓库尚未把新 context
-#                        设为 required 期间, 保护快照里没有它不应让 --check 误报失败。
+#   - "Proof Freshness": --apply 始终连同 "Four Gates" 写入。它是否**应当**为 required
+#                        取决于仓库是否已引入产出该 check run 的 workflow:
+#                        `.github/workflows/proof-freshness.yml` 存在 (即当前检出的树,
+#                        通常为 default 分支) → --check 要求该 context, 被摘掉即
+#                        `status_check_proof_freshness_missing`; 文件不存在 (合入前的
+#                        main 形态) → 不要求, 避免对尚未产出 check run 的仓库误报。
+#                        新增 workflow 需要改仓但改不到 GitHub 设置; 本脚本只负责在
+#                        workflow 存在后让漂移可被机器发现。
 # ==============================================================================
 set -euo pipefail
 
@@ -43,6 +46,10 @@ SCHEMA_VERSION="branch_protection_check_v0"
 #   "Four Gates"      —— --check 的强制判定基线（语义未改动）
 #   "Proof Freshness" —— 交付期新鲜度门禁（required 生效属仓库设置，交 Owner）
 REQUIRED_STATUS_CONTEXTS=("Four Gates" "Proof Freshness")
+# --check 只在仓库已引入产出该 check run 的 workflow 时要求 "Proof Freshness"。
+# 合入前的 main 没有这个文件，先要求它会让所有 PR 永久 pending，故按存在性收敛。
+PROOF_FRESHNESS_WORKFLOW_REL=".github/workflows/proof-freshness.yml"
+REQUIRE_PROOF_FRESHNESS="false"
 
 MODE=""
 BRANCH="main"
@@ -64,8 +71,9 @@ usage() {
 共同: enforce_admins=true, allow_force_pushes=false, allow_deletions=false
 
 "Proof Freshness" 由 --apply 一并写入 required contexts；其真正生效属 GitHub 仓库设置，
-需 Owner 执行（先由 PR head 产出同名 check run，再设为 required）。--check 的强制判定
-基线仍为 "Four Gates"。
+需 Owner 执行（先由 PR head 产出同名 check run，再设为 required）。--check 在检出树已
+包含 .github/workflows/proof-freshness.yml 时强制要求该 context（摘掉即
+status_check_proof_freshness_missing），文件不存在时仍以 "Four Gates" 为基线。
 EOF
 }
 
@@ -147,6 +155,17 @@ case "$MODE" in
 esac
 
 # ---------------------------------------------------------------------------
+# "Proof Freshness" required 状态的收敛检测 (PR #147 复审 P3-0)
+# 只有当检出的树已携带产出该 check run 的 workflow 文件时才要求它:
+#   - 合入前 (文件不存在): 不要求, 避免对永不产出 check run 的仓库误报;
+#   - 合入后 (文件存在):   要求, 任何人把 context 摘掉都会被 --check 检出。
+# 不改变 "Four Gates" 基线语义与 strict 判定。
+# ---------------------------------------------------------------------------
+if [[ -f "${PROJECT_ROOT}/${PROOF_FRESHNESS_WORKFLOW_REL}" ]]; then
+    REQUIRE_PROOF_FRESHNESS="true"
+fi
+
+# ---------------------------------------------------------------------------
 # 公共辅助
 # ---------------------------------------------------------------------------
 resolve_repo() {
@@ -192,6 +211,7 @@ const fs = require("fs");
 const mode = process.argv[1];
 const branch = process.argv[2];
 const rulesRaw = process.argv[3] || "[]";
+const requireProofFreshness = process.argv[4] === "true";
 const reasons = [];
 let protection = null;
 let parseFailed = false;
@@ -228,17 +248,30 @@ if ((parseFailed || !protection || typeof protection !== "object" || Array.isArr
   if (rulesetChecks.includes("Four Gates") && rulesetStrict) {
     statusOk = true;
   }
+  let contexts = [];
+  let checks = [];
   if (!requiredStatusChecks || typeof requiredStatusChecks !== "object") {
     if (!statusOk) reasons.push("required_status_checks_missing");
   } else {
-    const contexts = Array.isArray(requiredStatusChecks.contexts) ? requiredStatusChecks.contexts : [];
-    const checks = Array.isArray(requiredStatusChecks.checks)
+    contexts = Array.isArray(requiredStatusChecks.contexts) ? requiredStatusChecks.contexts : [];
+    checks = Array.isArray(requiredStatusChecks.checks)
       ? requiredStatusChecks.checks.map((item) => (item && item.context) || "")
       : [];
     if (!contexts.includes("Four Gates") && !checks.includes("Four Gates") && !rulesetChecks.includes("Four Gates")) {
       reasons.push("status_check_four_gates_missing");
     }
     if (requiredStatusChecks.strict !== true && !rulesetStrict) reasons.push("status_check_not_strict");
+  }
+
+  // Drift detection (PR #147 复审 P3-0): once the repository carries the workflow that
+  // produces the "Proof Freshness" check run, dropping that context from the
+  // required set is a real regression. Before the workflow exists it is not
+  // required, so a pre-merge main never reports a false failure.
+  if (requireProofFreshness) {
+    const proofFreshnessPresent = contexts.includes("Proof Freshness")
+      || checks.includes("Proof Freshness")
+      || rulesetChecks.includes("Proof Freshness");
+    if (!proofFreshnessPresent) reasons.push("status_check_proof_freshness_missing");
   }
 
   const requiredReviews = p.required_pull_request_reviews;
@@ -313,7 +346,7 @@ process.exit(reasons.length === 0 ? 0 : 1);
 
 run_compare() {
     local raw="$1" rules_raw="${2:-[]}" out status
-    if out="$(printf '%s' "$raw" | node -e "$NODE_COMPARE" "$MODE" "$BRANCH" "$rules_raw")"; then
+    if out="$(printf '%s' "$raw" | node -e "$NODE_COMPARE" "$MODE" "$BRANCH" "$rules_raw" "$REQUIRE_PROOF_FRESHNESS")"; then
         printf '%s\n' "$out"
         return 0
     else
