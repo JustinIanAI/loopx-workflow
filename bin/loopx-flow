@@ -2038,7 +2038,7 @@ fs.writeFileSync(file,text);
 }
 
 cmd_check() {
-    local with_ocr=false feature="" goal_id="" slice_write_scopes="${LOOPX_SLICE_WRITE_SCOPES:-}"
+    local with_ocr=false feature="" goal_id="" slice_id="" slice_write_scopes="${LOOPX_SLICE_WRITE_SCOPES:-}"
     local -a args=("$@")
     local i arg
     for ((i=0; i<${#args[@]}; i++)); do
@@ -2047,6 +2047,14 @@ cmd_check() {
             --with-ocr) with_ocr=true ;;
             --goal-id)
                 goal_id="${args[$((i+1))]:-}"
+                i=$((i+1))
+                ;;
+            --slice)
+                slice_id="${args[$((i+1))]:-}"
+                if [[ -z "$slice_id" || "$slice_id" == -* ]]; then
+                    echo -e "${RED}[-] [FAIL-CLOSED] --slice 需要非空切片标识。${NC}" >&2
+                    exit 2
+                fi
                 i=$((i+1))
                 ;;
             --write-scope)
@@ -2069,6 +2077,9 @@ cmd_check() {
     branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
     if [[ -z "$feature" ]]; then
         feature="$(wf_feature_from_branch "$branch" || true)"
+    fi
+    if [[ -z "$slice_id" && -n "$feature" ]]; then
+        slice_id="$(wf_slice_from_branch "$branch" || true)"
     fi
     # Issue 修复分支直接绑定每 Issue Goal；feature 保持为空，不写 05-evidence。
     if [[ -z "$feature" && -z "$goal_id" && "$branch" =~ ^fix/issue-([0-9]+) ]]; then
@@ -2209,7 +2220,7 @@ for (const dst of dsts) fs.writeFileSync(dst, JSON.stringify(d, null, 2));
         "$WORKFLOW_ROOT/skills/open-code-review/run-ocr.sh" "$cq_base_ref" "$feature" "$gate_results_file"
     else
         echo -e "    调用默认语义契约审查并送入 LoopX Quality 适配器..."
-        node "$WORKFLOW_ROOT/skills/code-review/scripts/ingest-to-loopx-quality.js" ${feature:+--feature "$feature"} --goal-id "$resolved_goal" --base-ref "$cq_base_ref" --gate-results "$gate_results_file"
+        node "$WORKFLOW_ROOT/skills/code-review/scripts/ingest-to-loopx-quality.js" ${feature:+--feature "$feature"} ${slice_id:+--slice "$slice_id"} --goal-id "$resolved_goal" --base-ref "$cq_base_ref" --gate-results "$gate_results_file"
     fi
     if [[ "$gate_failed" -ne 0 ]]; then
         if [[ -n "$feature" ]]; then
@@ -2245,7 +2256,11 @@ process.stdout.write(d.ok === true ? "true" : "false");
     echo -e "${GREEN}======================================================================${NC}"
     echo -e "${GREEN}[✓] 本地门禁、代码审查与质量收据 100% 通过！${NC}"
     if [[ -n "$feature" && -d "$PROJECT_ROOT/specs/features/$feature" ]]; then
-        echo -e "${GREEN}    凭据已同步写入: specs/features/$feature/05-evidence.md${NC}"
+        if [[ -n "$slice_id" && "$slice_id" != "full" && "$slice_id" != "spec" ]]; then
+            echo -e "${GREEN}    切片凭据已隔离写入: specs/features/$feature/evidence/$slice_id.md${NC}"
+        else
+            echo -e "${GREEN}    凭据已同步写入: specs/features/$feature/05-evidence.md${NC}"
+        fi
     else
         echo -e "${GREEN}    严格收据已记录到 Goal: $resolved_goal (无 feature 胶囊，未写 05-evidence)${NC}"
     fi
@@ -3231,11 +3246,12 @@ cmd_pr() {
         cat << 'HELPTXT'
 用法:
   loopx-flow pr create [feature] [--title "feat(...)"] [--base "main"] [--draft]
+                       [--slice <id>] [--role spec_anchor|slice|full] [--covers-ac <AC>] [--write-scope <glob>]
   loopx-flow pr create --issue <id> [--goal-id <gid>] [--impact R0|R1|R2]
   loopx-flow pr create ... [--stack-on <pr>]   声明堆叠父 PR（仅当父 head 是当前 HEAD 祖先）
   loopx-flow pr supersede <pr> [--reason "..."] 同作者关闭旧 PR 并声明被后续交付取代
   loopx-flow pr preview [feature]
-  loopx-flow pr update <pr_id> [feature]
+  loopx-flow pr update <pr_id> [feature] [--slice <id>] [--role ...] [--covers-ac ...] [--write-scope ...]
   loopx-flow pr ready <pr_id>
 
 说明:
@@ -3277,6 +3293,7 @@ HELPTXT
             local draft="false"
             local issue_id="" goal_id="" impact="" impact_explicit="false" contract_rationale="" rollback_note=""
             local stack_on=""
+            local slice_id="" pr_role="" covers_ac_csv="" slice_write_scopes=""
             local -a regressions=()
             local contract_impact="none"
             local -a adrs=()
@@ -3301,6 +3318,26 @@ HELPTXT
                     --goal-id)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --goal-id 需要取值${NC}" >&2; exit 1; }
                         goal_id="$2"
+                        shift 2
+                        ;;
+                    --slice)
+                        [[ -n "${2:-}" && "${2:-}" != -* ]] || { echo -e "${RED}[-] 错误: --slice 需要非空切片标识${NC}" >&2; exit 2; }
+                        slice_id="$2"
+                        shift 2
+                        ;;
+                    --role)
+                        [[ -n "${2:-}" && "${2:-}" =~ ^(spec_anchor|slice|full)$ ]] || { echo -e "${RED}[-] 错误: --role 只接受 spec_anchor|slice|full${NC}" >&2; exit 2; }
+                        pr_role="$2"
+                        shift 2
+                        ;;
+                    --covers-ac)
+                        [[ -n "${2:-}" && "${2:-}" != -* ]] || { echo -e "${RED}[-] 错误: --covers-ac 需要 AC 编号${NC}" >&2; exit 2; }
+                        covers_ac_csv="${covers_ac_csv:+$covers_ac_csv,}$2"
+                        shift 2
+                        ;;
+                    --write-scope)
+                        [[ -n "${2:-}" && "${2:-}" != -* ]] || { echo -e "${RED}[-] 错误: --write-scope 需要路径/glob${NC}" >&2; exit 2; }
+                        slice_write_scopes="${slice_write_scopes:+$slice_write_scopes,}$2"
                         shift 2
                         ;;
                     --impact)
@@ -3367,9 +3404,26 @@ HELPTXT
                 echo -e "    ${YELLOW}[i] 检测到分支 ${current_branch}：按 Issue #${issue_id} 生成 PR 正文（等价 --issue ${issue_id}）。${NC}" >&2
             fi
 
-            # ADR-0026 决策 3：同一主题只允许一条在途 PR（authority roots 重叠）。
+            # ADR-0030 M3：提前解析 Feature / Slice 身份，供 Spec Anchor 保护、子集校验与 loopx_topic_v2 冲突检查共用。
+            if [[ -z "$issue_id" ]]; then
+                if [[ -z "$feature" ]]; then
+                    if feature="$(wf_feature_from_branch "$current_branch")"; then
+                        :
+                    elif [[ "$current_branch" =~ ^fix/(.+) ]]; then
+                        feature="${BASH_REMATCH[1]}"
+                    fi
+                fi
+                if [[ -z "$slice_id" && -n "$feature" ]]; then
+                    slice_id="$(wf_slice_from_branch "$current_branch" || true)"
+                fi
+                if [[ -n "$slice_id" && -z "$pr_role" ]]; then
+                    if [[ "$slice_id" == "spec" ]]; then pr_role="spec_anchor"; else pr_role="slice"; fi
+                fi
+            fi
+
+            # ADR-0026 / ADR-0030 决策 10：同主题与防改名绕过冲突检查（loopx_topic_v2）。
             # 必须在生成正文/创建 PR 之前完成，避免冲突时产生半成品。
-            local changed_files conflict_json topic_marker stack_head
+            local changed_files conflict_json topic_marker stack_head feature_contract_sha=""
             changed_files="$(git diff --name-only "origin/${base}...HEAD" 2>/dev/null || git diff --name-only "${base}...HEAD" 2>/dev/null || true)"
             if [[ -z "$changed_files" ]]; then
                 # 新仓库/单提交分支没有可用的 base：退化为 HEAD 提交的文件集。
@@ -3378,8 +3432,46 @@ HELPTXT
             if [[ -z "$changed_files" ]]; then
                 echo -e "${YELLOW}[WARN] 无法计算变更文件集；本次跳过同主题检查。${NC}" >&2
             fi
+
+            # ADR-0030 决策 7：Spec Anchor 已合入主干后，Slice PR 严禁修改 specs/features/<f>/01~04。
+            if [[ -z "$issue_id" && -n "$feature" ]]; then
+                local _contract_path="$PROJECT_ROOT/specs/features/$feature/04-contract.md"
+                if [[ -f "$_contract_path" ]]; then
+                    feature_contract_sha="$(shasum -a 256 "$_contract_path" | awk '{print $1}')"
+                fi
+                if [[ "$pr_role" == "slice" ]]; then
+                    if git -C "$PROJECT_ROOT" cat-file -e "origin/${base}:specs/features/${feature}/04-contract.md" 2>/dev/null || \
+                       git -C "$PROJECT_ROOT" cat-file -e "${base}:specs/features/${feature}/04-contract.md" 2>/dev/null; then
+                        local spec_touch=""
+                        spec_touch="$(printf '%s\n' "$changed_files" | grep -E "^specs/features/${feature}/0[1-4]-.*\.md$" || true)"
+                        if [[ -n "$spec_touch" ]]; then
+                            echo -e "${RED}[-] [FAIL-CLOSED] Spec Anchor 已合入基线分支 (${base})，Slice PR 严禁修改 specs/features/${feature}/01~04：${NC}" >&2
+                            printf '    - %s\n' $spec_touch >&2
+                            echo -e "    🛠️ 如需修订契约，请单独发起 Spec 修订 PR 并重新通过 Gate1（ADR-0030 决策 7）。" >&2
+                            exit 2
+                        fi
+                    fi
+                fi
+                if [[ -n "$slice_write_scopes" && -f "$_contract_path" ]]; then
+                    local subset_out="" subset_rc=0
+                    subset_out="$(node "$WORKFLOW_ROOT/lib/write-scope-guard.js" check-subset --contract "$_contract_path" --slice-scopes "$slice_write_scopes")" || subset_rc=$?
+                    if [[ "$subset_rc" -ne 0 ]]; then
+                        echo -e "${RED}[-] [FAIL-CLOSED] --write-scope 超出契约冻结的 Allowed Write Scope（ADR-0030 决策 6）：${NC}" >&2
+                        printf '%s\n' "$subset_out" >&2
+                        exit 2
+                    fi
+                fi
+            fi
+
             wf_run_dir pr-topic
-            printf '%s\n' "$changed_files" | review_governance_lib candidate --files - --stack-parent "${stack_on:-0}" --issue "${issue_id:-0}" > "$WF_RUN_DIR/candidate.json"
+            local -a cand_args=(candidate --files - --stack-parent "${stack_on:-0}" --issue "${issue_id:-0}")
+            if [[ -z "$issue_id" && -n "$feature" && -n "$slice_id" ]]; then
+                local resolved_goal_for_topic="${goal_id:-${feature}-goal}"
+                cand_args+=(--feature "$feature" --goal-id "$resolved_goal_for_topic" --contract-sha "${feature_contract_sha:-}" --slice "$slice_id" --role "${pr_role:-slice}")
+                [[ -n "$covers_ac_csv" ]] && cand_args+=(--covers-ac "$covers_ac_csv")
+                [[ -n "$slice_write_scopes" ]] && cand_args+=(--write-scope "$slice_write_scopes")
+            fi
+            printf '%s\n' "$changed_files" | review_governance_lib "${cand_args[@]}" > "$WF_RUN_DIR/candidate.json"
             gh pr list --state open --json number,body,files --limit 100 > "$WF_RUN_DIR/open.json" 2>/dev/null || printf '[]\n' > "$WF_RUN_DIR/open.json"
             [[ -s "$WF_RUN_DIR/open.json" ]] || printf '[]\n' > "$WF_RUN_DIR/open.json"
             if ! grep -Eq '^[[:space:]]*\[' "$WF_RUN_DIR/open.json" 2>/dev/null; then
@@ -3391,6 +3483,7 @@ HELPTXT
             if [[ "$(printf '%s' "$conflict_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).conflict')" == "true" ]]; then
                 echo -e "${RED}[-] [FAIL-CLOSED] 同一主题已有在途 PR：$(printf '%s' "$conflict_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).with.map(n=>"#"+n).join(", ")')${NC}" >&2
                 echo -e "    共享 authority roots: $(printf '%s' "$conflict_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).shared.join(", ")')" >&2
+                printf '%s' "$conflict_json" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); for(const r of (d.reasons||[])) console.error(`    - 冲突原因 (#${r.pr}): ${r.reason} (${r.detail})`);'
                 echo -e "    🛠️ 如属堆叠，使用 --stack-on <pr>；如属替代，先运行 loopx-flow pr supersede <old_pr>" >&2
                 exit 2
             fi
@@ -3534,6 +3627,18 @@ HELPTXT
 ${meta_marker}<!-- loopx-impact: ${impact_marker_json} -->"
             else
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature")"
+                if [[ -n "$slice_id" || -n "$pr_role" ]]; then
+                    local f_meta_json
+                    f_meta_json="$(FEATURE="$feature" GOAL="${goal_id:-${feature}-goal}" CSHA="${feature_contract_sha:-}" SLICE="${slice_id:-}" ROLE="${pr_role:-full}" node -e '
+const obj = { feature: process.env.FEATURE, goal_id: process.env.GOAL, pr_role: process.env.ROLE };
+if (process.env.CSHA) obj.contract_sha = process.env.CSHA;
+if (process.env.SLICE) obj.slice_id = process.env.SLICE;
+process.stdout.write(JSON.stringify(obj));
+')"
+                    pr_body="${pr_body}
+
+<!-- loopx-meta: ${f_meta_json} -->"
+                fi
             fi
 
             topic_marker="$(review_governance_lib topic-marker --candidate "$WF_RUN_DIR/candidate.json")"
@@ -3596,6 +3701,7 @@ fs.writeFileSync(file, JSON.stringify({
         update)
             local upd_issue="" upd_goal="" upd_impact="" upd_contract="none" upd_title=""
             local upd_impact_explicit="false" upd_contract_explicit="false" upd_rationale="" upd_rollback=""
+            local upd_slice="" upd_role="" upd_covers_ac="" upd_write_scopes=""
             local -a upd_adrs=() upd_regressions=()
             while [[ $# -gt 0 ]]; do
                 case "$1" in
@@ -3605,6 +3711,18 @@ fs.writeFileSync(file, JSON.stringify({
                     --goal-id)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --goal-id 需要取值${NC}" >&2; exit 1; }
                         upd_goal="$2"; shift 2 ;;
+                    --slice)
+                        [[ -n "${2:-}" && "${2:-}" != -* ]] || { echo -e "${RED}[-] 错误: --slice 需要非空切片标识${NC}" >&2; exit 2; }
+                        upd_slice="$2"; shift 2 ;;
+                    --role)
+                        [[ -n "${2:-}" && "${2:-}" =~ ^(spec_anchor|slice|full)$ ]] || { echo -e "${RED}[-] 错误: --role 只接受 spec_anchor|slice|full${NC}" >&2; exit 2; }
+                        upd_role="$2"; shift 2 ;;
+                    --covers-ac)
+                        [[ -n "${2:-}" && "${2:-}" != -* ]] || { echo -e "${RED}[-] 错误: --covers-ac 需要 AC 编号${NC}" >&2; exit 2; }
+                        upd_covers_ac="${upd_covers_ac:+$upd_covers_ac,}$2"; shift 2 ;;
+                    --write-scope)
+                        [[ -n "${2:-}" && "${2:-}" != -* ]] || { echo -e "${RED}[-] 错误: --write-scope 需要路径/glob${NC}" >&2; exit 2; }
+                        upd_write_scopes="${upd_write_scopes:+$upd_write_scopes,}$2"; shift 2 ;;
                     --impact)
                         [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --impact 需要取值 R0|R1|R2${NC}" >&2; exit 1; }
                         upd_impact="$2"; upd_impact_explicit="true"; shift 2 ;;
@@ -3843,14 +3961,37 @@ fs.writeFileSync(file, JSON.stringify({
 ${upd_meta_marker}<!-- loopx-impact: ${upd_marker_json} -->"
             else
                 pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature")"
+                if [[ -n "$slice_id" || -n "$pr_role" ]]; then
+                    local f_meta_json
+                    f_meta_json="$(FEATURE="$feature" GOAL="${goal_id:-${feature}-goal}" CSHA="${feature_contract_sha:-}" SLICE="${slice_id:-}" ROLE="${pr_role:-full}" node -e '
+const obj = { feature: process.env.FEATURE, goal_id: process.env.GOAL, pr_role: process.env.ROLE };
+if (process.env.CSHA) obj.contract_sha = process.env.CSHA;
+if (process.env.SLICE) obj.slice_id = process.env.SLICE;
+process.stdout.write(JSON.stringify(obj));
+')"
+                    pr_body="${pr_body}
+
+<!-- loopx-meta: ${f_meta_json} -->"
+                fi
             fi
 
-            # ADR-0026：pr update 必须刷新 loopx-topic，否则文件集变化后冲突判定使用过期 roots。
+            # ADR-0026 / ADR-0030：pr update 必须刷新 loopx-topic，否则文件集变化后冲突判定使用过期 roots/slice。
             local upd_base upd_changed upd_topic
             wf_run_dir pr-update
             upd_base="$(gh pr view "$pr_id" --json baseRefName --jq .baseRefName 2>/dev/null || echo main)"
             upd_changed="$(git diff --name-only "origin/${upd_base}...HEAD" 2>/dev/null || git show --pretty=format: --name-only HEAD 2>/dev/null || true)"
-            printf '%s\n' "$upd_changed" | review_governance_lib candidate --files - > "$WF_RUN_DIR/candidate.json"
+            if [[ -z "$upd_slice" && -z "$upd_issue" && -n "$feature" ]]; then
+                upd_slice="$(wf_slice_from_branch "$current_branch" || true)"
+            fi
+            local -a upd_cand_args=(candidate --files - --issue "${upd_issue:-0}")
+            if [[ -z "$upd_issue" && -n "$feature" && -n "$upd_slice" ]]; then
+                local upd_csha=""
+                [[ -f "$PROJECT_ROOT/specs/features/$feature/04-contract.md" ]] && upd_csha="$(shasum -a 256 "$PROJECT_ROOT/specs/features/$feature/04-contract.md" | awk '{print $1}')"
+                upd_cand_args+=(--feature "$feature" --goal-id "${upd_goal:-${feature}-goal}" --contract-sha "$upd_csha" --slice "$upd_slice" --role "${upd_role:-slice}")
+                [[ -n "$upd_covers_ac" ]] && upd_cand_args+=(--covers-ac "$upd_covers_ac")
+                [[ -n "$upd_write_scopes" ]] && upd_cand_args+=(--write-scope "$upd_write_scopes")
+            fi
+            printf '%s\n' "$upd_changed" | review_governance_lib "${upd_cand_args[@]}" > "$WF_RUN_DIR/candidate.json"
             upd_topic="$(review_governance_lib topic-marker --candidate "$WF_RUN_DIR/candidate.json")"
             pr_body="${pr_body}
 
@@ -4698,6 +4839,23 @@ cmd_merge() {
         fi
     else
         echo -e "${BOLD}[1/4] 正在校验 GitHub PR 决议与 HEAD SHA...${NC}"
+        # ADR-0030 决策 7 / T12：Stacked PR 在父 PR 合入前不得进入 Gate2 合入（须待父 PR 合入并 rebase 重跑精确收据）。
+        local stacked_parent=""
+        stacked_parent="$(gh pr view "$pr_id" --json body --jq '.body // ""' 2>/dev/null | node -e '
+const fs = require("fs");
+const rg = require(process.argv[1]);
+const m = rg.parseTopicMarker(fs.readFileSync(0, "utf8"));
+if (m && Number.isInteger(m.stack_parent) && m.stack_parent > 0) process.stdout.write(String(m.stack_parent));
+' "$WORKFLOW_ROOT/lib/review-governance.js" 2>/dev/null || true)"
+        if [[ -n "$stacked_parent" ]]; then
+            local parent_state=""
+            parent_state="$(gh pr view "$stacked_parent" --json state --jq .state 2>/dev/null || echo "")"
+            if [[ "$parent_state" != "MERGED" ]]; then
+                echo -e "${RED}[-] [FAIL-CLOSED] Stacked PR #${pr_id} 依赖父 PR #${stacked_parent}（当前状态: ${parent_state:-UNKNOWN}），父 PR 未合入前禁止合入子 PR（ADR-0030 T12）。${NC}" >&2
+                echo -e "    🛠️ 修复指令: 先合入父 PR #${stacked_parent}，再将当前分支 rebase 到最新主干并重跑 loopx-flow check 生成精确收据后进入 Gate2。" >&2
+                exit 1
+            fi
+        fi
         if [[ -n "$auth_mode_val" ]]; then
             if pr_is_draft "$pr_id"; then
                 echo -e "${RED}[-] [FAIL-CLOSED] PR #$pr_id 仍为 Draft：先 loopx-flow pr ready，再走 Gate2。${NC}" >&2

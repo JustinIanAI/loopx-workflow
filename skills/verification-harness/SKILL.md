@@ -1,6 +1,6 @@
 ---
 name: verification-harness
-description: "Drive and maintain real product surfaces (CLI, scripts, quality adapters) for loopx-workflow and downstream repos using Pstack's 5-dimension verification model (Surface / Run / Drive / Observe / Isolate), 4-H2 Feature Maps, and cold-start Proof artifacts. Adapted from pstack@0.15.46 (MIT License, Copyright (c) 2026 Lauren Tan) and aligned with ADR-0011 Real-vs-Mock & Freshness contracts."
+description: "Drive and maintain real product surfaces (CLI, scripts, quality adapters) for loopx-workflow and downstream repos using Pstack's 5-dimension verification model (Surface / Run / Drive / Observe / Isolate), 4-H2 Feature Maps, and cold-start Proof artifacts, aligned with ADR-0011 Real-vs-Mock & Freshness contracts."
 ---
 
 # Verification Harness (LoopX-Workflow Real-Surface Verification & Maintenance)
