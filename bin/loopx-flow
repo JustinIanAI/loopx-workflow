@@ -4251,7 +4251,8 @@ cmd_status_next() {
     local contract_present="false" contract_frozen="false" contract_sha=""
     if [[ -f "$contract_file" ]]; then
         contract_present="true"
-        contract_sha="$(sha256_file "$contract_file" 2>/dev/null || true)"
+        # 展示用哈希统一走既有 contract_sha_for（不在本函数内重算 SHA256）。
+        contract_sha="$(contract_sha_for "$feature" 2>/dev/null || true)"
         grep -q -E 'Contract-Status.*FROZEN & APPROVED' "$contract_file" 2>/dev/null && contract_frozen="true"
     fi
 
@@ -4384,9 +4385,11 @@ const authority = (source, status, query, detail, data) => ({ source, status, ob
 
 // ---- gate1_contract ----
 let gate1;
-if (terminal !== 'active' || !contractPresent) {
-  gate1 = authority('gate1_contract', 'absent', 'loopx-flow gate verify contract ' + feature, contractPresent ? null : 'contract missing', {
-    approved: false, contract_sha256: null, authorization_mode: mode, principal, reason_code: contractPresent ? 'contract_not_frozen' : 'contract_missing'
+if (terminal !== 'active') {
+  gate1 = authority('gate1_contract', 'not_applicable', 'loopx-flow gate verify contract ' + feature, null, null);
+} else if (!contractPresent) {
+  gate1 = authority('gate1_contract', 'absent', 'loopx-flow gate verify contract ' + feature, 'contract missing', {
+    approved: false, contract_sha256: null, authorization_mode: mode, principal, reason_code: 'contract_missing'
   });
 } else if (gateRc === 0) {
   gate1 = authority('gate1_contract', 'ok', 'loopx-flow gate verify contract ' + feature, null, {
@@ -4509,8 +4512,12 @@ if (terminal !== 'active') {
     present: false, selector: 'branch', number: null, url: null, state: 'NONE', is_draft: null,
     head_ref_oid: null, review_decision: null, mergeable: null
   });
-} else if (!['OPEN', 'CLOSED', 'MERGED'].includes(pr.state)) {
-  ghAuth = authority('github_pr', 'not_verified', 'gh pr list --head <branch> --state all --limit 1', 'unknown pr state: ' + String(pr.state), null);
+} else if (!['OPEN', 'CLOSED', 'MERGED'].includes(pr.state)
+  || typeof pr.number !== 'number'
+  || typeof pr.isDraft !== 'boolean'
+  || typeof pr.url !== 'string'
+  || typeof pr.headRefOid !== 'string' || !/^[0-9a-f]{40}$/i.test(pr.headRefOid)) {
+  ghAuth = authority('github_pr', 'not_verified', 'gh pr list --head <branch> --state all --limit 1', 'pr payload field type mismatch', null);
 } else {
   ghAuth = authority('github_pr', 'ok', 'gh pr list --head <branch> --state all --limit 1', null, {
     present: true, selector: String(pr.number), number: typeof pr.number === 'number' ? pr.number : null,
@@ -4612,7 +4619,11 @@ if (loopxAuth.data && loopxAuth.data.todos) for (const t of loopxAuth.data.todos
 }
 if (cqAuth.status === 'ok') completed.push({ id: 'change-quality', summary: 'change-quality 严格收据通过', authority: 'change_quality_verify', ref: cqAuth.data ? cqAuth.data.scope_fingerprint : null });
 if (cqAuth.status === 'blocked') blocked.push({ id: 'change-quality', summary: 'change-quality ok=false', authority: 'change_quality_verify', ref: null });
-if (ghAuth.data && ghAuth.data.present) completed.push({ id: 'pr', summary: 'PR #' + ghAuth.data.number + ' ' + ghAuth.data.state, authority: 'github_pr', ref: ghAuth.data.url });
+// completed 只登记真实完成态（已合入或 readiness 已通过）；开放中的 PR 属待办。
+if (ghAuth.data && ghAuth.data.present) {
+  const prItem = { id: 'pr', summary: 'PR #' + ghAuth.data.number + ' ' + ghAuth.data.state, authority: 'github_pr', ref: ghAuth.data.url };
+  if (ghAuth.data.state === 'MERGED' || prAuth.status === 'ok') completed.push(prItem); else pending.push(prItem);
+}
 if (prAuth.status === 'blocked') blocked.push({ id: 'pr-review', summary: 'readiness ready=false', authority: 'pr_review', ref: prAuth.data ? prAuth.data.target : null });
 for (const a of auths) if (a.status === 'not_verified') blocked.push({ id: a.source, summary: '权威源不可读', authority: a.source, ref: null });
 // Inv-10 确定性：completed/pending/blocked 按 (source 优先级 + id) 稳定排序，保证同一权威状态下可复现。

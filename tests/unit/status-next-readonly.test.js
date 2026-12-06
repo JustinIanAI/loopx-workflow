@@ -215,12 +215,35 @@ test('AC-S5-2: 零写入（Git/HEAD 前后一致，argv 只读）', () => {
   try {
     const before = h.headSha(dir);
     const statusBefore = require('node:child_process').execSync('git status --porcelain', { cwd: dir, encoding: 'utf8' });
+    // 契约 §6：.loopx 树与生效 Registry 的文件哈希也必须前后一致（不只是 git 状态）。
+    const snapshot = (root) => {
+      const out = new Map();
+      const walk = (rel) => {
+        const abs = path.join(root, rel);
+        if (!fs.existsSync(abs)) return;
+        for (const ent of fs.readdirSync(abs, { withFileTypes: true })) {
+          const childRel = rel ? path.join(rel, ent.name) : ent.name;
+          // .loopx/tmp 是允许的临时沙箱（运行结束应净零），其存在本身不计入持久状态。
+          if (childRel.split(path.sep)[0] === 'tmp') continue;
+          const childAbs = path.join(root, childRel);
+          if (ent.isDirectory()) walk(childRel);
+          else if (ent.isFile()) out.set(childRel, h.sha256(fs.readFileSync(childAbs)));
+        }
+      };
+      walk('');
+      return out;
+    };
+    const loopxBefore = snapshot(path.join(dir, '.loopx'));
+    const registryPath = path.join(dir, '.loopx/registry.json');
+    const registryBefore = h.sha256(fs.readFileSync(registryPath));
     const { r } = runJson(dir);
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     const after = h.headSha(dir);
     const statusAfter = require('node:child_process').execSync('git status --porcelain', { cwd: dir, encoding: 'utf8' });
     assert.strictEqual(before, after);
     assert.strictEqual(statusBefore, statusAfter);
+    assert.deepStrictEqual([...snapshot(path.join(dir, '.loopx')).entries()], [...loopxBefore.entries()]);
+    assert.strictEqual(h.sha256(fs.readFileSync(registryPath)), registryBefore);
     const calls = fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8');
     assert.doesNotMatch(calls, /\b(todo claim|todo complete|todo add|configure-goal|register-agent|task-lease)\b/);
   } finally { h.cleanup(dir); }
@@ -544,9 +567,53 @@ test('归档/未知仍 SUCCESS 0', () => {
     fs.writeFileSync(path.join(dir, 'specs/archive', FEATURE, '04-contract.md'), '# archived\n');
     const r1 = h.run(dir, ['status', '--next', FEATURE, '--format', 'json']);
     assert.strictEqual(r1.status, 0, r1.stdout + r1.stderr);
-    assert.strictEqual(JSON.parse(r1.stdout).result, 'SUCCESS');
+    const j1 = JSON.parse(r1.stdout);
+    assert.strictEqual(j1.result, 'SUCCESS');
+    // Inv-8：归档/未知终态的五权威源一律 not_applicable，不得伪造 Gate1 缺失。
+    for (const [name, auth] of Object.entries(j1.segments.authorities)) {
+      assert.strictEqual(auth.status, 'not_applicable', name + ' 应为 not_applicable');
+    }
     const r2 = h.run(dir, ['status', '--next', 'no-such', '--format', 'json']);
     assert.strictEqual(r2.status, 0, r2.stdout + r2.stderr);
     assert.strictEqual(JSON.parse(r2.stdout).result, 'SUCCESS');
+  } finally { h.cleanup(dir); }
+});
+
+test('R-5462e22-F2: PR 字段类型不符（isDraft 非布尔/headRefOid 非法）→ not_verified', () => {
+  const { dir } = setup();
+  try {
+    h.mockGh(dir, [
+      'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "owner"; exit 0; fi',
+      'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "list" ]]; then echo ' + JSON.stringify('[{"number":7,"state":"OPEN","isDraft":"no","url":"u","headRefOid":"deadbeef"}]') + '; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    const { r, json } = runJson(dir);
+    assert.notStrictEqual(r.status, 0);
+    assert.strictEqual(json.segments.authorities.github_pr.status, 'not_verified');
+    assert.strictEqual(json.segments.authorities.github_pr.data, null);
+  } finally { h.cleanup(dir); }
+});
+
+test('R-5462e22-F5: cmd_status_next 不重算 SHA256，展示哈希复用 contract_sha_for', () => {
+  const src = fs.readFileSync(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'), 'utf8');
+  const start = src.indexOf('cmd_status_next() {');
+  const end = src.indexOf('\n# Issue 正文的 impact 分级', start);
+  assert.ok(start > 0 && end > start);
+  const body = src.slice(start, end);
+  assert.doesNotMatch(body, /sha256_file/);
+  assert.doesNotMatch(body, /createHash\(/);
+  assert.match(body, /contract_sha_for/);
+});
+
+test('R-5462e22-F6: 开放 PR 属待办，不冒充完成里程碑', () => {
+  const { dir } = setup({
+    readiness: JSON.stringify({ schema_version: 'pull_request_merge_readiness_v0', ok: false, ready: false, blocking_reasons: ['current_head_review_missing_or_invalid'] })
+  });
+  try {
+    h.write(dir, `specs/features/${FEATURE}/05-evidence.md`, '# Evidence\n- **Status**: PASSING\n');
+    const { json } = runJson(dir);
+    assert.ok(!json.segments.completed.some((x) => x.id === 'pr'), '开放 PR 不应出现在 completed');
+    assert.ok(json.segments.pending.some((x) => x.id === 'pr'), '开放 PR 应出现在 pending');
   } finally { h.cleanup(dir); }
 });
