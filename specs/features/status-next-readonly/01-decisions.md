@@ -1,6 +1,6 @@
 # Architecture Decisions: status-next-readonly
 
-- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-04 11:23:44)
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-06 13:32:14)
 - **Feature**: `status-next-readonly`
 - **Goal**: `status-next-readonly-goal`
 - **Branch**: `feature/status-next-readonly`（基线 `ee8fea1`）
