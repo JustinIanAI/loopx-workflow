@@ -1,6 +1,6 @@
 # ADR-0030 Feature 对象模型与多 PR 交付生命周期实施方案（M1～M5）
 
-- **状态**：Approved Plan（M0 已随 PR `#167` 合入 `main@c992047`；M1 已启动）
+- **状态**：Completed（M0 `#167` / M1 `#170` / M2 `#172` / M3 `#173` / M4 `#179` 均已合入 `main`，M5 收口）
 - **日期**：2026-12-04
 - **文档分级**：L3 实施计划留档（依据 [ADR-0001](../adr/0001-product-source-of-truth.md) 与 [ADR-0006](../adr/0006-document-code-change-governance.md)，本文件不替代 `docs/prd/loopx-workflow.md`、`docs/design/loopx-workflow-design.md` 与 `docs/adr/` 产品正文）
 - **仓库基线**：`main@c992047`（含 [ADR-0030](../adr/0030-feature-object-model-and-multi-pr-delivery.md)）

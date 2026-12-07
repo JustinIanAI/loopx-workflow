@@ -40,10 +40,10 @@
 
 ### 管线 A：Feature 研发（详见 `docs/design/loopx-workflow-design.md` §4）
 - 阶段 0–3：`doctor` 前置体检 → `design-grill`（+ 必要 ADR）→ `02-prd.md` + `strategy-red-team` → `03-stories.md`。
-- 阶段 4（Gate1）：冻结 `04-contract.md` 契约与执行表，人工执行 `loopx-flow approve contract <feature>` 锁定 SHA。
-- 阶段 5：`loopx-flow todo plan <feature>` 只读规划 → 原生 `todo add` 建 → `todo claim` 持锁 → TDD 红绿重构与 `anti-entropy-governance` 清理 → 四门禁全绿。
-- 阶段 6–7：`loopx-flow check` 生成 Receipt 与 `05-evidence.md` → `integrate` 预集成 → `pr ready` → `loopx-flow review`（原生 `review_template`）。
-- 阶段 8（Gate2）：Mode A 非作者 Approve 或 Mode B `loopx-flow release-approve` → `loopx-flow merge` 合入、归档至 `specs/archive/<feature>/` 并收尾。
+- 阶段 4（Gate1）：冻结 `04-contract.md` 契约与 `Allowed Write Scope`（允许 `0..N Story`），人工执行 `loopx-flow approve contract <feature>` 锁定 SHA。
+- 阶段 5：`loopx-flow todo plan <feature>` 只读规划 → 原生 `loopx todo add` 建 → `todo claim` 持锁 → TDD 红绿重构与 `anti-entropy-governance` 清理 → 四门禁全绿。
+- 阶段 6–7：`loopx-flow check [--slice <id>]` 生成 Receipt 与证据（单 PR 写 `05-evidence.md`，多 PR 写 `evidence/<slice>.md`）→ `integrate` 预集成 → `pr ready` → `loopx-flow review`（原生 `review_template`）。
+- 阶段 8（Gate2 与终验）：Mode A 非作者 Approve 或 Mode B `loopx-flow release-approve` → `loopx-flow merge` 合入（单 PR 特性默认合并即归档收尾；多 PR 切片仅合入当前 PR，全部合入后由 `loopx-flow close <feature>` 执行 8 项终验、汇总 `05-evidence.md` 并幂等停机/归档至 `specs/archive/<feature>/`）。
 
 ### 管线 B：Issue 修复（详见 `docs/design/loopx-workflow-design.md` §7）
 - 入口：`loopx-flow issue <id> [--goal-id issue-<id>-goal] [--impact R0|R1|R2] [--execute]`（默认 dry-run，不写状态）。
