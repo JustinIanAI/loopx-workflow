@@ -201,6 +201,10 @@ function check(files) {
     for (const target of backtickedPaths(text)) {
       if (/^[a-z]+:\/\//i.test(target)) continue;
       const clean = target.replace(/\/$/, '');
+      // Runtime state under .loopx is gitignored and absent from a clean CI
+      // checkout; docs may still name it as a path operators will see locally.
+      const loopxRoot = '.loopx';
+      if (clean === loopxRoot || clean.startsWith(`${loopxRoot}/`)) continue;
       if (!clean || clean === '.' || exists(clean)) continue;
       errors.push(`${rel}: dead backticked path: ${target}`);
     }
