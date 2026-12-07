@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-06T08:48:36.547Z",
-  "scope_fingerprint": "164f12307291a623857ef27db82d89ce9885fd9c45783c652031e845da548887",
-  "bound_head": "f830a0d95b69c42e0e6a0f4c8a83c5b2e29f40ed",
-  "bound_tree": "869a42bfb446e28906839d3a4d5003c399c89afa",
+  "generated_at": "2026-12-07T01:33:17.386Z",
+  "scope_fingerprint": "92ecf201fc3f82095e952470658d2a3cdbfa3c3ff2cee42f7346ef7caf07b1a3",
+  "bound_head": "a64d82212e26b70bebf91d37a896fa56cc5d2c2c",
+  "bound_tree": "865fee87893a49c5c0246a8643c935d19ebe769f",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -151,12 +151,12 @@
     {
       "path": "skills/code-review/scripts/authentic-review.js",
       "mode": "100644",
-      "blob": "70eb30623c0a423c0deacccfe520360893a33f24"
+      "blob": "6ce2b37ff8fa4bd67973110c35d9e9b38111f6a8"
     },
     {
       "path": "skills/code-review/scripts/evidence-builder.js",
       "mode": "100644",
-      "blob": "ff164b4db6beff7ed1895d774ddfe69de0b45134"
+      "blob": "d126a4bd9f1e11dd0b043740e901f7d4bd16720a"
     },
     {
       "path": "skills/code-review/scripts/ingest-to-loopx-quality.js",
@@ -251,7 +251,7 @@
     {
       "path": "tests/unit/authentic-review-evidence.test.js",
       "mode": "100644",
-      "blob": "714332c4c62dd8b81da8f7962e4afa7c099336d2"
+      "blob": "0ad4c0862766aad49e8c5fd604ee5284ae7783ac"
     },
     {
       "path": "tests/unit/authentic-review-pipeline.test.js",
@@ -496,7 +496,7 @@
     {
       "path": "tests/unit/review-anchor-head.test.js",
       "mode": "100644",
-      "blob": "6af75a8e16064d48192252fe71c607e83ab296e6"
+      "blob": "9089c42d711332331e7b4d4630f8d51923494614"
     },
     {
       "path": "tests/unit/review-async-executor.test.js",
@@ -660,19 +660,19 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-moRes0",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-gk91Kd",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
   },
   "isolation": {
-    "main_repo_registry_present": false,
+    "main_repo_registry_present": true,
     "host_global_registry_present": true,
     "main_repo_registry_unchanged": true,
     "host_global_registry_unchanged": true,
     "caller_repo_git_status_unchanged": true,
     "caller_repo_loopx_manifest_unchanged": true,
-    "caller_repo_loopx_file_count": 3
+    "caller_repo_loopx_file_count": 96
   },
   "triage": {
     "outcome": "clean",
