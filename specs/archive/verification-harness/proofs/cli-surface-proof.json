@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-07T03:11:11.132Z",
-  "scope_fingerprint": "1187eb14ce2a578c433f841f44e42a2f190772b6590e496e8534217d3472134a",
-  "bound_head": "51c82c7bd4c7a16c3e80c226a1581e52ca95ea5b",
-  "bound_tree": "47c8565f64c8326cf25f81ac512e04580ccd0eff",
+  "generated_at": "2026-12-07T11:34:40.485Z",
+  "scope_fingerprint": "fe1f5cad699e872f7e821b6c8e335e535e73d651673f0354899082a76a5c9987",
+  "bound_head": "b41c98e4f5941afab86e94eac5590746857cbc31",
+  "bound_tree": "44163736247e29f498e4c1a669255b4af75a2002",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,7 +31,7 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "cc959b91cc3f3db76b4d74d4267bc87416300a74"
+      "blob": "27a991619ba28b1c0d3a06b8ec3eb0e4365e141d"
     },
     {
       "path": "lib/capability-probe.js",
@@ -156,12 +156,12 @@
     {
       "path": "skills/code-review/scripts/authentic-review.js",
       "mode": "100644",
-      "blob": "70eb30623c0a423c0deacccfe520360893a33f24"
+      "blob": "6d352001cb6945586d6ebc99f3eda3b5d5599a85"
     },
     {
       "path": "skills/code-review/scripts/evidence-builder.js",
       "mode": "100644",
-      "blob": "ff164b4db6beff7ed1895d774ddfe69de0b45134"
+      "blob": "9fd52f2efaf291e60ca323f6e122ae3ceae827d3"
     },
     {
       "path": "skills/code-review/scripts/ingest-to-loopx-quality.js",
@@ -261,7 +261,7 @@
     {
       "path": "tests/unit/authentic-review-evidence.test.js",
       "mode": "100644",
-      "blob": "714332c4c62dd8b81da8f7962e4afa7c099336d2"
+      "blob": "be6532ac55377b409599d678020734d670f231ab"
     },
     {
       "path": "tests/unit/authentic-review-pipeline.test.js",
@@ -506,7 +506,7 @@
     {
       "path": "tests/unit/review-anchor-head.test.js",
       "mode": "100644",
-      "blob": "6af75a8e16064d48192252fe71c607e83ab296e6"
+      "blob": "7e9a043ba4916fe36bbd5114265f4e84332e1b5f"
     },
     {
       "path": "tests/unit/review-async-executor.test.js",
@@ -670,19 +670,19 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-Ko28Ee",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-ck6yKu",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
   },
   "isolation": {
-    "main_repo_registry_present": false,
+    "main_repo_registry_present": true,
     "host_global_registry_present": true,
     "main_repo_registry_unchanged": true,
     "host_global_registry_unchanged": true,
     "caller_repo_git_status_unchanged": true,
     "caller_repo_loopx_manifest_unchanged": true,
-    "caller_repo_loopx_file_count": 0
+    "caller_repo_loopx_file_count": 101
   },
   "triage": {
     "outcome": "clean",
