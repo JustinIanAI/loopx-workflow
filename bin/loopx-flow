@@ -4942,7 +4942,8 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
     if (!declared.length) { console.log("ADR_MISSING"); return; }
     // 本 PR 自己新增/修改的 ADR 不能靠作者自写「Accepted」自证，必须另有外部授权。
     // 变更集不能只信 adrs[]：从 diff 推导出所有 docs/adr/*.md，漏报即绕过授权评论。
-    const inDiff = [...files].filter((f) => /^docs\/adr\/.+\.md$/i.test(f));
+    // README/index 只是 ADR 目录索引，不是带状态字段的 ADR 正文。
+    const inDiff = [...files].filter((f) => /^docs\/adr\/.+\.md$/i.test(f) && !/^docs\/adr\/(README|index)\.md$/i.test(f));
     const all = [...new Set([...declared, ...inDiff])];
     // 声明了 ADR 却不改任何 ADR 时，机器只能证明「head 上有一份 Accepted」，证明不了
     // 它管本次改动：状态与授权评论照常核验，相关性由 contract_rationale 兜底（shell 侧判定）。
@@ -5137,7 +5138,8 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
   const files = new Set(raw.split("\n").map((s) => s.trim()).filter(Boolean));
   const declared = Array.isArray(marker.adrs) ? marker.adrs.map(String) : [];
   // 与 merge 的 ADR_CHECK 同口径：diff 里出现的 ADR 一律需要授权评论，漏报不算数。
-  const touched = [...files].filter((f) => /^docs\/adr\/.+\.md$/i.test(f));
+  // 索引文件不签发 adr-accepted，否则 merge 会把 README 当成缺状态字段的 ADR。
+  const touched = [...files].filter((f) => /^docs\/adr\/.+\.md$/i.test(f) && !/^docs\/adr\/(README|index)\.md$/i.test(f));
   for (const a of [...new Set([...declared, ...touched])]) {
     if (files.has(a)) console.log("adr-accepted: " + a);
   }
