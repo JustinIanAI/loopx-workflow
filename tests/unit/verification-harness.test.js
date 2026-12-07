@@ -733,8 +733,8 @@ test('8. Installed-but-unsupported loopx version reports verified_unreachable (n
 
   const scratchRoot = makeScratch('vh-prove-unsup-');
   const proofOutDir = path.join(scratchRoot, 'proof-artifacts');
-  const fakeLoopx = path.join(scratchRoot, 'loopx-2.4');
-  fs.writeFileSync(fakeLoopx, '#!/usr/bin/env bash\necho "loopx 2.4.0"\n', { mode: 0o755 });
+  const fakeLoopx = path.join(scratchRoot, 'loopx-2.9');
+  fs.writeFileSync(fakeLoopx, '#!/usr/bin/env bash\necho "loopx 2.9.0"\n', { mode: 0o755 });
 
   const res = spawnSync(process.execPath, [PROVE_SCRIPT, '--output-dir', proofOutDir], {
     cwd: PROJECT_ROOT,
@@ -755,7 +755,7 @@ test('8. Installed-but-unsupported loopx version reports verified_unreachable (n
   assert.strictEqual(canary.status, 'verified_unreachable');
   const obs = canary.observations.join(' ');
   assert.match(obs, /unsupported/i, 'unsupported version must be reported as unsupported');
-  assert.match(obs, /2\.4\.0/, 'unsupported version must name the detected version');
+  assert.match(obs, /2\.9\.0/, 'unsupported version must name the detected version');
   assert.doesNotMatch(obs, /not installed/i, 'unsupported version must not be misreported as not installed');
 
   // Same coverage regression as test 5: an unsupported host loopx must not
