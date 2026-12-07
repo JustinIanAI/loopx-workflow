@@ -1548,3 +1548,72 @@ test('23. P1: an edited 04-contract.md left uncommitted reports [DIRTY] (exit 1)
   assert.strictEqual(restored.status, 0, `restored tree must be fresh (status=${restored.status}):\n${restored.stdout}\n${restored.stderr}`);
   assert.match(restored.stdout, /\[FRESH\]/);
 });
+
+test('23. VerifyTree L1: prove:freshness fails closed on failed/unavailable/ungrounded-not_applicable Proof leaves even when hashes match HEAD', () => {
+  const scratchRoot = makeScratch('vh-verifytree-l1-');
+  const repo = path.join(scratchRoot, 'repo');
+  const proofsDir = path.join(repo, 'specs/archive/verification-harness/proofs');
+  const contractPath = path.join(repo, 'specs/archive/verification-harness/04-contract.md');
+  const proofPath = path.join(proofsDir, 'cli-surface-proof.json');
+  fs.mkdirSync(path.join(repo, 'lib'), { recursive: true });
+  fs.mkdirSync(proofsDir, { recursive: true });
+  fs.writeFileSync(path.join(repo, 'lib/paths.js'), 'module.exports = 1;\n');
+  fs.writeFileSync(contractPath, '# Contract: verifytree-l1\n');
+  git(repo, ['init', '-q', '-b', 'main']);
+  git(repo, ['config', 'user.email', 'verifytree@example.com']);
+  git(repo, ['config', 'user.name', 'verifytree']);
+  git(repo, ['config', 'commit.gpgsign', 'false']);
+  const head = commitAll(repo, 'chore: verifytree baseline');
+
+  const scopeRels = PROVE_MODULE.proofScopeRels(FEATURE_NAME);
+  const manifest = PROVE_MODULE.scopeManifestFromRev(repo, scopeRels, head);
+  const baseProof = {
+    schema_version: 'loopx_verification_harness_proof_v1',
+    scope_manifest_schema: PROVE_MODULE.SCOPE_MANIFEST_SCHEMA,
+    bound_head: head,
+    bound_tree: git(repo, ['rev-parse', 'HEAD^{tree}']),
+    scope_fingerprint: independentScopeFingerprint(repo, head),
+    scope_manifest: manifest,
+    contract_revision: sha256File(contractPath),
+  };
+  const commitProof = (overrides) => {
+    fs.writeFileSync(proofPath, `${JSON.stringify({ ...baseProof, ...overrides }, null, 2)}\n`);
+    commitAll(repo, 'chore: update verifytree fixture proof');
+    return spawnSync(process.execPath, [FRESHNESS_SCRIPT], { cwd: repo, encoding: 'utf8', timeout: 60000 });
+  };
+
+  // Normal control: passed overall_status + passed/justified-NA steps -> [FRESH] (exit 0)
+  const ok = commitProof({
+    overall_status: 'passed',
+    steps: [
+      { id: 'step-1', status: 'passed' },
+      { id: 'step-na', status: 'not_applicable', reason: 'optional surface disabled in config' },
+    ],
+  });
+  assert.strictEqual(ok.status, 0, `passed Proof must exit 0:\n${ok.stdout}\n${ok.stderr}`);
+  assert.match(ok.stdout, /\[FRESH\]/);
+
+  // Counterexample 1: overall_status=failed -> exit 2 + status=failed
+  const failed = commitProof({
+    overall_status: 'failed',
+    steps: [{ id: 'step-1', status: 'failed' }],
+  });
+  assert.strictEqual(failed.status, 2, `failed Proof must exit 2 (got ${failed.status})`);
+  assert.match(failed.stderr, /status=failed/);
+
+  // Counterexample 2: overall_status=partial / verified_unreachable -> exit 2 + status=unavailable
+  const partial = commitProof({
+    overall_status: 'partial',
+    steps: [{ id: 'step-canary', status: 'verified_unreachable' }],
+  });
+  assert.strictEqual(partial.status, 2, `partial/unavailable Proof must exit 2 (got ${partial.status})`);
+  assert.match(partial.stderr, /status=unavailable/);
+
+  // Counterexample 3: not_applicable without reason/condition -> exit 2
+  const ungrounded = commitProof({
+    overall_status: 'passed',
+    steps: [{ id: 'step-na-bare', status: 'not_applicable' }],
+  });
+  assert.strictEqual(ungrounded.status, 2, `not_applicable without reason must exit 2 (got ${ungrounded.status})`);
+  assert.match(ungrounded.stderr, /not_applicable without explicit reason/);
+});

@@ -32,7 +32,7 @@ LC_ALL=en_US.UTF-8 ./scripts/preflight-check.sh
 What Doctor confirms before a drive is trusted:
 - `git`, `gh`, `node` (`>= 22.22.3`), and `npm` are reachable on `PATH`.
 - Four Gate scripts (`typecheck`, `lint`, `build`, `test`) and `bin/loopx-flow` are executable and syntactically intact.
-- When `loopx` (`2.3.x`) is installed locally, required skills, routes, and TypeScript control-plane runtime report ready. If `loopx` is absent (for example on minimal CI runners), real-`loopx` canary steps record `verified_unreachable` with the exact missing binary prerequisite rather than faking `passed`; the Proof's `overall_status` then degrades to `partial` and the step is listed under `triage.harness_gap`.
+- When `loopx` (`2.3.x` / `2.4.x`) is installed locally, required skills, routes, and TypeScript control-plane runtime report ready. If `loopx` is absent (for example on minimal CI runners), real-`loopx` canary steps record `verified_unreachable` with the exact missing binary prerequisite rather than faking `passed`; the Proof's `overall_status` then degrades to `partial` and the step is listed under `triage.harness_gap`.
 
 ## Drive
 
@@ -42,7 +42,7 @@ Drive the **actual user-facing CLI entry points** as child processes (`spawnSync
 - **Bootstrap & Sentinel scripts**: `scripts/preflight-check.sh`, `scripts/workflow-init.sh`, `scripts/gate-lint.sh`.
 - **Boundary isolation rule**:
   - Local `bin/loopx-flow` and `lib/paths.*` **always run for real** (`Real-vs-Mock = real` or `real+contract_fake`).
-  - Local `loopx` runs **for real** against an isolated `--registry` + `--runtime-root` whenever `loopx 2.3.x` is installed (`Real-vs-Mock = real`).
+  - Local `loopx` runs **for real** against an isolated `--registry` + `--runtime-root` whenever `loopx 2.3.x/2.4.x` is installed (`Real-vs-Mock = real`).
   - External network boundaries (`gh` GitHub API) or negative missing-capability fault injections use **Contract Fake CLIs** placed ahead on `PATH` that strictly record and validate exact `argv` arrays and `stdin` payloads (`Real-vs-Mock = real+contract_fake`).
 
 Consult [`features/README.md`](features/README.md) and [`features/cli-surface.md`](features/cli-surface.md) for exact user-POV journeys and sub-feature recipes.
@@ -58,8 +58,10 @@ Every Prove run must capture observable action + resulting state + side-effect v
    - Process exit status, `stdout` / `stderr` diagnostic cards (especially `[FAIL-CLOSED]` reasons on negative invariants).
    - File-system and Git side effects (`00-INDEX.md` ~ `05-evidence.md` creation, `04-contract.md` SHA-256 lock vs tamper rejection, `.loopx/tmp/claims/<gid>--<tid>.json` 5-tuple receipt creation & atomic removal).
    - Cross-process `argv` audit logs when crossing external CLI boundaries.
-3. **ADR-0011 alignment**:
-   - Proof artifacts feed `05-evidence.md` (`Oracle`, `Real-vs-Mock`, `Status`) and `change-quality` receipts; they **never** replace `loopx change-quality` judgment and **never** auto-approve Gate 1 or Gate 2.
+3. **ADR-0011 & VerifyTree L1 alignment (read-only projection; LoopX remains sole state control plane)**:
+   - Proof artifacts feed `05-evidence.md` (`Oracle`, `Real-vs-Mock`, `Status`) and `change-quality` receipts; they **never** replace `loopx change-quality` judgment, **never** create a parallel control-plane state machine, and **never** auto-approve Gate 1 or Gate 2.
+   - **Four-layer VerifyTree L1 mapping**: `Outcome` (`02-prd.md` / `04-contract.md`) → `Constraint` (AC matrix / Fail-Closed invariants / Write Scope) → `Insight & Counterexample` (`tests/unit/` regressions & `features/*.md`) → `Versioned Evidence` (`cli-surface-proof.json` + `05-evidence.md` + `change-quality` Receipt).
+   - **Same-generation & leaf-verdict aggregation**: `scripts/prove-freshness.js` certifies `[FRESH]` only when `scope_fingerprint` and `contract_revision` match `HEAD` **and** `overall_status === 'passed'` with zero `failed` or `unavailable` (`verified_unreachable`) leaves; `not_applicable` leaves must carry an explicit `reason` / `condition`. Any `failed` or `unavailable` leaf fails closed (exit 2) with explicit status distinction.
 
 ## Cleanup
 

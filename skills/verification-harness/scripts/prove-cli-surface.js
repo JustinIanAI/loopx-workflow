@@ -1019,16 +1019,16 @@ function assertCondition(cond, message) {
 }
 
 // Classify real `loopx` readiness for the managed-todo canary into three
-// disjoint states: `ready` (2.3.x), `absent` (no executable, or the version
-// probe failed), and `unsupported_version` (present but not 2.3.x). The latter
-// two are both `verified_unreachable` and must never be reported as covered.
+// disjoint states: `ready` (2.3.x or 2.4.x), `absent` (no executable, or the
+// version probe failed), and `unsupported_version` (present but not 2.3.x/2.4.x).
+// The latter two are both `verified_unreachable` and must never be reported as covered.
 function classifyLoopx23(readiness) {
   const { resolvedOk, resolvedError, probeStatus, versionOut } = readiness;
   if (!resolvedOk) {
     return {
       ready: false,
       state: 'absent',
-      reason: `loopx binary absent: no executable loopx 2.3.x on PATH (${resolvedError || 'no loopx executable found'})`,
+      reason: `loopx binary absent: no executable loopx 2.3.x/2.4.x on PATH (${resolvedError || 'no loopx executable found'})`,
     };
   }
   if (probeStatus !== 0) {
@@ -1038,13 +1038,13 @@ function classifyLoopx23(readiness) {
       reason: `loopx binary present but --version probe failed (exit=${probeStatus}): ${versionOut || 'no output'}`,
     };
   }
-  if (/^loopx\s+2\.3\.\d+/.test(versionOut)) {
+  if (/^loopx\s+2\.[34]\.\d+/.test(versionOut)) {
     return { ready: true, state: 'ready', reason: '' };
   }
   return {
     ready: false,
     state: 'unsupported_version',
-    reason: `loopx unsupported version: detected ${versionOut || 'unknown version'}; real loopx 2.3.x is required`,
+    reason: `loopx unsupported version: detected ${versionOut || 'unknown version'}; real loopx 2.3.x/2.4.x is required`,
   };
 }
 

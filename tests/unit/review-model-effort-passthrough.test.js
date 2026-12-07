@@ -99,22 +99,35 @@ function hostLoopxPython() {
   return py && spawnSync(py, ['-c', 'from loopx.capabilities.pr_review_queue.result_check import _reviewer_errors'], { encoding: 'utf8' }).status === 0 ? py : '';
 }
 
-test('sanitized family passes loopx 2.3.0 reviewer declaration; the raw router id does not', (t) => {
+test('sanitized family and finalizeReviewBody pass loopx 2.3/2.4 reviewer declaration; raw router id and legacy keys do not', (t) => {
   const py = hostLoopxPython();
-  if (!py) return t.skip('host loopx 2.3.x Python interpreter not available (set LOOPX_BIN or PATH)');
+  if (!py) return t.skip('host loopx 2.3/2.4 Python interpreter not available (set LOOPX_BIN or PATH)');
   const family = declaredModelFamily('agy-cli/gemini-3.8-flash');
   const probe = spawnSync(py, ['-c', `
+import inspect
 from loopx.capabilities.pr_review_queue.result_check import _reviewer_errors
 family, raw = ${JSON.stringify(family)}, "agy-cli/gemini-3.8-flash"
-def packet(model):
-    return {"actor_kind":"model_agent","declaration_source":"self_reported","declared_model":model,"declared_provider":"google"}
-ok = _reviewer_errors(packet(family), f"Reviewer: model_agent model {family} provider google declaration self_reported head abc\\n")
-bad = _reviewer_errors(packet(raw), "Reviewer: model_agent model agy-cli/gemini-3.8-flash provider google declaration self_reported head abc\\n")
-print("OK" if ok == [] else "UNEXPECTED " + ",".join(ok))
-print("BAD" if any("not_a_product_family_name" in item for item in bad) else "MISSING " + ",".join(bad))
+def packet(model, source="self_reported", effort=None):
+    d = {"actor_kind":"model_agent","declaration_source":source,"declared_model":model,"declared_provider":"google"}
+    if effort:
+        d["declared_reasoning_effort"] = effort
+    return d
+ok_self = _reviewer_errors(packet(family), f"Reviewer: model_agent · model={family} · provider=google · source=self_reported\\nReviewed head: abc\\n")
+rt_kwargs = {"execution_present": True, "runtime_reported": True} if "runtime_reported" in inspect.signature(_reviewer_errors).parameters else {}
+ok_rt = _reviewer_errors(packet(family, "runtime_reported", "high"), f"Reviewer: model_agent · model={family} · provider=google · source=runtime_reported · reasoning_effort=high\\nReviewed head: abc\\n", **rt_kwargs)
+bad_raw = _reviewer_errors(packet(raw), "Reviewer: model_agent · model=agy-cli/gemini-3.8-flash · provider=google · source=self_reported\\n")
+bad_legacy = _reviewer_errors(packet(family), f"Reviewer: model_agent · model={family} · provider=google · declaration=self_reported · head=abc\\n")
+print("OK_SELF" if ok_self == [] else "UNEXPECTED_SELF " + ",".join(ok_self))
+print("OK_RT" if ok_rt == [] else "UNEXPECTED_RT " + ",".join(ok_rt))
+print("BAD_RAW" if any("not_a_product_family_name" in item or "body_line" in item for item in bad_raw) else "MISSING_RAW " + ",".join(bad_raw))
+# In LoopX 2.4+, legacy declaration=/head= keys must be rejected by parse_model_reviewer_line
+if "runtime_reported" in inspect.signature(_reviewer_errors).parameters:
+    print("BAD_LEGACY" if any("body_line_disagrees_with_declaration" in item for item in bad_legacy) else "MISSING_LEGACY " + ",".join(bad_legacy))
+else:
+    print("BAD_LEGACY_NA_23")
 `], { encoding: 'utf8' });
   assert.strictEqual(probe.status, 0, probe.stderr || probe.stdout);
-  assert.match(probe.stdout, /^OK\nBAD\n/);
+  assert.match(probe.stdout, /^OK_SELF\nOK_RT\nBAD_RAW\n(BAD_LEGACY|BAD_LEGACY_NA_23)\n/);
 });
 
 test('isolatedGateEnv removes REVIEW_MODEL and REVIEW_REASONING_EFFORT', () => {

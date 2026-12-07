@@ -95,10 +95,12 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 
 **上游契约锚点与三层能力探针矩阵（`REQ-CAPABILITY-1` / [ADR-0015](../adr/0015-todo-managed-execution-and-capability-probe.md)）**：
 
-- **上游锚点**：`loopx-project/loopx@f4c5d6d7`（本机实测 `loopx 2.3.0`）。不 Pin 精确版本号，通过集中式 `probe_loopx_capabilities` 执行三层校验：
+- **上游锚点**：主锚点 `loopx-project/loopx@v2.4.2`（本机实测 `loopx 2.4.2`，过渡期兼容已验证集合 `2.3.0` / `2.4.0` / `2.4.1` / `2.4.2`）。不 Pin 单一版本号，通过集中式 `probe_loopx_capabilities` 执行三层校验：
   1. **第 1 层（`--help` 子命令与必填 Flag 签名探针 · Fail-Closed）**：按子命令实际帮助入口探测，不依赖顶层 `--help` 粗匹配；
   2. **第 2 层（JSON `schema_version` 白名单探针 · Fail-Closed）**：所有经 `read_loopx_json` 统一入口消费的载荷都按其登记路径校验，当前 9 个 `schema_version` 白名单消费方（锚点 `loopx 2.3.0` 实测）：`status` / `todo.list` 读 `projection_envelope.schema_version=loopx_projection_envelope_v0`；`agent-directory=peer_agent_directory_v0`、`task-lease.inspect=task_lease_v0`、`todo.add=loopx_coordination_todo_create_result_v0`、`todo.claim=loopx_coordination_todo_claim_result_v0`、`todo.complete=loopx_coordination_todo_terminal_lifecycle_result_v0`、`change-quality.prepare=change_quality_prepare_packet_v2`、`change-quality.verify=change_quality_receipt_verification_v2` 读顶层 `schema_version`。另有 1 个无 `schema_version` 的结构契约消费方：`goal-acceptance.verify`（启用可选验收时）按 `ok` / `status` / `executed` / `checks_passed` / `acceptance_ready` 真实字段校验，契约失配同样 Fail-Closed。L0 命令消费路径遇到白名单外或缺失 `schema_version` 立即 Fail-Closed 非 0 并输出《LoopX 升级契约差异诊断卡》（`doctor` 的 `status` 视图按 ADR 降级为 WARN）；**覆盖边界**：`pr-review --check-merge-readiness` 与 `issue-fix feasibility` 因成功包/错误包 schema 不同，仍由调用点判定 `ok` 与业务字段，不经过本 wrapper，也不登记在白名单内；
-  3. **第 3 层（版本号软提示 · 非阻断）**：`loopx --version` 偏离已验证锚点但第 1、2 层全通过时，仅输出 `WARN` 软提示而不阻断。
+  3. **第 3 层（版本号软提示 · 非阻断）**：`loopx --version` 偏离已验证兼容锚点集合（`2.3.0` / `2.4.0` / `2.4.1` / `2.4.2`）但第 1、2 层全通过时，仅输出 `WARN` 软提示而不阻断。
+- **PR 审查声明行契约（LoopX 2.3/2.4 双向兼容）**：`authentic-review.js` 产出的 `Reviewer:` 行严格限定在 `model`、`provider`、`source`（`self_reported` / `runtime_reported`）与可选 `reasoning_effort` 四个键内（满足 LoopX `2.4.0+` `parse_model_reviewer_line` 校验，且不破坏 `2.3.0`），精确 `head` OID 独立发布于正文 `Reviewed head:` 行，禁止拼接未知键。
+- **VerifyTree L1 只读投影核验边界**：`scripts/prove-freshness.js` 在校验同 `HEAD` `scope_fingerprint` 与 `contract_revision` 的同时，只读核验 Proof 叶节点裁决（`overall_status === 'passed'`，显式区分 `failed`、`unavailable` 与带条件 `not_applicable`，任一失败或不可用均 Fail-Closed exit 2）；零状态写入、不建平行账本，LoopX 始终是唯一状态控制面。
 - **隔离 Registry Real-CLI Canary 边界**：本地 `loopx` 主路径与边界验证须在 `$LOOPX_TMP_DIR` / 测试临时目录创建的独立 `--registry` 与 `--runtime-root` 中运行真实 `loopx` 二进制并在结束时清理，主仓 `.loopx/registry.json` 与宿主机 `~/.loopx` 保持 **0 残留**；Contract Fake CLI 仅用于隔离 `gh` 外部网络与负向能力/Schema 故障注入（ADR-0010 T2/T3）。
 
 `doctor` 输出「能力 → 探测信号 → PASS / WARN / BLOCK」矩阵：

@@ -388,6 +388,16 @@ function evaluate(root, feature) {
     return { exitCode: fail('unable to recompute the current HEAD source-scope fingerprint.') };
   }
 
+  // VerifyTree L1 read-only leaf-evidence verdict check (LoopX remains sole state
+  // control plane; this gate only inspects committed Proof JSON in HEAD):
+  // A Proof whose hashes match HEAD must still fail closed when any required
+  // leaf failed, is unavailable (`verified_unreachable` / `partial`), or marks
+  // `not_applicable` without an explicit condition/reason.
+  const leafVerdict = validateProofLeafVerdict(proof);
+  if (!leafVerdict.ok) {
+    return { exitCode: fail(leafVerdict.error) };
+  }
+
   if (currentFingerprint === recordedFingerprint) {
     const headLabel = recorded.resolvedHead
       ? `bound_head=${recordedHead} (resolved)`
@@ -407,6 +417,61 @@ function evaluate(root, feature) {
     note: null,
   });
   return { exitCode: EXIT_STALE };
+}
+
+function validateProofLeafVerdict(proof) {
+  const steps = Array.isArray(proof.steps) ? proof.steps : null;
+  if (steps) {
+    const failedSteps = steps
+      .filter((s) => s && s.status === 'failed')
+      .map((s) => s.id || s.name || '(unnamed)');
+    if (failedSteps.length > 0) {
+      return {
+        ok: false,
+        error: `VerifyTree leaf status=failed: committed Proof has failing step(s) [${failedSteps.join(', ')}] and cannot be certified [FRESH].`,
+      };
+    }
+    const unavailableSteps = steps
+      .filter((s) => s && (s.status === 'verified_unreachable' || s.status === 'unavailable'))
+      .map((s) => s.id || s.name || '(unnamed)');
+    if (unavailableSteps.length > 0) {
+      return {
+        ok: false,
+        error: `VerifyTree leaf status=unavailable: committed Proof has unreachable/unavailable step(s) [${unavailableSteps.join(', ')}] and cannot be certified [FRESH].`,
+      };
+    }
+    const ungroundedNA = steps
+      .filter((s) => s && s.status === 'not_applicable' && !(typeof s.reason === 'string' && s.reason.trim()) && !(typeof s.condition === 'string' && s.condition.trim()))
+      .map((s) => s.id || s.name || '(unnamed)');
+    if (ungroundedNA.length > 0) {
+      return {
+        ok: false,
+        error: `VerifyTree leaf status=not_applicable without explicit reason/condition: [${ungroundedNA.join(', ')}].`,
+      };
+    }
+  }
+  if (proof.overall_status !== undefined) {
+    const st = typeof proof.overall_status === 'string' ? proof.overall_status.trim() : '';
+    if (st === 'failed') {
+      return {
+        ok: false,
+        error: 'VerifyTree leaf status=failed: committed Proof overall_status is "failed" and cannot be certified [FRESH].',
+      };
+    }
+    if (st === 'partial') {
+      return {
+        ok: false,
+        error: 'VerifyTree leaf status=unavailable: committed Proof overall_status is "partial" (incomplete evidence) and cannot be certified [FRESH].',
+      };
+    }
+    if (st !== 'passed') {
+      return {
+        ok: false,
+        error: `VerifyTree leaf status=invalid: committed Proof overall_status=${JSON.stringify(proof.overall_status)} (expected "passed").`,
+      };
+    }
+  }
+  return { ok: true };
 }
 
 function main() {

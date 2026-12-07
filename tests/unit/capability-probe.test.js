@@ -219,14 +219,21 @@ test('goal.lifecycle accepts the real {stop,resume} choice form and rejects a mi
   assert.match(r.stderr, /--operation 缺少取值 stop/);
 });
 
-test('T5 layer 3: version drift alone is a soft advisory and never blocks', () => {
-  const bin = makeFakeCli({ version: '2.4.0' });
+test('T5 layer 3: verified compatible anchors (2.3.0 & 2.4.2) emit no advisory; unverified version drift is a soft advisory and never blocks', () => {
+  for (const verified of ['2.3.0', '2.4.2']) {
+    const okBin = makeFakeCli({ version: verified });
+    const okMatrix = runModule(['matrix', '--scope', 'doctor', '--loopx-bin', okBin]);
+    assert.strictEqual(okMatrix.status, 0);
+    assert.doesNotMatch(okMatrix.stdout, /版本软提示:/, `verified anchor ${verified} should not emit version advisory`);
+  }
+
+  const bin = makeFakeCli({ version: '2.9.0' });
   const r = runModule(['require', '--scope', 'todo', '--loopx-bin', bin]);
   assert.strictEqual(r.status, 0);
 
   const matrix = runModule(['matrix', '--scope', 'doctor', '--loopx-bin', bin]);
   assert.strictEqual(matrix.status, 0);
-  assert.match(matrix.stdout, /版本软提示: loopx 2\.4\.0/);
+  assert.match(matrix.stdout, /版本软提示: loopx 2\.9\.0/);
   assert.match(matrix.stdout, /不阻断/);
 });
 
