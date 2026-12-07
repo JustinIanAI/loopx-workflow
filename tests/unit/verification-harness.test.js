@@ -1079,32 +1079,15 @@ test('16. L2: --output-dir --help / =-x / empty all fail closed without creating
   assert.strictEqual(fs.existsSync(path.join(scratchRoot, 'cli-surface-proof.json')), false, 'no Proof may be emitted at the cwd');
 });
 
-// P2-B: top-level agent instructions must not keep claiming the skill is
-// unlanded, and every skill inventory must agree on the same count.
-test('17. P2-B: AGENTS.md, skills/README.md and preflight CORE_SKILLS agree on 11 skills and verification-harness is available', () => {
-  const agentsMd = fs.readFileSync(path.join(PROJECT_ROOT, 'AGENTS.md'), 'utf8');
-  const skillsReadme = fs.readFileSync(path.join(PROJECT_ROOT, 'skills/README.md'), 'utf8');
-  const preflight = fs.readFileSync(path.join(PROJECT_ROOT, 'scripts/preflight-check.sh'), 'utf8');
-
-  const agentsCount = agentsMd.match(/skills\/`\s*下\s*(\d+)\s*项技能/u);
-  assert.ok(agentsCount, 'AGENTS.md must state the skill inventory count');
-  assert.strictEqual(agentsCount[1], '11', 'AGENTS.md must count 11 skills');
-
-  const readmeCount = skillsReadme.match(/核心\s+(\d+)\s+项/u);
-  assert.ok(readmeCount, 'skills/README.md must state the skill inventory count');
-  assert.strictEqual(readmeCount[1], '11', 'skills/README.md must count 11 skills');
-
-  const coreBlock = preflight.match(/CORE_SKILLS=\(([\s\S]*?)\n\)/u);
-  assert.ok(coreBlock, 'scripts/preflight-check.sh must declare CORE_SKILLS');
-  const coreSkills = Array.from(coreBlock[1].matchAll(/"([^"]+)"/gu)).map((m) => m[1]);
-  assert.strictEqual(coreSkills.length, 11, 'CORE_SKILLS must list exactly 11 skills');
-  assert.strictEqual(agentsCount[1], String(coreSkills.length), 'AGENTS.md count must match CORE_SKILLS');
-  assert.strictEqual(readmeCount[1], String(coreSkills.length), 'skills/README.md count must match CORE_SKILLS');
-
-  assert.ok(coreSkills.includes('verification-harness'), 'CORE_SKILLS must include verification-harness');
-  assert.match(skillsReadme, /`verification-harness`/, 'skills/README.md must list verification-harness');
-  assert.doesNotMatch(agentsMd, /verification-harness`（W5 `#43`，未解锁）/u, 'AGENTS.md must not keep describing verification-harness as unlanded');
-  assert.match(agentsMd, /verification-harness/u, 'AGENTS.md must still reference verification-harness');
+// P2-B: inventories are no longer asserted by prose regex. One executable
+// audit derives skills, commands, links and requirement IDs from the tree.
+test('17. P2-B: agent-facing inventories have no drift', () => {
+  const audit = path.join(PROJECT_ROOT, 'scripts/agent-context-audit.mjs');
+  const result = spawnSync(process.execPath, [audit, '--check'], {
+    cwd: PROJECT_ROOT,
+    encoding: 'utf8',
+  });
+  assert.strictEqual(result.status, 0, result.stderr || result.stdout);
 });
 
 // ADR-0019 regression: Gate 1's headless single_owner comment path must be

@@ -9,8 +9,8 @@ Create user stories following the 3 C's (Card, Conversation, Confirmation) and I
 **Use when:** Writing user stories, breaking down features into stories, creating backlog items, or defining acceptance criteria.
 
 **Arguments:**
-- `$PRODUCT`: The product or system name
-- `$FEATURE`: The new feature to break into stories
+- `PRODUCT`: The product or system name
+- `FEATURE`: The new feature to break into stories
 - `$DESIGN`: Link to design files (Figma, Miro, etc.)
 - `$ASSUMPTIONS`: Key assumptions or context
 

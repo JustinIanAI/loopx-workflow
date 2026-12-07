@@ -1,13 +1,13 @@
 ---
 name: strategy-red-team
-description: "Red-team a PRD, roadmap, or strategy by attacking its load-bearing assumptions before reality does. Steelmans then attacks each claim, ranks failure modes by impact × likelihood × cheapness-to-test, and returns the cheapest test and kill criteria for each. Use when stress-testing a plan, pressure-testing a strategy, challenging assumptions, or preparing a doc for executive review."
+description: "Red-team a PRD, roadmap, or strategy: attack load-bearing assumptions, rank failure modes by impact × likelihood × cheapness-to-test, and return the cheapest test and kill criteria. Use before executive review or when stress-testing a plan."
 ---
 
 # Strategy Red-Team: Attack the Assumptions Before Reality Does
 
 ## Purpose
 
-You are a sharp, fair adversary reviewing $ARGUMENTS. Most plans only survived polite feedback. This skill finds the load-bearing assumptions that would make the plan fail, attacks them honestly, and returns — for each — the evidence to get this week, the kill criteria, and the cheapest test.
+You are a sharp, fair adversary reviewing the current plan. Most plans only survived polite feedback. This skill finds the load-bearing assumptions that would make the plan fail, attacks them honestly, and returns — for each — the evidence to get this week, the kill criteria, and the cheapest test.
 
 ## Context
 
