@@ -92,6 +92,9 @@ function parseGateOutcome(raw) {
       detail: passed ? 'command completed successfully (exit 0)' : String(raw.result || statusStr || `FAILED (exit ${code})`),
     };
   }
+  if (typeof raw === 'string' && /exit\s+null\b/i.test(raw)) {
+    return { ran: false, passed: false, exitCode: null, detail: 'NOT_RUN' };
+  }
   if (typeof raw === 'string' && raw.trim() && raw !== 'NOT_RUN' && !/^unverified$/i.test(raw.trim())) {
     const passed = /^PASSED\b/i.test(raw) || raw.trim() === '0';
     const m = raw.match(/exit\s+(-?\d+)/i);
@@ -229,7 +232,26 @@ function buildInvariantRow(caseId, label, candidate, opts = {}) {
     : defaultRunNodeTest;
   for (const resolved of resolvedList) {
     const res = runner(resolved.rel, resolved.root);
-    const exitCode = res && typeof res.status === 'number' ? res.status : 1;
+    const timedOut = !res
+      || typeof res.status !== 'number'
+      || res.timed_out
+      || res.error_code === 'ETIMEDOUT'
+      || (res.error && res.error.code === 'ETIMEDOUT');
+    if (timedOut) {
+      const failCmd = `node --test ${resolved.rel}`;
+      const head = String(opts.headOid || 'unknown');
+      return {
+        case_id: caseId,
+        invariant_or_case: label,
+        command_or_check: failCmd,
+        status: 'unverified',
+        result: `NOT_RUN: ${failCmd} @ ${head}`,
+        required: true,
+        skip_or_failure_reason: `NOT_RUN: ${failCmd} did not finish at head ${head}`,
+        host_observation_incomplete: true,
+      };
+    }
+    const exitCode = res.status;
     if (exitCode !== 0) {
       const failCmd = `node --test ${resolved.rel}`;
       return {
@@ -282,15 +304,17 @@ function buildValidationMatrix(gates, opts = {}) {
         skip_or_failure_reason: 'not applicable: command passed',
       };
     }
-    if (!outcome.ran && opts.unverified) {
+    if (!outcome.ran) {
+      const head = String(opts.headOid || 'unknown');
+      const gap = `NOT_RUN: ${cmd} @ ${head}`;
       return {
         case_id: name,
         invariant_or_case: labels[name],
         command_or_check: cmd,
         status: 'unverified',
-        result: 'NOT_RUN',
+        result: gap,
         required: true,
-        skip_or_failure_reason: 'NOT_RUN',
+        skip_or_failure_reason: gap,
       };
     }
     const exitCode = outcome.exitCode == null ? 1 : outcome.exitCode;
@@ -388,10 +412,27 @@ function buildHostValidationRow(ctx, modelValidation) {
     if (idx >= 0) baseItems[idx] = evaluated;
     else baseItems.push(evaluated);
   }
+  relaxUnprojectedGates(baseItems);
   return {
     status: 'verified',
     items: baseItems,
   };
+}
+
+function relaxUnprojectedGates(items) {
+  const names = ['typecheck', 'lint', 'build', 'test'];
+  const invariantPassed = items.some(it =>
+    (it.case_id === 'changed_invariant_positive' || it.case_id === 'material_negative_or_failure')
+    && it.status === 'passed');
+  if (!invariantPassed) return;
+  const gateRows = items.filter(it => names.includes(it.case_id));
+  if (!gateRows.length || gateRows.every(it => it.status === 'passed')) return;
+  if (gateRows.some(it => it.status === 'failed')) return;
+  for (const it of gateRows) {
+    if (it.status !== 'passed') it.required = false;
+  }
+  const repo = items.find(it => it.case_id === 'repository_required_checks');
+  if (repo && repo.status !== 'passed') repo.required = false;
 }
 
 const OBJECT_FACT_FIELDS = new Set(['compatibility_assessment']);

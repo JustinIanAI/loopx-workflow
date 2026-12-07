@@ -1114,6 +1114,49 @@ function isolatedGateEnv(baseEnv = process.env, opts = {}) {
 
 // 复用 `loopx-flow check` 刚跑出的四大门禁实测，但只在记录里的 head 与当前 HEAD
 // 完全一致时才采信；否则回落到现场实测，宁可慢也不拿旧结果冒充新提交。
+function projectRecordedGates(record, reviewedHead) {
+  if (!record || typeof record !== 'object') return null;
+  if (record.schema_version && record.schema_version !== 'loopx_flow_gate_results_v0') return null;
+  const head = String(record.head || '').trim().toLowerCase();
+  const target = String(reviewedHead || '').trim().toLowerCase();
+  if (!head || !target || head !== target) return null;
+  const out = {};
+  for (const g of record.gates || []) {
+    if (!g || typeof g.name !== 'string' || !g.name) continue;
+    if (g.status === 'passed' && g.exit_code === 0) out[g.name] = 'PASSED';
+    else if (g.status === 'failed' && typeof g.exit_code === 'number' && Number.isFinite(g.exit_code)) {
+      out[g.name] = `FAILED (exit ${g.exit_code})`;
+    } else {
+      out[g.name] = 'NOT_RUN';
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function readReviewGateReceipt(repoRoot, reviewedHead) {
+  const file = path.join(repoRoot, '.loopx', 'state', 'gate-results.json');
+  try {
+    return projectRecordedGates(JSON.parse(fs.readFileSync(file, 'utf8')), reviewedHead);
+  } catch (_) {
+    return null;
+  }
+}
+
+function incompleteHostObservation(autoEvidence) {
+  const items = autoEvidence && autoEvidence.validation_matrix && autoEvidence.validation_matrix.items;
+  if (!Array.isArray(items)) return null;
+  return items.find(it => it && it.host_observation_incomplete) || null;
+}
+
+function refuseIncompleteHostObservation(autoEvidence, repoRoot, pr, headOid) {
+  const hit = incompleteHostObservation(autoEvidence);
+  if (!hit) return;
+  appendPipelineLog(repoRoot, pr,
+    `stage=evidence event=failed error_class=ETIMEDOUT detail="${String(hit.command_or_check || '').replace(/"/g, "'")} @ ${headOid}" retryable=false`);
+  console.error(`[NOT_VERIFIED] 主机观测未完成，拒绝发布：${hit.command_or_check} @ ${headOid}`);
+  process.exit(1);
+}
+
 function recordedGates(file, repoRoot) {
   try {
     const d = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -2419,21 +2462,22 @@ async function main() {
     'evidence-output.md': String(evidenceText || ''),
     'remote-checks.txt': remoteChecksText,
   });
-  // 精确 head 锚定只解析一次，供「四门禁是否实测」与「evidence graph 是否允许执行仓库测试」共用。
-  // 两处必须同一个事实：本地检出不是被审查的提交时，任何在本地跑出来的 passed 都不是它的证据。
+  // 四门禁不在审查 worker 里重跑。只投影同一被审 head 的 check 收据。
+  // node --test 仍看本地检出是否就是被审提交：对不上就不执行。
   const headAnchor = localGateAnchor(repoRoot, headOid);
   let validation = [];
   if (process.env.REVIEW_EVIDENCE_VALIDATION !== '0') {
     try {
-      const anchor = headAnchor;
-      if (anchor.match) {
-        validation = buildValidationMatrix(gates(), { headOid, remoteChecks });
+      const projected = readReviewGateReceipt(repoRoot, headOid);
+      if (projected) {
+        validation = buildValidationMatrix(projected, { headOid, remoteChecks, unverified: true });
+        console.log(`[i] 四门禁投影自同一 head 的 gate-results（${headOid.slice(0, 10)}），审查不重跑 npm test。`);
       } else {
-        console.warn(`[WARN] 本地 HEAD (${anchor.localHead || 'unknown'}) != 审查目标 headRefOid (${anchor.headOid || 'unknown'})；跳过本地四门禁实测，仅保留远端 CI 证据，本地门禁行标 unverified（宁缺毋假）。`);
+        console.warn(`[WARN] 没有与审查目标 headRefOid (${headOid}) 一致的 gate-results；四门禁行标 unverified，不在审查 worker 重跑 npm test。`);
         validation = buildSkippedValidation(headOid, remoteChecks);
       }
     } catch (e) {
-      console.warn(`[WARN] 四门禁实测/validation 构建失败：${e && e.message ? e.message : e}；validation 行标 unverified。`);
+      console.warn(`[WARN] 四门禁收据投影失败：${e && e.message ? e.message : e}；validation 行标 unverified。`);
       validation = [];
     }
   }
@@ -2579,6 +2623,7 @@ async function main() {
     repoRoot,
     headAnchored: headAnchor.match,
   });
+  refuseIncompleteHostObservation(autoEvidence, repoRoot, o.pr, headOid);
 
   // ADR-0013 阶段 2（两阶段解耦）：当模型阶段 1 主观 verdict=APPROVE 但仍有未对齐的判断类证据行时，
   // 基于阶段 1 评审报告 + 文件清单做轻量定向结构化抽取（不传全量 diff），再由主机重跑 buildEvidenceGraph。
@@ -2676,6 +2721,7 @@ async function main() {
         // 也不得被判 passed（否则等于在他版代码上取证，#74/#103 的 P1 会复活）。
         headAnchored: headAnchor.match,
       });
+      refuseIncompleteHostObservation(autoEvidence, repoRoot, o.pr, headOid);
     }
   }
 
@@ -2955,4 +3001,7 @@ module.exports = {
   STAGE_STATE_SCHEMA,
   MAX_STAGE_ATTEMPTS,
   localGateAnchor,
+  projectRecordedGates,
+  readReviewGateReceipt,
+  incompleteHostObservation,
 };
