@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-07T11:10:45.972Z",
-  "scope_fingerprint": "cdfdb278b5b27814b90b5668dc5845dcdd341b4efbcf1af107763073ec3de930",
-  "bound_head": "eb341445346d20595fdd83be92965aeaec14dcf3",
-  "bound_tree": "ae19c1d78aa7c6fd89e3eb5bff05b10ca7681c14",
+  "generated_at": "2026-12-07T11:34:40.485Z",
+  "scope_fingerprint": "fe1f5cad699e872f7e821b6c8e335e535e73d651673f0354899082a76a5c9987",
+  "bound_head": "b41c98e4f5941afab86e94eac5590746857cbc31",
+  "bound_tree": "44163736247e29f498e4c1a669255b4af75a2002",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,7 +31,7 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "11625386cc46f3f9e3bb3cfc1a1ef02b3dc3e63d"
+      "blob": "27a991619ba28b1c0d3a06b8ec3eb0e4365e141d"
     },
     {
       "path": "lib/capability-probe.js",
@@ -670,7 +670,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-G0kwHf",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-ck6yKu",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
