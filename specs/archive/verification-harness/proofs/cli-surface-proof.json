@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-07T03:11:11.132Z",
-  "scope_fingerprint": "1187eb14ce2a578c433f841f44e42a2f190772b6590e496e8534217d3472134a",
-  "bound_head": "51c82c7bd4c7a16c3e80c226a1581e52ca95ea5b",
-  "bound_tree": "47c8565f64c8326cf25f81ac512e04580ccd0eff",
+  "generated_at": "2026-12-07T11:22:07.947Z",
+  "scope_fingerprint": "feaed6026a69375222c7d6b6d0325517ecf25a3be8f8be15e8917f92e0fcceea",
+  "bound_head": "9d45aff848d39e094a710b4616fdc0047df47cd0",
+  "bound_tree": "97d699f54f6e9afef907bb1f542268cc8e3d479c",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -36,7 +36,7 @@
     {
       "path": "lib/capability-probe.js",
       "mode": "100644",
-      "blob": "8d1f0703d1d8af7e9a81e4cb55cb3c0b9b52eca3"
+      "blob": "4bd6fbdedfd196d4d47124fd60424b6b30d5e96b"
     },
     {
       "path": "lib/contract-spec.js",
@@ -131,7 +131,7 @@
     {
       "path": "scripts/prove-freshness.js",
       "mode": "100755",
-      "blob": "e5f8a4ebb1e07f43d72e4c63778e4c03f2671c59"
+      "blob": "831b35655d4a84cf8c40540e820347e4a961a8d4"
     },
     {
       "path": "scripts/run-ocr-audit.sh",
@@ -156,7 +156,7 @@
     {
       "path": "skills/code-review/scripts/authentic-review.js",
       "mode": "100644",
-      "blob": "70eb30623c0a423c0deacccfe520360893a33f24"
+      "blob": "cd22aea14861aeb78e7cf7358ab39470a71876fd"
     },
     {
       "path": "skills/code-review/scripts/evidence-builder.js",
@@ -196,7 +196,7 @@
     {
       "path": "skills/verification-harness/scripts/prove-cli-surface.js",
       "mode": "100755",
-      "blob": "318da60cf2995c56940392cc10261fce89bbd6af"
+      "blob": "a00b16972258ea79afeb182b195ded207c7aee4c"
     },
     {
       "path": "specs/archive/.gitkeep",
@@ -266,7 +266,7 @@
     {
       "path": "tests/unit/authentic-review-pipeline.test.js",
       "mode": "100644",
-      "blob": "6d83900232a47f350949d597ad3fbbd481df26a5"
+      "blob": "5c939515328f0a1892690dbfd2e4269459d5e094"
     },
     {
       "path": "tests/unit/baseline-hygiene-guards.test.js",
@@ -281,7 +281,7 @@
     {
       "path": "tests/unit/capability-probe.test.js",
       "mode": "100644",
-      "blob": "67666b4708648f398947f7a81217dd189fde2610"
+      "blob": "da3a9999da085fa707f98532df8d11aac8f00942"
     },
     {
       "path": "tests/unit/change-quality-baseline.test.js",
@@ -501,7 +501,7 @@
     {
       "path": "tests/unit/respond-report.test.js",
       "mode": "100644",
-      "blob": "af110757afc57161edbfb0ec5d6b7689b93fc007"
+      "blob": "f030e11f02f435cf353f43d04375c63995d424e5"
     },
     {
       "path": "tests/unit/review-anchor-head.test.js",
@@ -531,7 +531,7 @@
     {
       "path": "tests/unit/review-model-effort-passthrough.test.js",
       "mode": "100644",
-      "blob": "1904b997616d6819abc3d62107be031f7e12f36a"
+      "blob": "41007cfaf7ef11e4c3f2be28bd9e6c4742838a98"
     },
     {
       "path": "tests/unit/review-pipeline-stage-state.test.js",
@@ -581,7 +581,7 @@
     {
       "path": "tests/unit/verification-harness.test.js",
       "mode": "100644",
-      "blob": "c3de0116ac7c10190c0865942a56da11636da30c"
+      "blob": "7d2adf8cc30e003af85e1de63c88825d854ec3e2"
     },
     {
       "path": "tests/unit/workflow.test.js",
@@ -660,17 +660,17 @@
     },
     {
       "id": "cli-todo-managed-canary",
-      "surface": "bin/loopx-flow todo claim + todo done (real loopx 2.3.0)",
+      "surface": "bin/loopx-flow todo claim + todo done (real loopx 2.4.2)",
       "status": "passed",
       "real_vs_mock": "real",
       "observations": [
-        "real loopx 2.3.0 bootstrap/register-agent/todo add succeeded in isolated runtime",
+        "real loopx 2.4.2 bootstrap/register-agent/todo add succeeded in isolated runtime",
         "todo claim wrote 5-tuple receipt (hard_lease) and todo done completed + removed cache (exit=0)"
       ]
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-Ko28Ee",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-nAlQLz",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
@@ -682,7 +682,7 @@
     "host_global_registry_unchanged": true,
     "caller_repo_git_status_unchanged": true,
     "caller_repo_loopx_manifest_unchanged": true,
-    "caller_repo_loopx_file_count": 0
+    "caller_repo_loopx_file_count": 2
   },
   "triage": {
     "outcome": "clean",
