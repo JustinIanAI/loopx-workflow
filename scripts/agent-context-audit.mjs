@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const AGENTS_BUDGET = 5200;
+const AGENTS_BUDGET = 1200;
 const SKILL_DESCRIPTION_BUDGET = 320;
 
 function git(args) {
