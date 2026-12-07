@@ -68,7 +68,7 @@ flowchart LR
 | `merge <pr> [feature]` | `cmd_merge` | `REQ-CHECKPOINT-2`、`REQ-CHECKPOINT-3`、`REQ-GATE2-MODE-1`、`REQ-CI-PROTECTION-1`、`REQ-GOAL-1`、`REQ-CAPSULE-1` | 见第 6 节；按 Mode A/B 校验审批与 readiness；已 MERGED 可重跑补步骤，任何未完成步骤非 0 |
 | `context <feature>` | `cmd_context` | 审阅入口 | 打印 `00-INDEX.md` |
 | `status` | `cmd_status` | 观察 | 只读；`loopx` 不可用时的退出码保持现状，不纳入失败即停 |
-| `status --next` | `cmd_status_next` | `REQ-STATUS-NEXT-1` | 只读投影 + 下一步建议，不写状态；不是 resume |
+| `status --next [feature] [--format text/json]` | `cmd_status_next` | `REQ-STATUS-NEXT-1` | 只读多权威聚合投影 + 下一步建议，不写状态；`--format json` 输出 `loopx_flow_status_next_v1` 七段结构；依赖本机 `loopx` 与 `gh`（缺失、未认证或离线时以非 `0` 的 `NOT_VERIFIED` 退出，不再恒 `0`；仅需文本建议的离线消费者应容忍该退出码）；不是 resume |
 | `release-approve <pr>` | `cmd_release_approve` | `REQ-GATE2-MODE-1` | Mode B 专用；默认校验 `accepted_by` 的 GitHub `gate=2` 评论（`--prepare` 打印模板，`--interactive` 走 TTY 并写评论）；`--yes` 非 0 |
 | `archive <feature>` | `cmd_archive` | 手动归档 | 有目录则移动；合入由 `merge` 移动；重复移动前判重 |
 ### 3.1 L0 命令契约与能力矩阵

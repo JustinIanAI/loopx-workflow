@@ -46,6 +46,27 @@ test('活跃特性投影不变：未授权仍建议 approve contract', () => {
   const dir = h.makeSandbox('status-next-active-');
   try {
     writeContract(dir, 'active-feature', 'DRAFT (Pending Approval)');
+    // P5 注入 fake 四源，使活跃未授权命中 Inv-3a（其余四源可读 → SUCCESS 0）。
+    // 只注入夹具，不修改本用例既有的退出码 0 断言。
+    const statusPayload = {
+      projection_envelope: { schema_version: 'loopx_projection_envelope_v0' },
+      run_history: { goals: [{ goal_id: 'active-feature-goal', status: 'active', lifecycle_phase: 'implementation' }] },
+      attention_queue: { items: [] },
+      goal_channel_projection: { user_todos: [], agent_todos: [], active_leases: [], next_action: null },
+      explore_graph: null
+    };
+    const cqPayload = { schema_version: 'change_quality_receipt_verification_v2', ok: true, status: 'enabled', enforcement_applied: true, goal_id: 'active-feature-goal' };
+    h.mockLoopx(dir, [
+      'if [[ "$*" == *"--include-task-graph"* ]]; then printf \'%s\\n\' \'' + JSON.stringify(statusPayload) + '\'; exit 0; fi',
+      'if [[ "$*" == *"change-quality verify"* ]]; then printf \'%s\\n\' \'' + JSON.stringify(cqPayload) + '\'; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    h.mockGh(dir, [
+      'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "owner"; exit 0; fi',
+      'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "list" ]]; then echo "[]"; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
     const r = h.run(dir, ['status', '--next', 'active-feature']);
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /Next: loopx-flow approve contract active-feature/);

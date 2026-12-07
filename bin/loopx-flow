@@ -4220,44 +4220,454 @@ ${adr_accept_lines}"
 }
 
 cmd_status_next() {
-    local feature="${1:-}"
+    local feature="" format="text"
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --format) format="${2:-text}"; shift 2 ;;
+            --format=*) format="${1#--format=}"; shift ;;
+            -*) shift ;;
+            *) [[ -z "$feature" ]] && feature="$1"; shift ;;
+        esac
+    done
+    case "$format" in text|json) ;; *) echo "[-] 错误: --format 只支持 text 或 json" >&2; exit 2 ;; esac
     if [[ -z "$feature" ]]; then
         local branch
         branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
         feature="$(wf_feature_from_branch "$branch" || true)"
     fi
     [[ -n "$feature" ]] || { echo "[-] 无法解析 feature；请指定 status --next <feature>" >&2; exit 1; }
-    echo "Feature: $feature"
-    echo "Read-only projection; no state mutation."
+
     local active_dir="$PROJECT_ROOT/specs/features/$feature"
     local archive_dir="$PROJECT_ROOT/specs/archive/$feature"
+    local terminal="active" capsule_path="" archive_path=""
     if [[ ! -d "$active_dir" ]]; then
-        if [[ -d "$archive_dir" ]]; then
-            # 已合入并归档的特性不是「待授权」；只读投影必须反映归档事实。
-            echo "Status: Archived (delivered)"
-            echo "Next: none"
-            echo "Reason: 该特性已交付并归档到 specs/archive/$feature/。"
-            return 0
+        if [[ -d "$archive_dir" ]]; then terminal="archived"; archive_path="$archive_dir"; else terminal="unknown"; fi
+    else
+        capsule_path="$active_dir"
+    fi
+
+    local goal_id="${feature}-goal"
+    local contract_file="$active_dir/04-contract.md"
+    local contract_present="false" contract_frozen="false" contract_sha=""
+    if [[ -f "$contract_file" ]]; then
+        contract_present="true"
+        # 展示用哈希统一走既有 contract_sha_for（不在本函数内重算 SHA256）。
+        contract_sha="$(contract_sha_for "$feature" 2>/dev/null || true)"
+        grep -q -E 'Contract-Status.*FROZEN & APPROVED' "$contract_file" 2>/dev/null && contract_frozen="true"
+    fi
+
+    local mode="" accepted_by=""
+    if [[ -f "$(auth_config_path)" ]]; then mode="$(auth_mode)"; accepted_by="$(auth_accepted_by)"; fi
+
+    local has_decisions="false" has_prd="false" has_stories="false"
+    [[ -f "$active_dir/01-decisions.md" ]] && has_decisions="true"
+    [[ -f "$active_dir/02-prd.md" ]] && has_prd="true"
+    [[ -f "$active_dir/03-stories.md" ]] && has_stories="true"
+
+    # ---- 只读采集：五权威源 ----
+    # 净零写入：本次投影独占一个私有沙箱目录，所有子进程（gate/loopx/gh）的临时产物都落在其中，
+    # 结束后只删除该目录。禁止用「前后快照差集 + rm -rf」清扫 .loopx/tmp —— 差集窗口内其他 Agent
+    # 或另一次 loopx-flow 新建的沙箱会被误判为本次产物并删除（并行多 Agent 场景下的静默破坏）。
+    mkdir -p "$LOOPX_TMP_DIR" 2>/dev/null || true
+    local caller_tmp="$LOOPX_TMP_DIR"
+    if ! wf_run_dir status-next; then
+        echo "[-] 无法创建 status --next 私有临时目录: $caller_tmp" >&2
+        exit 1
+    fi
+    local status_next_tmp="$WF_RUN_DIR"
+    export LOOPX_TMP_DIR="$status_next_tmp"
+    local gate_rc=0 gate_out=""
+    if [[ "$contract_present" == "true" ]]; then
+        gate_out="$("$WORKFLOW_ROOT/bin/loopx-flow" ${REGISTRY_ARGS[@]+"${REGISTRY_ARGS[@]}"} gate verify contract "$feature" 2>&1)" || gate_rc=$?
+    fi
+
+    local loopx_rc=0 loopx_out="" cq_rc=0 cq_out="" gh_rc=0 gh_out="" pr_rc=0 pr_out=""
+    local pr_number="" pr_head="" pr_sel=""
+    local branch_name=""
+    if [[ "$terminal" == "active" ]]; then
+        loopx_out="$(read_loopx_json status --format json status --goal-id "$goal_id" --include-task-graph 2>/dev/null)" || loopx_rc=$?
+        cq_out="$(read_loopx_json change-quality.verify change-quality verify --goal-id "$goal_id" --repo-path "$PROJECT_ROOT" --format json 2>/dev/null)" || cq_rc=$?
+        # ADR-0030：切片分支为 feature/<name>/<slice>。当前分支能解析回本 feature 时以它为准，
+        # 否则回退到主干命名 feature/<feature>（显式传入了非当前分支所属的 feature）。
+        local cur_branch=""
+        cur_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+        if [[ -n "$cur_branch" && "$cur_branch" != "HEAD" ]]; then
+            if [[ "$(wf_feature_from_branch "$cur_branch" || true)" == "$feature" ]]; then branch_name="$cur_branch"; fi
         fi
-        echo "Status: Unknown feature"
-        echo "Next: loopx-flow feature $feature"
-        echo "Reason: specs/features/$feature/ 与 specs/archive/$feature/ 均不存在。"
-        return 0
+        [[ -n "$branch_name" ]] || branch_name="feature/$feature"
+        # `gh` 首次 API 调用会写 XDG state 的 device-id；把该状态重定向到 .loopx/tmp 下的临时目录，
+        # 避免只读投影污染调用者 HOME（零写入不变量），随后由 .loopx/tmp 净零清理删除。
+        # 只重定向 XDG_STATE_HOME，不覆盖 GH_CONFIG_DIR，以免丢掉 gh 既有认证。
+        local gh_state_dir="$status_next_tmp/gh-state"
+        mkdir -p "$gh_state_dir" 2>/dev/null || true
+        gh_out="$(XDG_STATE_HOME="$gh_state_dir" gh pr list --head "$branch_name" --state all --limit 30 --json number,state,isDraft,url,headRefOid,reviewDecision,mergeable 2>/dev/null)" || gh_rc=$?
+        # Shell 侧与 Node 侧 github_pr 权威（下方 pr 对象）同规则：优先 OPEN，按 number DESC 取最大。
+        # 单次计算同时产出 number 与 headRefOid，避免两次独立解析产生不一致的 pr-review 目标。
+        status_next_select_pr() { printf '%s' "$1" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s);if(!Array.isArray(a)||!a.length)return;const open=a.filter(x=>x&&x.state==="OPEN");const pool=open.length?open:a;const p=[...pool].sort((x,y)=>((y.number||0)-(x.number||0)))[0];if(p)process.stdout.write(String(p.number||"")+" "+String(p.headRefOid||"")+" "+String(p.headRefName||""))}catch(e){}})' 2>/dev/null; }
+        pr_sel="$(status_next_select_pr "$gh_out")"
+        # ADR-0030：显式传入 feature 且当前 checkout 不在其分支上时，PR 可能挂在切片分支
+        # feature/<feature>/<slice>。按 feature 前缀再检索一次，避免误报「无 PR」。
+        if [[ -z "$pr_sel" && "$branch_name" == "feature/$feature" ]]; then
+            local gh_wide gh_filtered
+            gh_wide="$(XDG_STATE_HOME="$gh_state_dir" gh pr list --state all --limit 100 --json number,state,isDraft,url,headRefOid,reviewDecision,mergeable,headRefName 2>/dev/null)" || gh_wide=""
+            gh_filtered="$(printf '%s' "$gh_wide" | FEATURE="$feature" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let a=[];try{a=JSON.parse(s)}catch(e){process.stdout.write("[]");return}const f=process.env.FEATURE;const keep=(Array.isArray(a)?a:[]).filter(x=>x&&typeof x.headRefName==="string"&&(x.headRefName===`feature/${f}`||x.headRefName.startsWith(`feature/${f}/`)));process.stdout.write(JSON.stringify(keep))})' 2>/dev/null)"
+            if [[ -n "$gh_filtered" && "$gh_filtered" != "[]" ]]; then
+                gh_out="$gh_filtered"
+                pr_sel="$(status_next_select_pr "$gh_out")"
+            fi
+        fi
+        pr_number="${pr_sel%% *}"
+        pr_head="${pr_sel#* }"
+        pr_head="${pr_head%% *}"
+        local pr_branch="${pr_sel##* }"
+        pr_branch="${pr_branch# }"
+        [[ -z "$pr_sel" || "$pr_sel" == " "* ]] && { pr_number=""; pr_head=""; pr_branch=""; }
+        [[ -n "$pr_branch" ]] && branch_name="$pr_branch"
+        if [[ -n "$pr_number" && -n "$pr_head" ]]; then
+            # pr-review 不在 schema_version 白名单（Inv-7）：由调用点判定 ok/ready/blocking_reasons，不经过 read_loopx_json。
+            pr_out="$(run_loopx --format json pr-review --check-merge-readiness "$pr_number@$pr_head" --format json 2>/dev/null)" || pr_rc=$?
+        fi
     fi
-    local contract="$active_dir/04-contract.md"
-    if [[ ! -f "$contract" ]] || ! grep -q 'FROZEN & APPROVED' "$contract" 2>/dev/null; then
-        echo "Next: loopx-flow approve contract $feature"
-        echo "Reason: 规格包尚未授权。"
-        return 0
-    fi
-    local evidence="$PROJECT_ROOT/specs/features/$feature/05-evidence.md"
-    if [[ ! -f "$evidence" ]] || ! grep -qi 'PASSING' "$evidence" 2>/dev/null; then
-        echo "Next: loopx-flow check"
-        echo "Reason: 尚未形成有效质量证据。"
-        return 0
-    fi
-    echo "Next: loopx-flow pr ready <pr> && loopx-flow review <pr>"
-    echo "Reason: 契约已批准、证据存在；进入交付审查（Gate2 未授权）。"
+
+    local evidence_file="$active_dir/05-evidence.md" has_evidence="false"
+    [[ -f "$evidence_file" ]] && grep -qi 'PASSING' "$evidence_file" 2>/dev/null && has_evidence="true"
+
+    STATUS_NEXT_CONTEXT="$feature" STATUS_NEXT_GOAL="$goal_id" STATUS_NEXT_TERMINAL="$terminal" \
+    STATUS_NEXT_CAPSULE="$capsule_path" STATUS_NEXT_ARCHIVE="$archive_path" \
+    STATUS_NEXT_BRANCH="$branch_name" \
+    STATUS_NEXT_HAS_DECISIONS="$has_decisions" STATUS_NEXT_HAS_PRD="$has_prd" STATUS_NEXT_HAS_STORIES="$has_stories" \
+    STATUS_NEXT_MODE="$mode" STATUS_NEXT_PRINCIPAL="$accepted_by" \
+    STATUS_NEXT_CONTRACT_PRESENT="$contract_present" STATUS_NEXT_CONTRACT_FROZEN="$contract_frozen" \
+    STATUS_NEXT_CONTRACT_SHA="$contract_sha" \
+    STATUS_NEXT_GATE_RC="$gate_rc" STATUS_NEXT_GATE_OUT="$gate_out" \
+    STATUS_NEXT_LOOPX_RC="$loopx_rc" STATUS_NEXT_LOOPX_OUT="$loopx_out" \
+    STATUS_NEXT_CQ_RC="$cq_rc" STATUS_NEXT_CQ_OUT="$cq_out" \
+    STATUS_NEXT_GH_RC="$gh_rc" STATUS_NEXT_GH_OUT="$gh_out" \
+    STATUS_NEXT_PR_RC="$pr_rc" STATUS_NEXT_PR_OUT="$pr_out" \
+    STATUS_NEXT_PR_NUMBER="$pr_number" STATUS_NEXT_PR_HEAD="$pr_head" \
+    STATUS_NEXT_FORMAT="$format" STATUS_NEXT_HAS_EVIDENCE="$has_evidence" \
+    node <<'NODE'
+const env = process.env;
+const now = new Date().toISOString();
+const parse = (s) => { try { return JSON.parse(s); } catch (_) { return null; } };
+const firstJson = (s) => {
+  if (!s) return null;
+  const start = s.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0, inStr = false, esc = false;
+  for (let i = start; i < s.length; i++) {
+    const c = s[i];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') { inStr = true; continue; }
+    if (c === '{') depth++;
+    else if (c === '}') { depth--; if (depth === 0) { try { return JSON.parse(s.slice(start, i + 1)); } catch (_) { return null; } } }
+  }
+  return null;
+};
+const feature = env.STATUS_NEXT_CONTEXT;
+const goalId = env.STATUS_NEXT_GOAL;
+const terminal = env.STATUS_NEXT_TERMINAL;
+const mode = env.STATUS_NEXT_MODE || null;
+const principal = env.STATUS_NEXT_PRINCIPAL || null;
+const contractPresent = env.STATUS_NEXT_CONTRACT_PRESENT === 'true';
+const contractFrozen = env.STATUS_NEXT_CONTRACT_FROZEN === 'true';
+const contractSha = env.STATUS_NEXT_CONTRACT_SHA || null;
+const gateRc = Number(env.STATUS_NEXT_GATE_RC);
+const gateOut = env.STATUS_NEXT_GATE_OUT || '';
+const loopxRc = Number(env.STATUS_NEXT_LOOPX_RC);
+const cqRc = Number(env.STATUS_NEXT_CQ_RC);
+const ghRc = Number(env.STATUS_NEXT_GH_RC);
+const prRc = Number(env.STATUS_NEXT_PR_RC);
+const prNumber = env.STATUS_NEXT_PR_NUMBER || '';
+const prHead = env.STATUS_NEXT_PR_HEAD || '';
+
+const authority = (source, status, query, detail, data) => ({ source, status, observed_at: now, query, detail: detail || null, data: status === 'not_verified' ? null : data });
+
+// ---- gate1_contract ----
+let gate1;
+if (terminal !== 'active') {
+  gate1 = authority('gate1_contract', 'not_applicable', 'loopx-flow gate verify contract ' + feature, null, null);
+} else if (!contractPresent) {
+  gate1 = authority('gate1_contract', 'absent', 'loopx-flow gate verify contract ' + feature, 'contract missing', {
+    approved: false, contract_sha256: null, authorization_mode: mode, principal, reason_code: 'contract_missing'
+  });
+} else if (gateRc === 0) {
+  gate1 = authority('gate1_contract', 'ok', 'loopx-flow gate verify contract ' + feature, null, {
+    approved: true, contract_sha256: contractSha, authorization_mode: mode, principal, reason_code: 'approved'
+  });
+} else {
+  const map = [
+    ['未找到契约文件', 'contract_missing', 'absent'],
+    ['阶段 4 契约未冻结或未批准', 'contract_not_frozen', 'absent'],
+    ['CONTRACT_TAMPERED', 'contract_tampered', 'blocked'],
+    ['契约已被篡改', 'contract_tampered', 'blocked'],
+    ['GOAL_NOT_FOUND', 'goal_not_found', 'blocked'],
+    ['MISSING_LOCKED_CONTRACT_REVISION', 'contract_revision_missing', 'blocked'],
+    ['缺少当前 SHA 对应的 user_gate approve 授权记录', 'user_gate_missing', 'blocked'],
+    ['读取 user_gate 授权记录失败', 'user_gate_unreadable', 'blocked']
+  ];
+  let reason = 'probe_error', status = 'not_verified';
+  for (const [needle, code, st] of map) { if (gateOut.includes(needle)) { reason = code; status = st; break; } }
+  gate1 = authority('gate1_contract', status, 'loopx-flow gate verify contract ' + feature, gateOut.trim().split('\n').slice(-2).join(' ').slice(0, 300), {
+    approved: false, contract_sha256: contractSha, authorization_mode: mode, principal, reason_code: reason
+  });
+}
+
+// ---- loopx_status_task_graph ----
+let loopxAuth;
+const loopxData = firstJson(env.STATUS_NEXT_LOOPX_OUT || '');
+if (terminal !== 'active') {
+  loopxAuth = authority('loopx_status_task_graph', 'not_applicable', 'loopx status --goal-id ' + goalId + ' --include-task-graph', null, null);
+} else if (loopxRc !== 0 || !loopxData) {
+  loopxAuth = authority('loopx_status_task_graph', 'not_verified', 'loopx status --goal-id ' + goalId + ' --include-task-graph', 'status payload unavailable', null);
+} else {
+  const goals = (loopxData.run_history && Array.isArray(loopxData.run_history.goals)) ? loopxData.run_history.goals : [];
+  const g = goals.find((x) => x && x.goal_id === goalId) || null;
+  const queue = (loopxData.attention_queue && Array.isArray(loopxData.attention_queue.items)) ? loopxData.attention_queue.items : [];
+  const qi = queue.find((x) => x && x.goal_id === goalId) || null;
+  if (!g && !qi) {
+    loopxAuth = authority('loopx_status_task_graph', 'not_verified', 'loopx status --goal-id ' + goalId + ' --include-task-graph', 'payload does not prove current goal', null);
+  } else {
+    const chan = (g && g.goal_channel_projection) || (qi && qi.goal_channel_projection) || loopxData.goal_channel_projection || {};
+    const rawTodos = []
+      .concat(Array.isArray(chan.user_todos) ? chan.user_todos : [])
+      .concat(Array.isArray(chan.agent_todos) ? chan.agent_todos : []);
+    // 契约：chan 无 todo 时 fallback 到 todo_index.items。
+    const todoItems = rawTodos.length ? rawTodos : ((loopxData.todo_index && Array.isArray(loopxData.todo_index.items)) ? loopxData.todo_index.items : []);
+    const sortById = (arr) => [...arr].sort((a,b)=>String(a.todo_id).localeCompare(String(b.todo_id)));
+    const todos = sortById(todoItems.map((t) => ({
+      todo_id: String(t.todo_id || t.id || ''),
+      status: ['open', 'done', 'blocked', 'deferred'].includes(t.status) ? t.status : 'unknown',
+      role: t.role || null, task_class: t.task_class || null, owner: t.owner || t.claimed_by || null,
+      unblocks: Array.isArray(t.unblocks) ? t.unblocks.map(String) : []
+    })));
+    const leases = (Array.isArray(chan.active_leases) ? chan.active_leases : []).map((l) => ({
+      todo_id: String(l.todo_id || ''), owner: l.owner || null,
+      state: ['active', 'expired', 'released'].includes(l.state) ? l.state : 'unknown',
+      expires_at: l.expires_at || null
+    }));
+    // 契约：任务图来自 run_history.goals[0].explore_graph（--include-task-graph 提供时）。
+    const graphSrc = Array.isArray(g && g.explore_graph) ? g.explore_graph : (Array.isArray(loopxData.explore_graph) ? loopxData.explore_graph : []);
+    const graph = sortById(graphSrc.map((n) => ({
+      todo_id: String(n.todo_id || n.id || ''),
+      depends_on: Array.isArray(n.depends_on) ? n.depends_on.map(String) : [],
+      blocked_by: Array.isArray(n.blocked_by) ? n.blocked_by.map(String) : []
+    })));
+    const sortedLeases = sortById(leases);
+    loopxAuth = authority('loopx_status_task_graph', 'ok', 'loopx status --goal-id ' + goalId + ' --include-task-graph', null, {
+      goal_id: goalId, goal_status: (g && g.status) || null, lifecycle_phase: (g && g.lifecycle_phase) || null,
+      projection_schema_version: (loopxData.projection_envelope && loopxData.projection_envelope.schema_version) || '',
+      todo_index_schema_version: (loopxData.todo_index && loopxData.todo_index.schema_version) || null,
+      task_graph_schema_version: graph.length ? 'task_graph_projection_v0' : null,
+      todos, leases: sortedLeases, task_graph: graph, next_action: chan.next_action || null
+    });
+  }
+}
+
+// ---- change_quality_verify ----
+let cqAuth;
+const cqData = firstJson(env.STATUS_NEXT_CQ_OUT || '');
+if (terminal !== 'active') {
+  cqAuth = authority('change_quality_verify', 'not_applicable', 'loopx change-quality verify --goal-id ' + goalId, null, null);
+} else if (cqRc !== 0 && !cqData) {
+  cqAuth = authority('change_quality_verify', 'not_verified', 'loopx change-quality verify --goal-id ' + goalId, 'change-quality payload unavailable', null);
+} else if (!cqData || typeof cqData.ok !== 'boolean') {
+  cqAuth = authority('change_quality_verify', 'not_verified', 'loopx change-quality verify --goal-id ' + goalId, 'change-quality payload malformed', null);
+} else if (typeof cqData.enforcement_applied !== 'boolean') {
+  cqAuth = authority('change_quality_verify', 'not_verified', 'loopx change-quality verify --goal-id ' + goalId, 'enforcement_applied missing or non-boolean', null);
+} else if (cqData.status === 'disabled' || cqData.enforcement_applied === false) {
+  cqAuth = authority('change_quality_verify', 'not_applicable', 'loopx change-quality verify --goal-id ' + goalId, null, {
+    goal_id: goalId, ok: cqData.ok, schema_version: cqData.schema_version || null,
+    qualification_status: cqData.status === 'disabled' ? 'disabled' : 'unknown',
+    enforcement_applied: cqData.enforcement_applied === true, base_ref: cqData.base_ref || null, scope_fingerprint: cqData.scope_fingerprint || null
+  });
+} else if (cqData.ok === true) {
+  cqAuth = authority('change_quality_verify', 'ok', 'loopx change-quality verify --goal-id ' + goalId, null, {
+    goal_id: goalId, ok: true, schema_version: cqData.schema_version || null, qualification_status: 'enabled',
+    enforcement_applied: true, base_ref: cqData.base_ref || null, scope_fingerprint: cqData.scope_fingerprint || null
+  });
+} else {
+  cqAuth = authority('change_quality_verify', 'blocked', 'loopx change-quality verify --goal-id ' + goalId, 'change-quality ok=false', {
+    goal_id: goalId, ok: false, schema_version: cqData.schema_version || null, qualification_status: 'enabled',
+    enforcement_applied: true, base_ref: cqData.base_ref || null, scope_fingerprint: cqData.scope_fingerprint || null
+  });
+}
+
+// ---- github_pr ----
+let ghAuth;
+const ghData = parse(env.STATUS_NEXT_GH_OUT || '');
+const prList = Array.isArray(ghData) ? ghData : null;
+const pr = (() => {
+  if (!prList || !prList.length) return null;
+  const open = prList.filter((x) => x && x.state === 'OPEN');
+  const pool = open.length ? open : prList;
+  return [...pool].sort((a,b)=>((b.number||0)-(a.number||0)))[0] || null;
+})();
+if (terminal !== 'active') {
+  ghAuth = authority('github_pr', 'not_applicable', 'gh pr list --head <branch>', null, null);
+} else if (ghRc !== 0 || !prList) {
+  ghAuth = authority('github_pr', 'not_verified', 'gh pr list --head <branch> --state all --limit 1', 'gh payload unavailable', null);
+} else if (!pr) {
+  ghAuth = authority('github_pr', 'absent', 'gh pr list --head <branch> --state all --limit 1', null, {
+    present: false, selector: 'branch', number: null, url: null, state: 'NONE', is_draft: null,
+    head_ref_oid: null, review_decision: null, mergeable: null
+  });
+} else if (!['OPEN', 'CLOSED', 'MERGED'].includes(pr.state)
+  || typeof pr.number !== 'number'
+  || typeof pr.isDraft !== 'boolean'
+  || typeof pr.url !== 'string'
+  || typeof pr.headRefOid !== 'string' || !/^[0-9a-f]{40}$/i.test(pr.headRefOid)) {
+  ghAuth = authority('github_pr', 'not_verified', 'gh pr list --head <branch> --state all --limit 1', 'pr payload field type mismatch', null);
+} else {
+  ghAuth = authority('github_pr', 'ok', 'gh pr list --head <branch> --state all --limit 1', null, {
+    present: true, selector: String(pr.number), number: typeof pr.number === 'number' ? pr.number : null,
+    url: pr.url || null, state: pr.state,
+    is_draft: typeof pr.isDraft === 'boolean' ? pr.isDraft : null, head_ref_oid: pr.headRefOid || null,
+    review_decision: pr.reviewDecision || null, mergeable: pr.mergeable || null
+  });
+}
+
+// ---- pr_review ----
+let prAuth;
+const prData = firstJson(env.STATUS_NEXT_PR_OUT || '');
+if (terminal !== 'active' || !pr) {
+  prAuth = authority('pr_review', 'not_applicable', 'loopx pr-review --check-merge-readiness <pr>@<head>', null, null);
+} else if (prRc !== 0 && !prData) {
+  prAuth = authority('pr_review', 'not_verified', 'loopx pr-review --check-merge-readiness ' + prNumber + '@' + prHead, 'readiness payload unavailable', null);
+} else if (!prData || typeof prData.ready !== 'boolean' || !Array.isArray(prData.blocking_reasons)) {
+  prAuth = authority('pr_review', 'not_verified', 'loopx pr-review --check-merge-readiness ' + prNumber + '@' + prHead, 'readiness payload malformed', null);
+} else {
+  prAuth = authority('pr_review', prData.ready ? 'ok' : 'blocked', 'loopx pr-review --check-merge-readiness ' + prNumber + '@' + prHead, prData.ready ? null : 'readiness ready=false', {
+    target: prNumber + '@' + prHead, ok: typeof prData.ok === 'boolean' ? prData.ok : null, ready: prData.ready,
+    blocking_reasons: prData.blocking_reasons.map((r) => (typeof r === 'string' ? r : String((r && (r.code || r.reason || r.kind)) || ''))).filter(Boolean),
+    schema_version: prData.schema_version || null
+  });
+}
+
+// ---- 结果域 ----
+const auths = [gate1, loopxAuth, cqAuth, ghAuth, prAuth];
+const anyNotVerified = auths.some((a) => a.status === 'not_verified');
+// Gate2 等人工授权待办：pr-review 仅因「尚未审批」不 ready，而不是 CI/冲突等实质阻断。
+// 与 merge 的 Mode B readiness 忽略列表对齐（ADR-0012），只把纯审批待办提升为 NEEDS_HUMAN。
+// 「尚未审查」不是审批待办，必须先跑 review；只有审批结论类原因才提升为 Gate2。
+const gate2ApprovalReasons = new Set(['current_head_conclusion_not_approval', 'github_review_decision_not_approved']);
+// Draft 是流程阶段而不是阻断：排除后 SUCCESS 分支才能给出 `pr ready` 建议。
+const draftOnlyReasons = new Set(['draft_pull_request']);
+const prAuthGate2Only = prAuth.status === 'blocked' && prAuth.data && Array.isArray(prAuth.data.blocking_reasons)
+  && prAuth.data.blocking_reasons.length > 0 && prAuth.data.blocking_reasons.every((r) => gate2ApprovalReasons.has(r));
+const prAuthDraftOnly = prAuth.status === 'blocked' && prAuth.data && Array.isArray(prAuth.data.blocking_reasons)
+  && prAuth.data.blocking_reasons.length > 0 && prAuth.data.blocking_reasons.every((r) => draftOnlyReasons.has(r));
+const anyBlocked = auths.some((a) => a.status === 'blocked' && !(a.source === 'pr_review' && (prAuthGate2Only || prAuthDraftOnly)));
+const gate1Absent = gate1.status === 'absent' && terminal === 'active';
+const gate2Pending = prAuthGate2Only && ghAuth.status === 'ok' && ghAuth.data && ghAuth.data.present === true && ghAuth.data.is_draft === false;
+let result, exitCode, humanGate = null, command = null, reason = '';
+if (terminal === 'unknown') {
+  result = 'SUCCESS'; exitCode = 0; command = 'loopx-flow feature ' + feature; reason = 'specs/features/' + feature + '/ 与 specs/archive/' + feature + '/ 均不存在。';
+} else if (terminal === 'archived') {
+  result = 'SUCCESS'; exitCode = 0; command = null; reason = '该特性已交付并归档到 specs/archive/' + feature + '/。';
+} else if (anyNotVerified) {
+  result = 'NOT_VERIFIED'; exitCode = 1; command = 'loopx-flow doctor';
+  reason = '存在不可读/不可解析的必需权威源，禁止把缺失当空。';
+} else if (anyBlocked) {
+  result = 'BLOCKED'; exitCode = 1; reason = '存在已核实的阻断事实。';
+  // 契约 §5/§12：BLOCKED 必须给出可追溯的修复命令，不能只打印 Next: none。
+  if (gate1.status === 'blocked') command = 'loopx-flow approve contract ' + feature;
+  else if (cqAuth.status === 'blocked') command = 'loopx-flow check';
+  else if (prAuth.status === 'blocked') command = prNumber ? 'loopx-flow review ' + prNumber : null;
+  else command = 'loopx-flow doctor';
+} else if (gate2Pending) {
+  result = 'NEEDS_HUMAN'; exitCode = 1; humanGate = 'gate2';
+  command = mode === 'single_owner' ? 'loopx-flow release-approve ' + prNumber : 'GitHub: Approve PR #' + prNumber;
+  reason = '投影完整，等待 Gate2 人工授权。';
+} else {
+  result = 'SUCCESS'; exitCode = 0;
+  if (gate1Absent) { humanGate = 'gate1'; command = 'loopx-flow approve contract ' + feature; reason = '规格包尚未授权（Gate1 未冻结）；其余权威源可读。'; }
+  else if (cqAuth.status === 'ok' && env.STATUS_NEXT_HAS_EVIDENCE !== 'true') { command = 'loopx-flow check'; reason = '契约已批准，等待质量证据。'; }
+  else if (ghAuth.status === 'absent') { command = 'loopx-flow pr create'; reason = '尚无 PR；按阶段推荐创建 Draft PR。'; }
+  else if (ghAuth.data && ghAuth.data.is_draft) { command = 'loopx-flow pr ready ' + prNumber; reason = 'Draft PR 尚未 Ready。'; }
+  else if (prAuth.status === 'ok') { command = 'loopx-flow review ' + prNumber; reason = 'readiness 通过，进入审查。'; }
+  else { command = null; reason = '投影完整，暂无必需动作。'; }
+}
+
+// 阶段推导必须与 recommendation 一致：证据齐备前是 5_implementation，
+// 证据/收据齐备但 PR 未就绪（无 PR 或仍是 Draft）是 6_evidence，
+// PR 已 Ready 后是 7_review；仅剩 Gate2 人工授权时是 gate2。
+const evidenceReady = env.STATUS_NEXT_HAS_EVIDENCE === 'true' && cqAuth.status === 'ok';
+const stage = terminal === 'archived' ? 'delivered' : terminal === 'unknown' ? 'unknown'
+  : !contractPresent
+    ? (env.STATUS_NEXT_HAS_STORIES === 'true' ? '3_stories'
+      : env.STATUS_NEXT_HAS_PRD === 'true' ? '2_slicing'
+      : env.STATUS_NEXT_HAS_DECISIONS === 'true' ? '1_decisions' : '0_preflight')
+  : !contractFrozen ? '4_contract'
+  : gate1.status !== 'ok' ? 'gate1'
+  : (gate2Pending && !anyBlocked && ghAuth.data && ghAuth.data.present && ghAuth.data.is_draft === false) ? 'gate2'
+  : !evidenceReady ? '5_implementation'
+  : !(ghAuth.data && ghAuth.data.present) ? '6_evidence'
+  : ghAuth.data.is_draft === true ? '6_evidence'
+  : '7_review';
+
+const branchName = env.STATUS_NEXT_BRANCH || null;
+const identity = { feature, goal_id: goalId, branch: branchName, capsule_path: env.STATUS_NEXT_CAPSULE || null,
+  archive_path: env.STATUS_NEXT_ARCHIVE || null, terminal, authorization_mode: mode };
+const stageSeg = { stage, label: stage, authority: 'git_capsule', reason: '由胶囊文件与权威源状态推导' };
+const completed = [], pending = [], blocked = [];
+if (gate1.status === 'ok') completed.push({ id: 'gate1', summary: 'Gate1 规格授权通过', authority: 'gate1_contract', ref: contractSha });
+else if (gate1.status === 'absent' && terminal === 'active') pending.push({ id: 'gate1', summary: '等待 Gate1 规格授权', authority: 'gate1_contract', ref: null });
+if (loopxAuth.data && loopxAuth.data.todos) for (const t of loopxAuth.data.todos) {
+  const item = { id: t.todo_id, summary: (t.task_class || 'todo') + ' ' + t.status, authority: 'loopx_status_task_graph', ref: t.todo_id };
+  if (t.status === 'done') completed.push(item); else if (t.status === 'blocked') blocked.push(item); else pending.push(item);
+}
+if (cqAuth.status === 'ok') completed.push({ id: 'change-quality', summary: 'change-quality 严格收据通过', authority: 'change_quality_verify', ref: cqAuth.data ? cqAuth.data.scope_fingerprint : null });
+if (cqAuth.status === 'blocked') blocked.push({ id: 'change-quality', summary: 'change-quality ok=false', authority: 'change_quality_verify', ref: null });
+// completed 只登记真实完成态（已合入或 readiness 已通过）；开放中的 PR 属待办。
+if (ghAuth.data && ghAuth.data.present) {
+  const prItem = { id: 'pr', summary: 'PR #' + ghAuth.data.number + ' ' + ghAuth.data.state, authority: 'github_pr', ref: ghAuth.data.url };
+  if (ghAuth.data.state === 'MERGED' || prAuth.status === 'ok') completed.push(prItem); else pending.push(prItem);
+}
+if (prAuth.status === 'blocked') blocked.push({ id: 'pr-review', summary: 'readiness ready=false', authority: 'pr_review', ref: prAuth.data ? prAuth.data.target : null });
+for (const a of auths) if (a.status === 'not_verified') blocked.push({ id: a.source, summary: '权威源不可读', authority: a.source, ref: null });
+// Inv-10 确定性：completed/pending/blocked 按 (source 优先级 + id) 稳定排序，保证同一权威状态下可复现。
+const sourcePriority = { gate1_contract: 0, loopx_status_task_graph: 1, change_quality_verify: 2, github_pr: 3, pr_review: 4, git_capsule: 5 };
+for (const arr of [completed, pending, blocked]) arr.sort((a,b)=>((sourcePriority[a.authority]??5)-(sourcePriority[b.authority]??5)) || String(a.id).localeCompare(String(b.id)));
+
+const projection = {
+  schema_version: 'loopx_flow_status_next_v1', feature, goal_id: goalId, branch: branchName,
+  capsule: { active_path: env.STATUS_NEXT_CAPSULE || null, archive_path: env.STATUS_NEXT_ARCHIVE || null, terminal },
+  result, exit_code: exitCode, read_only: true,
+  segments: {
+    identity, stage: stageSeg, completed, pending, blocked,
+    recommendation: { command, human_gate: humanGate, skill: null, reason },
+    authorities: { gate1_contract: gate1, loopx_status_task_graph: loopxAuth, change_quality_verify: cqAuth, github_pr: ghAuth, pr_review: prAuth }
+  }
+};
+
+if (env.STATUS_NEXT_FORMAT === 'json') {
+  process.stdout.write(JSON.stringify(projection, null, 2) + '\n');
+} else {
+  const a = projection.segments.authorities;
+  const statusLabel = terminal === 'archived' ? 'Archived (delivered)' : terminal === 'unknown' ? 'Unknown feature' : 'Active';
+  const lines = [
+    'Result: ' + result,
+    'Status: ' + statusLabel,
+    'Read-only projection; no state mutation.',
+    'Feature: ' + feature,
+    'Stage: ' + stageSeg.stage,
+    'Completed: ' + (completed.length ? completed.map((x) => x.summary).join('; ') : 'none'),
+    'Pending: ' + (pending.length ? pending.map((x) => x.summary).join('; ') : 'none'),
+    'Blocked: ' + (blocked.length ? blocked.map((x) => x.summary).join('; ') : 'none'),
+    'Next: ' + (terminal === 'archived' ? 'none' : terminal === 'unknown' ? 'loopx-flow feature ' + feature : (command || 'none')),
+    'Reason: ' + reason,
+    'Authorities: gate1_contract=' + a.gate1_contract.status + ', loopx_status_task_graph=' + a.loopx_status_task_graph.status + ', change_quality_verify=' + a.change_quality_verify.status + ', github_pr=' + a.github_pr.status + ', pr_review=' + a.pr_review.status
+  ];
+  process.stdout.write(lines.join('\n') + '\n');
+}
+process.exit(exitCode);
+NODE
+    local status_next_rc=$?
+    LOOPX_TMP_DIR="$caller_tmp"
+    rm -rf -- "$status_next_tmp" 2>/dev/null || true
+    WF_RUN_DIR=""
+    return "$status_next_rc"
 }
 
 # Issue 正文的 impact 分级（唯一实现）：优先 loopx-impact 机器标记，其次 `Impact:` 行。
@@ -7255,7 +7665,7 @@ case "$ACTION" in
     gc) cmd_gc "$@" ;;
     init) cmd_init "$@" ;;
     status)
-        if [[ "${1:-}" == "--next" ]]; then shift; cmd_status_next "${1:-}"; else cmd_status "$@"; fi ;;
+        if [[ "${1:-}" == "--next" ]]; then shift; cmd_status_next "$@"; else cmd_status "$@"; fi ;;
     todo) cmd_todo "$@" ;;
     help|--help|-h) usage ;;
     *)
