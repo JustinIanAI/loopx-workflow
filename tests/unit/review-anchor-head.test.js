@@ -295,4 +295,21 @@ describe('E. 四门禁收据只按被审 head 投影', () => {
     assert.notStrictEqual(r.status, 0);
     assert.match(r.stderr, /\[NOT_VERIFIED\].*HOST_KILLED/);
   });
+
+  test('同一 head 的 scoped 与全局收据投影不一致时整体拒绝', (t) => {
+    const { dir, head: repoHead } = makeTempGitRepo(t);
+    const state = path.join(dir, '.loopx', 'state');
+    fs.mkdirSync(state, { recursive: true });
+    fs.writeFileSync(path.join(state, 'gate-results-scope-a.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: repoHead,
+      gates: [{ name: 'test', exit_code: 1, status: 'failed' }],
+    }));
+    fs.writeFileSync(path.join(state, 'gate-results.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: repoHead,
+      gates: [{ name: 'test', exit_code: 0, status: 'passed' }],
+    }));
+    assert.strictEqual(readReviewGateReceipt(dir, repoHead, 'scope-a'), null);
+  });
 });

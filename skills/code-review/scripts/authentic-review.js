@@ -1160,13 +1160,13 @@ function readReviewGateReceipt(repoRoot, reviewedHead, scope) {
     if (projected) matches.push({ file, projected });
   }
   if (!matches.length) return null;
+  const signatures = new Set(matches.map(m => JSON.stringify(m.projected)));
+  if (signatures.size > 1) return null;
   if (scopeName) {
     const preferredPath = path.join(stateDir, `gate-results-${scopeName}.json`);
     const preferred = matches.find(m => m.file === preferredPath);
     if (preferred) return preferred.projected;
   }
-  const signatures = new Set(matches.map(m => JSON.stringify(m.projected)));
-  if (signatures.size > 1) return null;
   return matches[0].projected;
 }
 
