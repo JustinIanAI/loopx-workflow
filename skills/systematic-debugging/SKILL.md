@@ -130,7 +130,7 @@ This decision is behavior-triggered, not prompt-triggered. It applies to any new
 
 ### Minimality and owner fit
 
-For any proposed branch, fallback, adapter, compatibility path, or new owner, run `Minimality Check` (fields in `advanced-debugging-governance.md`) with verdict `sufficient repair | local patch | needs first-principles review`, and retire invalid responsibility: a `local patch` needs a retention reason and retirement trigger. For a new non-ordinary repair surface, run the `Existence Check` in `docs/current/AEGIS_MINIMALITY_REFERENCE.md`. If retirement involves old code,
+For any proposed branch, fallback, adapter, compatibility path, or new owner, run `Minimality Check` (fields in `advanced-debugging-governance.md`) with verdict `sufficient repair | local patch | needs first-principles review`, and retire invalid responsibility: a `local patch` needs a retention reason and retirement trigger. If retirement involves old code,
 external compatibility, or persistent-state risk, compose
 `anti-entropy-governance`; it chooses the retirement path but never grants
 destructive authority.

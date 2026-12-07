@@ -184,9 +184,6 @@ Minimality Check:
 - Verdict: sufficient repair | local patch | needs first-principles review
 ```
 
-For a new non-ordinary repair surface, run the `Existence Check` in
-`docs/current/AEGIS_MINIMALITY_REFERENCE.md`.
-
 ```text
 Pre-Edit Complexity Check:
 - Target edit file:

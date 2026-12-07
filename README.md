@@ -16,7 +16,7 @@
 - 设计：[docs/design/loopx-workflow-design.md](docs/design/loopx-workflow-design.md)
 - 增量：[docs/adr/README.md](docs/adr/README.md)
 
-README 不再重复管线细则。`docs/guides/loopx-workflow-architecture.html` 是展示页。
+README 不再重复管线细则。
 
 ## 📚 文档分层管理与生命周期治理
 

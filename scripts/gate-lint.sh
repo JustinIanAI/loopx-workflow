@@ -19,7 +19,7 @@ ERRORS=0
 echo -e "${BLUE}==> [Gate: Lint] 启动真实多维代码与脚本静态核验...${NC}"
 
 # 1. 检验 Shell 脚本语法与健全性
-echo -n "    [1/5] 核验 Shell / Bash 脚本语法... "
+echo -n "    [1/6] 核验 Shell / Bash 脚本语法... "
 SHELL_FILES=()
 while IFS= read -r f; do
     SHELL_FILES+=("$f")
@@ -41,7 +41,7 @@ else
 fi
 
 # 2. 校验 JavaScript 文件语法与 AST 解析合规
-echo -n "    [2/5] 核验 JavaScript AST 与语法合规... "
+echo -n "    [2/6] 核验 JavaScript AST 与语法合规... "
 JS_ERRORS=0
 while IFS= read -r jf; do
     if [[ -f "$jf" ]]; then
@@ -50,7 +50,7 @@ while IFS= read -r jf; do
             JS_ERRORS=$((JS_ERRORS + 1))
         fi
     fi
-done < <(find "$PROJECT_ROOT/skills" "$PROJECT_ROOT/tests" "$PROJECT_ROOT/scripts" "$PROJECT_ROOT/lib" -type f -name "*.js" 2>/dev/null)
+done < <(find "$PROJECT_ROOT/skills" "$PROJECT_ROOT/tests" "$PROJECT_ROOT/scripts" "$PROJECT_ROOT/lib" -type f \( -name "*.js" -o -name "*.mjs" \) 2>/dev/null)
 
 if [[ $JS_ERRORS -eq 0 ]]; then
     echo -e "${GREEN}PASS${NC} (所有 JS 文件 AST 编译合法)"
@@ -60,9 +60,9 @@ else
 fi
 
 # 3. 校验可执行文件权限
-echo -n "    [3/5] 核验可执行入口权限... "
+echo -n "    [3/6] 核验可执行入口权限... "
 PERM_ERRORS=0
-EXEC_TARGETS=("$PROJECT_ROOT/bin/loopx-flow" "$PROJECT_ROOT/scripts/preflight-check.sh" "$PROJECT_ROOT/scripts/fast-fix-push.sh")
+EXEC_TARGETS=("$PROJECT_ROOT/bin/loopx-flow" "$PROJECT_ROOT/scripts/preflight-check.sh" "$PROJECT_ROOT/scripts/fast-fix-push.sh" "$PROJECT_ROOT/scripts/verify.sh")
 for ef in "${EXEC_TARGETS[@]}"; do
     if [[ -f "$ef" && ! -x "$ef" ]]; then
         echo -e "\n      ${RED}[!] 缺失可执行权限: $ef${NC}"
@@ -78,7 +78,7 @@ else
 fi
 
 # 4. 静态路径与临时工件卫生守卫（ADR-0007 / Issue #8 / §4.1）
-echo -n "    [4/5] 核验临时工件与跨平台静态卫生守卫... "
+echo -n "    [4/6] 核验临时工件与跨平台静态卫生守卫... "
 GATE_TMP_DIR="${LOOPX_TMP_DIR:-$PROJECT_ROOT/.loopx/tmp}"
 mkdir -p "$GATE_TMP_DIR"
 HYGIENE_OUT_FILE="$GATE_TMP_DIR/gate-lint-hygiene.$$.out"
@@ -168,7 +168,7 @@ else
 fi
 
 # 5. Git 跟踪面边界与凭据/绝对路径泄露守卫（§4.3 / R3 / R9 / R20）
-echo -n "    [5/5] 核验 Git 跟踪面边界与敏感凭据防泄露... "
+echo -n "    [5/6] 核验 Git 跟踪面边界与敏感凭据防泄露... "
 BOUNDARY_OUT_FILE="$GATE_TMP_DIR/gate-lint-boundary.$$.out"
 if node - "$PROJECT_ROOT" >"$BOUNDARY_OUT_FILE" 2>&1 <<'NODE'
 const fs = require('node:fs');
@@ -232,6 +232,22 @@ else
     printf '%s\n' "$BOUNDARY_OUT" | sed 's/^/      [!] /'
     ERRORS=$((ERRORS + 1))
 fi
+
+# 6. Agent 文本与代码面无漂移（AGENTS.md 预算 / 死链 / 技能与命令清单）
+echo -n "    [6/6] 核验 Agent 指令、技能与命令面零漂移... "
+if [[ ! -f "$PROJECT_ROOT/scripts/agent-context-audit.mjs" && ! -f "$PROJECT_ROOT/AGENTS.md" ]]; then
+    echo -e "${YELLOW}SKIP${NC} (非仓库上下文)"
+elif [[ ! -f "$PROJECT_ROOT/scripts/agent-context-audit.mjs" ]]; then
+    echo -e "${RED}FAIL${NC} (AGENTS.md 存在但缺少 agent-context-audit.mjs)"
+    ERRORS=$((ERRORS + 1))
+elif node "$PROJECT_ROOT/scripts/agent-context-audit.mjs" --check >"$GATE_TMP_DIR/agent-context.$$.out" 2>&1; then
+    echo -e "${GREEN}PASS${NC}"
+else
+    echo -e "${RED}FAIL${NC}"
+    sed 's/^/      [!] /' "$GATE_TMP_DIR/agent-context.$$.out"
+    ERRORS=$((ERRORS + 1))
+fi
+rm -f "$GATE_TMP_DIR/agent-context.$$.out"
 
 if [[ $ERRORS -gt 0 ]]; then
     echo -e "${RED}[✗] Lint 门禁未通过，发现 $ERRORS 项阻断问题！${NC}" >&2
