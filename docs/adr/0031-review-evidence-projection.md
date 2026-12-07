@@ -20,6 +20,8 @@ ADR-0013 决策 2 要求主机把四门禁退出码装进 `validation_matrix`。
 - 模型点名的已有测试文件仍由主机执行 `node --test`，单文件预算 600 秒。超时记 `ETIMEDOUT`；`SIGKILL` 记 `HOST_KILLED`；其它信号记 `HOST_SIGNAL`；没有数字退出码且没有信号记 `HOST_INCOMPLETE`。这些都是行 `unverified`，进程 `NOT_VERIFIED` 退出，不调用 `gh`，不写审查缓存。
 - 只有同一 head 收据里的未跑门禁，才允许在点名测试已通过且没有数字失败时改为 `required: false`，并写明 `skip_or_failure_reason`。没有收据时这些行保持 `required: true`。
 - 远端 CI 失败是 `required: true` 的 `failed` 行。其余远端状态仍是 `required: false` 的诊断行。
+- `--no-publish` 是本地预览：不写 GitHub 评论、不计复审轮次，报告写入 `.loopx/tmp/local-review-<pr>-<head10>.md`。
+- `--diff-file` 只允许在本地 `HEAD` 与被审 `headRefOid` 一致且文件可读时使用；否则 fail-closed，不静默回退 GitHub diff。
 - `REVIEW_TIMEOUT_MS` 仍只约束模型进程。`--generate-pr-body` 不在本决策范围。
 
 ## 否决

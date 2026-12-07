@@ -253,6 +253,12 @@ describe('E. 四门禁收据只按被审 head 投影', () => {
     assert.strictEqual(projectRecordedGates(receipt, 'b'.repeat(40)), null);
   });
 
+  test('缺少 schema_version 或 ok=false 的收据不得投影', () => {
+    const { schema_version, ...withoutSchema } = receipt;
+    assert.strictEqual(projectRecordedGates(withoutSchema, head), null);
+    assert.strictEqual(projectRecordedGates({ ...receipt, ok: false }, head), null);
+  });
+
   test('readReviewGateReceipt 只接受仓库内同一 head 的 gate-results.json', (t) => {
     const { dir, head: repoHead } = makeTempGitRepo(t);
     const state = path.join(dir, '.loopx', 'state');
@@ -311,5 +317,29 @@ describe('E. 四门禁收据只按被审 head 投影', () => {
       gates: [{ name: 'test', exit_code: 0, status: 'passed' }],
     }));
     assert.strictEqual(readReviewGateReceipt(dir, repoHead, 'scope-a'), null);
+  });
+
+  test('同一 head 的多份收据 gate 顺序不同不视为冲突', (t) => {
+    const { dir, head: repoHead } = makeTempGitRepo(t);
+    const state = path.join(dir, '.loopx', 'state');
+    fs.mkdirSync(state, { recursive: true });
+    const gatesA = [
+      { name: 'typecheck', exit_code: 0, status: 'passed' },
+      { name: 'lint', exit_code: 0, status: 'passed' },
+    ];
+    fs.writeFileSync(path.join(state, 'gate-results-scope-b.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: repoHead,
+      gates: gatesA,
+    }));
+    fs.writeFileSync(path.join(state, 'gate-results.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: repoHead,
+      gates: [...gatesA].reverse(),
+    }));
+    assert.deepStrictEqual(
+      readReviewGateReceipt(dir, repoHead, 'scope-b'),
+      { typecheck: 'PASSED', lint: 'PASSED' },
+    );
   });
 });

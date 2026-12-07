@@ -1119,7 +1119,8 @@ function isolatedGateEnv(baseEnv = process.env, opts = {}) {
 // 不拿旧结果冒充新提交，也不在审查 worker 重跑全量套件。
 function projectRecordedGates(record, reviewedHead) {
   if (!record || typeof record !== 'object') return null;
-  if (record.schema_version && record.schema_version !== 'loopx_flow_gate_results_v0') return null;
+  if (record.schema_version !== 'loopx_flow_gate_results_v0') return null;
+  if (record.ok === false) return null;
   const head = String(record.head || '').trim().toLowerCase();
   const target = String(reviewedHead || '').trim().toLowerCase();
   if (!head || !target || head !== target) return null;
@@ -1160,7 +1161,9 @@ function readReviewGateReceipt(repoRoot, reviewedHead, scope) {
     if (projected) matches.push({ file, projected });
   }
   if (!matches.length) return null;
-  const signatures = new Set(matches.map(m => JSON.stringify(m.projected)));
+  const projectionSignature = (p) =>
+    JSON.stringify(Object.keys(p).sort().map(k => [k, p[k]]));
+  const signatures = new Set(matches.map(m => projectionSignature(m.projected)));
   if (signatures.size > 1) return null;
   if (scopeName) {
     const preferredPath = path.join(stateDir, `gate-results-${scopeName}.json`);
@@ -2464,7 +2467,16 @@ async function main() {
 
   let diff;
   try {
-    if (o.diffFile && fs.existsSync(o.diffFile)) {
+    if (o.diffFile) {
+      if (!fs.existsSync(o.diffFile)) {
+        console.error(`[BLOCKED] --diff-file 不存在或不可读: ${o.diffFile}`);
+        process.exit(1);
+      }
+      const localHead = sh('git', ['-C', repoRoot, 'rev-parse', 'HEAD']).stdout.trim();
+      if (!localHead || localHead.toLowerCase() !== String(headOid).toLowerCase()) {
+        console.error(`[BLOCKED] --diff-file 要求本地 HEAD 与被审 head 一致（local=${localHead || '-'} reviewed=${headOid}）`);
+        process.exit(1);
+      }
       diff = fs.readFileSync(o.diffFile, 'utf8');
       console.log(`[i] 审查 diff 使用本地文件，不读取 GitHub PR diff: ${o.diffFile}`);
     } else {
@@ -2922,15 +2934,15 @@ async function main() {
     }
     console.log('[✓] 原生五段式格式/声明校验通过（动机/思路/具体改动/风险/评价 + English verdict + Reviewer 行 + declaration）。');
     // 发布：完整管线默认直接 gh pr comment（与改造前一致）；REVIEW_UPSERT_PUBLISH=1 时走 upsert
-    jobPhase('publish');
     if (o.noPublish) {
-      const reportPath = path.join(repoRoot, '.loopx', 'tmp', `local-review-${o.pr}.md`);
+      const reportPath = path.join(repoRoot, '.loopx', 'tmp', `local-review-${o.pr}-${String(headOid).slice(0, 10)}.md`);
       fs.mkdirSync(path.dirname(reportPath), { recursive: true });
       fs.writeFileSync(reportPath, reviewBody);
       console.log(`[LOCAL] verdict=${verdict}`);
       console.log(`[LOCAL] 未发布到 GitHub，不计审查轮次。报告: ${reportPath}`);
       process.exit(0);
     }
+    jobPhase('publish');
     const useUpsert = process.env.REVIEW_UPSERT_PUBLISH === '1';
     const publishRes = publishReviewCommentUpsert({ repo: o.repo, pr: o.pr, headOid, body: reviewBody, useUpsert });
     persistReviewArtifact({
