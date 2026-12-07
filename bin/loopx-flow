@@ -3018,6 +3018,9 @@ HELPTXT
 
     local args=(--pr "$pr_id" --repo "$repo")
     [[ -n "$feature" ]] && args+=(--feature "$feature")
+    local review_goal
+    review_goal="$(resolve_pr_goal_id "$pr_id" 2>/dev/null || true)"
+    [[ -n "$review_goal" ]] && args+=(--goal-id "$review_goal")
     if [[ ${#pass[@]} -gt 0 ]]; then
         args+=("${pass[@]}")
     fi

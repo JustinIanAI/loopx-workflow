@@ -419,7 +419,7 @@ function extractModelInvariantCandidate(modelValidation, caseId) {
 function buildHostValidationRow(ctx, modelValidation) {
   const baseItems = Array.isArray(ctx.validation) && ctx.validation.length
     ? ctx.validation.map(item => ({ ...item }))
-    : buildValidationMatrix({}, { unverified: true, headOid: ctx.headOid, repoRoot: ctx.repoRoot, runNodeTest: ctx.runNodeTest });
+    : buildValidationMatrix({}, { headOid: ctx.headOid, repoRoot: ctx.repoRoot, runNodeTest: ctx.runNodeTest });
   const labels = {
     changed_invariant_positive: 'changed invariant has a positive test',
     material_negative_or_failure: 'negative/failure path exercised',

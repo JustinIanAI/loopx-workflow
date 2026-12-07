@@ -721,6 +721,7 @@ function parseArgs(argv) {
     else if (a === '--pr') o.pr = argv[++i];
     else if (a === '--repo') o.repo = argv[++i];
     else if (a === '--feature') o.feature = argv[++i];
+    else if (a === '--goal-id') o.goalId = argv[++i];
     else if (a === '--issue-body-file') o.issueBodyFile = argv[++i];
     else if (a === '--impact') o.impact = argv[++i];
     else if (a === '--gate-results') o.gateResultsFile = argv[++i];
@@ -1113,8 +1114,9 @@ function isolatedGateEnv(baseEnv = process.env, opts = {}) {
   return clean;
 }
 
-// 复用 `loopx-flow check` 刚跑出的四大门禁实测，但只在记录里的 head 与当前 HEAD
-// 完全一致时才采信；否则回落到现场实测，宁可慢也不拿旧结果冒充新提交。
+// 复用 `loopx-flow check` 刚跑出的四大门禁实测，但只在记录里的 head 与被审
+// headRefOid 完全一致时才采信；否则整体返回 null，由调用方标 unverified，
+// 不拿旧结果冒充新提交，也不在审查 worker 重跑全量套件。
 function projectRecordedGates(record, reviewedHead) {
   if (!record || typeof record !== 'object') return null;
   if (record.schema_version && record.schema_version !== 'loopx_flow_gate_results_v0') return null;
@@ -1225,12 +1227,10 @@ function localGateAnchor(repoRoot, headOid) {
   return { match: Boolean(localHead && target && localHead === target), localHead, headOid: target };
 }
 
-// 跳过本地门禁时的 validation 行。
-// 必须显式传 unverified:true：builder 只在拿到该开关时写 unverified/NOT_RUN，
-// 否则 parseGateOutcome(undefined) 落入 failed 分支并伪造 exit_code=1，
-// 把「没跑」谎报成「跑了但失败」——与 REQ-REVIEW-2 的承诺相反。
+// 跳过本地门禁时的 validation 行。空 gates 经 parseGateOutcome 落成 ran=false，
+// 写 unverified/NOT_RUN 而不是 failed，避免把「没跑」谎报成「跑了但失败」。
 function buildSkippedValidation(headOid, remoteChecks) {
-  return buildValidationMatrix({}, { headOid, remoteChecks, unverified: true });
+  return buildValidationMatrix({}, { headOid, remoteChecks });
 }
 
 // ---------------------------------------------------------------------------
@@ -2500,9 +2500,9 @@ async function main() {
   let validation = [];
   if (process.env.REVIEW_EVIDENCE_VALIDATION !== '0') {
     try {
-      const projected = readReviewGateReceipt(repoRoot, headOid, o.feature);
+      const projected = readReviewGateReceipt(repoRoot, headOid, o.feature || o.goalId);
       if (projected) {
-        validation = buildValidationMatrix(projected, { headOid, remoteChecks, unverified: true, receiptBound: true });
+        validation = buildValidationMatrix(projected, { headOid, remoteChecks, receiptBound: true });
         console.log(`[i] 四门禁投影自同一 head 的 gate-results（${headOid.slice(0, 10)}），审查不重跑 npm test。`);
       } else {
         console.warn(`[WARN] 没有与审查目标 headRefOid (${headOid}) 一致的 gate-results；四门禁行标 unverified，不在审查 worker 重跑 npm test。`);
