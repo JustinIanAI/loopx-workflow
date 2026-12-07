@@ -2464,7 +2464,12 @@ async function main() {
 
   let diff;
   try {
-    diff = prDiff(o.repo, o.pr);
+    if (o.diffFile && fs.existsSync(o.diffFile)) {
+      diff = fs.readFileSync(o.diffFile, 'utf8');
+      console.log(`[i] 审查 diff 使用本地文件，不读取 GitHub PR diff: ${o.diffFile}`);
+    } else {
+      diff = prDiff(o.repo, o.pr);
+    }
   } catch (e) {
     console.error(`[BLOCKED] ${e.message}`);
     process.exit(1);
