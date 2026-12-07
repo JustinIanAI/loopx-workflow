@@ -150,7 +150,7 @@ test('1. Native Five-Section Review: loopx-flow review must render loopx pr-revi
     assert.strictEqual(comment.includes('#123'), true, 'Must include dynamic PR number');
     assert.strictEqual(comment.includes('feature/delivery-review-merge-lock'), true, 'Must include dynamic target branch');
     assert.strictEqual(comment.includes('3 files changed'), true, 'Must include dynamic diff stats');
-    assert.strictEqual(comment.includes('declaration=self_reported'), true, 'Must publish reviewer declaration source token');
+    assert.strictEqual(comment.includes('source=self_reported'), true, 'Must publish reviewer declaration source token');
     assert.strictEqual(comment.includes('dynamic review verified by mock agent'), true, 'Must carry agent finding');
     // 严禁自造 Block 版式
     assert.doesNotMatch(comment, /5-Block|Block\s*[1-5]\b|fiveBlock/i);
