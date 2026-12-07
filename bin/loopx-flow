@@ -167,6 +167,7 @@ dispatch_capability_scope() {
         pr) printf 'pr' ;;
         review) printf 'review' ;;
         merge) printf 'merge' ;;
+        close) printf 'merge' ;;
         release-approve) printf 'release-approve' ;;
         *) return 1 ;;
     esac
@@ -252,9 +253,13 @@ usage() {
                           可选透传模型与推理强度（CLI > REVIEW_MODEL / REVIEW_REASONING_EFFORT > runtime 默认）。
                           未传且未设置环境变量时不附加参数。详见 review --help。
   respond <pr_id>         复用 LoopX 原生五段式格式提交针对 Review findings 的逐项闭环汇报
-  merge <pr_id> [feature] [--goal-id <gid>]
-                          【断点 2】按 authorization_mode 核验 Mode A/B 授权与 readiness，Squash 合入并原子归档
-                          fix/issue-<id> 自动绑定 issue-<id>-goal 并核验 loopx-impact 分级
+  merge <pr_id> [feature] [--goal-id <gid>] [--close-feature|--no-close-feature]
+                          【断点 2】按 authorization_mode 核验 Mode A/B 授权与 readiness，Squash 合入 PR
+                          多 PR Feature（pr_role=slice|spec_anchor）默认仅合入该 PR，不提前停机/归档；
+                          单 PR Feature 与 fix/issue-<id> 保持合入即收尾；--close-feature/--no-close-feature 可显式覆盖
+  close <feature> [--goal-id <gid>] [--snapshot <file>] [--affected-acs <csv>]
+                          【Feature 终验】执行 ADR-0030 八项终验（含 goal-acceptance verify --execute、
+                          PR Program 完整度、Contract 修订受影响 AC 保鲜），聚合 05-evidence.md 并幂等停机/退役/归档
   release-approve <pr> [--prepare|--interactive]
                           【断点 2 / Mode B】默认校验 accepted_by 的 GitHub gate=2 评论；
                           --prepare 打印评论模板；--interactive 走 TTY 并写评论
@@ -1164,6 +1169,32 @@ resolve_pr_feature() {
         fi
     fi
     printf '%s' "$feature"
+}
+
+# ADR-0030 M4: 解析 PR 的 pr_role（spec_anchor | slice | full | 空）。
+# 优先 PR body 的 loopx-meta / loopx-topic 标记，回落到 feature/<name>/<slice> 分支推断。
+resolve_pr_role() {
+    local pr_id="$1" head_ref="$2" meta="" role="" slice=""
+    meta="$(pr_meta_marker_json "$pr_id" 2>/dev/null || true)"
+    if [[ -n "$meta" ]]; then
+        role="$(node -e 'let d={};try{d=JSON.parse(process.argv[1])}catch(_){}process.stdout.write(String(d.pr_role||""))' "$meta" 2>/dev/null || true)"
+    fi
+    if [[ -z "$role" ]]; then
+        local body=""
+        body="$(gh pr view "$pr_id" --json body --jq '.body // ""' 2>/dev/null || true)"
+        if [[ -n "$body" ]]; then
+            role="$(printf '%s' "$body" | pr_marker_from_body topic "" 2>/dev/null | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{let d={};try{d=JSON.parse(s)}catch(_){}process.stdout.write(String(d.pr_role||""))})' 2>/dev/null || true)"
+        fi
+    fi
+    if [[ -z "$role" ]]; then
+        slice="$(wf_slice_from_branch "$head_ref" || true)"
+        if [[ "$slice" == "spec" ]]; then
+            role="spec_anchor"
+        elif [[ -n "$slice" ]]; then
+            role="slice"
+        fi
+    fi
+    printf '%s' "$role"
 }
 
 # PR body 机器标记的统一解析（唯一实现）：$1=meta|impact，$2=目标 Issue 编号（仅 impact 用）。
@@ -4346,6 +4377,7 @@ cmd_status_next() {
     STATUS_NEXT_PR_RC="$pr_rc" STATUS_NEXT_PR_OUT="$pr_out" \
     STATUS_NEXT_PR_NUMBER="$pr_number" STATUS_NEXT_PR_HEAD="$pr_head" \
     STATUS_NEXT_FORMAT="$format" STATUS_NEXT_HAS_EVIDENCE="$has_evidence" \
+    STATUS_NEXT_WORKFLOW_ROOT="$WORKFLOW_ROOT" STATUS_NEXT_PROJECT_ROOT="$PROJECT_ROOT" \
     node <<'NODE'
 const env = process.env;
 const now = new Date().toISOString();
@@ -4609,7 +4641,50 @@ const stage = terminal === 'archived' ? 'delivered' : terminal === 'unknown' ? '
 const branchName = env.STATUS_NEXT_BRANCH || null;
 const identity = { feature, goal_id: goalId, branch: branchName, capsule_path: env.STATUS_NEXT_CAPSULE || null,
   archive_path: env.STATUS_NEXT_ARCHIVE || null, terminal, authorization_mode: mode };
-const stageSeg = { stage, label: stage, authority: 'git_capsule', reason: '由胶囊文件与权威源状态推导' };
+// ADR-0030 决策 12：只读推导 9 态生命周期 + ADR-0006 五态兼容映射（严禁写盘）
+let featureLifecycle = { feature_stage: terminal === 'archived' ? 'Archived' : 'Proposed', adr0006_state: terminal === 'archived' ? 'Archived' : 'Proposed' };
+try {
+  const pathMod = require('path');
+  const closeoutMod = require(pathMod.join(env.STATUS_NEXT_WORKFLOW_ROOT, 'lib/feature-closeout.js'));
+  const prProgramMod = require(pathMod.join(env.STATUS_NEXT_WORKFLOW_ROOT, 'lib/pr-program.js'));
+  const snap = closeoutMod.loadSnapshotFromFileOrCache(env.STATUS_NEXT_PROJECT_ROOT, feature, '');
+  const goalRow = (loopxAuth.data && loopxAuth.data.goal) ? loopxAuth.data.goal : null;
+  const goalStatusStr = goalRow ? String(goalRow.status || '').toLowerCase() : '';
+  const goalBound = Boolean(goalRow) || (terminal === 'active' && Boolean(goalId) && loopxAuth.status !== 'absent');
+  const goalStopped = ['stopped', 'retired', 'completed', 'closed', 'archived'].includes(goalStatusStr);
+  const todosArr = (loopxAuth.data && Array.isArray(loopxAuth.data.todos)) ? loopxAuth.data.todos : [];
+  const hasActiveTodo = todosArr.some((t) => t && !['done', 'completed', 'cancelled', 'canceled'].includes(String(t.status || '').toLowerCase()));
+  const snapPrs = (snap && Array.isArray(snap.change_requests)) ? snap.change_requests : [];
+  const hasOpenPr = (ghAuth.data && ghAuth.data.present && ghAuth.data.state === 'OPEN')
+    || snapPrs.some((p) => String(p.state || '').toLowerCase() === 'open');
+  const hasMergedSlicePr = (ghAuth.data && ghAuth.data.present && ghAuth.data.state === 'MERGED')
+    || snapPrs.some((p) => String(p.state || '').toLowerCase() === 'merged');
+  let allRequiredPrsMergedAndComplete = false;
+  if (snap) {
+    const snapCheck = prProgramMod.checkCloseEligibility(snap);
+    allRequiredPrsMergedAndComplete = Boolean(snapCheck && snapCheck.ok);
+  } else if (ghAuth.data && ghAuth.data.present && ghAuth.data.state === 'MERGED' && !hasActiveTodo) {
+    allRequiredPrsMergedAndComplete = true;
+  }
+  featureLifecycle = closeoutMod.deriveFeatureLifecycle9State({
+    terminal,
+    goalBound,
+    goalStopped,
+    specComplete: contractPresent && contractFrozen,
+    gate1Approved: gate1.status === 'ok',
+    hasActiveTodoOrOpenPr: hasActiveTodo || hasOpenPr,
+    hasMergedSlicePr,
+    allRequiredPrsMergedAndComplete,
+  });
+} catch (_) { /* 降级保持默认映射，不影响既有 status --next 契约 */ }
+const stageSeg = {
+  stage,
+  label: stage,
+  feature_stage: featureLifecycle.feature_stage,
+  adr0006_state: featureLifecycle.adr0006_state,
+  authority: 'git_capsule',
+  reason: '由胶囊文件与权威源状态推导'
+};
 const completed = [], pending = [], blocked = [];
 if (gate1.status === 'ok') completed.push({ id: 'gate1', summary: 'Gate1 规格授权通过', authority: 'gate1_contract', ref: contractSha });
 else if (gate1.status === 'absent' && terminal === 'active') pending.push({ id: 'gate1', summary: '等待 Gate1 规格授权', authority: 'gate1_contract', ref: null });
@@ -4652,6 +4727,7 @@ if (env.STATUS_NEXT_FORMAT === 'json') {
     'Read-only projection; no state mutation.',
     'Feature: ' + feature,
     'Stage: ' + stageSeg.stage,
+    'Feature-Stage: ' + stageSeg.feature_stage + ' (ADR-0006: ' + stageSeg.adr0006_state + ')',
     'Completed: ' + (completed.length ? completed.map((x) => x.summary).join('; ') : 'none'),
     'Pending: ' + (pending.length ? pending.map((x) => x.summary).join('; ') : 'none'),
     'Blocked: ' + (blocked.length ? blocked.map((x) => x.summary).join('; ') : 'none'),
@@ -5067,7 +5143,7 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
 }
 
 cmd_merge() {
-    local pr_id="" feature="" goal_id_flag="" goal_acceptance_cli_override=""
+    local pr_id="" feature="" goal_id_flag="" goal_acceptance_cli_override="" close_feature_flag=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --feature)
@@ -5080,6 +5156,10 @@ cmd_merge() {
                 goal_acceptance_cli_override="true"; shift ;;
             --no-goal-acceptance)
                 goal_acceptance_cli_override="false"; shift ;;
+            --close-feature)
+                close_feature_flag="true"; shift ;;
+            --no-close-feature)
+                close_feature_flag="false"; shift ;;
             --)
                 shift; break ;;
             -*)
@@ -5396,14 +5476,37 @@ if (m && Number.isInteger(m.stack_parent) && m.stack_parent > 0) process.stdout.
         echo -e "    ${GREEN}[✓] GitHub PR 已成功 Squash 合入主干！${NC}"
     fi
 
+    # ADR-0030 M4: 单 PR 合入解耦。多 PR Feature（pr_role=slice|spec_anchor）默认仅合入本 PR，
+    # 不提前停机 Goal 也不归档胶囊；显式 --close-feature / --no-close-feature 可覆盖。
+    # Issue 管线与传统单 PR Feature（pr_role 为空或 full）保持既有合入即收尾行为，零回归。
+    local pr_role="" do_closeout="true"
+    if [[ -n "$feature" && "$impact_active" != "true" ]]; then
+        pr_role="$(resolve_pr_role "$pr_id" "$head_ref")"
+    fi
+    if [[ "$close_feature_flag" == "true" ]]; then
+        do_closeout="true"
+    elif [[ "$close_feature_flag" == "false" ]]; then
+        do_closeout="false"
+    elif [[ "$impact_active" != "true" && -n "$feature" && ( "$pr_role" == "slice" || "$pr_role" == "spec_anchor" ) ]]; then
+        do_closeout="false"
+    fi
+
+    if [[ "$do_closeout" != "true" ]]; then
+        local outcome_kind="outcome_progress"
+        [[ "$pr_role" == "spec_anchor" ]] && outcome_kind="surface_only"
+        echo -e "\n${BOLD}[4/4] 多 PR Feature 单片合入收尾（ADR-0030 解耦模式）...${NC}"
+        echo -e "    ${GREEN}[✓] PR #$pr_id (pr_role=${pr_role:-slice}) 已合入；Feature Goal 保持活跃，胶囊未归档。${NC}"
+        echo -e "    delivery_outcome=${outcome_kind}"
+        echo -e "    💡 所有计划 PR 合入完成后，请执行终验闭环: loopx-flow close $feature${merge_goal_id:+ --goal-id $merge_goal_id}"
+        return 0
+    fi
+
     # Issue 修复没有 Feature 胶囊：收尾只做 Goal 停机/退役/同步，措辞不能复用 Feature 语汇。
     if [[ -n "$feature" ]]; then
         echo -e "\n${BOLD}[4/4] 特性资产胶囊归档与 Goal 生命周期补偿...${NC}"
     else
         echo -e "\n${BOLD}[4/4] Goal 生命周期收尾（Issue 修复无 Feature 胶囊）...${NC}"
     fi
-    local -a step_names=() step_states=() step_details=()
-    local failed=0
     # 只对「本次交付的 Goal」做停机/退役：普通 PR 正文里的 loopx-meta 可能属于无关的长期
     # Goal，静默 stop/retire 会误伤（Review P1）。可信来源：显式 --goal-id、Issue 交付、
     # feature/* 分支，或本地确实存在胶囊的 Feature。
@@ -5432,10 +5535,39 @@ if (m && Number.isInteger(m.stack_parent) && m.stack_parent > 0) process.stdout.
     local teardown_reason="Feature delivered and archived"
     if [[ -z "$feature" ]]; then teardown_reason="Issue fix delivered (PR #$pr_id)"; fi
 
+    if ! run_goal_closeout_and_archive \
+        "$feature" \
+        "$goal_id" \
+        "${base_ref:-main}" \
+        "$teardown_reason" \
+        "${original_branch:-}" \
+        "Automated capsule archival after PR #$pr_id squash merge." \
+        "loopx-flow merge $pr_id${merge_goal_id:+ --goal-id $merge_goal_id}" \
+        "PR #$pr_id 交付全流程闭环完成！"; then
+        exit 1
+    fi
+}
+
+# ADR-0002 / PR #158 / ADR-0030 M4 共享幂等前向补偿内核：
+# stop -> retire -> sync-global -> archive (+ pre-commit / archive-PR fallback)。
+# 由 cmd_merge（单 PR / --close-feature / Issue）与 cmd_close 共同调用，避免双份实现漂移。
+run_goal_closeout_and_archive() {
+    local feature="$1"
+    local goal_id="$2"
+    local base_branch="${3:-main}"
+    local teardown_reason="${4:-Feature delivered and archived}"
+    local original_branch="${5:-}"
+    local archive_pr_body="${6:-Automated capsule archival after feature closeout.}"
+    local retry_cmd="${7:-loopx-flow close $feature}"
+    local done_msg="${8:-交付闭环完成！}"
+
+    local -a step_names=() step_states=() step_details=()
+    local failed=0
+
     if [[ -n "$goal_id" ]]; then
         if ! command -v loopx >/dev/null 2>&1; then
             echo -e "${RED}[-] [FAIL-CLOSED] 未检测到 loopx CLI，无法完成 Goal 停机/退役/同步补偿。${NC}" >&2
-            exit 1
+            return 1
         fi
 
         local out status
@@ -5500,7 +5632,6 @@ if (m && Number.isInteger(m.stack_parent) && m.stack_parent > 0) process.stdout.
                 step_names+=("archive"); step_states+=("skipped"); step_details+=("no capsule")
             fi
         else
-            local base_branch="${base_ref:-main}"
             local dirty
             dirty="$(git -C "$PROJECT_ROOT" status --porcelain --untracked-files=no 2>/dev/null | grep -vE "^(..) (specs/archive/$feature/|specs/features/$feature/|\.loopx/)" || true)"
             if [[ -n "$dirty" ]]; then
@@ -5539,15 +5670,11 @@ if (m && Number.isInteger(m.stack_parent) && m.stack_parent > 0) process.stdout.
                                 echo -e "    ${GREEN}[✓] 本地 $base_branch 已同步并推送 archive 移动。${NC}"
                             fi
                         else
-                            # base 分支的 pre-commit 钩子/分支保护拒绝直提：这是可预期的保护，
-                            # 不是终态失败。归档改动仍在暂存区，改在临时分支提交并走 archive-PR fallback。
                             echo -e "    ${YELLOW}[i] $base_branch 拒绝直提（pre-commit/分支保护），改走归档分支 PR 闭环。${NC}"
                         fi
                         if [[ "$direct_pushed" != "true" ]]; then
                             local archive_commit_ok="true"
                             if (cd "$PROJECT_ROOT" && git checkout -B "$archive_branch" >/dev/null 2>&1); then
-                                # 直提被拒时改动仍在暂存区，需要在归档分支上重新提交；
-                                # push 被拒时归档提交已存在，不得重复提交。
                                 if (cd "$PROJECT_ROOT" && ! git diff --cached --quiet); then
                                     (cd "$PROJECT_ROOT" && git commit -m "chore($feature): archive capsule after merge" >/dev/null 2>&1) || archive_commit_ok="false"
                                 fi
@@ -5563,11 +5690,10 @@ if (m && Number.isInteger(m.stack_parent) && m.stack_parent > 0) process.stdout.
                                         failed=1
                                         step_names+=("push"); step_states+=("failed"); step_details+=("archive PR query failed")
                                     elif [[ -n "$existing_archive_pr" ]]; then
-                                        # 重跑补偿：归档分支与 PR 已在上一轮产出，复用既有 PR，不再 create。
                                         step_names+=("push"); step_states+=("pr_reused"); step_details+=("$existing_archive_pr")
                                         echo -e "    ${YELLOW}[i] 归档 PR 已存在，复用: $existing_archive_pr${NC}"
                                     else
-                                        archive_pr_url="$(cd "$PROJECT_ROOT" && gh pr create --base "$base_branch" --head "$archive_branch" --title "chore($feature): archive capsule after merge" --body "Automated capsule archival after PR #$pr_id squash merge." 2>/dev/null || true)"
+                                        archive_pr_url="$(cd "$PROJECT_ROOT" && gh pr create --base "$base_branch" --head "$archive_branch" --title "chore($feature): archive capsule after merge" --body "$archive_pr_body" 2>/dev/null || true)"
                                         if [[ -n "$archive_pr_url" ]]; then
                                             step_names+=("push"); step_states+=("pr_created"); step_details+=("$archive_pr_url")
                                             echo -e "    ${YELLOW}[i] 远端 $base_branch 受保护拦截直推，已创建归档 PR: $archive_pr_url${NC}"
@@ -5608,12 +5734,163 @@ if (m && Number.isInteger(m.stack_parent) && m.stack_parent > 0) process.stdout.
     done
 
     if [[ "$failed" -ne 0 ]]; then
-        echo -e "\n${RED}[-] [FAIL-CLOSED] PR #$pr_id 已合入，但 archive/stop/retire/sync 未闭环。${NC}" >&2
-        echo -e "🛠️ 修复后重跑: loopx-flow merge $pr_id${merge_goal_id:+ --goal-id $merge_goal_id}" >&2
+        echo -e "\n${RED}[-] [FAIL-CLOSED] archive/stop/retire/sync 未闭环。${NC}" >&2
+        echo -e "🛠️ 修复后重跑: ${retry_cmd}" >&2
+        return 1
+    fi
+
+    echo -e "\n${GREEN}[✓] ${done_msg}${NC}"
+    return 0
+}
+
+# ADR-0030 M4: Feature 终验命令（8 项终验 + 汇总 05-evidence.md + 幂等停机/退役/归档）
+cmd_close() {
+    local feature="" goal_id_flag="" snapshot_file="" affected_acs="" base_branch="main"
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --help|-h)
+                cat <<'EOF'
+用法: loopx-flow close <feature> [--goal-id <gid>] [--snapshot <file>] [--affected-acs <csv>] [--base <branch>]
+执行 ADR-0030 Feature 终验闭环：
+  1) 校验 PR Program 快照（无 open PR、无未 supersede 的 closed PR、每条 REQ coverage=complete）
+  2) 校验契约冻结结构、证据完备与 Contract v1->v2 受影响 AC 保鲜
+  3) 执行 loopx goal-acceptance verify --execute 与 Todo 全关闭校验
+  4) 汇总生成 specs/features/<feature>/05-evidence.md
+  5) 幂等执行 Goal stop / retire / sync-global 与胶囊归档
+EOF
+                return 0 ;;
+            --feature)
+                [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --feature 需要取值${NC}" >&2; exit 1; }
+                feature="$2"; shift 2 ;;
+            --goal-id)
+                [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --goal-id 需要取值${NC}" >&2; exit 1; }
+                goal_id_flag="$2"; shift 2 ;;
+            --snapshot)
+                [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --snapshot 需要取值${NC}" >&2; exit 1; }
+                snapshot_file="$2"; shift 2 ;;
+            --affected-acs)
+                [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --affected-acs 需要取值${NC}" >&2; exit 1; }
+                affected_acs="$2"; shift 2 ;;
+            --base)
+                [[ -n "${2:-}" ]] || { echo -e "${RED}[-] 错误: --base 需要取值${NC}" >&2; exit 1; }
+                base_branch="$2"; shift 2 ;;
+            --)
+                shift; break ;;
+            -*)
+                echo -e "${RED}[-] 错误: 未知参数 $1${NC}" >&2
+                exit 1 ;;
+            *)
+                if [[ -z "$feature" ]]; then
+                    feature="$1"
+                else
+                    echo -e "${RED}[-] 错误: 多余的位置参数 $1${NC}" >&2
+                    exit 1
+                fi
+                shift ;;
+        esac
+    done
+
+    local original_branch=""
+    original_branch="$(git -C "$PROJECT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+    if [[ -z "$feature" ]]; then
+        feature="$(wf_feature_from_branch "$original_branch" || true)"
+    fi
+    if [[ -z "$feature" ]]; then
+        echo -e "${RED}[-] 错误: 请指定 Feature 名称，例如: loopx-flow close user-auth${NC}" >&2
         exit 1
     fi
 
-    echo -e "\n${GREEN}[✓] PR #$pr_id 交付全流程闭环完成！${NC}"
+    local goal_id="$goal_id_flag"
+    if [[ -z "$goal_id" && -f "$PROJECT_ROOT/specs/features/$feature/04-contract.md" ]]; then
+        goal_id="$(node "$WORKFLOW_ROOT/lib/contract-spec.js" parse --file "$PROJECT_ROOT/specs/features/$feature/04-contract.md" 2>/dev/null | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{let d={};try{d=JSON.parse(s)}catch(_){}process.stdout.write(String(d.goal_id||""))})' 2>/dev/null || true)"
+    fi
+    [[ -n "$goal_id" ]] || goal_id="${feature}-goal"
+
+    echo -e "${BLUE}==> [Feature 终验] 开始检查 Feature: $feature (Goal: $goal_id)...${NC}"
+
+    local already_archived="false"
+    if [[ ! -d "$PROJECT_ROOT/specs/features/$feature" && -d "$PROJECT_ROOT/specs/archive/$feature" ]]; then
+        already_archived="true"
+        echo -e "    ${YELLOW}[i] 胶囊已在 specs/archive/$feature/，进入幂等补偿续跑模式。${NC}"
+    fi
+
+    if [[ "$already_archived" != "true" ]]; then
+        if ! command -v loopx >/dev/null 2>&1; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 未检测到 loopx CLI，无法执行 Feature 终验。${NC}" >&2
+            exit 1
+        fi
+        mkdir -p "$LOOPX_TMP_DIR" 2>/dev/null || true
+        if ! wf_run_dir "close-${feature}"; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 无法创建 close 临时工作目录: $LOOPX_TMP_DIR${NC}" >&2
+            exit 1
+        fi
+        local close_tmp="$WF_RUN_DIR"
+        local acc_file="$close_tmp/acceptance.json"
+        local todos_file="$close_tmp/todos.json"
+
+        echo -e "${BOLD}[1/4] 执行 LoopX goal-acceptance verify --execute...${NC}"
+        local acc_out="" acc_rc=0 acc_parsed=""
+        acc_out="$(read_loopx_json goal-acceptance.verify goal-acceptance verify --goal-id "$goal_id" --execute --format json 2>&1)" || acc_rc=$?
+        acc_parsed="$(readiness_json_field "$acc_out" 2>/dev/null || true)"
+        if [[ -n "$acc_parsed" ]]; then
+            printf '%s\n' "$acc_parsed" > "$acc_file"
+        else
+            printf '{"ok":false,"executed":false,"checks_passed":false,"acceptance_ready":false,"raw_rc":%s}\n' "$acc_rc" > "$acc_file"
+        fi
+
+        echo -e "${BOLD}[2/4] 读取 Goal 必需工作项（todo list）...${NC}"
+        local todos_out="" todos_parsed=""
+        todos_out="$(read_loopx_json todo.list --format json todo list --goal-id "$goal_id" 2>&1 || true)"
+        todos_parsed="$(readiness_json_field "$todos_out" 2>/dev/null || true)"
+        if [[ -n "$todos_parsed" ]]; then
+            printf '%s\n' "$todos_parsed" > "$todos_file"
+        else
+            printf '{"todos":[]}\n' > "$todos_file"
+        fi
+
+        echo -e "${BOLD}[3/4] 执行 ADR-0030 终验核查...${NC}"
+        local -a eval_args=(evaluate --repo "$PROJECT_ROOT" --feature "$feature" --goal-id "$goal_id" --todos-file "$todos_file" --acceptance-file "$acc_file")
+        [[ -n "$snapshot_file" ]] && eval_args+=(--snapshot "$snapshot_file")
+        [[ -n "$affected_acs" ]] && eval_args+=(--affected-acs "$affected_acs")
+        local eval_out="" eval_rc=0
+        eval_out="$(node "$WORKFLOW_ROOT/lib/feature-closeout.js" "${eval_args[@]}" 2>&1)" || eval_rc=$?
+        if [[ "$eval_rc" -ne 0 ]]; then
+            echo -e "${RED}[-] [FAIL-CLOSED] Feature $feature 终验未通过，Goal 保持活跃且未归档:${NC}" >&2
+            node -e '
+let d={};try{d=JSON.parse(process.argv[1])}catch(_){}
+const list = Array.isArray(d.failures) ? d.failures : [];
+if (!list.length) { console.error("    " + process.argv[1]); process.exit(0); }
+for (const f of list) console.error("    - [Check " + f.check + "][" + f.code + "] " + f.message);
+' "$eval_out" >&2
+            rm -rf -- "$close_tmp" 2>/dev/null || true
+            exit 1
+        fi
+        echo -e "    ${GREEN}[✓] 终验检查项全部通过。${NC}"
+
+        local -a ev_args=(write-summary-evidence --repo "$PROJECT_ROOT" --feature "$feature" --goal-id "$goal_id" --acceptance-file "$acc_file")
+        [[ -n "$snapshot_file" ]] && ev_args+=(--snapshot "$snapshot_file")
+        if ! node "$WORKFLOW_ROOT/lib/feature-closeout.js" "${ev_args[@]}" >/dev/null; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 生成 Feature 汇总证据 specs/features/$feature/05-evidence.md 失败。${NC}" >&2
+            rm -rf -- "$close_tmp" 2>/dev/null || true
+            exit 1
+        fi
+        echo -e "    ${GREEN}[✓] 已生成 Feature 终验汇总证据: specs/features/$feature/05-evidence.md${NC}"
+        rm -rf -- "$close_tmp" 2>/dev/null || true
+    fi
+
+    echo -e "\n${BOLD}[4/4] 执行 Goal 停机/退役/同步与胶囊归档补偿...${NC}"
+    if ! run_goal_closeout_and_archive \
+        "$feature" \
+        "$goal_id" \
+        "$base_branch" \
+        "Feature final acceptance closed" \
+        "$original_branch" \
+        "Automated capsule archival after Feature final acceptance (loopx-flow close $feature)." \
+        "loopx-flow close $feature --goal-id $goal_id" \
+        "Feature $feature 终验闭环完成！"; then
+        exit 1
+    fi
+    echo -e "    delivery_outcome=primary_goal_outcome"
 }
 cmd_gate() {
     local subaction="${1:-}"
@@ -7639,7 +7916,7 @@ fi
 
 # D1 全量命令分类矩阵：仅需要 LoopX 权威状态的命令入口 fail-closed 校验 registry（含附属 worktree）。
 case "$ACTION" in
-    approve|check|merge|issue|integrate|todo)
+    approve|check|merge|close|issue|integrate|todo)
         if [[ "${1:-}" != "--help" && "${1:-}" != "-h" ]]; then
             wf_require_registry
         fi
@@ -7654,6 +7931,7 @@ case "$ACTION" in
     review) cmd_review "$@" ;;
     respond) cmd_respond "$@" ;;
     merge) cmd_merge "$@" ;;
+    close) cmd_close "$@" ;;
     release-approve) cmd_release_approve "$@" ;;
     gate) cmd_gate "$@" ;;
     context) cmd_context "$@" ;;
