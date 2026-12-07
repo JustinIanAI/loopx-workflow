@@ -75,7 +75,7 @@ function prepare() {
     if (clone.status !== 0) throw new Error(clone.stderr);
     fs.copyFileSync(path.join(ROOT, AGENT_FILES[condition]), path.join(repo, 'AGENTS.md'));
     git(repo, 'add', 'AGENTS.md');
-    git(repo, '-c', 'user.email=eval@example.invalid', '-c', 'user.name=eval', 'commit', '-qm', `eval: condition ${condition}`);
+    git(repo, '-c', 'user.email=eval@example.invalid', '-c', 'user.name=eval', 'commit', '--allow-empty', '-qm', `eval: condition ${condition}`);
     manifest.conditions[condition] = { repo, commit: git(repo, 'rev-parse', 'HEAD'), agents_bytes: fs.statSync(path.join(repo, 'AGENTS.md')).size };
   }
   saveManifest(manifest);
