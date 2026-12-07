@@ -344,7 +344,7 @@ LoopX `validation.status` 只映射 `passed/failed/skipped`：`not_run/blocked/d
 - **Stage 2 Fail-Closed**：`truncated`（模型输出含宿主截断标记）、`stdinRejected`（stdin 超限拒绝）、任何 `ok !== true`（超时 / 非 0 / CLI 不可用），以及输出无法解析为 JSON，一律 `[NOT_VERIFIED]` + 非 0 退出、不调用 `gh` 发布，并把 `error_class` 写入 `pipeline.log`；运行目录 `$LOOPX_TMP_DIR/review-pr<N>-XXXXXX/` 保留留证。**仍放行的一类**：JSON 合法但缺少 `evidence` 对象——此时不合并证据、继续走封顶，这是与目标态之间剩下的差距（见下）。
 - **封顶只改裁决**：`capVerdictInBody` 做两件事——`authorOwned` 时把 APPROVE 标题降为 REQUEST_CHANGES；把 `English verdict: APPROVE` 行替换为封顶说明 + `REQUEST_CHANGES`。**不**投影 `approval_blockers`。
 - **精确 head 锚定只有 P0**：`localGateAnchor` 比较本地 `HEAD` 与 `headRefOid`。不一致时不在本地执行 `node --test`。**没有** `runDir/repo` 精确 head 检出。
-- **四门禁投影（ADR-0031）**：审查主路径不调用 `gates()`。只读取 `.loopx/state/gate-results.json`，且 `head` 与被审 `headRefOid` 一致时写入 `validation_matrix`。超时、`exit null` 与 `NOT_RUN` 不是 `failed`。`node --test` 超时则 `NOT_VERIFIED` 退出、不发布。
+- **四门禁投影（ADR-0031）**：审查主路径不调用 `gates()`。按 `gate_evidence_path` 读取 scoped 收据，再读 `.loopx/state/gate-results.json`，且 `head` 与被审 `headRefOid` 一致时写入 `validation_matrix`。超时、`exit null` 与 `NOT_RUN` 不是 `failed`。没有同一 head 收据时四门禁保持 `required`。`node --test` 未完成则按 `ETIMEDOUT` / `HOST_KILLED` / `HOST_SIGNAL` / `HOST_INCOMPLETE` 记并 `NOT_VERIFIED` 退出、不发布。远端 CI 失败是必填失败行。
 - **发布前硬门禁**：`loopx pr-review --check-result` 必须 `ok === true` 才允许发布（唯一裁决，不自行判定版式通过）。
 
 **目标态（ADR-0013 增补决策 2 / 4 的要求，尚未实现）**

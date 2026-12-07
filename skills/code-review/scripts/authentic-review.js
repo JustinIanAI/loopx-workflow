@@ -732,6 +732,7 @@ function parseArgs(argv) {
     else if (a === '--packet-file') o.packetFile = argv[++i];
     else if (a === '--job') o.jobFile = argv[++i];
     else if (a === '--force-recheck') o.forceRecheck = true;
+    else if (a === '--no-publish') o.noPublish = true;
     else if (a === '--help' || a === '-h') o.help = true;
     else if (/^--(model|reasoning-effort)(=|$)/.test(a)) {
       const eq = a.indexOf('=');
@@ -1133,13 +1134,38 @@ function projectRecordedGates(record, reviewedHead) {
   return Object.keys(out).length ? out : null;
 }
 
-function readReviewGateReceipt(repoRoot, reviewedHead) {
-  const file = path.join(repoRoot, '.loopx', 'state', 'gate-results.json');
-  try {
-    return projectRecordedGates(JSON.parse(fs.readFileSync(file, 'utf8')), reviewedHead);
-  } catch (_) {
-    return null;
+function gateResultsScopeName(scope) {
+  return String(scope || '').replace(/[^A-Za-z0-9._-]/g, '_');
+}
+
+function readReviewGateReceipt(repoRoot, reviewedHead, scope) {
+  const stateDir = path.join(repoRoot, '.loopx', 'state');
+  const scopeName = gateResultsScopeName(scope);
+  const ordered = [];
+  if (scopeName) ordered.push(path.join(stateDir, `gate-results-${scopeName}.json`));
+  let names = [];
+  try { names = fs.readdirSync(stateDir); } catch (_) { names = []; }
+  for (const name of names.filter(n => /^gate-results-.+\.json$/.test(n)).sort()) {
+    const full = path.join(stateDir, name);
+    if (!ordered.includes(full)) ordered.push(full);
   }
+  ordered.push(path.join(stateDir, 'gate-results.json'));
+  const matches = [];
+  for (const file of ordered) {
+    let record = null;
+    try { record = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { record = null; }
+    const projected = projectRecordedGates(record, reviewedHead);
+    if (projected) matches.push({ file, projected });
+  }
+  if (!matches.length) return null;
+  if (scopeName) {
+    const preferredPath = path.join(stateDir, `gate-results-${scopeName}.json`);
+    const preferred = matches.find(m => m.file === preferredPath);
+    if (preferred) return preferred.projected;
+  }
+  const signatures = new Set(matches.map(m => JSON.stringify(m.projected)));
+  if (signatures.size > 1) return null;
+  return matches[0].projected;
 }
 
 function incompleteHostObservation(autoEvidence) {
@@ -1151,9 +1177,10 @@ function incompleteHostObservation(autoEvidence) {
 function refuseIncompleteHostObservation(autoEvidence, repoRoot, pr, headOid) {
   const hit = incompleteHostObservation(autoEvidence);
   if (!hit) return;
+  const errorClass = hit.host_observation_error_class || 'HOST_INCOMPLETE';
   appendPipelineLog(repoRoot, pr,
-    `stage=evidence event=failed error_class=ETIMEDOUT detail="${String(hit.command_or_check || '').replace(/"/g, "'")} @ ${headOid}" retryable=false`);
-  console.error(`[NOT_VERIFIED] 主机观测未完成，拒绝发布：${hit.command_or_check} @ ${headOid}`);
+    `stage=evidence event=failed error_class=${errorClass} detail="${String(hit.command_or_check || '').replace(/"/g, "'")} @ ${headOid}" retryable=false`);
+  console.error(`[NOT_VERIFIED] 主机观测未完成 (${errorClass})，拒绝发布：${hit.command_or_check} @ ${headOid}`);
   process.exit(1);
 }
 
@@ -2468,9 +2495,9 @@ async function main() {
   let validation = [];
   if (process.env.REVIEW_EVIDENCE_VALIDATION !== '0') {
     try {
-      const projected = readReviewGateReceipt(repoRoot, headOid);
+      const projected = readReviewGateReceipt(repoRoot, headOid, o.feature);
       if (projected) {
-        validation = buildValidationMatrix(projected, { headOid, remoteChecks, unverified: true });
+        validation = buildValidationMatrix(projected, { headOid, remoteChecks, unverified: true, receiptBound: true });
         console.log(`[i] 四门禁投影自同一 head 的 gate-results（${headOid.slice(0, 10)}），审查不重跑 npm test。`);
       } else {
         console.warn(`[WARN] 没有与审查目标 headRefOid (${headOid}) 一致的 gate-results；四门禁行标 unverified，不在审查 worker 重跑 npm test。`);
@@ -2891,6 +2918,14 @@ async function main() {
     console.log('[✓] 原生五段式格式/声明校验通过（动机/思路/具体改动/风险/评价 + English verdict + Reviewer 行 + declaration）。');
     // 发布：完整管线默认直接 gh pr comment（与改造前一致）；REVIEW_UPSERT_PUBLISH=1 时走 upsert
     jobPhase('publish');
+    if (o.noPublish) {
+      const reportPath = path.join(repoRoot, '.loopx', 'tmp', `local-review-${o.pr}.md`);
+      fs.mkdirSync(path.dirname(reportPath), { recursive: true });
+      fs.writeFileSync(reportPath, reviewBody);
+      console.log(`[LOCAL] verdict=${verdict}`);
+      console.log(`[LOCAL] 未发布到 GitHub，不计审查轮次。报告: ${reportPath}`);
+      process.exit(0);
+    }
     const useUpsert = process.env.REVIEW_UPSERT_PUBLISH === '1';
     const publishRes = publishReviewCommentUpsert({ repo: o.repo, pr: o.pr, headOid, body: reviewBody, useUpsert });
     persistReviewArtifact({
@@ -3004,4 +3039,5 @@ module.exports = {
   projectRecordedGates,
   readReviewGateReceipt,
   incompleteHostObservation,
+  refuseIncompleteHostObservation,
 };

@@ -175,8 +175,26 @@ function isolatedNodeTestEnv(baseEnv) {
   return out;
 }
 
+// 点名文件的预算与全量套件相同。短于套件的 120s 会把慢文件记成未完成观测。
+const NAMED_TEST_TIMEOUT_MS = 600000;
+
+function hostObservationErrorClass(res) {
+  if (!res) return 'HOST_INCOMPLETE';
+  const code = res.error_code || (res.error && res.error.code);
+  if (res.timed_out || code === 'ETIMEDOUT') return 'ETIMEDOUT';
+  if (res.signal === 'SIGKILL') return 'HOST_KILLED';
+  if (res.signal) return 'HOST_SIGNAL';
+  if (typeof res.status !== 'number') return 'HOST_INCOMPLETE';
+  return 'ETIMEDOUT';
+}
+
 function defaultRunNodeTest(relPath, cwd) {
-  return spawnSync(process.execPath, ['--test', relPath], { cwd, env: isolatedNodeTestEnv(process.env), encoding: 'utf8', timeout: 120000 });
+  return spawnSync(process.execPath, ['--test', relPath], {
+    cwd,
+    env: isolatedNodeTestEnv(process.env),
+    encoding: 'utf8',
+    timeout: NAMED_TEST_TIMEOUT_MS,
+  });
 }
 
 function resolveRepoTestPaths(candidate, repoRoot) {
@@ -240,6 +258,7 @@ function buildInvariantRow(caseId, label, candidate, opts = {}) {
     if (timedOut) {
       const failCmd = `node --test ${resolved.rel}`;
       const head = String(opts.headOid || 'unknown');
+      const errorClass = hostObservationErrorClass(res);
       return {
         case_id: caseId,
         invariant_or_case: label,
@@ -247,8 +266,9 @@ function buildInvariantRow(caseId, label, candidate, opts = {}) {
         status: 'unverified',
         result: `NOT_RUN: ${failCmd} @ ${head}`,
         required: true,
-        skip_or_failure_reason: `NOT_RUN: ${failCmd} did not finish at head ${head}`,
+        skip_or_failure_reason: `NOT_RUN: ${failCmd} did not finish at head ${head} (${errorClass})`,
         host_observation_incomplete: true,
+        host_observation_error_class: errorClass,
       };
     }
     const exitCode = res.status;
@@ -302,6 +322,7 @@ function buildValidationMatrix(gates, opts = {}) {
         result: outcome.detail,
         required: true,
         skip_or_failure_reason: 'not applicable: command passed',
+        ...(opts.receiptBound ? { receipt_bound: true } : {}),
       };
     }
     if (!outcome.ran) {
@@ -315,6 +336,7 @@ function buildValidationMatrix(gates, opts = {}) {
         result: gap,
         required: true,
         skip_or_failure_reason: gap,
+        ...(opts.receiptBound ? { receipt_bound: true } : {}),
       };
     }
     const exitCode = outcome.exitCode == null ? 1 : outcome.exitCode;
@@ -328,6 +350,7 @@ function buildValidationMatrix(gates, opts = {}) {
       required: true,
       skip_or_failure_reason: outcome.detail,
       failure_attribution: buildUnresolvedAttribution(cmd, exitCode, opts.headOid, labels[name]),
+      ...(opts.receiptBound ? { receipt_bound: true } : {}),
     };
   });
   const inv = isPlainObject(opts.invariantTests) ? opts.invariantTests : {};
@@ -374,8 +397,10 @@ function buildValidationMatrix(gates, opts = {}) {
       command_or_check: `gh pr checks (${rc.name || slug})`,
       status,
       result: `${rc.name || slug}: ${rc.state || rc.bucket || 'unknown'}`,
-      required: false,
-      skip_or_failure_reason: `diagnostic remote CI observation (${rc.state || rc.bucket || 'unknown'})`,
+      required: status === 'failed',
+      skip_or_failure_reason: status === 'failed'
+        ? `remote CI check failed (${rc.state || rc.bucket || 'unknown'})`
+        : `diagnostic remote CI observation (${rc.state || rc.bucket || 'unknown'})`,
     });
   }
   return rows;
@@ -428,11 +453,20 @@ function relaxUnprojectedGates(items) {
   const gateRows = items.filter(it => names.includes(it.case_id));
   if (!gateRows.length || gateRows.every(it => it.status === 'passed')) return;
   if (gateRows.some(it => it.status === 'failed')) return;
+  // 没有同一 head 收据时，NOT_RUN 仍是必填缺口。点名测试不能代替缺失的四门禁。
+  if (!gateRows.every(it => it.receipt_bound === true)) return;
+  const reason = 'NOT_RUN: same-head receipt recorded this gate as not run; a named test passed and no gate exited with a numeric failure';
   for (const it of gateRows) {
-    if (it.status !== 'passed') it.required = false;
+    if (it.status !== 'passed') {
+      it.required = false;
+      it.skip_or_failure_reason = reason;
+    }
   }
   const repo = items.find(it => it.case_id === 'repository_required_checks');
-  if (repo && repo.status !== 'passed') repo.required = false;
+  if (repo && repo.status !== 'passed') {
+    repo.required = false;
+    repo.skip_or_failure_reason = reason;
+  }
 }
 
 const OBJECT_FACT_FIELDS = new Set(['compatibility_assessment']);

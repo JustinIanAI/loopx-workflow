@@ -24,6 +24,7 @@ const {
   buildSkippedValidation,
   projectRecordedGates,
   readReviewGateReceipt,
+  refuseIncompleteHostObservation,
 } = require(path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-review.js'));
 const {
   buildEvidenceGraph,
@@ -268,5 +269,30 @@ describe('E. 四门禁收据只按被审 head 投影', () => {
       gates: [{ name: 'test', exit_code: 0, status: 'passed' }],
     }));
     assert.deepStrictEqual(readReviewGateReceipt(dir, repoHead), { test: 'PASSED' });
+    fs.writeFileSync(path.join(state, 'gate-results.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: 'd'.repeat(40),
+      gates: [{ name: 'test', exit_code: 1, status: 'failed' }],
+    }));
+    fs.writeFileSync(path.join(state, 'gate-results-status-next-readonly-goal.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: repoHead,
+      gates: [{ name: 'lint', exit_code: 0, status: 'passed' }],
+    }));
+    assert.deepStrictEqual(
+      readReviewGateReceipt(dir, repoHead, 'status-next-readonly-goal'),
+      { lint: 'PASSED' },
+    );
+  });
+
+  test('refuseIncompleteHostObservation 以非 0 退出且打印 NOT_VERIFIED 与错误类别', () => {
+    const r = spawnSync(process.execPath, ['-e', `
+      const { refuseIncompleteHostObservation } = require(${JSON.stringify(path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-review.js'))});
+      refuseIncompleteHostObservation({
+        validation_matrix: { items: [{ host_observation_incomplete: true, host_observation_error_class: 'HOST_KILLED', command_or_check: 'node --test x' }] },
+      }, ${JSON.stringify(PROJECT_ROOT)}, '0', 'abc');
+    `], { encoding: 'utf8' });
+    assert.notStrictEqual(r.status, 0);
+    assert.match(r.stderr, /\[NOT_VERIFIED\].*HOST_KILLED/);
   });
 });
