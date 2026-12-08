@@ -721,6 +721,7 @@ function parseArgs(argv) {
     else if (a === '--pr') o.pr = argv[++i];
     else if (a === '--repo') o.repo = argv[++i];
     else if (a === '--feature') o.feature = argv[++i];
+    else if (a === '--goal-id') o.goalId = argv[++i];
     else if (a === '--issue-body-file') o.issueBodyFile = argv[++i];
     else if (a === '--impact') o.impact = argv[++i];
     else if (a === '--gate-results') o.gateResultsFile = argv[++i];
@@ -732,6 +733,7 @@ function parseArgs(argv) {
     else if (a === '--packet-file') o.packetFile = argv[++i];
     else if (a === '--job') o.jobFile = argv[++i];
     else if (a === '--force-recheck') o.forceRecheck = true;
+    else if (a === '--no-publish') o.noPublish = true;
     else if (a === '--help' || a === '-h') o.help = true;
     else if (/^--(model|reasoning-effort)(=|$)/.test(a)) {
       const eq = a.indexOf('=');
@@ -1112,8 +1114,81 @@ function isolatedGateEnv(baseEnv = process.env, opts = {}) {
   return clean;
 }
 
-// 复用 `loopx-flow check` 刚跑出的四大门禁实测，但只在记录里的 head 与当前 HEAD
-// 完全一致时才采信；否则回落到现场实测，宁可慢也不拿旧结果冒充新提交。
+// 复用 `loopx-flow check` 刚跑出的四大门禁实测，但只在记录里的 head 与被审
+// headRefOid 完全一致时才采信；否则整体返回 null，由调用方标 unverified，
+// 不拿旧结果冒充新提交，也不在审查 worker 重跑全量套件。
+function projectRecordedGates(record, reviewedHead) {
+  if (!record || typeof record !== 'object') return null;
+  if (record.schema_version !== 'loopx_flow_gate_results_v0') return null;
+  if (record.ok === false) return null;
+  const head = String(record.head || '').trim().toLowerCase();
+  const target = String(reviewedHead || '').trim().toLowerCase();
+  if (!head || !target || head !== target) return null;
+  const out = {};
+  for (const g of record.gates || []) {
+    if (!g || typeof g.name !== 'string' || !g.name) continue;
+    if (g.status === 'passed' && g.exit_code === 0) out[g.name] = 'PASSED';
+    else if (g.status === 'failed' && typeof g.exit_code === 'number' && Number.isFinite(g.exit_code)) {
+      out[g.name] = `FAILED (exit ${g.exit_code})`;
+    } else {
+      out[g.name] = 'NOT_RUN';
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function gateResultsScopeName(scope) {
+  return String(scope || '').replace(/[^A-Za-z0-9._-]/g, '_');
+}
+
+function readReviewGateReceipt(repoRoot, reviewedHead, scope) {
+  const stateDir = path.join(repoRoot, '.loopx', 'state');
+  const scopeName = gateResultsScopeName(scope);
+  const ordered = [];
+  if (scopeName) ordered.push(path.join(stateDir, `gate-results-${scopeName}.json`));
+  let names = [];
+  try { names = fs.readdirSync(stateDir); } catch (_) { names = []; }
+  for (const name of names.filter(n => /^gate-results-.+\.json$/.test(n)).sort()) {
+    const full = path.join(stateDir, name);
+    if (!ordered.includes(full)) ordered.push(full);
+  }
+  ordered.push(path.join(stateDir, 'gate-results.json'));
+  const matches = [];
+  for (const file of ordered) {
+    let record = null;
+    try { record = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { record = null; }
+    const projected = projectRecordedGates(record, reviewedHead);
+    if (projected) matches.push({ file, projected });
+  }
+  if (!matches.length) return null;
+  const projectionSignature = (p) =>
+    JSON.stringify(Object.keys(p).sort().map(k => [k, p[k]]));
+  const signatures = new Set(matches.map(m => projectionSignature(m.projected)));
+  if (signatures.size > 1) return null;
+  if (scopeName) {
+    const preferredPath = path.join(stateDir, `gate-results-${scopeName}.json`);
+    const preferred = matches.find(m => m.file === preferredPath);
+    if (preferred) return preferred.projected;
+  }
+  return matches[0].projected;
+}
+
+function incompleteHostObservation(autoEvidence) {
+  const items = autoEvidence && autoEvidence.validation_matrix && autoEvidence.validation_matrix.items;
+  if (!Array.isArray(items)) return null;
+  return items.find(it => it && it.host_observation_incomplete) || null;
+}
+
+function refuseIncompleteHostObservation(autoEvidence, repoRoot, pr, headOid) {
+  const hit = incompleteHostObservation(autoEvidence);
+  if (!hit) return;
+  const errorClass = hit.host_observation_error_class || 'HOST_INCOMPLETE';
+  appendPipelineLog(repoRoot, pr,
+    `stage=evidence event=failed error_class=${errorClass} detail="${String(hit.command_or_check || '').replace(/"/g, "'")} @ ${headOid}" retryable=false`);
+  console.error(`[NOT_VERIFIED] 主机观测未完成 (${errorClass})，拒绝发布：${hit.command_or_check} @ ${headOid}`);
+  process.exit(1);
+}
+
 function recordedGates(file, repoRoot) {
   try {
     const d = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -1155,12 +1230,10 @@ function localGateAnchor(repoRoot, headOid) {
   return { match: Boolean(localHead && target && localHead === target), localHead, headOid: target };
 }
 
-// 跳过本地门禁时的 validation 行。
-// 必须显式传 unverified:true：builder 只在拿到该开关时写 unverified/NOT_RUN，
-// 否则 parseGateOutcome(undefined) 落入 failed 分支并伪造 exit_code=1，
-// 把「没跑」谎报成「跑了但失败」——与 REQ-REVIEW-2 的承诺相反。
+// 跳过本地门禁时的 validation 行。空 gates 经 parseGateOutcome 落成 ran=false，
+// 写 unverified/NOT_RUN 而不是 failed，避免把「没跑」谎报成「跑了但失败」。
 function buildSkippedValidation(headOid, remoteChecks) {
-  return buildValidationMatrix({}, { headOid, remoteChecks, unverified: true });
+  return buildValidationMatrix({}, { headOid, remoteChecks });
 }
 
 // ---------------------------------------------------------------------------
@@ -2398,7 +2471,21 @@ async function main() {
 
   let diff;
   try {
-    diff = prDiff(o.repo, o.pr);
+    if (o.diffFile) {
+      if (!fs.existsSync(o.diffFile)) {
+        console.error(`[BLOCKED] --diff-file 不存在或不可读: ${o.diffFile}`);
+        process.exit(1);
+      }
+      const localHead = sh('git', ['-C', repoRoot, 'rev-parse', 'HEAD']).stdout.trim();
+      if (!localHead || localHead.toLowerCase() !== String(headOid).toLowerCase()) {
+        console.error(`[BLOCKED] --diff-file 要求本地 HEAD 与被审 head 一致（local=${localHead || '-'} reviewed=${headOid}）`);
+        process.exit(1);
+      }
+      diff = fs.readFileSync(o.diffFile, 'utf8');
+      console.log(`[i] 审查 diff 使用本地文件，不读取 GitHub PR diff: ${o.diffFile}`);
+    } else {
+      diff = prDiff(o.repo, o.pr);
+    }
   } catch (e) {
     console.error(`[BLOCKED] ${e.message}`);
     process.exit(1);
@@ -2423,21 +2510,22 @@ async function main() {
     'evidence-output.md': String(evidenceText || ''),
     'remote-checks.txt': remoteChecksText,
   });
-  // 精确 head 锚定只解析一次，供「四门禁是否实测」与「evidence graph 是否允许执行仓库测试」共用。
-  // 两处必须同一个事实：本地检出不是被审查的提交时，任何在本地跑出来的 passed 都不是它的证据。
+  // 四门禁不在审查 worker 里重跑。只投影同一被审 head 的 check 收据。
+  // node --test 仍看本地检出是否就是被审提交：对不上就不执行。
   const headAnchor = localGateAnchor(repoRoot, headOid);
   let validation = [];
   if (process.env.REVIEW_EVIDENCE_VALIDATION !== '0') {
     try {
-      const anchor = headAnchor;
-      if (anchor.match) {
-        validation = buildValidationMatrix(gates(), { headOid, remoteChecks });
+      const projected = readReviewGateReceipt(repoRoot, headOid, o.feature || o.goalId);
+      if (projected) {
+        validation = buildValidationMatrix(projected, { headOid, remoteChecks, receiptBound: true });
+        console.log(`[i] 四门禁投影自同一 head 的 gate-results（${headOid.slice(0, 10)}），审查不重跑 npm test。`);
       } else {
-        console.warn(`[WARN] 本地 HEAD (${anchor.localHead || 'unknown'}) != 审查目标 headRefOid (${anchor.headOid || 'unknown'})；跳过本地四门禁实测，仅保留远端 CI 证据，本地门禁行标 unverified（宁缺毋假）。`);
+        console.warn(`[WARN] 没有与审查目标 headRefOid (${headOid}) 一致的 gate-results；四门禁行标 unverified，不在审查 worker 重跑 npm test。`);
         validation = buildSkippedValidation(headOid, remoteChecks);
       }
     } catch (e) {
-      console.warn(`[WARN] 四门禁实测/validation 构建失败：${e && e.message ? e.message : e}；validation 行标 unverified。`);
+      console.warn(`[WARN] 四门禁收据投影失败：${e && e.message ? e.message : e}；validation 行标 unverified。`);
       validation = [];
     }
   }
@@ -2583,6 +2671,7 @@ async function main() {
     repoRoot,
     headAnchored: headAnchor.match,
   });
+  refuseIncompleteHostObservation(autoEvidence, repoRoot, o.pr, headOid);
 
   // ADR-0013 阶段 2（两阶段解耦）：当模型阶段 1 主观 verdict=APPROVE 但仍有未对齐的判断类证据行时，
   // 基于阶段 1 评审报告 + 文件清单做轻量定向结构化抽取（不传全量 diff），再由主机重跑 buildEvidenceGraph。
@@ -2680,6 +2769,7 @@ async function main() {
         // 也不得被判 passed（否则等于在他版代码上取证，#74/#103 的 P1 会复活）。
         headAnchored: headAnchor.match,
       });
+      refuseIncompleteHostObservation(autoEvidence, repoRoot, o.pr, headOid);
     }
   }
 
@@ -2848,6 +2938,14 @@ async function main() {
     }
     console.log('[✓] 原生五段式格式/声明校验通过（动机/思路/具体改动/风险/评价 + English verdict + Reviewer 行 + declaration）。');
     // 发布：完整管线默认直接 gh pr comment（与改造前一致）；REVIEW_UPSERT_PUBLISH=1 时走 upsert
+    if (o.noPublish) {
+      const reportPath = path.join(repoRoot, '.loopx', 'tmp', `local-review-${o.pr}-${String(headOid).slice(0, 10)}.md`);
+      fs.mkdirSync(path.dirname(reportPath), { recursive: true });
+      fs.writeFileSync(reportPath, reviewBody);
+      console.log(`[LOCAL] verdict=${verdict}`);
+      console.log(`[LOCAL] 未发布到 GitHub，不计审查轮次。报告: ${reportPath}`);
+      process.exit(0);
+    }
     jobPhase('publish');
     const useUpsert = process.env.REVIEW_UPSERT_PUBLISH === '1';
     const publishRes = publishReviewCommentUpsert({ repo: o.repo, pr: o.pr, headOid, body: reviewBody, useUpsert });
@@ -2959,4 +3057,8 @@ module.exports = {
   STAGE_STATE_SCHEMA,
   MAX_STAGE_ATTEMPTS,
   localGateAnchor,
+  projectRecordedGates,
+  readReviewGateReceipt,
+  incompleteHostObservation,
+  refuseIncompleteHostObservation,
 };

@@ -22,6 +22,9 @@ const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const {
   localGateAnchor,
   buildSkippedValidation,
+  projectRecordedGates,
+  readReviewGateReceipt,
+  refuseIncompleteHostObservation,
 } = require(path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-review.js'));
 const {
   buildEvidenceGraph,
@@ -166,8 +169,9 @@ describe('C. 跳过本地门禁时的 validation 行（#74 评审 P0）', () => 
     assert.strictEqual(gateRows.length, 4, '四个门禁行必须都在（缺行等于隐瞒「未运行」这一事实）');
     for (const row of gateRows) {
       assert.strictEqual(row.status, 'unverified', `${row.case_id} 未运行时必须 unverified`);
-      assert.strictEqual(row.result, 'NOT_RUN');
+      assert.match(row.result, new RegExp(`NOT_RUN: npm run ${row.case_id} @ ${headOid}`));
       assert.strictEqual(row.exit_code, undefined, `${row.case_id} 未运行不得携带 exit_code`);
+      assert.strictEqual(row.failure_attribution, undefined);
     }
   });
 });
@@ -219,5 +223,123 @@ describe('D. evidence graph 的精确 head 守卫（#74 评审 P1）', () => {
     const { row, executed } = runWith(true);
     assert.strictEqual(executed, 1, '锚定一致时必须真的执行');
     assert.strictEqual(row.status, 'passed');
+  });
+});
+
+describe('E. 四门禁收据只按被审 head 投影', () => {
+  const head = 'a'.repeat(40);
+  const receipt = {
+    schema_version: 'loopx_flow_gate_results_v0',
+    head,
+    gates: [
+      { name: 'typecheck', exit_code: 0, status: 'passed' },
+      { name: 'lint', exit_code: 0, status: 'passed' },
+      { name: 'build', exit_code: 0, status: 'passed' },
+      { name: 'test', exit_code: 0, status: 'passed' },
+    ],
+  };
+
+  test('同一 head 的收据投影为 PASSED', () => {
+    const projected = projectRecordedGates(receipt, head.toUpperCase());
+    assert.deepStrictEqual(projected, {
+      typecheck: 'PASSED',
+      lint: 'PASSED',
+      build: 'PASSED',
+      test: 'PASSED',
+    });
+  });
+
+  test('错 head 的收据不得投影', () => {
+    assert.strictEqual(projectRecordedGates(receipt, 'b'.repeat(40)), null);
+  });
+
+  test('缺少 schema_version 或 ok=false 的收据不得投影', () => {
+    const { schema_version, ...withoutSchema } = receipt;
+    assert.strictEqual(projectRecordedGates(withoutSchema, head), null);
+    assert.strictEqual(projectRecordedGates({ ...receipt, ok: false }, head), null);
+  });
+
+  test('readReviewGateReceipt 只接受仓库内同一 head 的 gate-results.json', (t) => {
+    const { dir, head: repoHead } = makeTempGitRepo(t);
+    const state = path.join(dir, '.loopx', 'state');
+    fs.mkdirSync(state, { recursive: true });
+    fs.writeFileSync(path.join(state, 'gate-results.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: 'c'.repeat(40),
+      gates: [{ name: 'test', exit_code: 0, status: 'passed' }],
+    }));
+    assert.strictEqual(readReviewGateReceipt(dir, repoHead), null);
+    fs.writeFileSync(path.join(state, 'gate-results.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: repoHead,
+      gates: [{ name: 'test', exit_code: 0, status: 'passed' }],
+    }));
+    assert.deepStrictEqual(readReviewGateReceipt(dir, repoHead), { test: 'PASSED' });
+    fs.writeFileSync(path.join(state, 'gate-results.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: 'd'.repeat(40),
+      gates: [{ name: 'test', exit_code: 1, status: 'failed' }],
+    }));
+    fs.writeFileSync(path.join(state, 'gate-results-status-next-readonly-goal.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: repoHead,
+      gates: [{ name: 'lint', exit_code: 0, status: 'passed' }],
+    }));
+    assert.deepStrictEqual(
+      readReviewGateReceipt(dir, repoHead, 'status-next-readonly-goal'),
+      { lint: 'PASSED' },
+    );
+  });
+
+  test('refuseIncompleteHostObservation 以非 0 退出且打印 NOT_VERIFIED 与错误类别', () => {
+    const r = spawnSync(process.execPath, ['-e', `
+      const { refuseIncompleteHostObservation } = require(${JSON.stringify(path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-review.js'))});
+      refuseIncompleteHostObservation({
+        validation_matrix: { items: [{ host_observation_incomplete: true, host_observation_error_class: 'HOST_KILLED', command_or_check: 'node --test x' }] },
+      }, ${JSON.stringify(PROJECT_ROOT)}, '0', 'abc');
+    `], { encoding: 'utf8' });
+    assert.notStrictEqual(r.status, 0);
+    assert.match(r.stderr, /\[NOT_VERIFIED\].*HOST_KILLED/);
+  });
+
+  test('同一 head 的 scoped 与全局收据投影不一致时整体拒绝', (t) => {
+    const { dir, head: repoHead } = makeTempGitRepo(t);
+    const state = path.join(dir, '.loopx', 'state');
+    fs.mkdirSync(state, { recursive: true });
+    fs.writeFileSync(path.join(state, 'gate-results-scope-a.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: repoHead,
+      gates: [{ name: 'test', exit_code: 1, status: 'failed' }],
+    }));
+    fs.writeFileSync(path.join(state, 'gate-results.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: repoHead,
+      gates: [{ name: 'test', exit_code: 0, status: 'passed' }],
+    }));
+    assert.strictEqual(readReviewGateReceipt(dir, repoHead, 'scope-a'), null);
+  });
+
+  test('同一 head 的多份收据 gate 顺序不同不视为冲突', (t) => {
+    const { dir, head: repoHead } = makeTempGitRepo(t);
+    const state = path.join(dir, '.loopx', 'state');
+    fs.mkdirSync(state, { recursive: true });
+    const gatesA = [
+      { name: 'typecheck', exit_code: 0, status: 'passed' },
+      { name: 'lint', exit_code: 0, status: 'passed' },
+    ];
+    fs.writeFileSync(path.join(state, 'gate-results-scope-b.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: repoHead,
+      gates: gatesA,
+    }));
+    fs.writeFileSync(path.join(state, 'gate-results.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: repoHead,
+      gates: [...gatesA].reverse(),
+    }));
+    assert.deepStrictEqual(
+      readReviewGateReceipt(dir, repoHead, 'scope-b'),
+      { typecheck: 'PASSED', lint: 'PASSED' },
+    );
   });
 });
