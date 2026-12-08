@@ -1702,7 +1702,7 @@ function buildNativePrompt({ pr, headOid, branch, motivation, reviewTemplate, re
     '结构如下：你必须按上方「评审范围 evidence」逐项填写全部 required_evidence_ids（已独立核实且无缺口的项写 `"status": "verified"` 并填全全部必填字段与嵌套对象；非适用项可直接写 `{"status": "not_applicable", "verdict": "not_applicable", "reason": "<具体事实依据>"}`；若个别判断项本轮未写全，主机将在阶段 2 基于你的报告做轻量结构化对齐）。若代码确无阻塞缺陷且所有必填证据均已核实（包括 `validation_matrix.changed_invariant_positive` 与 `material_negative_or_failure` 的真实 `tests/*.test.js` 路径，以及 `symbol_map` 的 2-5 个精确 diff 符号），请输出 `verdict: "APPROVE"`；存在阻塞缺陷时输出 `REQUEST_CHANGES`。其中 `evidence.problem_context` 必须提供 `affected_caller_or_operator`、`before_after_scenario`、`observable_outcome`、`non_goals`、`outcome_impact`（含 `user_experience.visual_review`）和 `spec_basis` 并写入「动机」段；`verdict` 为 `justified_increment` 时还必须提供 `remaining_gap` 并写入同一段：',
     '```json',
     JSON.stringify({
-      review_body: 'Markdown 字符串：首行必须是 `Reviewer: model_agent · model=<model> · provider=<provider> · declaration=<declaration_source> · head=<headOid>`（declaration_source 默认 self_reported）；随后依次出现五个二级标题（动机 / 改动思路 / 具体改动 / 对主干的风险 / 我的整体评价），各章达到字数下限；「具体改动」下必须含 `### 关键代码讲解`；正文内须含精确 head oid；结尾须有一行 `English verdict: APPROVE` 或 `English verdict: REQUEST_CHANGES`。',
+      review_body: 'Markdown 字符串：首行必须是 `Reviewer: model_agent · model=<model> · provider=<provider> · source=<declaration_source>`（declaration_source 默认 self_reported；runtime_reported 时附加 ` · reasoning_effort=<effort>`；禁止在 Reviewer 行拼接未知键）；随后依次出现五个二级标题（动机 / 改动思路 / 具体改动 / 对主干的风险 / 我的整体评价），各章达到字数下限；「具体改动」下必须含 `### 关键代码讲解`；正文内须含精确 head oid；结尾须有一行 `English verdict: APPROVE` 或 `English verdict: REQUEST_CHANGES`。',
       verdict: 'APPROVE 或 REQUEST_CHANGES（大写，须与 review_body 中的 English verdict 完全一致）',
       findings: [{ file: '路径', line: '整数或 null', severity: 'P0|P1|P2|P3|blocker|major|minor|advisory', summary: '...', repro: '可选复现步骤' }],
       reviewer: { actor_kind: 'model_agent', declaration_source: 'self_reported', declared_model: '如 gemini-3.8-flash-tiered', declared_provider: '如 google' },
@@ -1999,11 +1999,12 @@ function normalizeFindings(findings) {
 }
 
 // 把模型产出的 review_body 规整为原生可校验形态（最小结构胶水，不改写五段内容）：
-//  - 保证恰好一行 Reviewer: 行（含 model_agent / model / provider / declaration / head 令牌）。
+//  - 保证恰好一行 Reviewer: 行，严格符合 LoopX 2.3/2.4 parse_model_reviewer_line 契约
+//    （仅允许 model / provider / source / reasoning_effort 四个键，禁止拼接 head= 等未知键）。
 //    注意：真实评审包的 reviewer_execution 即使为 unavailable 也会触发原生运行时声明校验，
-//    Reviewer 行必须显式发布 declaration=<source>，否则 check-result 报 runtime_basis_not_published。
+//    Reviewer 行必须显式发布 source=<declaration_source>，否则 check-result 报 runtime_basis_not_published。
 //  - 保证恰好一行 English verdict:
-//  - 保证精确 head oid 出现在可见文本
+//  - 保证精确 head oid 出现在可见文本（独立于 Reviewer 行）
 //  - 把原生 motivation 原样发布进「动机」段（满足 native problem_context 发布校验）
 const AUTHOR_OWNED_REVIEW_TITLES = {
   APPROVE: 'Approval conclusion (author-owned PR; GitHub blocks formal self-approval)',
@@ -2016,7 +2017,7 @@ function finalizeReviewBody(body, { headOid, verdict, reviewer, motivation, prob
   const provider = String((reviewer && reviewer.declared_provider) || 'openai').replace(/[\/:@]/g, '-');
   const declSrc = reviewer && reviewer.declaration_source === 'runtime_reported' ? 'runtime_reported' : 'self_reported';
   const effort = declSrc === 'runtime_reported'
-    ? ` · effort=${String((reviewer && reviewer.declared_reasoning_effort) || 'effort_unavailable').replace(/[\/:@]/g, '-')}`
+    ? ` · reasoning_effort=${String((reviewer && reviewer.declared_reasoning_effort) || 'effort_unavailable').replace(/[\/:@]/g, '-')}`
     : '';
 
   // 去除模型可能已写的 Reviewer / English verdict 行，统一由脚本注入，确保唯一且合规
@@ -2028,7 +2029,13 @@ function finalizeReviewBody(body, { headOid, verdict, reviewer, motivation, prob
   }).join('\n').trim();
   text = text.replace(/^#\s+(动机|改动思路|具体改动|对主干的风险|我的整体评价)\s*$/gm, '## $1');
 
-  const reviewerLine = `Reviewer: model_agent · model=${modelName} · provider=${provider} · declaration=${declSrc}${effort} · head=${headOid}`;
+  const reviewerLine = `Reviewer: model_agent · model=${modelName} · provider=${provider} · source=${declSrc}${effort}`;
+  if (headOid) {
+    // 精确 head 必须是一条独立可检索的行：模型常在正文里顺手写 oid，按「全文是否
+    // 含 oid」判断会漏掉标签（review P3）。先归一化已有标签，再前置唯一一条。
+    text = text.split('\n').filter((line) => !/^\**\s*reviewed head\s*\**\s*:/i.test(line.trim())).join('\n').trim();
+    text = `Reviewed head: ${headOid}\n\n${text}`;
+  }
 
   // 在「动机」段内原样发布原生 motivation（满足 native problem_context 发布校验）
   if (motivation && motivation.trim() && !text.includes(motivation.trim().slice(0, 40))) {

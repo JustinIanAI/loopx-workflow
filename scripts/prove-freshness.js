@@ -55,7 +55,10 @@
  *                  `scope_manifest`, a manifest that disagrees with a resolvable
  *                  `bound_head`, a `contract_revision` that does not match the
  *                  `04-contract.md` in `HEAD`, a recorded `scope_fingerprint` that
- *                  does not match its own manifest, or an incomplete repository.
+ *                  does not match its own manifest, an incomplete repository, or
+ *                  a VerifyTree leaf verdict that is not certifiable
+ *                  (`overall_status` not `passed`, `failed`/`unavailable` leaf,
+ *                  ungrounded `not_applicable`, missing `steps[]`/leaf status).
  *                  Never reported fresh.
  *
  * The two gates this command complements (D2, `tests/unit/verification-harness.test.js`):
@@ -95,7 +98,7 @@ const HELP_TEXT = [
   'Exit codes:',
   '  0  fresh          the committed Proof still describes HEAD and the working tree is clean',
   '  1  stale/dirty    the source scope drifted, or source/Proof/contract files have uncommitted edits; commit and regenerate/commit the Proof',
-  '  2  indeterminate  missing/malformed committed Proof binding (fail-closed)',
+  '  2  indeterminate  missing/malformed committed Proof binding, or a leaf verdict that is not certifiable (failed/unavailable/partial, ungrounded not_applicable, missing steps[]/overall_status) — fail-closed',
 ].join('\n');
 
 const EXIT_FRESH = 0;
@@ -388,6 +391,16 @@ function evaluate(root, feature) {
     return { exitCode: fail('unable to recompute the current HEAD source-scope fingerprint.') };
   }
 
+  // VerifyTree L1 read-only leaf-evidence verdict check (LoopX remains sole state
+  // control plane; this gate only inspects committed Proof JSON in HEAD):
+  // A Proof whose hashes match HEAD must still fail closed when any required
+  // leaf failed, is unavailable (`verified_unreachable` / `partial`), or marks
+  // `not_applicable` without an explicit condition/reason.
+  const leafVerdict = validateProofLeafVerdict(proof);
+  if (!leafVerdict.ok) {
+    return { exitCode: fail(leafVerdict.error) };
+  }
+
   if (currentFingerprint === recordedFingerprint) {
     const headLabel = recorded.resolvedHead
       ? `bound_head=${recordedHead} (resolved)`
@@ -407,6 +420,86 @@ function evaluate(root, feature) {
     note: null,
   });
   return { exitCode: EXIT_STALE };
+}
+
+const PROOF_LEAF_STATUSES = new Set([
+  'passed',
+  'failed',
+  'verified_unreachable',
+  'unavailable',
+  'not_applicable',
+]);
+
+function validateProofLeafVerdict(proof) {
+  // A Proof that omits `steps`/`overall_status` is indistinguishable from a
+  // healthy one unless absence itself is rejected: the Proof directory is not
+  // part of `scope_fingerprint`, so deleting those fields used to keep
+  // `[FRESH]` (review P1). Absence and unknown leaf statuses fail closed.
+  const steps = Array.isArray(proof.steps) ? proof.steps : null;
+  if (!steps || steps.length === 0) {
+    return {
+      ok: false,
+      error: 'VerifyTree leaf status=invalid: committed Proof has no steps[] leaves; a Proof without leaf evidence cannot be certified [FRESH].',
+    };
+  }
+  {
+    const unknownSteps = steps
+      .filter((s) => !s || typeof s.status !== 'string' || !PROOF_LEAF_STATUSES.has(s.status.trim()))
+      .map((s) => (s && (s.id || s.name)) || '(unnamed)');
+    if (unknownSteps.length > 0) {
+      return {
+        ok: false,
+        error: `VerifyTree leaf status=invalid: committed Proof has step(s) without a recognized status [${unknownSteps.join(', ')}]; expected one of ${[...PROOF_LEAF_STATUSES].join('/')}.`,
+      };
+    }
+    const failedSteps = steps
+      .filter((s) => s.status.trim() === 'failed')
+      .map((s) => s.id || s.name || '(unnamed)');
+    if (failedSteps.length > 0) {
+      return {
+        ok: false,
+        error: `VerifyTree leaf status=failed: committed Proof has failing step(s) [${failedSteps.join(', ')}] and cannot be certified [FRESH].`,
+      };
+    }
+    const unavailableSteps = steps
+      .filter((s) => s.status.trim() === 'verified_unreachable' || s.status.trim() === 'unavailable')
+      .map((s) => s.id || s.name || '(unnamed)');
+    if (unavailableSteps.length > 0) {
+      return {
+        ok: false,
+        error: `VerifyTree leaf status=unavailable: committed Proof has unreachable/unavailable step(s) [${unavailableSteps.join(', ')}] and cannot be certified [FRESH].`,
+      };
+    }
+    const ungroundedNA = steps
+      .filter((s) => s.status.trim() === 'not_applicable' && !(typeof s.reason === 'string' && s.reason.trim()) && !(typeof s.condition === 'string' && s.condition.trim()))
+      .map((s) => s.id || s.name || '(unnamed)');
+    if (ungroundedNA.length > 0) {
+      return {
+        ok: false,
+        error: `VerifyTree leaf status=not_applicable without explicit reason/condition: [${ungroundedNA.join(', ')}].`,
+      };
+    }
+  }
+  const st = typeof proof.overall_status === 'string' ? proof.overall_status.trim() : '';
+  if (st === 'failed') {
+    return {
+      ok: false,
+      error: 'VerifyTree leaf status=failed: committed Proof overall_status is "failed" and cannot be certified [FRESH].',
+    };
+  }
+  if (st === 'partial') {
+    return {
+      ok: false,
+      error: 'VerifyTree leaf status=unavailable: committed Proof overall_status is "partial" (incomplete evidence) and cannot be certified [FRESH].',
+    };
+  }
+  if (st !== 'passed') {
+    return {
+      ok: false,
+      error: `VerifyTree leaf status=invalid: committed Proof overall_status=${JSON.stringify(proof.overall_status)} (expected "passed").`,
+    };
+  }
+  return { ok: true };
 }
 
 function main() {

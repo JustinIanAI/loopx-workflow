@@ -338,8 +338,10 @@ describe('S2b native review_template drives the prompt (LoopX packet)', () => {
     assert.strictEqual(reviewerLines, 1, `expected exactly 1 Reviewer line, got ${reviewerLines}`);
     const verdictLines = (r.out.match(/^English verdict:/gm) || []).length;
     assert.strictEqual(verdictLines, 1, `expected exactly 1 English verdict line, got ${verdictLines}`);
-    // 真实评审包 reviewer_execution=unavailable -> 必须如实声明 self_reported，并发布 token
-    assert.match(r.out, /Reviewer: model_agent .*declaration=self_reported/);
+    // 真实评审包 reviewer_execution=unavailable -> 必须如实声明 self_reported，并严格符合 LoopX 2.3/2.4 键值契约
+    assert.match(r.out, /Reviewer: model_agent · model=[^\n·]+ · provider=[^\n·]+ · source=self_reported$/m);
+    assert.doesNotMatch(r.out, /^Reviewer:.*\b(declaration|head|effort)=/m);
+    assert.match(r.out, new RegExp(HEAD));
     const calls = fs.readFileSync(sbx.logs, 'utf8');
     assert.match(calls, /RESULT_DECLARATION_SELF_REPORTED/);
   });

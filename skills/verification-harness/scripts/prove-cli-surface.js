@@ -22,6 +22,7 @@ const {
   createRunDir,
   resolveLoopxExecutable,
 } = require('../../../lib/paths');
+const { ANCHOR } = require('../../../lib/capability-probe');
 
 const HELP_TEXT = [
   'Usage: node skills/verification-harness/scripts/prove-cli-surface.js --output-dir <dir> [--feature <name>]',
@@ -1019,16 +1020,16 @@ function assertCondition(cond, message) {
 }
 
 // Classify real `loopx` readiness for the managed-todo canary into three
-// disjoint states: `ready` (2.3.x), `absent` (no executable, or the version
-// probe failed), and `unsupported_version` (present but not 2.3.x). The latter
-// two are both `verified_unreachable` and must never be reported as covered.
+// disjoint states: `ready` (2.3.x or 2.4.x), `absent` (no executable, or the
+// version probe failed), and `unsupported_version` (present but not 2.3.x/2.4.x).
+// The latter two are both `verified_unreachable` and must never be reported as covered.
 function classifyLoopx23(readiness) {
   const { resolvedOk, resolvedError, probeStatus, versionOut } = readiness;
   if (!resolvedOk) {
     return {
       ready: false,
       state: 'absent',
-      reason: `loopx binary absent: no executable loopx 2.3.x on PATH (${resolvedError || 'no loopx executable found'})`,
+      reason: `loopx binary absent: no executable loopx 2.3.x/2.4.x on PATH (${resolvedError || 'no loopx executable found'})`,
     };
   }
   if (probeStatus !== 0) {
@@ -1038,13 +1039,16 @@ function classifyLoopx23(readiness) {
       reason: `loopx binary present but --version probe failed (exit=${probeStatus}): ${versionOut || 'no output'}`,
     };
   }
-  if (/^loopx\s+2\.3\.\d+/.test(versionOut)) {
+  const detected = /^loopx\s+(\d+\.\d+\.\d+)/.exec(versionOut);
+  // 单一事实源：Prove 的 ready 判定必须与 doctor 第 3 层「已验证兼容集合」一致，
+  // 否则 2.4.0/2.4.1 会在 Prove 侧静默 ready、在 doctor 侧判未验证（review P3）。
+  if (detected && ANCHOR.compatible.includes(detected[1])) {
     return { ready: true, state: 'ready', reason: '' };
   }
   return {
     ready: false,
     state: 'unsupported_version',
-    reason: `loopx unsupported version: detected ${versionOut || 'unknown version'}; real loopx 2.3.x is required`,
+    reason: `loopx unsupported version: detected ${versionOut || 'unknown version'}; verified anchors are ${ANCHOR.compatible.join(' / ')}`,
   };
 }
 
