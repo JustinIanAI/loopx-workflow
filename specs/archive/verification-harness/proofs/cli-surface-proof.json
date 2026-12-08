@@ -2,16 +2,16 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-08T02:20:37.564Z",
-  "scope_fingerprint": "9e09c8b5cf0d9d55bf2cd174fbe5ae8d85c96cbbb2de876539537e4382e94f32",
-  "bound_head": "fac5f39e045492306a307be8eebc4ee00068db9f",
-  "bound_tree": "5c3ff857db7afdfca5b9a3277ea8e8c5d366648b",
+  "generated_at": "2026-12-08T02:55:19.780Z",
+  "scope_fingerprint": "1ccace881aa7551bfd12de66ade8bfd5718da6c12ab33cd7abe8e73b217da806",
+  "bound_head": "67c1bb39693e35ce13fd4b458d583ac4a6f000cf",
+  "bound_tree": "d5b9251861d751705461a52bc6e830a950fd802b",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
       "path": ".github/workflows/ci.yml",
       "mode": "100644",
-      "blob": "0c00a8b009af7d1928219cdc07c53654264950ec"
+      "blob": "064bbc089872ce5653087c67b8328244205ecfb9"
     },
     {
       "path": ".github/workflows/proof-freshness.yml",
@@ -131,7 +131,7 @@
     {
       "path": "scripts/prove-freshness.js",
       "mode": "100755",
-      "blob": "4a55f7afb703ec7c28fce16354877ba083ad7633"
+      "blob": "86693280a08c9bb4743548a5c9c6e40addaa7df1"
     },
     {
       "path": "scripts/run-ocr-audit.sh",
@@ -156,7 +156,7 @@
     {
       "path": "skills/code-review/scripts/authentic-review.js",
       "mode": "100644",
-      "blob": "afe3fe1acfe8c59dab999c815ed5cc6dc29f4fcb"
+      "blob": "dc875ccf4fd370958ac2f5a1b1a87a3d7d04b401"
     },
     {
       "path": "skills/code-review/scripts/evidence-builder.js",
@@ -196,7 +196,7 @@
     {
       "path": "skills/verification-harness/scripts/prove-cli-surface.js",
       "mode": "100755",
-      "blob": "a00b16972258ea79afeb182b195ded207c7aee4c"
+      "blob": "2c20605f4312c0a449aef070ad023ca3a0319787"
     },
     {
       "path": "specs/archive/.gitkeep",
@@ -531,7 +531,7 @@
     {
       "path": "tests/unit/review-model-effort-passthrough.test.js",
       "mode": "100644",
-      "blob": "326432685ccd2fbb303ae37cafee938ae0cb3aa5"
+      "blob": "4bb119bb8650068c51650d2112eb62d7db8566f4"
     },
     {
       "path": "tests/unit/review-pipeline-stage-state.test.js",
@@ -670,7 +670,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-A69HOW",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-13Oz2K",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
@@ -682,7 +682,7 @@
     "host_global_registry_unchanged": true,
     "caller_repo_git_status_unchanged": true,
     "caller_repo_loopx_manifest_unchanged": true,
-    "caller_repo_loopx_file_count": 7
+    "caller_repo_loopx_file_count": 9
   },
   "triage": {
     "outcome": "clean",
