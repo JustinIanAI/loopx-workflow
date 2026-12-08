@@ -5194,11 +5194,6 @@ cmd_merge() {
         impact_active="true"
         impact_issue="${BASH_REMATCH[1]}"
     fi
-    if [[ "$state" != "MERGED" && -z "$merged_at" && -z "$feature" && "$impact_active" == "false" && -z "$merge_goal_id" ]] \
-        && ! pr_is_docs_only "$pr_id"; then
-        echo -e "${RED}[-] [FAIL-CLOSED] 未分类分支 (${head_ref:-unknown}) 缺少 Feature / Issue / Goal 归属，禁止绕过门禁直接合入。${NC}" >&2
-        exit 1
-    fi
     if [[ "$state" != "MERGED" && -z "$merged_at" && "$impact_active" == "true" ]]; then
         merge_enforce_issue_impact "$pr_id" "$head_oid" "$head_ref" "$impact_issue" || exit 1
     fi
@@ -5225,11 +5220,6 @@ cmd_merge() {
     # R1/R2 的 Issue 交付在合入前必须能核验到该 Goal 的 LoopX 严格收据（ADR-0023）。
     # 注意不能加 `-n "$merge_goal_id"` 前提：非 fix/issue-* 分支只带标记、正文没有 meta 时
     # Goal 为空，加了就整段跳过，正好是绕过每 Issue Goal+Receipt 义务的口子。
-    if [[ "$state" != "MERGED" && -z "$merged_at" && -z "$feature" && "$impact_active" == "false" && -z "$merge_goal_id" ]] \
-        && ! pr_is_docs_only "$pr_id"; then
-        echo -e "${RED}[-] [FAIL-CLOSED] 未分类分支 (${head_ref:-unknown}) 缺少 Feature / Issue / Goal 归属，禁止绕过门禁直接合入。${NC}" >&2
-        exit 1
-    fi
     if [[ "$state" != "MERGED" && -z "$merged_at" && "$impact_active" == "true" ]]; then
         local issue_impact_level
         issue_impact_level="$(pr_impact_level "$pr_id" "$impact_issue")" || {
@@ -5297,6 +5287,11 @@ if (m && Number.isInteger(m.stack_parent) && m.stack_parent > 0) process.stdout.
                 exit 1
             fi
         fi
+        if [[ -z "$feature" && "$impact_active" == "false" && -z "$merge_goal_id" && -z "$stacked_parent" ]] \
+            && ! pr_is_docs_only "$pr_id"; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 未分类分支 (${head_ref:-unknown}) 缺少 Feature / Issue / Goal 归属，禁止绕过门禁直接合入。${NC}" >&2
+            exit 1
+        fi
         if [[ -n "$auth_mode_val" ]]; then
             if pr_is_draft "$pr_id"; then
                 echo -e "${RED}[-] [FAIL-CLOSED] PR #$pr_id 仍为 Draft：先 loopx-flow pr ready，再走 Gate2。${NC}" >&2
@@ -5347,6 +5342,11 @@ if (m && Number.isInteger(m.stack_parent) && m.stack_parent > 0) process.stdout.
         echo -e "\n${BOLD}[2/4] 调用 LoopX 原生合入就绪度物理锁核验 (Fail-Closed)...${NC}"
         if ! command -v loopx >/dev/null 2>&1; then
             echo -e "${RED}[-] [FAIL-CLOSED] LoopX 合入就绪度核验失败: 未检测到 loopx CLI，物理防偷跑锁无法核验，禁止合并。${NC}" >&2
+            exit 1
+        fi
+        if [[ -z "$feature" && "$impact_active" == "false" && -z "$merge_goal_id" && -z "$stacked_parent" ]] \
+            && ! pr_is_docs_only "$pr_id"; then
+            echo -e "${RED}[-] [FAIL-CLOSED] 未分类分支 (${head_ref:-unknown}) 缺少 Feature / Issue / Goal 归属，禁止绕过门禁直接合入。${NC}" >&2
             exit 1
         fi
         if [[ -n "$auth_mode_val" ]]; then

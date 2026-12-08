@@ -125,32 +125,16 @@ describe('gate-lint Fail-Closed 与负向突变守卫', () => {
 });
 
 describe('loopx-flow 现码止血', () => {
-  function extractFunction(name) {
-    const script = fs.readFileSync(LOOPX_FLOW, 'utf8');
-    const start = script.indexOf(`${name}() {`);
-    assert.ok(start >= 0, `应存在函数 ${name}`);
-    const marker = `\n' "$raw"\n}`;
-    const end = script.indexOf(marker, start);
-    assert.ok(end > start, `函数 ${name} 应完整`);
-    return script.slice(start, end + marker.length);
-  }
-
   test('readiness_json_field 容忍非 JSON 前置噪声（含伪大括号）', () => {
-    const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'readiness-probe-'));
-    const runner = path.join(probeDir, 'probe.sh');
-    fs.writeFileSync(runner, `${extractFunction('readiness_json_field')}\nreadiness_json_field "$1"\n`);
-    try {
-      const noisy = '[WARN] 前置 {not-json} 噪声 {"ready":true,"blocking_reasons":[]}';
-      const ok = spawnSync('bash', [runner, noisy], { encoding: 'utf8' });
-      assert.strictEqual(ok.status, 0, ok.stderr);
-      assert.strictEqual(JSON.parse(ok.stdout).ready, true);
+    const cliPath = path.join(PROJECT_ROOT, 'lib/cli.js');
+    const noisy = '[WARN] 前置 {not-json} 噪声 {"ready":true,"blocking_reasons":[]}';
+    const ok = spawnSync(process.execPath, [cliPath, 'readiness-json', noisy], { encoding: 'utf8' });
+    assert.strictEqual(ok.status, 0, ok.stderr);
+    assert.strictEqual(JSON.parse(ok.stdout).ready, true);
 
-      const bad = spawnSync('bash', [runner, 'no json at all'], { encoding: 'utf8' });
-      assert.strictEqual(bad.status, 1, '无 JSON 时必须解析失败');
-      assert.match(bad.stderr, /readiness JSON 解析失败/);
-    } finally {
-      fs.rmSync(probeDir, { recursive: true, force: true });
-    }
+    const bad = spawnSync(process.execPath, [cliPath, 'readiness-json', 'no json at all'], { encoding: 'utf8' });
+    assert.strictEqual(bad.status, 1, '无 JSON 时必须解析失败');
+    assert.match(bad.stderr, /readiness JSON 解析失败/);
   });
 
   test('Mode A/B 非 0 readiness JSON 捕获未被盲删（禁删 || true 红线）', () => {

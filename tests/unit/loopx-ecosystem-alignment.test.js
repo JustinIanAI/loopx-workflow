@@ -9,13 +9,16 @@ const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const AUTHENTIC_REVIEW_SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-review.js');
 
 test('1. PR #7545 Alignment: buildBody generates bilingual 4-Part structure and verification matrix', () => {
-  // Read authentic-review.js to verify buildBody structure
-  const scriptContent = fs.readFileSync(AUTHENTIC_REVIEW_SCRIPT, 'utf8');
-  assert.strictEqual(scriptContent.includes('## 动机 / Motivation'), true, 'Must include Motivation header');
-  assert.strictEqual(scriptContent.includes('## 改动思路 / Approach'), true, 'Must include Approach header');
-  assert.strictEqual(scriptContent.includes('## 具体改动 / Changes'), true, 'Must include Changes header');
-  assert.strictEqual(scriptContent.includes('## 对主干的风险 / Risks'), true, 'Must include Risks header');
-  assert.strictEqual(scriptContent.includes('### 验证矩阵'), true, 'Must include Verification Matrix header');
+  const { renderPrBody } = require(path.join(PROJECT_ROOT, 'lib/pr/body-generator.js'));
+  const out = renderPrBody({
+    diff: 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n',
+    matrixItems: [{ command_or_check: 'npm test', status: 'passed', result: 'ok' }],
+  });
+  assert.strictEqual(out.includes('## 动机 / Motivation'), true, 'Must include Motivation header');
+  assert.strictEqual(out.includes('## 改动思路 / Approach'), true, 'Must include Approach header');
+  assert.strictEqual(out.includes('## 具体改动 / Changes'), true, 'Must include Changes header');
+  assert.strictEqual(out.includes('## 对主干的风险 / Risks'), true, 'Must include Risks header');
+  assert.strictEqual(out.includes('### 验证矩阵'), true, 'Must include Verification Matrix header');
 });
 
 test('2. 3D Model Review: Block 4 renders delivery, long_horizon, user_experience and Verdict', () => {
@@ -68,11 +71,17 @@ test('6. loopx-flow respond subcommand exists and displays help', () => {
   assert.match(res.stderr + res.stdout, /respond <pr_id>|针对 Review 意见的更新与验证汇报/, 'Must provide respond subcommand');
 });
 test("7. Key Code Explanations: buildBody explains changes per file rather than flat paths", () => {
-  const scriptContent = fs.readFileSync(AUTHENTIC_REVIEW_SCRIPT, "utf8");
-  assert.strictEqual(scriptContent.includes("describeFile"), true, "Must have describeFile helper");
-  assert.strictEqual(scriptContent.includes("具体改动 / Changes (关键代码讲解)"), true, "Header must follow PR #7545 format");
-  assert.strictEqual(scriptContent.includes("extractMotivation"), true, "Must extract motivation robustly");
-  assert.strictEqual(scriptContent.includes("extractApproach"), true, "Must extract approach robustly");
+  const { renderPrBody } = require(path.join(PROJECT_ROOT, 'lib/pr/body-generator.js'));
+  const body = renderPrBody({
+    diff: 'diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n',
+    prdText: '# PRD\n\n## 1. Motivation\nWhy\n\n## 2. Risks\nLow\n',
+    decisionsText: '## 2. 决策要点摘要\nApproach\n',
+    describeFile: (f) => `explained ${f}`,
+  });
+  assert.strictEqual(body.includes("具体改动 / Changes (关键代码讲解)"), true, "Header must follow PR #7545 format");
+  assert.strictEqual(body.includes("explained x.js"), true, "Must describe changed files");
+  assert.strictEqual(body.includes("Why"), true, "Must extract motivation robustly");
+  assert.strictEqual(body.includes("Approach"), true, "Must extract approach robustly");
 });
 
 test("8. Response Safety & Native Format Reuse: cmd_respond delegates to respond-report.js without leaking raw test logs", () => {
