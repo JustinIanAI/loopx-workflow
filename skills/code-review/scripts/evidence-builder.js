@@ -92,6 +92,9 @@ function parseGateOutcome(raw) {
       detail: passed ? 'command completed successfully (exit 0)' : String(raw.result || statusStr || `FAILED (exit ${code})`),
     };
   }
+  if (typeof raw === 'string' && /exit\s+null\b/i.test(raw)) {
+    return { ran: false, passed: false, exitCode: null, detail: 'NOT_RUN' };
+  }
   if (typeof raw === 'string' && raw.trim() && raw !== 'NOT_RUN' && !/^unverified$/i.test(raw.trim())) {
     const passed = /^PASSED\b/i.test(raw) || raw.trim() === '0';
     const m = raw.match(/exit\s+(-?\d+)/i);
@@ -172,8 +175,26 @@ function isolatedNodeTestEnv(baseEnv) {
   return out;
 }
 
+// 点名文件的预算与全量套件相同。短于套件的 120s 会把慢文件记成未完成观测。
+const NAMED_TEST_TIMEOUT_MS = 600000;
+
+function hostObservationErrorClass(res) {
+  if (!res) return 'HOST_INCOMPLETE';
+  const code = res.error_code || (res.error && res.error.code);
+  if (res.timed_out || code === 'ETIMEDOUT') return 'ETIMEDOUT';
+  if (res.signal === 'SIGKILL') return 'HOST_KILLED';
+  if (res.signal) return 'HOST_SIGNAL';
+  if (typeof res.status !== 'number') return 'HOST_INCOMPLETE';
+  return 'ETIMEDOUT';
+}
+
 function defaultRunNodeTest(relPath, cwd) {
-  return spawnSync(process.execPath, ['--test', relPath], { cwd, env: isolatedNodeTestEnv(process.env), encoding: 'utf8', timeout: 120000 });
+  return spawnSync(process.execPath, ['--test', relPath], {
+    cwd,
+    env: isolatedNodeTestEnv(process.env),
+    encoding: 'utf8',
+    timeout: NAMED_TEST_TIMEOUT_MS,
+  });
 }
 
 function resolveRepoTestPaths(candidate, repoRoot) {
@@ -229,7 +250,28 @@ function buildInvariantRow(caseId, label, candidate, opts = {}) {
     : defaultRunNodeTest;
   for (const resolved of resolvedList) {
     const res = runner(resolved.rel, resolved.root);
-    const exitCode = res && typeof res.status === 'number' ? res.status : 1;
+    const timedOut = !res
+      || typeof res.status !== 'number'
+      || res.timed_out
+      || res.error_code === 'ETIMEDOUT'
+      || (res.error && res.error.code === 'ETIMEDOUT');
+    if (timedOut) {
+      const failCmd = `node --test ${resolved.rel}`;
+      const head = String(opts.headOid || 'unknown');
+      const errorClass = hostObservationErrorClass(res);
+      return {
+        case_id: caseId,
+        invariant_or_case: label,
+        command_or_check: failCmd,
+        status: 'unverified',
+        result: `NOT_RUN: ${failCmd} @ ${head}`,
+        required: true,
+        skip_or_failure_reason: `NOT_RUN: ${failCmd} did not finish at head ${head} (${errorClass})`,
+        host_observation_incomplete: true,
+        host_observation_error_class: errorClass,
+      };
+    }
+    const exitCode = res.status;
     if (exitCode !== 0) {
       const failCmd = `node --test ${resolved.rel}`;
       return {
@@ -280,17 +322,21 @@ function buildValidationMatrix(gates, opts = {}) {
         result: outcome.detail,
         required: true,
         skip_or_failure_reason: 'not applicable: command passed',
+        ...(opts.receiptBound ? { receipt_bound: true } : {}),
       };
     }
-    if (!outcome.ran && opts.unverified) {
+    if (!outcome.ran) {
+      const head = String(opts.headOid || 'unknown');
+      const gap = `NOT_RUN: ${cmd} @ ${head}`;
       return {
         case_id: name,
         invariant_or_case: labels[name],
         command_or_check: cmd,
         status: 'unverified',
-        result: 'NOT_RUN',
+        result: gap,
         required: true,
-        skip_or_failure_reason: 'NOT_RUN',
+        skip_or_failure_reason: gap,
+        ...(opts.receiptBound ? { receipt_bound: true } : {}),
       };
     }
     const exitCode = outcome.exitCode == null ? 1 : outcome.exitCode;
@@ -304,6 +350,7 @@ function buildValidationMatrix(gates, opts = {}) {
       required: true,
       skip_or_failure_reason: outcome.detail,
       failure_attribution: buildUnresolvedAttribution(cmd, exitCode, opts.headOid, labels[name]),
+      ...(opts.receiptBound ? { receipt_bound: true } : {}),
     };
   });
   const inv = isPlainObject(opts.invariantTests) ? opts.invariantTests : {};
@@ -350,8 +397,10 @@ function buildValidationMatrix(gates, opts = {}) {
       command_or_check: `gh pr checks (${rc.name || slug})`,
       status,
       result: `${rc.name || slug}: ${rc.state || rc.bucket || 'unknown'}`,
-      required: false,
-      skip_or_failure_reason: `diagnostic remote CI observation (${rc.state || rc.bucket || 'unknown'})`,
+      required: status === 'failed',
+      skip_or_failure_reason: status === 'failed'
+        ? `remote CI check failed (${rc.state || rc.bucket || 'unknown'})`
+        : `diagnostic remote CI observation (${rc.state || rc.bucket || 'unknown'})`,
     });
   }
   return rows;
@@ -370,7 +419,7 @@ function extractModelInvariantCandidate(modelValidation, caseId) {
 function buildHostValidationRow(ctx, modelValidation) {
   const baseItems = Array.isArray(ctx.validation) && ctx.validation.length
     ? ctx.validation.map(item => ({ ...item }))
-    : buildValidationMatrix({}, { unverified: true, headOid: ctx.headOid, repoRoot: ctx.repoRoot, runNodeTest: ctx.runNodeTest });
+    : buildValidationMatrix({}, { headOid: ctx.headOid, repoRoot: ctx.repoRoot, runNodeTest: ctx.runNodeTest });
   const labels = {
     changed_invariant_positive: 'changed invariant has a positive test',
     material_negative_or_failure: 'negative/failure path exercised',
@@ -388,10 +437,36 @@ function buildHostValidationRow(ctx, modelValidation) {
     if (idx >= 0) baseItems[idx] = evaluated;
     else baseItems.push(evaluated);
   }
+  relaxUnprojectedGates(baseItems);
   return {
     status: 'verified',
     items: baseItems,
   };
+}
+
+function relaxUnprojectedGates(items) {
+  const names = ['typecheck', 'lint', 'build', 'test'];
+  const invariantPassed = items.some(it =>
+    (it.case_id === 'changed_invariant_positive' || it.case_id === 'material_negative_or_failure')
+    && it.status === 'passed');
+  if (!invariantPassed) return;
+  const gateRows = items.filter(it => names.includes(it.case_id));
+  if (!gateRows.length || gateRows.every(it => it.status === 'passed')) return;
+  if (gateRows.some(it => it.status === 'failed')) return;
+  // 没有同一 head 收据时，NOT_RUN 仍是必填缺口。点名测试不能代替缺失的四门禁。
+  if (!gateRows.every(it => it.receipt_bound === true)) return;
+  const reason = 'NOT_RUN: same-head receipt recorded this gate as not run; a named test passed and no gate exited with a numeric failure';
+  for (const it of gateRows) {
+    if (it.status !== 'passed') {
+      it.required = false;
+      it.skip_or_failure_reason = reason;
+    }
+  }
+  const repo = items.find(it => it.case_id === 'repository_required_checks');
+  if (repo && repo.status !== 'passed') {
+    repo.required = false;
+    repo.skip_or_failure_reason = reason;
+  }
 }
 
 const OBJECT_FACT_FIELDS = new Set(['compatibility_assessment']);

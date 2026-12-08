@@ -61,7 +61,7 @@ Two different questions must not be collapsed into one assertion:
 |---|---|---|---|
 | **`test 7` (manifest)** | Is the committed Proof internally consistent with **the scope it records** (`scope_manifest` → rebuilt scope-only tree)? | `npm run test` (Four Gates) | edited `scope_fingerprint` / swapped or removed manifest entry / manifest that disagrees with a resolvable `bound_head` / missing or malformed `scope_manifest` |
 | **`test 7` (`contract_revision`, HARD red)** | Does the Proof bind the **current** `04-contract.md` bytes? | `npm run test` (Four Gates) | contract edited (e.g. `approve contract`) without a same-round re-prove + Proof commit |
-| **`npm run prove:freshness`** | Does the Proof's recorded scope still match **current `HEAD`** in the same source scope? | `Proof Freshness` workflow job (`pull_request`, `push: main`, `schedule`, `workflow_dispatch`) | exit `1` + `[STALE]` + both heads + regeneration command; exit `2` for a missing/malformed or self-inconsistent manifest |
+| **`npm run prove:freshness`** | Does the Proof's recorded scope still match **current `HEAD`** in the same source scope, with the Proof and `04-contract.md` read **from `HEAD`**, and is its VerifyTree leaf verdict certifiable? | `Proof Freshness` workflow job (`pull_request`, `push: main`, `schedule`, `workflow_dispatch`) | exit `1` + `[STALE]` + both heads + regeneration command; exit `1` + `[DIRTY]` for uncommitted source/Proof/contract edits; exit `2` for a Proof missing from `HEAD`, a missing/malformed or self-inconsistent manifest, or a non-certifiable leaf verdict (`failed` / `unavailable` / `partial`, ungrounded `not_applicable`, missing `steps[]` / `overall_status` / leaf status) |
 
 - The Proof records a content-addressed `scope_manifest` (`{ path, mode, blob }`
   per source-scope path) next to `scope_fingerprint`; `test 7` rebuilds the
@@ -80,9 +80,20 @@ Two different questions must not be collapsed into one assertion:
 - **Refresh responsibility / maintenance tax**: every non-Markdown source change
   (`bin/**`, `lib/**`, `scripts/**`, skill code) obliges the author to re-run
   `node skills/verification-harness/scripts/prove-cli-surface.js --output-dir
-  specs/archive/<feature>/proofs` and commit the regenerated
-  `cli-surface-proof.{json,md}` in the same PR, after a local
-  `npm run prove:freshness` returns `0`.
+  specs/archive/<feature>/proofs`, commit the regenerated
+  `cli-surface-proof.{json,md}` in the same PR, and only then run
+  `npm run prove:freshness` on that commit. Freshness is judged against `HEAD`,
+  so uncommitted source edits **and** uncommitted Proof/`04-contract.md` edits are
+  reported as `[DIRTY]` (exit `1`, naming which kind of path was hit) instead of a
+  false `[FRESH]`.
+- **Proof field reference (additive fields)**: `04-contract.md §1` is the v1
+  field baseline, not an exhaustive schema. `bound_head`, `bound_tree`,
+  `scope_manifest` and `scope_manifest_schema` are additive evidence fields; they
+  change no contract byte and therefore need no contract re-signing
+  ([ADR-0029](../../../docs/adr/0029-proof-field-list-additive.md)). Authority for
+  the recorded scope is `scope_manifest`; `bound_head` is schema-required for the
+  PR-time cross-check; **`bound_tree` is audit-only and MAY be absent** — its
+  absence alone never reddens `test 7` or `prove:freshness`.
 - Making `Proof Freshness` a required status check on `main` is a GitHub
   repository setting (Owner action); the workflow only produces the check run.
 - This split matches `04-contract.md §5` unchanged: §5 defines the fingerprint

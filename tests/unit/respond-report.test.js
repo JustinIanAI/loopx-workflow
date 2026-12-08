@@ -21,7 +21,8 @@ const GATES = JSON.stringify({
 
 function nativeReviewBody(verdict = 'REQUEST_CHANGES') {
   return [
-    'Reviewer: model_agent · model=codex · provider=openai · declaration=self_reported · head=' + HEAD,
+    'Reviewer: model_agent · model=codex · provider=openai · source=self_reported',
+    'Reviewed head: ' + HEAD,
     '',
     '## 动机',
     '动机段落内容足够长以通过原生字数下限，说明问题背景与改进目标。',

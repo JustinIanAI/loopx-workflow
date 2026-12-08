@@ -556,6 +556,12 @@ test('buildValidationMatrix maps remoteChecks into repository_required_checks an
   assert.ok(diagRow);
   assert.strictEqual(diagRow.required, false);
   assert.strictEqual(diagRow.status, 'pending');
+  const failed = buildValidationMatrix(
+    { typecheck: 'PASSED', lint: 'PASSED', build: 'PASSED', test: 'PASSED' },
+    { headOid: 'd'.repeat(40), remoteChecks: [{ name: 'Four Gates', state: 'FAILURE', bucket: 'fail' }] },
+  ).find(r => r.case_id === 'remote_check_four_gates');
+  assert.strictEqual(failed.status, 'failed');
+  assert.strictEqual(failed.required, true);
 });
 
 test('buildNativePrompt includes nested evidence specs, remote checks, and capVerdictInBody swaps author-owned title (P0-A2)', () => {
@@ -829,4 +835,107 @@ test('#70 code_volume stays unverified when compatibility_assessment nested fiel
     },
   });
   assert.strictEqual(partial.code_volume.status, 'unverified');
+});
+
+test('FAILED (exit null) is unverified and not an unresolved test failure', () => {
+  const headOid = 'e'.repeat(40);
+  const rows = buildValidationMatrix({
+    typecheck: 'PASSED',
+    lint: 'PASSED',
+    build: 'PASSED',
+    test: 'FAILED (exit null)',
+  }, { headOid });
+  const testRow = rows.find(r => r.case_id === 'test');
+  assert.strictEqual(testRow.status, 'unverified');
+  assert.strictEqual(testRow.exit_code, undefined);
+  assert.strictEqual(testRow.failure_attribution, undefined);
+  assert.match(testRow.result, new RegExp(`NOT_RUN: npm run test @ ${headOid}`));
+});
+
+test('node --test timeout stays unverified and marks the observation incomplete', () => {
+  const ev = build({
+    modelEvidence: {
+      validation_matrix: {
+        changed_invariant_positive: { test_path: 'tests/unit/authentic-review-evidence.test.js' },
+      },
+    },
+    runNodeTest: () => ({ status: null, signal: 'SIGTERM', error: { code: 'ETIMEDOUT' } }),
+  });
+  const row = ev.validation_matrix.items.find(i => i.case_id === 'changed_invariant_positive');
+  assert.strictEqual(row.status, 'unverified');
+  assert.strictEqual(row.exit_code, undefined);
+  assert.strictEqual(row.failure_attribution, undefined);
+  assert.strictEqual(row.host_observation_incomplete, true);
+  assert.strictEqual(row.host_observation_error_class, 'ETIMEDOUT');
+  assert.match(row.result, /NOT_RUN: node --test tests\/unit\/authentic-review-evidence.test.js @ a{40}/);
+});
+
+test('SIGKILL is HOST_KILLED and is not recorded as a timeout', () => {
+  const ev = build({
+    modelEvidence: {
+      validation_matrix: {
+        changed_invariant_positive: { test_path: 'tests/unit/authentic-review-evidence.test.js' },
+      },
+    },
+    runNodeTest: () => ({ status: null, signal: 'SIGKILL' }),
+  });
+  const row = ev.validation_matrix.items.find(i => i.case_id === 'changed_invariant_positive');
+  assert.strictEqual(row.host_observation_incomplete, true);
+  assert.strictEqual(row.host_observation_error_class, 'HOST_KILLED');
+});
+
+test('a missing receipt stays required, a same-head not_run receipt can relax, and a numeric failure cannot', () => {
+  const headOid = 'a'.repeat(40);
+  const missing = build({
+    validation: buildValidationMatrix({}, { headOid, unverified: true }),
+    modelEvidence: {
+      validation_matrix: {
+        changed_invariant_positive: { test_path: 'tests/unit/authentic-review-evidence.test.js' },
+      },
+    },
+    runNodeTest: () => ({ status: 0 }),
+  });
+  const missingById = new Map(missing.validation_matrix.items.map(i => [i.case_id, i]));
+  for (const name of ['typecheck', 'lint', 'build', 'test', 'repository_required_checks']) {
+    assert.strictEqual(missingById.get(name).required, true, name);
+  }
+  const relaxed = build({
+    validation: buildValidationMatrix({
+      typecheck: 'NOT_RUN',
+      lint: 'PASSED',
+      build: 'PASSED',
+      test: 'NOT_RUN',
+    }, { headOid, receiptBound: true }),
+    modelEvidence: {
+      validation_matrix: {
+        changed_invariant_positive: { test_path: 'tests/unit/authentic-review-evidence.test.js' },
+      },
+    },
+    runNodeTest: () => ({ status: 0 }),
+  });
+  const relaxedById = new Map(relaxed.validation_matrix.items.map(i => [i.case_id, i]));
+  assert.strictEqual(relaxedById.get('typecheck').required, false);
+  assert.strictEqual(relaxedById.get('test').required, false);
+  assert.match(relaxedById.get('typecheck').skip_or_failure_reason, /same-head receipt/);
+  assert.strictEqual(relaxedById.get('repository_required_checks').required, false);
+  assert.strictEqual(relaxedById.get('lint').required, true);
+  const blocked = build({
+    validation: buildValidationMatrix({
+      typecheck: 'FAILED (exit 2)',
+      lint: 'PASSED',
+      build: 'PASSED',
+      test: 'PASSED',
+    }, { headOid }),
+    modelEvidence: {
+      validation_matrix: {
+        changed_invariant_positive: { test_path: 'tests/unit/authentic-review-evidence.test.js' },
+      },
+    },
+    runNodeTest: () => ({ status: 0 }),
+  });
+  const blockedById = new Map(blocked.validation_matrix.items.map(i => [i.case_id, i]));
+  assert.strictEqual(blockedById.get('typecheck').status, 'failed');
+  assert.strictEqual(blockedById.get('typecheck').required, true);
+  assert.strictEqual(blockedById.get('typecheck').exit_code, 2);
+  assert.strictEqual(blockedById.get('repository_required_checks').required, true);
 });

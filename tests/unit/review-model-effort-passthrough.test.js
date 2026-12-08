@@ -12,7 +12,7 @@ const SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-rev
 const FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const {
   reviewAgentArgs, resolveReviewRuntimeSelection, declaredModelFamily,
-  resolveReviewerDeclaration, isolatedGateEnv,
+  resolveReviewerDeclaration, isolatedGateEnv, finalizeReviewBody,
 } = require(SCRIPT);
 
 const runDir = { dir: '/sandbox/review-pr67' };
@@ -85,7 +85,7 @@ test('declared_model strips router, gateway, and endpoint prefixes and stays sel
 function hostLoopxPython() {
   const bin = process.env.LOOPX_BIN || 'loopx';
   const ver = spawnSync(bin, ['--version'], { encoding: 'utf8', env: { ...process.env, LOOPX_USAGE_PING: '0' } });
-  if (ver.status !== 0 || !/^loopx\s+2\.3\.\d+/.test(`${ver.stdout}${ver.stderr}`)) return '';
+  if (ver.status !== 0 || !/^loopx\s+2\.[34]\.\d+/.test(`${ver.stdout}${ver.stderr}`)) return '';
   const script = (bin.includes('/') ? [bin] : (process.env.PATH || '').split(path.delimiter).map(dir => path.join(dir, bin))).find(file => {
     try { return fs.statSync(file).isFile(); } catch (_) { return false; }
   });
@@ -99,22 +99,70 @@ function hostLoopxPython() {
   return py && spawnSync(py, ['-c', 'from loopx.capabilities.pr_review_queue.result_check import _reviewer_errors'], { encoding: 'utf8' }).status === 0 ? py : '';
 }
 
-test('sanitized family passes loopx 2.3.0 reviewer declaration; the raw router id does not', (t) => {
+// CI-runnable pin of the 2.4 Reviewer line contract: this must not depend on a
+// host loopx install (the loopx-dependent test below skips on minimal CI, which
+// is why the legacy-key regression could have shipped unexercised — review P2).
+test('Reviewer line carries only model/provider/source/reasoning_effort and keeps head out of it', () => {
+  const head = 'b'.repeat(40);
+  const body = finalizeReviewBody([
+    '## 动机', 'x', '## 改动思路', 'x', '## 具体改动', 'x', '## 对主干的风险', 'x', '## 我的整体评价', 'x',
+    'Reviewer: model_agent · model=legacy · declaration=self_reported · head=deadbeef',
+  ].join('\n'), {
+    headOid: head,
+    verdict: 'REQUEST_CHANGES',
+    reviewer: { declared_model: 'gpt-5.4-codex', declared_provider: 'openai', declaration_source: 'runtime_reported', declared_reasoning_effort: 'high' },
+    motivation: '',
+    authorOwned: false,
+    problemContext: null,
+  });
+  const reviewerLines = body.split('\n').filter((line) => /^Reviewer\s*:/i.test(line.trim()));
+  assert.strictEqual(reviewerLines.length, 1, 'exactly one Reviewer line must be published');
+  const keys = [...reviewerLines[0].matchAll(/([A-Za-z_]+)=/g)].map((m) => m[1]);
+  assert.deepStrictEqual(keys.sort(), ['model', 'provider', 'reasoning_effort', 'source']);
+  assert.doesNotMatch(reviewerLines[0], /(?:^|\s)(?:declaration|head|effort)=/);
+  assert.match(body, new RegExp(`^Reviewed head: ${head}$`, 'm'));
+
+  // A body that already mentions the oid inline still gets the labeled line (review P3).
+  const inline = finalizeReviewBody(`## 动机\n审查 ${head}\n## 改动思路\nx\n## 具体改动\nx\n## 对主干的风险\nx\n## 我的整体评价\nx`, {
+    headOid: head,
+    verdict: 'APPROVE',
+    reviewer: { declared_model: 'codex', declared_provider: 'openai', declaration_source: 'self_reported' },
+    motivation: '',
+    authorOwned: false,
+    problemContext: null,
+  });
+  assert.match(inline, new RegExp(`^Reviewed head: ${head}$`, 'm'), 'the labeled line must exist even when the oid appears inline');
+});
+
+test('sanitized family and finalizeReviewBody pass loopx 2.3/2.4 reviewer declaration; raw router id and legacy keys do not', (t) => {
   const py = hostLoopxPython();
-  if (!py) return t.skip('host loopx 2.3.x Python interpreter not available (set LOOPX_BIN or PATH)');
+  if (!py) return t.skip('host loopx 2.3/2.4 Python interpreter not available (set LOOPX_BIN or PATH)');
   const family = declaredModelFamily('agy-cli/gemini-3.8-flash');
   const probe = spawnSync(py, ['-c', `
+import inspect
 from loopx.capabilities.pr_review_queue.result_check import _reviewer_errors
 family, raw = ${JSON.stringify(family)}, "agy-cli/gemini-3.8-flash"
-def packet(model):
-    return {"actor_kind":"model_agent","declaration_source":"self_reported","declared_model":model,"declared_provider":"google"}
-ok = _reviewer_errors(packet(family), f"Reviewer: model_agent model {family} provider google declaration self_reported head abc\\n")
-bad = _reviewer_errors(packet(raw), "Reviewer: model_agent model agy-cli/gemini-3.8-flash provider google declaration self_reported head abc\\n")
-print("OK" if ok == [] else "UNEXPECTED " + ",".join(ok))
-print("BAD" if any("not_a_product_family_name" in item for item in bad) else "MISSING " + ",".join(bad))
+def packet(model, source="self_reported", effort=None):
+    d = {"actor_kind":"model_agent","declaration_source":source,"declared_model":model,"declared_provider":"google"}
+    if effort:
+        d["declared_reasoning_effort"] = effort
+    return d
+ok_self = _reviewer_errors(packet(family), f"Reviewer: model_agent · model={family} · provider=google · source=self_reported\\nReviewed head: abc\\n")
+rt_kwargs = {"execution_present": True, "runtime_reported": True} if "runtime_reported" in inspect.signature(_reviewer_errors).parameters else {}
+ok_rt = _reviewer_errors(packet(family, "runtime_reported", "high"), f"Reviewer: model_agent · model={family} · provider=google · source=runtime_reported · reasoning_effort=high\\nReviewed head: abc\\n", **rt_kwargs)
+bad_raw = _reviewer_errors(packet(raw), "Reviewer: model_agent · model=agy-cli/gemini-3.8-flash · provider=google · source=self_reported\\n")
+bad_legacy = _reviewer_errors(packet(family), f"Reviewer: model_agent · model={family} · provider=google · declaration=self_reported · head=abc\\n")
+print("OK_SELF" if ok_self == [] else "UNEXPECTED_SELF " + ",".join(ok_self))
+print("OK_RT" if ok_rt == [] else "UNEXPECTED_RT " + ",".join(ok_rt))
+print("BAD_RAW" if any("not_a_product_family_name" in item or "body_line" in item for item in bad_raw) else "MISSING_RAW " + ",".join(bad_raw))
+# In LoopX 2.4+, legacy declaration=/head= keys must be rejected by parse_model_reviewer_line
+if "runtime_reported" in inspect.signature(_reviewer_errors).parameters:
+    print("BAD_LEGACY" if any("body_line_disagrees_with_declaration" in item for item in bad_legacy) else "MISSING_LEGACY " + ",".join(bad_legacy))
+else:
+    print("BAD_LEGACY_NA_23")
 `], { encoding: 'utf8' });
   assert.strictEqual(probe.status, 0, probe.stderr || probe.stdout);
-  assert.match(probe.stdout, /^OK\nBAD\n/);
+  assert.match(probe.stdout, /^OK_SELF\nOK_RT\nBAD_RAW\n(BAD_LEGACY|BAD_LEGACY_NA_23)\n/);
 });
 
 test('isolatedGateEnv removes REVIEW_MODEL and REVIEW_REASONING_EFFORT', () => {

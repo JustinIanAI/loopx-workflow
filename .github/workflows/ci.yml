@@ -48,6 +48,34 @@ jobs:
 
       - name: Test
         run: npm run test
+  reviewer-contract-loopx24:
+    name: Reviewer Contract (loopx 2.4.2)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install pinned LoopX 2.4.2 in an isolated venv
+        run: |
+          python3 -m venv "$RUNNER_TEMP/loopx-venv"
+          "$RUNNER_TEMP/loopx-venv/bin/pip" install --quiet "loopx==2.4.2"
+          "$RUNNER_TEMP/loopx-venv/bin/loopx" --version
+
+      # The 2.4 Reviewer contract must be exercised against a real 2.4 runtime:
+      # without LOOPX_BIN the test skips on runners with no loopx install.
+      - name: Reviewer line against real loopx 2.4.2
+        env:
+          LOOPX_BIN: ${{ runner.temp }}/loopx-venv/bin/loopx
+        run: node --test tests/unit/review-model-effort-passthrough.test.js
 
   four-gates-node25:
     name: Four Gates (Node 25)

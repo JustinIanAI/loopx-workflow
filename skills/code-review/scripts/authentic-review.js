@@ -135,6 +135,35 @@ function loadReviewArtifact(pr, headOid, repoRoot) {
     return a;
   } catch (_) { return null; }
 }
+// ---------------------------------------------------------------------------
+// 异步作业句柄（ADR-0028 决策 1/2）：.loopx/jobs/review-<pr>@<head10>.json
+// 句柄只聚合既有阶段状态，不复制第二套状态机；stalled 不持久化。
+// ---------------------------------------------------------------------------
+function readJobHandle(jobPath) {
+  try {
+    return JSON.parse(fs.readFileSync(jobPath, 'utf8'));
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeJobHandle(jobPath, patch) {
+  const prev = readJobHandle(jobPath) || {};
+  const now = new Date().toISOString();
+  const next = { ...prev, ...patch, updated_at: now };
+  if (!next.schema_version) next.schema_version = 'loopx_flow_review_job_v1';
+  if (!next.started_at) next.started_at = now;
+  const tmp = `${jobPath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+  fs.renameSync(tmp, jobPath);
+  return next;
+}
+
+function installJobHooks(jobPath) {
+  global.__loopx_updateJobPhase = (phase, extra) => writeJobHandle(jobPath, { phase, ...(extra || {}) });
+  global.__loopx_updateJobState = (patch) => writeJobHandle(jobPath, patch || {});
+}
+
 // 列出某 PR 的全部评审 artifact（按 pr 数字前缀匹配），仅供 T3 节流计算"上次完整执行"时间；
 // 绝不用它跨 head 复用评审结果（那会把旧 head 的结论当作当前 head 发布）。
 function listReviewArtifactsForPr(pr, repoRoot) {
@@ -693,6 +722,7 @@ function parseArgs(argv) {
     else if (a === '--pr') o.pr = argv[++i];
     else if (a === '--repo') o.repo = argv[++i];
     else if (a === '--feature') o.feature = argv[++i];
+    else if (a === '--goal-id') o.goalId = argv[++i];
     else if (a === '--issue-body-file') o.issueBodyFile = argv[++i];
     else if (a === '--impact') o.impact = argv[++i];
     else if (a === '--gate-results') o.gateResultsFile = argv[++i];
@@ -702,7 +732,9 @@ function parseArgs(argv) {
       if (!o.agentBin || String(o.agentBin).startsWith('--')) { console.error('[FAIL-CLOSED] --agent-bin 需要 codex 或 claude'); process.exit(1); }
     }
     else if (a === '--packet-file') o.packetFile = argv[++i];
+    else if (a === '--job') o.jobFile = argv[++i];
     else if (a === '--force-recheck') o.forceRecheck = true;
+    else if (a === '--no-publish') o.noPublish = true;
     else if (a === '--help' || a === '-h') o.help = true;
     else if (/^--(model|reasoning-effort)(=|$)/.test(a)) {
       const eq = a.indexOf('=');
@@ -725,6 +757,7 @@ const REVIEW_CLI_HELP = [
   '                               允许: none|minimal|low|medium|high|xhigh|max|ultra',
   '                               codex: -c model_reasoning_effort=<level>；claude: --effort <level>',
   '  --agent-bin <codex|claude>   审查执行器，默认 codex（或 REVIEW_AGENT_BIN）',
+  '  --job <handle>               内部使用：以异步作业 worker 身份运行，关键节点回写句柄 phase/state（ADR-0028）',
   '',
   '空值、换行/空白/控制字符、非法 reasoning-effort 一律 Fail-Closed。',
   '传给 CLI 的是原始模型 ID；result.json 与 Reviewer 行的 declared_model 只保留产品家族名。',
@@ -1082,8 +1115,81 @@ function isolatedGateEnv(baseEnv = process.env, opts = {}) {
   return clean;
 }
 
-// 复用 `loopx-flow check` 刚跑出的四大门禁实测，但只在记录里的 head 与当前 HEAD
-// 完全一致时才采信；否则回落到现场实测，宁可慢也不拿旧结果冒充新提交。
+// 复用 `loopx-flow check` 刚跑出的四大门禁实测，但只在记录里的 head 与被审
+// headRefOid 完全一致时才采信；否则整体返回 null，由调用方标 unverified，
+// 不拿旧结果冒充新提交，也不在审查 worker 重跑全量套件。
+function projectRecordedGates(record, reviewedHead) {
+  if (!record || typeof record !== 'object') return null;
+  if (record.schema_version !== 'loopx_flow_gate_results_v0') return null;
+  if (record.ok === false) return null;
+  const head = String(record.head || '').trim().toLowerCase();
+  const target = String(reviewedHead || '').trim().toLowerCase();
+  if (!head || !target || head !== target) return null;
+  const out = {};
+  for (const g of record.gates || []) {
+    if (!g || typeof g.name !== 'string' || !g.name) continue;
+    if (g.status === 'passed' && g.exit_code === 0) out[g.name] = 'PASSED';
+    else if (g.status === 'failed' && typeof g.exit_code === 'number' && Number.isFinite(g.exit_code)) {
+      out[g.name] = `FAILED (exit ${g.exit_code})`;
+    } else {
+      out[g.name] = 'NOT_RUN';
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function gateResultsScopeName(scope) {
+  return String(scope || '').replace(/[^A-Za-z0-9._-]/g, '_');
+}
+
+function readReviewGateReceipt(repoRoot, reviewedHead, scope) {
+  const stateDir = path.join(repoRoot, '.loopx', 'state');
+  const scopeName = gateResultsScopeName(scope);
+  const ordered = [];
+  if (scopeName) ordered.push(path.join(stateDir, `gate-results-${scopeName}.json`));
+  let names = [];
+  try { names = fs.readdirSync(stateDir); } catch (_) { names = []; }
+  for (const name of names.filter(n => /^gate-results-.+\.json$/.test(n)).sort()) {
+    const full = path.join(stateDir, name);
+    if (!ordered.includes(full)) ordered.push(full);
+  }
+  ordered.push(path.join(stateDir, 'gate-results.json'));
+  const matches = [];
+  for (const file of ordered) {
+    let record = null;
+    try { record = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { record = null; }
+    const projected = projectRecordedGates(record, reviewedHead);
+    if (projected) matches.push({ file, projected });
+  }
+  if (!matches.length) return null;
+  const projectionSignature = (p) =>
+    JSON.stringify(Object.keys(p).sort().map(k => [k, p[k]]));
+  const signatures = new Set(matches.map(m => projectionSignature(m.projected)));
+  if (signatures.size > 1) return null;
+  if (scopeName) {
+    const preferredPath = path.join(stateDir, `gate-results-${scopeName}.json`);
+    const preferred = matches.find(m => m.file === preferredPath);
+    if (preferred) return preferred.projected;
+  }
+  return matches[0].projected;
+}
+
+function incompleteHostObservation(autoEvidence) {
+  const items = autoEvidence && autoEvidence.validation_matrix && autoEvidence.validation_matrix.items;
+  if (!Array.isArray(items)) return null;
+  return items.find(it => it && it.host_observation_incomplete) || null;
+}
+
+function refuseIncompleteHostObservation(autoEvidence, repoRoot, pr, headOid) {
+  const hit = incompleteHostObservation(autoEvidence);
+  if (!hit) return;
+  const errorClass = hit.host_observation_error_class || 'HOST_INCOMPLETE';
+  appendPipelineLog(repoRoot, pr,
+    `stage=evidence event=failed error_class=${errorClass} detail="${String(hit.command_or_check || '').replace(/"/g, "'")} @ ${headOid}" retryable=false`);
+  console.error(`[NOT_VERIFIED] 主机观测未完成 (${errorClass})，拒绝发布：${hit.command_or_check} @ ${headOid}`);
+  process.exit(1);
+}
+
 function recordedGates(file, repoRoot) {
   try {
     const d = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -1125,12 +1231,10 @@ function localGateAnchor(repoRoot, headOid) {
   return { match: Boolean(localHead && target && localHead === target), localHead, headOid: target };
 }
 
-// 跳过本地门禁时的 validation 行。
-// 必须显式传 unverified:true：builder 只在拿到该开关时写 unverified/NOT_RUN，
-// 否则 parseGateOutcome(undefined) 落入 failed 分支并伪造 exit_code=1，
-// 把「没跑」谎报成「跑了但失败」——与 REQ-REVIEW-2 的承诺相反。
+// 跳过本地门禁时的 validation 行。空 gates 经 parseGateOutcome 落成 ran=false，
+// 写 unverified/NOT_RUN 而不是 failed，避免把「没跑」谎报成「跑了但失败」。
 function buildSkippedValidation(headOid, remoteChecks) {
-  return buildValidationMatrix({}, { headOid, remoteChecks, unverified: true });
+  return buildValidationMatrix({}, { headOid, remoteChecks });
 }
 
 // ---------------------------------------------------------------------------
@@ -1599,7 +1703,7 @@ function buildNativePrompt({ pr, headOid, branch, motivation, reviewTemplate, re
     '结构如下：你必须按上方「评审范围 evidence」逐项填写全部 required_evidence_ids（已独立核实且无缺口的项写 `"status": "verified"` 并填全全部必填字段与嵌套对象；非适用项可直接写 `{"status": "not_applicable", "verdict": "not_applicable", "reason": "<具体事实依据>"}`；若个别判断项本轮未写全，主机将在阶段 2 基于你的报告做轻量结构化对齐）。若代码确无阻塞缺陷且所有必填证据均已核实（包括 `validation_matrix.changed_invariant_positive` 与 `material_negative_or_failure` 的真实 `tests/*.test.js` 路径，以及 `symbol_map` 的 2-5 个精确 diff 符号），请输出 `verdict: "APPROVE"`；存在阻塞缺陷时输出 `REQUEST_CHANGES`。其中 `evidence.problem_context` 必须提供 `affected_caller_or_operator`、`before_after_scenario`、`observable_outcome`、`non_goals`、`outcome_impact`（含 `user_experience.visual_review`）和 `spec_basis` 并写入「动机」段；`verdict` 为 `justified_increment` 时还必须提供 `remaining_gap` 并写入同一段：',
     '```json',
     JSON.stringify({
-      review_body: 'Markdown 字符串：首行必须是 `Reviewer: model_agent · model=<model> · provider=<provider> · declaration=<declaration_source> · head=<headOid>`（declaration_source 默认 self_reported）；随后依次出现五个二级标题（动机 / 改动思路 / 具体改动 / 对主干的风险 / 我的整体评价），各章达到字数下限；「具体改动」下必须含 `### 关键代码讲解`；正文内须含精确 head oid；结尾须有一行 `English verdict: APPROVE` 或 `English verdict: REQUEST_CHANGES`。',
+      review_body: 'Markdown 字符串：首行必须是 `Reviewer: model_agent · model=<model> · provider=<provider> · source=<declaration_source>`（declaration_source 默认 self_reported；runtime_reported 时附加 ` · reasoning_effort=<effort>`；禁止在 Reviewer 行拼接未知键）；随后依次出现五个二级标题（动机 / 改动思路 / 具体改动 / 对主干的风险 / 我的整体评价），各章达到字数下限；「具体改动」下必须含 `### 关键代码讲解`；正文内须含精确 head oid；结尾须有一行 `English verdict: APPROVE` 或 `English verdict: REQUEST_CHANGES`。',
       verdict: 'APPROVE 或 REQUEST_CHANGES（大写，须与 review_body 中的 English verdict 完全一致）',
       findings: [{ file: '路径', line: '整数或 null', severity: 'P0|P1|P2|P3|blocker|major|minor|advisory', summary: '...', repro: '可选复现步骤' }],
       reviewer: { actor_kind: 'model_agent', declaration_source: 'self_reported', declared_model: '如 gemini-3.8-flash-tiered', declared_provider: '如 google' },
@@ -1896,11 +2000,12 @@ function normalizeFindings(findings) {
 }
 
 // 把模型产出的 review_body 规整为原生可校验形态（最小结构胶水，不改写五段内容）：
-//  - 保证恰好一行 Reviewer: 行（含 model_agent / model / provider / declaration / head 令牌）。
+//  - 保证恰好一行 Reviewer: 行，严格符合 LoopX 2.3/2.4 parse_model_reviewer_line 契约
+//    （仅允许 model / provider / source / reasoning_effort 四个键，禁止拼接 head= 等未知键）。
 //    注意：真实评审包的 reviewer_execution 即使为 unavailable 也会触发原生运行时声明校验，
-//    Reviewer 行必须显式发布 declaration=<source>，否则 check-result 报 runtime_basis_not_published。
+//    Reviewer 行必须显式发布 source=<declaration_source>，否则 check-result 报 runtime_basis_not_published。
 //  - 保证恰好一行 English verdict:
-//  - 保证精确 head oid 出现在可见文本
+//  - 保证精确 head oid 出现在可见文本（独立于 Reviewer 行）
 //  - 把原生 motivation 原样发布进「动机」段（满足 native problem_context 发布校验）
 const AUTHOR_OWNED_REVIEW_TITLES = {
   APPROVE: 'Approval conclusion (author-owned PR; GitHub blocks formal self-approval)',
@@ -1913,7 +2018,7 @@ function finalizeReviewBody(body, { headOid, verdict, reviewer, motivation, prob
   const provider = String((reviewer && reviewer.declared_provider) || 'openai').replace(/[\/:@]/g, '-');
   const declSrc = reviewer && reviewer.declaration_source === 'runtime_reported' ? 'runtime_reported' : 'self_reported';
   const effort = declSrc === 'runtime_reported'
-    ? ` · effort=${String((reviewer && reviewer.declared_reasoning_effort) || 'effort_unavailable').replace(/[\/:@]/g, '-')}`
+    ? ` · reasoning_effort=${String((reviewer && reviewer.declared_reasoning_effort) || 'effort_unavailable').replace(/[\/:@]/g, '-')}`
     : '';
 
   // 去除模型可能已写的 Reviewer / English verdict 行，统一由脚本注入，确保唯一且合规
@@ -1925,7 +2030,13 @@ function finalizeReviewBody(body, { headOid, verdict, reviewer, motivation, prob
   }).join('\n').trim();
   text = text.replace(/^#\s+(动机|改动思路|具体改动|对主干的风险|我的整体评价)\s*$/gm, '## $1');
 
-  const reviewerLine = `Reviewer: model_agent · model=${modelName} · provider=${provider} · declaration=${declSrc}${effort} · head=${headOid}`;
+  const reviewerLine = `Reviewer: model_agent · model=${modelName} · provider=${provider} · source=${declSrc}${effort}`;
+  if (headOid) {
+    // 精确 head 必须是一条独立可检索的行：模型常在正文里顺手写 oid，按「全文是否
+    // 含 oid」判断会漏掉标签（review P3）。先归一化已有标签，再前置唯一一条。
+    text = text.split('\n').filter((line) => !/^\**\s*reviewed head\s*\**\s*:/i.test(line.trim())).join('\n').trim();
+    text = `Reviewed head: ${headOid}\n\n${text}`;
+  }
 
   // 在「动机」段内原样发布原生 motivation（满足 native problem_context 发布校验）
   if (motivation && motivation.trim() && !text.includes(motivation.trim().slice(0, 40))) {
@@ -2145,6 +2256,51 @@ async function main() {
     console.log(REVIEW_CLI_HELP);
     process.exit(0);
   }
+  // ADR-0028：worker 模式。句柄是唯一可观测面，任何退出路径都必须把状态落到
+  // failed/published，绝不留在 running（否则调用方只能靠 stalled 派生猜）。
+  let jobActive = false;
+  let jobPublished = false;
+  const jobPhase = (phase) => {
+    if (!jobActive) return;
+    try { global.__loopx_updateJobPhase(phase); } catch (_) { /* 句柄写失败不阻断审查本身 */ }
+  };
+  const jobPatch = (patch) => {
+    if (!jobActive) return;
+    try { global.__loopx_updateJobState(patch); } catch (_) { /* 同上 */ }
+  };
+  if (o.jobFile) {
+    jobActive = true;
+    installJobHooks(o.jobFile);
+    try {
+      writeJobHandle(o.jobFile, { state: 'running', pid: process.pid, phase: 'evidence', last_error: null });
+    } catch (err) {
+      console.error(`[BLOCKED] 无法写入作业句柄 ${o.jobFile}: ${err && err.message ? err.message : err}`);
+      process.exit(1);
+    }
+    process.on('exit', (code) => {
+      if (jobPublished) return;
+      const patch = (p) => { try { writeJobHandle(o.jobFile, p); } catch (_) { /* 退出路径尽力而为 */ } };
+      if (code === 0) {
+        // 退出码 0 却未显式 publish：只有缓存完成标记三条成立才算成功
+        // （幂等短路之外的提前返回），否则按未完成处理，避免把故障学成完成。
+        const h = readJobHandle(o.jobFile) || {};
+        const head = String(h.head_oid || '').toLowerCase();
+        const marker = path.join(resolveRepoRoot(process.cwd()), '.loopx', 'cache', 'reviews', `${h.pr}@${head}.json`);
+        let complete = false;
+        try {
+          const a = JSON.parse(fs.readFileSync(marker, 'utf8'));
+          complete = a.schema_version === REVIEW_CACHE_SCHEMA_V1
+            && Boolean(a.native_check) && a.native_check.ok === true
+            && Boolean(a.result_payload) && a.result_payload.schema_version === 'pull_request_review_result_v1';
+        } catch (_) { complete = false; }
+        if (complete) {
+          patch({ state: 'published', artifact: marker, last_error: null });
+          return;
+        }
+      }
+      patch({ state: 'failed', last_error: `worker exited with code ${code}` });
+    });
+  }
   let runtimeSelection;
   try {
     const cliSelection = {};
@@ -2282,6 +2438,19 @@ async function main() {
             useUpsert: true,
           });
           console.log(`[✓] 复用既有评审结果（verdict=${cachedPayload.verdict || sameHead.verdict}，发布模式=${reused.mode}）。Authentic 审查管线完成（幂等短路）。`);
+          // 幂等短路是正常成功路径：产物已发布且缓存达标，句柄必须写 published，
+          // 不能被 exit 兜底误判成 failed（附 head=e27a8fe 复审 P2）。
+          if (jobActive) {
+            jobPublished = true;
+            jobPatch({
+              state: 'published',
+              phase: 'publish',
+              artifact: path.join(getReviewCacheDir(repoRoot), `${o.pr}@${String(headOid).toLowerCase()}.json`),
+              resumable: false,
+              resume_from: null,
+              last_error: null,
+            });
+          }
           process.exit(0);
         }
         console.error(`[THROTTLE] 缓存复核 --check-result 未通过（${recheckFmt.reason}），作废缓存并重跑完整审查。`);
@@ -2306,7 +2475,21 @@ async function main() {
 
   let diff;
   try {
-    diff = prDiff(o.repo, o.pr);
+    if (o.diffFile) {
+      if (!fs.existsSync(o.diffFile)) {
+        console.error(`[BLOCKED] --diff-file 不存在或不可读: ${o.diffFile}`);
+        process.exit(1);
+      }
+      const localHead = sh('git', ['-C', repoRoot, 'rev-parse', 'HEAD']).stdout.trim();
+      if (!localHead || localHead.toLowerCase() !== String(headOid).toLowerCase()) {
+        console.error(`[BLOCKED] --diff-file 要求本地 HEAD 与被审 head 一致（local=${localHead || '-'} reviewed=${headOid}）`);
+        process.exit(1);
+      }
+      diff = fs.readFileSync(o.diffFile, 'utf8');
+      console.log(`[i] 审查 diff 使用本地文件，不读取 GitHub PR diff: ${o.diffFile}`);
+    } else {
+      diff = prDiff(o.repo, o.pr);
+    }
   } catch (e) {
     console.error(`[BLOCKED] ${e.message}`);
     process.exit(1);
@@ -2331,21 +2514,22 @@ async function main() {
     'evidence-output.md': String(evidenceText || ''),
     'remote-checks.txt': remoteChecksText,
   });
-  // 精确 head 锚定只解析一次，供「四门禁是否实测」与「evidence graph 是否允许执行仓库测试」共用。
-  // 两处必须同一个事实：本地检出不是被审查的提交时，任何在本地跑出来的 passed 都不是它的证据。
+  // 四门禁不在审查 worker 里重跑。只投影同一被审 head 的 check 收据。
+  // node --test 仍看本地检出是否就是被审提交：对不上就不执行。
   const headAnchor = localGateAnchor(repoRoot, headOid);
   let validation = [];
   if (process.env.REVIEW_EVIDENCE_VALIDATION !== '0') {
     try {
-      const anchor = headAnchor;
-      if (anchor.match) {
-        validation = buildValidationMatrix(gates(), { headOid, remoteChecks });
+      const projected = readReviewGateReceipt(repoRoot, headOid, o.feature || o.goalId);
+      if (projected) {
+        validation = buildValidationMatrix(projected, { headOid, remoteChecks, receiptBound: true });
+        console.log(`[i] 四门禁投影自同一 head 的 gate-results（${headOid.slice(0, 10)}），审查不重跑 npm test。`);
       } else {
-        console.warn(`[WARN] 本地 HEAD (${anchor.localHead || 'unknown'}) != 审查目标 headRefOid (${anchor.headOid || 'unknown'})；跳过本地四门禁实测，仅保留远端 CI 证据，本地门禁行标 unverified（宁缺毋假）。`);
+        console.warn(`[WARN] 没有与审查目标 headRefOid (${headOid}) 一致的 gate-results；四门禁行标 unverified，不在审查 worker 重跑 npm test。`);
         validation = buildSkippedValidation(headOid, remoteChecks);
       }
     } catch (e) {
-      console.warn(`[WARN] 四门禁实测/validation 构建失败：${e && e.message ? e.message : e}；validation 行标 unverified。`);
+      console.warn(`[WARN] 四门禁收据投影失败：${e && e.message ? e.message : e}；validation 行标 unverified。`);
       validation = [];
     }
   }
@@ -2393,6 +2577,7 @@ async function main() {
   const primaryAgent = o.agentBin || process.env.REVIEW_AGENT_BIN || 'codex';
   const stage1PromptFile = writePromptArtifact(runDir, o.pr, headOid, prompt, 'stage1');
   console.log(`[i] 阶段 1 评审提示词已写入沙箱文件: ${stage1PromptFile} (通过 stdin 流式传入 ${primaryAgent})`);
+  jobPhase('stage1');
   const stage1Run = await runStageWithState({
     repoRoot,
     pr: o.pr,
@@ -2417,6 +2602,13 @@ async function main() {
   }
   if (stage1Run.resumed) console.log('[i] 阶段 1 命中同 head/同 prompt 状态，复用已完成输出（未重跑模型）。');
   if (stage1Run.salvaged) console.log('[i] 阶段 1 从部分输出中恢复出完整 JSON，按成功继续（详见 pipeline.log）。');
+  // 阶段 1 产物已落盘才允许续跑：句柄指向既有 pid 子目录，--resume 复用同一目录。
+  jobPatch({
+    phase: 'stage1',
+    resumable: true,
+    resume_from: 'stage2',
+    stage_state_dir: path.dirname(stageStatePath(repoRoot, o.pr, 'stage1')),
+  });
 
   const modelOut = acceptModelOutput(extractJson(agentRun.stdout));
   if (!modelOut) {
@@ -2483,6 +2675,7 @@ async function main() {
     repoRoot,
     headAnchored: headAnchor.match,
   });
+  refuseIncompleteHostObservation(autoEvidence, repoRoot, o.pr, headOid);
 
   // ADR-0013 阶段 2（两阶段解耦）：当模型阶段 1 主观 verdict=APPROVE 但仍有未对齐的判断类证据行时，
   // 基于阶段 1 评审报告 + 文件清单做轻量定向结构化抽取（不传全量 diff），再由主机重跑 buildEvidenceGraph。
@@ -2516,6 +2709,7 @@ async function main() {
     });
     const stage2PromptFile = writePromptArtifact(runDir, o.pr, headOid, stage2Prompt, 'stage2');
     console.log(`[i] 阶段 2 证据对齐 (${unverifiedForStage2.length + unverifiedValidationCases.length} 项): ${stage2PromptFile}`);
+    jobPhase('stage2');
     const stage2Run = await runStageWithState({
       repoRoot,
       pr: o.pr,
@@ -2579,6 +2773,7 @@ async function main() {
         // 也不得被判 passed（否则等于在他版代码上取证，#74/#103 的 P1 会复活）。
         headAnchored: headAnchor.match,
       });
+      refuseIncompleteHostObservation(autoEvidence, repoRoot, o.pr, headOid);
     }
   }
 
@@ -2631,6 +2826,7 @@ async function main() {
   }
 
   // --- 6. INV2: head drift 复核 ---
+  jobPhase('check');
   let headNow;
   try { headNow = prView(o.repo, o.pr); } catch (e) { console.error(`[BLOCKED] ${e.message}`); process.exit(1); }
   if (headNow.headRefOid !== headOid) {
@@ -2746,6 +2942,15 @@ async function main() {
     }
     console.log('[✓] 原生五段式格式/声明校验通过（动机/思路/具体改动/风险/评价 + English verdict + Reviewer 行 + declaration）。');
     // 发布：完整管线默认直接 gh pr comment（与改造前一致）；REVIEW_UPSERT_PUBLISH=1 时走 upsert
+    if (o.noPublish) {
+      const reportPath = path.join(repoRoot, '.loopx', 'tmp', `local-review-${o.pr}-${String(headOid).slice(0, 10)}.md`);
+      fs.mkdirSync(path.dirname(reportPath), { recursive: true });
+      fs.writeFileSync(reportPath, reviewBody);
+      console.log(`[LOCAL] verdict=${verdict}`);
+      console.log(`[LOCAL] 未发布到 GitHub，不计审查轮次。报告: ${reportPath}`);
+      process.exit(0);
+    }
+    jobPhase('publish');
     const useUpsert = process.env.REVIEW_UPSERT_PUBLISH === '1';
     const publishRes = publishReviewCommentUpsert({ repo: o.repo, pr: o.pr, headOid, body: reviewBody, useUpsert });
     persistReviewArtifact({
@@ -2755,6 +2960,18 @@ async function main() {
       resultPayload: finalResultPayload,
       repoRoot,
     });
+    // ADR-0028 决策 3：published 只在持久化成功后写，artifact 指向完成标记绝对路径。
+    if (jobActive) {
+      jobPublished = true;
+      jobPatch({
+        state: 'published',
+        phase: 'publish',
+        artifact: path.join(getReviewCacheDir(repoRoot), `${o.pr}@${String(headOid).toLowerCase()}.json`),
+        resumable: false,
+        resume_from: null,
+        last_error: null,
+      });
+    }
   }
 
   // --- 9. 可选：用胶囊重建 PR body ---
@@ -2829,6 +3046,8 @@ module.exports = {
   declaredModelFamily,
   resolveReviewerDeclaration,
   // 阶段状态 / 可观测性（单测直接驱动，生产路径由 main() 调用）
+  readJobHandle,
+  writeJobHandle,
   runStageWithState,
   readStageState,
   writeStageState,
@@ -2842,4 +3061,8 @@ module.exports = {
   STAGE_STATE_SCHEMA,
   MAX_STAGE_ATTEMPTS,
   localGateAnchor,
+  projectRecordedGates,
+  readReviewGateReceipt,
+  incompleteHostObservation,
+  refuseIncompleteHostObservation,
 };

@@ -125,7 +125,7 @@ function makeSandbox({ soft = false, agents = ['agent-a'] } = {}) {
 }
 
 function addTodo(sandbox, text, claimedBy = 'agent-a') {
-  const args = ['todo', 'add', '--goal-id', sandbox.goal, '--role', 'agent', '--text', text];
+  const args = ['todo', 'add', '--goal-id', sandbox.goal, '--role', 'agent', '--required-write-scope', 'README.md', '--text', text];
   if (claimedBy) args.push('--claimed-by', claimedBy);
   const added = runLoopx(args, sandbox);
   assert.strictEqual(added.status, 0, `todo add failed: ${added.stdout}\n${added.stderr}`);

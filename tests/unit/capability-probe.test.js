@@ -56,6 +56,12 @@ const ANCHOR_HELP = {
     '  --decision-outcome {approve,reject,cancel}',
     '  --global-gate'
   ].join('\n'),
+  'todo plan --help': [
+    'usage: loopx todo plan --goal-id GOAL_ID [options]',
+    '  --goal-id GOAL_ID',
+    '  --agent-id AGENT_ID',
+    '  --text TEXT'
+  ].join('\n'),
   'change-quality prepare --help': [
     'usage: loopx change-quality prepare [-h] [--format {markdown,json}] --goal-id GOAL_ID',
     '                                   [--repo-path REPO_PATH] [--base-ref BASE_REF]'
@@ -101,7 +107,7 @@ const ANCHOR_HELP = {
   ].join('\n'),
   'goal-acceptance --help': [
     'usage: loopx goal-acceptance [-h] [--format {markdown,json}] --goal-id GOAL_ID',
-    '                             {inspect,prepare,configure,verify}'
+    '                             [--execute] {inspect,prepare,configure,verify}'
   ].join('\n')
 };
 
@@ -213,14 +219,30 @@ test('goal.lifecycle accepts the real {stop,resume} choice form and rejects a mi
   assert.match(r.stderr, /--operation 缺少取值 stop/);
 });
 
-test('T5 layer 3: version drift alone is a soft advisory and never blocks', () => {
-  const bin = makeFakeCli({ version: '2.4.0' });
+test('T5 layer 3: verified compatible anchors (2.3.0 & 2.4.2) emit no advisory; unverified version drift is a soft advisory and never blocks', () => {
+  for (const verified of ['2.3.0', '2.4.2']) {
+    const okBin = makeFakeCli({ version: verified });
+    const okMatrix = runModule(['matrix', '--scope', 'doctor', '--loopx-bin', okBin]);
+    assert.strictEqual(okMatrix.status, 0);
+    assert.doesNotMatch(okMatrix.stdout, /版本软提示:/, `verified anchor ${verified} should not emit version advisory`);
+  }
+
+  // 2.4.0 / 2.4.1 are NOT verified: they must stay a soft advisory rather than
+  // being silently accepted as "same 2.4.x family" (review P3).
+  for (const unverified of ['2.4.0', '2.4.1']) {
+    const unverifiedBin = makeFakeCli({ version: unverified });
+    const unverifiedMatrix = runModule(['matrix', '--scope', 'doctor', '--loopx-bin', unverifiedBin]);
+    assert.strictEqual(unverifiedMatrix.status, 0);
+    assert.match(unverifiedMatrix.stdout, new RegExp(`版本软提示: loopx ${unverified.replace(/\./g, '\\.')}`));
+  }
+
+  const bin = makeFakeCli({ version: '2.9.0' });
   const r = runModule(['require', '--scope', 'todo', '--loopx-bin', bin]);
   assert.strictEqual(r.status, 0);
 
   const matrix = runModule(['matrix', '--scope', 'doctor', '--loopx-bin', bin]);
   assert.strictEqual(matrix.status, 0);
-  assert.match(matrix.stdout, /版本软提示: loopx 2\.4\.0/);
+  assert.match(matrix.stdout, /版本软提示: loopx 2\.9\.0/);
   assert.match(matrix.stdout, /不阻断/);
 });
 
@@ -272,6 +294,35 @@ test('T3: 第 2 层覆盖 todo.list / agent-directory / task-lease.inspect 真�
     assert.strictEqual(bad.status, 1, `${consumer} 未知版本必须阻断`);
     assert.match(bad.stderr, /不在白名单/);
   }
+});
+
+test('T3: goal-acceptance.verify 按真实 2.3.0 载荷字段识别，不要求 schema_version', () => {
+  const fixtures = path.join(__dirname, '../fixtures/goal-acceptance');
+  const passed = JSON.parse(fs.readFileSync(path.join(fixtures, 'verify-executed-passed.json'), 'utf8'));
+  const failed = JSON.parse(fs.readFileSync(path.join(fixtures, 'verify-executed-failed.json'), 'utf8'));
+  const planned = JSON.parse(fs.readFileSync(path.join(fixtures, 'verify-planned.json'), 'utf8'));
+
+  for (const [label, payload] of [['passed', passed], ['failed', failed], ['planned', planned]]) {
+    assert.strictEqual(payload.schema_version, undefined, `真实载荷 ${label} 不含 schema_version`);
+    const verdict = runModule(['assert-schema', '--consumer', 'goal-acceptance.verify'], JSON.stringify(payload));
+    assert.strictEqual(verdict.status, 0, `${label}: ${verdict.stderr}`);
+    assert.strictEqual(verdict.stdout.trim(), 'goal_acceptance_verify_payload_v0');
+  }
+
+  // P2 反例：缺 executed 的载荷必须因真实字段缺失被识别为 schema_drift，而不是 schema_version 缺失。
+  const drift = probe.assertSchemaVersion('goal-acceptance.verify', { ok: true, status: 'applied' });
+  assert.strictEqual(drift.ok, false);
+  assert.strictEqual(drift.code, 'schema_drift');
+  assert.match(drift.reason, /executed/);
+
+  // 未知 status 同属契约漂移（上游枚举变了，编排层不得按成功解析）。
+  const unknownStatus = probe.assertSchemaVersion('goal-acceptance.verify', { ok: true, status: 'verified' });
+  assert.strictEqual(unknownStatus.ok, false);
+  assert.strictEqual(unknownStatus.code, 'schema_drift');
+
+  const unrecognized = probe.assertSchemaVersion('goal-acceptance.verify', { ok: true, unexpected: true });
+  assert.strictEqual(unrecognized.ok, false);
+  assert.strictEqual(unrecognized.code, 'contract_unrecognized');
 });
 
 test('extractSignature keeps long flags and brace choices apart', () => {

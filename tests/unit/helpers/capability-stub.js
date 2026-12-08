@@ -21,6 +21,7 @@ const HELP_SIGNATURE = [
   '           --operation-id OPERATION_ID --claim-operation-id CLAIM_OPERATION_ID',
   '           --task-class {advancement_task,continuous_monitor,user_gate,user_action,blocker}',
   '           --decision-scope DECISION_SCOPE --decision-outcome {approve,reject,cancel} --global-gate',
+  '  todo plan --goal-id GOAL_ID --agent-id AGENT_ID --text TEXT',
   '  change-quality prepare --goal-id GOAL_ID --base-ref BASE_REF [--repo-path REPO_PATH]',
   '  change-quality record --goal-id GOAL_ID --result-json RESULT_JSON --execute --base-ref BASE_REF',
   '  change-quality verify --goal-id GOAL_ID [--repo-path REPO_PATH] [--base-ref BASE_REF]',
@@ -34,7 +35,7 @@ const HELP_SIGNATURE = [
   '               --base-branch BASE_BRANCH --issue-branch ISSUE_BRANCH',
   '               --validation-command VALIDATION_COMMAND --execute --format {markdown,json}',
   '  integration-branch {configure,status,sync}',
-  '  goal-acceptance {inspect,prepare,configure,verify} --goal-id GOAL_ID --format {markdown,json}'
+  '  goal-acceptance {inspect,prepare,configure,verify} --goal-id GOAL_ID --execute --format {markdown,json}'
 ].join('\n');
 
 const HELP_PRELUDE = `args="$*"

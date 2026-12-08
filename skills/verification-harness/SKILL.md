@@ -1,6 +1,6 @@
 ---
 name: verification-harness
-description: "Drive and maintain real product surfaces (CLI, scripts, quality adapters) for loopx-workflow and downstream repos using Pstack's 5-dimension verification model (Surface / Run / Drive / Observe / Isolate), 4-H2 Feature Maps, and cold-start Proof artifacts. Adapted from pstack@0.15.46 (MIT License, Copyright (c) 2026 Lauren Tan) and aligned with ADR-0011 Real-vs-Mock & Freshness contracts."
+description: "Drive and maintain real product surfaces (CLI, scripts, quality adapters) for loopx-workflow and downstream repos using Pstack's 5-dimension verification model (Surface / Run / Drive / Observe / Isolate), 4-H2 Feature Maps, and cold-start Proof artifacts, aligned with ADR-0011 Real-vs-Mock & Freshness contracts."
 ---
 
 # Verification Harness (LoopX-Workflow Real-Surface Verification & Maintenance)
@@ -32,7 +32,7 @@ LC_ALL=en_US.UTF-8 ./scripts/preflight-check.sh
 What Doctor confirms before a drive is trusted:
 - `git`, `gh`, `node` (`>= 22.22.3`), and `npm` are reachable on `PATH`.
 - Four Gate scripts (`typecheck`, `lint`, `build`, `test`) and `bin/loopx-flow` are executable and syntactically intact.
-- When `loopx` (`2.3.x`) is installed locally, required skills, routes, and TypeScript control-plane runtime report ready. If `loopx` is absent (for example on minimal CI runners), real-`loopx` canary steps record `verified_unreachable` with the exact missing binary prerequisite rather than faking `passed`; the Proof's `overall_status` then degrades to `partial` and the step is listed under `triage.harness_gap`.
+- When `loopx` (`2.3.x` / `2.4.x`) is installed locally, required skills, routes, and TypeScript control-plane runtime report ready. If `loopx` is absent (for example on minimal CI runners), real-`loopx` canary steps record `verified_unreachable` with the exact missing binary prerequisite rather than faking `passed`; the Proof's `overall_status` then degrades to `partial` and the step is listed under `triage.harness_gap`. **`partial` is diagnostic only: `scripts/prove-freshness.js` rejects it (exit 2), so an environment without `loopx` cannot produce a fresh delivery Proof — re-running Prove there does not turn it green.**
 
 ## Drive
 
@@ -42,7 +42,7 @@ Drive the **actual user-facing CLI entry points** as child processes (`spawnSync
 - **Bootstrap & Sentinel scripts**: `scripts/preflight-check.sh`, `scripts/workflow-init.sh`, `scripts/gate-lint.sh`.
 - **Boundary isolation rule**:
   - Local `bin/loopx-flow` and `lib/paths.*` **always run for real** (`Real-vs-Mock = real` or `real+contract_fake`).
-  - Local `loopx` runs **for real** against an isolated `--registry` + `--runtime-root` whenever `loopx 2.3.x` is installed (`Real-vs-Mock = real`).
+  - Local `loopx` runs **for real** against an isolated `--registry` + `--runtime-root` whenever `loopx 2.3.x/2.4.x` is installed (`Real-vs-Mock = real`).
   - External network boundaries (`gh` GitHub API) or negative missing-capability fault injections use **Contract Fake CLIs** placed ahead on `PATH` that strictly record and validate exact `argv` arrays and `stdin` payloads (`Real-vs-Mock = real+contract_fake`).
 
 Consult [`features/README.md`](features/README.md) and [`features/cli-surface.md`](features/cli-surface.md) for exact user-POV journeys and sub-feature recipes.
@@ -58,8 +58,10 @@ Every Prove run must capture observable action + resulting state + side-effect v
    - Process exit status, `stdout` / `stderr` diagnostic cards (especially `[FAIL-CLOSED]` reasons on negative invariants).
    - File-system and Git side effects (`00-INDEX.md` ~ `05-evidence.md` creation, `04-contract.md` SHA-256 lock vs tamper rejection, `.loopx/tmp/claims/<gid>--<tid>.json` 5-tuple receipt creation & atomic removal).
    - Cross-process `argv` audit logs when crossing external CLI boundaries.
-3. **ADR-0011 alignment**:
-   - Proof artifacts feed `05-evidence.md` (`Oracle`, `Real-vs-Mock`, `Status`) and `change-quality` receipts; they **never** replace `loopx change-quality` judgment and **never** auto-approve Gate 1 or Gate 2.
+3. **ADR-0011 & VerifyTree L1 alignment (read-only projection; LoopX remains sole state control plane)**:
+   - Proof artifacts feed `05-evidence.md` (`Oracle`, `Real-vs-Mock`, `Status`) and `change-quality` receipts; they **never** replace `loopx change-quality` judgment, **never** create a parallel control-plane state machine, and **never** auto-approve Gate 1 or Gate 2.
+   - **Four-layer VerifyTree L1 mapping**: `Outcome` (`02-prd.md` / `04-contract.md`) → `Constraint` (AC matrix / Fail-Closed invariants / Write Scope) → `Insight & Counterexample` (`tests/unit/` regressions & `features/*.md`) → `Versioned Evidence` (`cli-surface-proof.json` + `05-evidence.md` + `change-quality` Receipt).
+   - **Same-generation & leaf-verdict aggregation**: `scripts/prove-freshness.js` certifies `[FRESH]` only when `scope_fingerprint` and `contract_revision` match `HEAD` **and** `overall_status === 'passed'` with zero `failed` or `unavailable` (`verified_unreachable`) leaves; `not_applicable` leaves must carry an explicit `reason` / `condition`. Any `failed` or `unavailable` leaf fails closed (exit 2) with explicit status distinction.
 
 ## Cleanup
 
@@ -156,27 +158,53 @@ delivery:
    - editing `scope_fingerprint`, swapping/removing manifest entries, or leaving
      the manifest missing/malformed still fails closed;
    - **`contract_revision` remains a HARD red criterion**: it must equal the
-     SHA-256 of the *current* `04-contract.md` (archive dual resolution), and is
-     never replaced or softened by manifest self-consistency.
+     SHA-256 of the `04-contract.md` **in `HEAD`** (archive dual resolution), and
+     is never replaced or softened by manifest self-consistency.
 2. **`npm run prove:freshness` = delivery-time enforcement + scheduled drift
-   patrol.** It rebuilds the recorded scope from `scope_manifest`, fingerprints
-   it, fingerprints current `HEAD`, and exits `0` fresh / `1` `[STALE]` (printing
-   both heads and the regeneration command) / `2` indeterminate (no Proof,
-   missing/malformed `scope_manifest`, manifest disagreeing with a resolvable
-   `bound_head`, or a recorded fingerprint that does not match its own manifest).
+   patrol.** It reads the Proof and `04-contract.md` **from `HEAD`** (never from
+   the working tree), rebuilds the recorded scope from `scope_manifest`,
+   fingerprints it, fingerprints current `HEAD`, and exits `0` fresh / `1` `[STALE]`
+   (printing both heads and the regeneration command) / `1` `[DIRTY]` when the
+   working tree has uncommitted changes in the source scope, in the Proof
+   artifacts, or in `04-contract.md` (commit first, then re-run Prove — a local
+   green must describe the delivered tree; the `[DIRTY]` report names whether each
+   hit is a source, Proof, or contract path) / `2` indeterminate (no Proof in
+   `HEAD`, an unreadable Proof, missing/malformed `scope_manifest`, manifest
+   disagreeing with a resolvable `bound_head`, a `contract_revision` that does not
+   match the `04-contract.md` in `HEAD`, or a recorded fingerprint that does not
+   match its own manifest). Because the verdict is HEAD-bound, a regenerated Proof
+   or an edited contract that is only in the working tree can never produce a
+   false `[FRESH]`.
    It runs as the `Proof Freshness` job in
    `.github/workflows/proof-freshness.yml` on every `pull_request`, on `push` to
    `main`, on a schedule, and on demand. Making that job a required status check
    on `main` is a repository setting (Owner action), not something a workflow
    file can express.
 
+#### Proof field reference (contract §1 list plus additive evidence fields)
+
+`04-contract.md §1` lists the v1 field set; it is **not** an exhaustive schema.
+The durable freshness binding added by the PR #147 scope_manifest binding records additive fields that do not
+change any contract byte and therefore do not require re-signing the frozen
+contract (rule: [ADR-0029](../../docs/adr/0029-proof-field-list-additive.md)):
+
+| Field | Role |
+|---|---|
+| `scope_fingerprint` | Content-addressed SHA-256 of the non-Markdown source scope (definition unchanged, contract §5). |
+| `scope_manifest` / `scope_manifest_schema` | `{ path, mode, blob }` per scope path — the recorded scope's lossless preimage, rebuildable without any historical git object (squash-merge durable). **Authority** for the recorded side. |
+| `contract_revision` | SHA-256 of the current `04-contract.md`; HARD red in `test 7` and fail-closed here. |
+| `bound_head` | Commit Prove ran on; required by the Proof schema, used for PR-time cross-check, never the freshness authority. |
+| `bound_tree` | Root tree of `bound_head`; **audit-only — MAY be absent**, and its absence alone never reddens `test 7` or `prove:freshness`. |
+
 **Maintenance tax (refresh responsibility).** Any change to non-Markdown source —
 `bin/**`, `lib/**`, `scripts/**`, `skills/**` code, tests' fixtures under the
 scope — requires re-running `prove-cli-surface.js` for the affected feature and
-committing the regenerated `cli-surface-proof.{json,md}` **in the same PR**, after
-running `npm run prove:freshness` locally. A PR that leaves the committed Proof
-behind will show `Proof Freshness` red (once the context is required) or be
-caught by the `push: main` sweep.
+committing the regenerated `cli-surface-proof.{json,md}` **in the same PR**, then
+running `npm run prove:freshness` locally on that commit. Freshness is judged
+against `HEAD`, so the regeneration commit must land **before** the local green: a
+Proof or contract edit left uncommitted is reported as `[DIRTY]`, not `[FRESH]`.
+A PR that leaves the committed Proof behind will show `Proof Freshness` red (once
+the context is required) or be caught by the `push: main` sweep.
 
 **Contract compatibility.** Nothing above changes a contract byte. `04-contract.md
 §5` describes the *definition and tree properties* of `scope_fingerprint` — "空树

@@ -335,7 +335,9 @@ describe('T3 客户端节流', () => {
     const elapsed = Date.now() - started;
     assert.strictEqual(r.code, 0, r.out);
     assert.ok(!/合并突发/.test(r.out), 'debounce=0 不应等待');
-    assert.ok(elapsed < 2500, `debounce=0 应立即执行，实际 ${elapsed}ms`);
+    // 2.5s 与实测管线耗时同量级，会在慢机器/新增启动开销时假红；这里只守住
+    // “没有退化成默认 60s 节流”这一含义，是否等待由上面的 [THROTTLE] 输出判定。
+    assert.ok(elapsed < 5000, `debounce=0 不应退化为默认节流，实际 ${elapsed}ms`);
   });
 
   test('gh api 429 触发指数退避重试后成功（不 fail-closed 中断）', () => {

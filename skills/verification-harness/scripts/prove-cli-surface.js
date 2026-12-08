@@ -22,6 +22,7 @@ const {
   createRunDir,
   resolveLoopxExecutable,
 } = require('../../../lib/paths');
+const { ANCHOR } = require('../../../lib/capability-probe');
 
 const HELP_TEXT = [
   'Usage: node skills/verification-harness/scripts/prove-cli-surface.js --output-dir <dir> [--feature <name>]',
@@ -854,6 +855,7 @@ function setupCliWorkspace(sandboxRoot) {
     '    "  loopx todo claim --goal-id <id> --todo-id <id> --agent-id <id> --claimed-by <id> --claim-operation-id <id>",',
     '    "  loopx todo complete --claim-operation-id <id>",',
     '    "  loopx todo add --required-write-scope <v> --task-domain <v> --task-repository <v> --validation-command <v> --operation-id <id> --claim-operation-id <id> --task-class <v> --decision-scope <v> --decision-outcome <v> --global-gate <v>",',
+    '    "  loopx todo plan --goal-id <id> --agent-id <id> --text <text>",',
     '    "  loopx change-quality prepare --goal-id <id> --base-ref <ref>",',
     '    "  loopx change-quality record --goal-id <id> --result-json <path> --execute --base-ref <ref>",',
     '    "  loopx change-quality verify --goal-id <id>",',
@@ -1018,16 +1020,16 @@ function assertCondition(cond, message) {
 }
 
 // Classify real `loopx` readiness for the managed-todo canary into three
-// disjoint states: `ready` (2.3.x), `absent` (no executable, or the version
-// probe failed), and `unsupported_version` (present but not 2.3.x). The latter
-// two are both `verified_unreachable` and must never be reported as covered.
+// disjoint states: `ready` (2.3.x or 2.4.x), `absent` (no executable, or the
+// version probe failed), and `unsupported_version` (present but not 2.3.x/2.4.x).
+// The latter two are both `verified_unreachable` and must never be reported as covered.
 function classifyLoopx23(readiness) {
   const { resolvedOk, resolvedError, probeStatus, versionOut } = readiness;
   if (!resolvedOk) {
     return {
       ready: false,
       state: 'absent',
-      reason: `loopx binary absent: no executable loopx 2.3.x on PATH (${resolvedError || 'no loopx executable found'})`,
+      reason: `loopx binary absent: no executable loopx 2.3.x/2.4.x on PATH (${resolvedError || 'no loopx executable found'})`,
     };
   }
   if (probeStatus !== 0) {
@@ -1037,13 +1039,16 @@ function classifyLoopx23(readiness) {
       reason: `loopx binary present but --version probe failed (exit=${probeStatus}): ${versionOut || 'no output'}`,
     };
   }
-  if (/^loopx\s+2\.3\.\d+/.test(versionOut)) {
+  const detected = /^loopx\s+(\d+\.\d+\.\d+)/.exec(versionOut);
+  // 单一事实源：Prove 的 ready 判定必须与 doctor 第 3 层「已验证兼容集合」一致，
+  // 否则 2.4.0/2.4.1 会在 Prove 侧静默 ready、在 doctor 侧判未验证（review P3）。
+  if (detected && ANCHOR.compatible.includes(detected[1])) {
     return { ready: true, state: 'ready', reason: '' };
   }
   return {
     ready: false,
     state: 'unsupported_version',
-    reason: `loopx unsupported version: detected ${versionOut || 'unknown version'}; real loopx 2.3.x is required`,
+    reason: `loopx unsupported version: detected ${versionOut || 'unknown version'}; verified anchors are ${ANCHOR.compatible.join(' / ')}`,
   };
 }
 
@@ -1178,7 +1183,7 @@ function main() {
     {
       const res = runCli(ws, ['--help']);
       assertCondition(res.status === 0, `cli-help-surface exited with ${res.status}: ${res.stderr}`);
-      for (const token of ['LoopX AI-Native Flow Orchestrator', 'approve contract', 'gate verify', 'todo claim', 'todo done']) {
+      for (const token of ['LoopX AI-Native Flow Orchestrator', 'approve contract', 'gate verify', 'todo plan', 'todo claim', 'todo done']) {
         assertCondition(res.stdout.includes(token), `cli-help-surface missing expected token: ${token}`);
       }
       steps.push({
@@ -1188,7 +1193,7 @@ function main() {
         real_vs_mock: 'real',
         observations: [
           'exit_code === 0',
-          'stdout contains orchestrator banner + core subcommand signatures (approve contract / gate verify / todo claim / todo done)',
+          'stdout contains orchestrator banner + core subcommand signatures (approve contract / gate verify / todo plan / todo claim / todo done)',
         ],
       });
     }
@@ -1499,6 +1504,13 @@ function main() {
         fs.mkdirSync(canaryRuntime, { recursive: true });
         fs.mkdirSync(canaryTmp, { recursive: true });
         fs.mkdirSync(canaryHome, { recursive: true });
+        fs.copyFileSync(path.join(WORKFLOW_ROOT, '.gitignore'), path.join(canaryProj, '.gitignore'));
+        fs.writeFileSync(path.join(canaryProj, 'README.md'), '# canary\n');
+        assertCondition(gitText(canaryProj, ['init', '-q']).status === 0, 'canaryProj git init failed');
+        assertCondition(gitText(canaryProj, ['config', 'user.email', 'prove@example.com']).status === 0, 'canaryProj git email failed');
+        assertCondition(gitText(canaryProj, ['config', 'user.name', 'prove']).status === 0, 'canaryProj git name failed');
+        assertCondition(gitText(canaryProj, ['add', '.gitignore', 'README.md']).status === 0, 'canaryProj git add failed');
+        assertCondition(gitText(canaryProj, ['commit', '-q', '-m', 'canary init']).status === 0, 'canaryProj git commit failed');
 
         const realEnv = {
           ...process.env,
@@ -1528,6 +1540,7 @@ function main() {
 
         const added = runRealLoopx([
           'todo', 'add', '--goal-id', goalId, '--role', 'agent',
+          '--required-write-scope', 'README.md',
           '--text', 'prove cli-surface managed claim/done', '--claimed-by', 'agent-prove',
         ]);
         assertCondition(added.status === 0, `real loopx todo add failed: ${added.stdout}\n${added.stderr}`);
@@ -1542,7 +1555,7 @@ function main() {
         const claimed = spawnSync(
           path.join(WORKFLOW_ROOT, 'bin/loopx-flow'),
           ['todo', 'claim', todoId, '--goal-id', goalId],
-          { cwd: WORKFLOW_ROOT, encoding: 'utf8', timeout: 60000, env: realEnv }
+          { cwd: canaryProj, encoding: 'utf8', timeout: 60000, env: realEnv }
         );
         assertCondition(claimed.status === 0, `loopx-flow todo claim failed: ${claimed.stdout}\n${claimed.stderr}`);
         const claimJson = extractFirstJson(claimed.stdout);
@@ -1559,7 +1572,7 @@ function main() {
         const done = spawnSync(
           path.join(WORKFLOW_ROOT, 'bin/loopx-flow'),
           ['todo', 'done', todoId, '--goal-id', goalId, '--evidence', 'cli-surface cold-start prove'],
-          { cwd: WORKFLOW_ROOT, encoding: 'utf8', timeout: 60000, env: realEnv }
+          { cwd: canaryProj, encoding: 'utf8', timeout: 60000, env: realEnv }
         );
         assertCondition(done.status === 0, `loopx-flow todo done failed: ${done.stdout}\n${done.stderr}`);
         const doneJson = extractFirstJson(done.stdout);
