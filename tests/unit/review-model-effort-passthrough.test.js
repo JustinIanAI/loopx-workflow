@@ -85,7 +85,7 @@ test('declared_model strips router, gateway, and endpoint prefixes and stays sel
 function hostLoopxPython() {
   const bin = process.env.LOOPX_BIN || 'loopx';
   const ver = spawnSync(bin, ['--version'], { encoding: 'utf8', env: { ...process.env, LOOPX_USAGE_PING: '0' } });
-  if (ver.status !== 0 || !/^loopx\s+2\.3\.\d+/.test(`${ver.stdout}${ver.stderr}`)) return '';
+  if (ver.status !== 0 || !/^loopx\s+2\.[34]\.\d+/.test(`${ver.stdout}${ver.stderr}`)) return '';
   const script = (bin.includes('/') ? [bin] : (process.env.PATH || '').split(path.delimiter).map(dir => path.join(dir, bin))).find(file => {
     try { return fs.statSync(file).isFile(); } catch (_) { return false; }
   });
@@ -121,6 +121,17 @@ test('Reviewer line carries only model/provider/source/reasoning_effort and keep
   assert.deepStrictEqual(keys.sort(), ['model', 'provider', 'reasoning_effort', 'source']);
   assert.doesNotMatch(reviewerLines[0], /(?:^|\s)(?:declaration|head|effort)=/);
   assert.match(body, new RegExp(`^Reviewed head: ${head}$`, 'm'));
+
+  // A body that already mentions the oid inline still gets the labeled line (review P3).
+  const inline = finalizeReviewBody(`## 动机\n审查 ${head}\n## 改动思路\nx\n## 具体改动\nx\n## 对主干的风险\nx\n## 我的整体评价\nx`, {
+    headOid: head,
+    verdict: 'APPROVE',
+    reviewer: { declared_model: 'codex', declared_provider: 'openai', declaration_source: 'self_reported' },
+    motivation: '',
+    authorOwned: false,
+    problemContext: null,
+  });
+  assert.match(inline, new RegExp(`^Reviewed head: ${head}$`, 'm'), 'the labeled line must exist even when the oid appears inline');
 });
 
 test('sanitized family and finalizeReviewBody pass loopx 2.3/2.4 reviewer declaration; raw router id and legacy keys do not', (t) => {

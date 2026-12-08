@@ -2030,7 +2030,10 @@ function finalizeReviewBody(body, { headOid, verdict, reviewer, motivation, prob
   text = text.replace(/^#\s+(动机|改动思路|具体改动|对主干的风险|我的整体评价)\s*$/gm, '## $1');
 
   const reviewerLine = `Reviewer: model_agent · model=${modelName} · provider=${provider} · source=${declSrc}${effort}`;
-  if (headOid && !text.includes(headOid)) {
+  if (headOid) {
+    // 精确 head 必须是一条独立可检索的行：模型常在正文里顺手写 oid，按「全文是否
+    // 含 oid」判断会漏掉标签（review P3）。先归一化已有标签，再前置唯一一条。
+    text = text.split('\n').filter((line) => !/^\**\s*reviewed head\s*\**\s*:/i.test(line.trim())).join('\n').trim();
     text = `Reviewed head: ${headOid}\n\n${text}`;
   }
 

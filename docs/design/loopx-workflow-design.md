@@ -477,7 +477,7 @@ Goal 标识：`cmd_feature` 使用 `<feature>-goal`。契约核验同时接受 `
 | BLOCK 档必需能力缺失或 `--help` 子命令签名探测为 `UNKNOWN`（含 `issue` 缺 `issue-fix.feasibility`、`integrate` 缺 `integration-branch`） | 相关 L0 命令 / `doctor` | `BLOCKED` | 非 0，输出《LoopX 升级契约差异诊断卡》（`issue-fix.feasibility`/`integration-branch` 在 `doctor` 查其他命令时仅 WARN） |
 | LoopX JSON 载荷缺失 `schema_version`、返回白名单外 `schema_version` 或非预期 JSON 结构 | 消费 LoopX JSON 的 L0 命令 / `doctor` | `NOT_VERIFIED` / `BLOCKED` | 非 0 Fail-Closed，输出《LoopX 升级契约差异诊断卡》，严禁静默降级或 fail-open |
 | WARN 档非关键能力缺失或 `UNKNOWN`（`goal.acceptance` 未启用时、`change-quality.safe-fix`、OCR、Lark） | `doctor` / 相关命令 | `SUCCESS`（带 WARN） | 输出 WARN 并披露降级，不阻断主流程 |
-| `loopx --version` 偏离已验证锚点（`2.3.0` / `loopx-project/loopx@f4c5d6d7`），但 `--help` 签名与 `schema_version` 白名单全部通过 | `doctor` / L0 命令 | `SUCCESS`（带 WARN） | 输出版本号软提示（建议运行隔离 Registry Real-CLI Canary），不阻断执行 |
+| `loopx --version` 偏离已验证锚点（`2.3.0` / `2.4.2`，主锚点 `loopx-project/loopx@v2.4.2`），但 `--help` 签名与 `schema_version` 白名单全部通过 | `doctor` / L0 命令 | `SUCCESS`（带 WARN） | 输出版本号软提示（建议运行隔离 Registry Real-CLI Canary），不阻断执行 |
 | 无 `loopx` | `doctor` | `BLOCKED` | 非 0，输出诊断卡 |
 | 本机有 `loopx`，required skills 缺失、路由过期或冲突，新鲜度为 `stale` / `repair_recommended` / `missing`，或 `skill_delivery` 为 `repair_recommended` | `preflight` / `init` / `doctor` | `BLOCKED` | 非 0，打印修复指令。`loopx doctor` 退出码 0 也不放行 |
 | 本机有 `loopx`，但 `loopx doctor` 非 0 或 stdout 不是 JSON | `preflight` / `init` / `doctor` | `NOT_VERIFIED` | 非 0，不把环境标为就绪 |

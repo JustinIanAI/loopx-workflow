@@ -55,7 +55,10 @@
  *                  `scope_manifest`, a manifest that disagrees with a resolvable
  *                  `bound_head`, a `contract_revision` that does not match the
  *                  `04-contract.md` in `HEAD`, a recorded `scope_fingerprint` that
- *                  does not match its own manifest, or an incomplete repository.
+ *                  does not match its own manifest, an incomplete repository, or
+ *                  a VerifyTree leaf verdict that is not certifiable
+ *                  (`overall_status` not `passed`, `failed`/`unavailable` leaf,
+ *                  ungrounded `not_applicable`, missing `steps[]`/leaf status).
  *                  Never reported fresh.
  *
  * The two gates this command complements (D2, `tests/unit/verification-harness.test.js`):
@@ -95,7 +98,7 @@ const HELP_TEXT = [
   'Exit codes:',
   '  0  fresh          the committed Proof still describes HEAD and the working tree is clean',
   '  1  stale/dirty    the source scope drifted, or source/Proof/contract files have uncommitted edits; commit and regenerate/commit the Proof',
-  '  2  indeterminate  missing/malformed committed Proof binding (fail-closed)',
+  '  2  indeterminate  missing/malformed committed Proof binding, or a leaf verdict that is not certifiable (failed/unavailable/partial, ungrounded not_applicable, missing steps[]/overall_status) — fail-closed',
 ].join('\n');
 
 const EXIT_FRESH = 0;
