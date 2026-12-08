@@ -140,7 +140,7 @@ test('V2 counterexample: countReviewRounds & pr_review_rounds ignore fenced code
     const r = spawnSync('bash', ['-c', `
       set -euo pipefail
       pr_comments_bodies_json() { gh pr view "$1" --json comments --jq '.comments[].body'; }
-      eval "$(awk '/^pr_review_rounds\\(\\)/,/^}/' "${path.join(dir, 'bin/loopx-flow')}")"
+      eval "$(awk '/^pr_review_rounds\\(\\)/,/^}/' "${path.join(dir, 'lib/workflows/shell/common.sh')}")"
       pr_review_rounds 10
     `], { cwd: dir, env, encoding: 'utf8' });
     assert.strictEqual(r.stdout.trim(), 'ERR', `pr_review_rounds must emit ERR on gh failure, got ${JSON.stringify(r.stdout)}`);
@@ -155,7 +155,7 @@ test('V3 counterexample: mode_a_review_ok rejects case-variant self-approval (Al
     const env = { ...process.env, PATH: `${path.join(dir, '.mockbin')}:${process.env.PATH}` };
     const r = spawnSync('bash', ['-c', `
       set -euo pipefail
-      eval "$(awk '/^mode_a_review_ok\\(\\)/,/^}/' "${path.join(dir, 'bin/loopx-flow')}")"
+      eval "$(awk '/^mode_a_review_ok\\(\\)/,/^}/' "${path.join(dir, 'lib/workflows/shell/common.sh')}")"
       mode_a_review_ok 10 ${headOid}
     `], { cwd: dir, env, encoding: 'utf8' });
     assert.notStrictEqual(r.status, 0, 'Case-variant self-approval (Alice vs alice) must be rejected!');
@@ -180,7 +180,7 @@ test('V4 counterexample: gate_comment_author rejects duplicate contract_sha key 
     const env = { ...process.env, COMMENTS_JSON: JSON.stringify(comments) };
     const r = spawnSync('bash', ['-c', `
       set -euo pipefail
-      eval "$(awk '/^gate_comment_author\\(\\)/,/^}/' "${path.join(dir, 'bin/loopx-flow')}")"
+      eval "$(awk '/^gate_comment_author\\(\\)/,/^}/' "${path.join(dir, 'lib/workflows/shell/common.sh')}")"
       gate_comment_author "$COMMENTS_JSON" "<!-- loopx-flow:gate1-authorization:v4-test@deadbeef -->" neq "alice" approver gate=1 mode=independent contract_sha=deadbeef spec_commit=${headOid}
     `], { cwd: dir, env, encoding: 'utf8' });
     assert.notStrictEqual(r.status, 0, 'Duplicate contract_sha= overwrite must fail closed!');

@@ -1,4 +1,5 @@
 'use strict';
+const { readFlowSource } = require('./helpers/flow-source');
 /**
  * Issue #83：`loopx-flow check` 的门禁子进程必须拿到确定性环境。
  *
@@ -51,7 +52,7 @@ test('gate_child_env 透传子进程退出码与参数', () => {
 });
 
 test('check 与 respond 的四门禁都经过 gate_child_env', () => {
-  const source = fs.readFileSync(FLOW, 'utf8');
+  const source = readFlowSource(FLOW);
   assert.match(source, /gate_child_env npm run "\$gate_name"/, 'check 门禁循环必须使用 gate_child_env');
   for (const gate of ['typecheck', 'lint', 'build']) {
     assert.match(source, new RegExp(`gate_child_env npm run ${gate} `), `respond 通道的 ${gate} 必须使用 gate_child_env`);

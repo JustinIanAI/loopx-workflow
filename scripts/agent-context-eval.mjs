@@ -382,10 +382,19 @@ try {
   } else if (cmd === 'run') {
     const get = (n) => rest[rest.indexOf(n) + 1];
     run(get('--condition'), get('--task') || 't1', Number(get('--rep')));
+  } else if (cmd === 'run-all') {
+    const manifest = loadManifest();
+    if (!manifest) throw new Error('run `prepare` first');
+    const reps = [1, 2, 3];
+    for (const c of manifest.conditionsList || ['A', 'B', 'C']) {
+      for (const t of manifest.tasksList || ['t1', 't2']) {
+        for (const r of reps) run(c, t, r);
+      }
+    }
   } else if (cmd === 'grade') grade();
   else if (cmd === 'report') report();
   else {
-    console.error('usage: prepare [--round v3] | run --condition A|B|C --task t1|t2 --rep N | grade | report');
+    console.error('usage: prepare [--round v3] | run --condition A|B|C --task t1|t2 --rep N | run-all | grade | report');
     process.exit(2);
   }
 } catch (error) {

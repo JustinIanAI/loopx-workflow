@@ -246,7 +246,7 @@ cmd_todo_plan() {
     fi
 
     local contract_sha="" repo_id=""
-    contract_sha="$(shasum -a 256 "$contract" | awk '{print $1}')"
+    contract_sha="$(sha256_file "$contract")"
     repo_id="$(todo_task_repository || true)"
 
     PLAN_RAW="$plan_out" SPEC_RAW="$spec_json" FEATURE="$feature" GOAL_ID="$goal_id" AGENT_ID="$agent_id" \

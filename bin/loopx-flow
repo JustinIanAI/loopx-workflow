@@ -370,7 +370,7 @@ esac
 case "$ACTION" in
     feature|start) load_workflow_modules core; cmd_feature "$@" ;;
     approve) load_workflow_modules approve; cmd_approve "$@" ;;
-    check) load_workflow_modules check; cmd_check "$@" ;;
+    check) load_workflow_modules todo check; cmd_check "$@" ;;
     pr) load_workflow_modules pr; cmd_pr "$@" ;;
     review) load_workflow_modules review; cmd_review "$@" ;;
     respond) load_workflow_modules review; cmd_respond "$@" ;;

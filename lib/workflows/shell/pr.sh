@@ -200,7 +200,7 @@ HELPTXT
             if [[ -z "$issue_id" && -n "$feature" ]]; then
                 local _contract_path="$PROJECT_ROOT/specs/features/$feature/04-contract.md"
                 if [[ -f "$_contract_path" ]]; then
-                    feature_contract_sha="$(shasum -a 256 "$_contract_path" | awk '{print $1}')"
+                    feature_contract_sha="$(sha256_file "$_contract_path")"
                 fi
                 if [[ "$pr_role" == "slice" ]]; then
                     if git -C "$PROJECT_ROOT" cat-file -e "origin/${base}:specs/features/${feature}/04-contract.md" 2>/dev/null || \
@@ -729,7 +729,7 @@ ${upd_meta_marker}<!-- loopx-impact: ${upd_marker_json} -->"
             local -a upd_cand_args=(candidate --files - --issue "${upd_issue:-0}")
             if [[ -z "$upd_issue" && -n "$feature" && -n "$upd_slice" ]]; then
                 local upd_csha=""
-                [[ -f "$PROJECT_ROOT/specs/features/$feature/04-contract.md" ]] && upd_csha="$(shasum -a 256 "$PROJECT_ROOT/specs/features/$feature/04-contract.md" | awk '{print $1}')"
+                [[ -f "$PROJECT_ROOT/specs/features/$feature/04-contract.md" ]] && upd_csha="$(sha256_file "$PROJECT_ROOT/specs/features/$feature/04-contract.md")"
                 upd_cand_args+=(--feature "$feature" --goal-id "${upd_goal:-${feature}-goal}" --contract-sha "$upd_csha" --slice "$upd_slice" --role "${upd_role:-slice}")
                 [[ -n "$upd_covers_ac" ]] && upd_cand_args+=(--covers-ac "$upd_covers_ac")
                 [[ -n "$upd_write_scopes" ]] && upd_cand_args+=(--write-scope "$upd_write_scopes")
