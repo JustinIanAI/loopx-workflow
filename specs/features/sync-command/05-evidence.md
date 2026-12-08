@@ -1,36 +1,52 @@
-> 历史本地记录（2026-11-30）。下文 613/613 与未提交/禁止发布说明仅适用于当时版本，不能视为当前 PR HEAD 的证据。2026-12-01 的后续修复、四门禁、CI 与 prepare 按 PR 最新准备评论及 Multica 附件核对。当前无新严格 Receipt；本文件未冒充 ingest 生成的新收据。
->
-> **2026-12-01 状态（待 Stage B）**：当前 head 的四门禁已在本机独立干净 worktree 实测 exit 0（660 项：659 通过 / 0 失败 / 1 条件跳过，明细见 PR 正文与 TRE-198 回帖）。本环境没有可解析的项目 Goal registry（`.loopx` 下无 `registry.json`），无法运行 `loopx-flow check`，故**待 Stage B 在 Goal 环境生成严格 Receipt 并由 ingest 重写本文件**；在此之前不得手工把任何行填成 `passed`。
+# sync-command 验证证据（2026-12-08）
 
-# 当前本地验证证据（2026-11-30）
+## 交付状态：NOT_VERIFIED
 
-版本：PR #135 head `7ae9c193161515fd926bd982fc3962c76991df00` 上的未提交修订。以下为本地执行事实，不是已推送 HEAD、CI 结果或质量 Receipt。
+本文件记录本地实测，不是 `ingest-to-loopx-quality.js` 生成的严格 Receipt。PR #135 只覆盖 GitHub #6 第 4 项，不关闭整个 Issue #6。正式 Gate1 尚未落盘，`check` 已实测 fail-closed；不得据本地测试结果宣称质量收据或正式 QA 已通过。
 
-代码/测试文件 SHA256 清单随交付附件保存，规范化清单摘要：`ca6a77daa18e78af9982f43a3c52992c658991f449adac20d53ffa7ea00e01e6`。旧 `a1ae5a3` 的 318/318 和独立 QA 32/32 仅为历史，不用于证明本次修订。
+## 被测版本与冲突处理
 
-## 修改与复现
+- 原 PR head：`5f1171a8bdce07236c55cfed6f6ee15e69be3d82`。
+- 同步的 main：`6ae93c64fa64100646930ac24d8cd09d28ebab53`。
+- 合并提交：`af48fd45a0d14d35cce09e27e813f2a77d2e3146`。
+- 四门禁被测源树：`7e76706dcaefb02880839461f501fe5e801ddbf9`，与该合并提交的 `HEAD^{tree}` 完全一致。通过 `createHermeticRepo()` 创建独立仓库，将已解冲突的源树固化为测试快照；测试 remote、HOME、控制面与运行态均隔离，结束后沙箱已删除。
+- 冲突处理保留 `sync` 入口及主干的 `integrate configure`，设计/PRD 同时保留两侧命令契约；没有修改同步业务算法、共享 registry 路径层或 Gate 实现。Proof 由官方工具重生，不手工拼接冲突中的指纹。
+- 后续提交仅更新本证据与派生 Proof；下列全量结果绑定上述源树，不冒充后续文档提交的 HEAD Receipt。
 
-- 实现前：新增 skipped 回归在 Mock 和真实 LoopX 均捕获 exit 0 / “同步完成”的原始误报；失败日志随交付保存。源→目标断言初次还暴露 macOS `/var` 与 `/private/var` 及相对 state 路径差别，已按实际文件解析路径，未移除内容断言。
-- 实现后：cmd_sync 消费原生 JSON，skipped 明确未执行、exit 1、不重试；异常/无效结果有界重试并保留诊断。共享 helper、lib/paths.sh、lib/paths.js 未修改。
-- Mock：真实门面子进程 + 替身 LoopX，覆盖 argv、退出码、重试、零调用、畸形结果、默认解析、真实 Git linked worktree 与非 Git cwd。
-- Real：安装的 `loopx 2.3.0`；独立 HOME/runtime/registry。全部/单 Goal 同步后读取目标 registry，比对 Goal ID、project_id、state_file、source_registry，并检查状态文件、源和宿主 registry 未改。另测默认/显式全局 self-sync 与 linked worktree、非 Git 环境。
-- 评审日志：仅测试夹具捕获 stdout/stderr，断言失败时完整报告并加 TEST FIXTURE 标识；没有全局关闭生产告警。重试显示实际 HTTP 429 或 503；两种均有 Mock 注入/重试/发布断言，不代表真实 GitHub 限流测试。
+## 前置检查与四大门禁
 
-## 执行结果
+环境修复：`loopx workflow-skills --install && loopx slash-commands --install`，exit 0；重跑 `./scripts/preflight-check.sh`，exit 0，6/6 检查通过。环境为 Node 22.23.1 / LoopX 2.3.0。
 
-- 前置哨兵：初次必需 skills/routes 缺失；按原生指引安装后 6/6、exit 0。仅技能安装降级，无 Gate/Receipt 绕过。
-- sync 专项初次绿：24/24（Real 4、Mock 20）；随后补充两个 Real T4 环境用例，首轮全量中 sync 26/26（Real 6、Mock 20、跳过 0）。
-- 评审/回复/限流专项：60/60，Mock、跳过 0。
-- typecheck：首次 exit 127（tsc 未安装）；`npm ci` 按锁文件安装后重跑 exit 0。依赖安装未改变锁文件。
-- lint、build：exit 0。
-- 全量首轮：613 项、612 通过、1 失败、0 跳过。唯一失败为 native-dispatch 的缺 Goal 子场景在真实脏工作区先触发干净树保护；仅隔离该子场景至 clean Git 测试夹具，保留原退出码/错误断言，不改 Issue 业务代码。该文件专项重跑 7/7 通过，跳过 0。
-- 最终四门禁：`npm run typecheck`、`npm run lint`、`npm run build`、`npm test` 全部 exit 0；全量 613/613，失败 0、跳过 0，耗时约 586 秒。sync 26/26（Mock 20、Real CLI 环境 6；其中 linked worktree/非 Git 两项验证门面前置阻断，不调用原生同步）。执行环境 Node 22.23.1 / LoopX 2.3.0。
-- 最终正常通过日志没有 `HEAD (unknown)`、模拟 `111111…` 或限流重试夹具输出；失败诊断仍由断言按原始 stdout/stderr 完整保留。
+实际执行：`npm ci && npm run typecheck && npm run lint && npm run build && npm run test`，exit 0。
 
-## 授权边界
+| 门禁 | Exit | 实测结果 |
+| --- | --- | --- |
+| `npm run typecheck` | 0 | TypeScript 静态核验通过 |
+| `npm run lint` | 0 | 5/5 静态检查通过 |
+| `npm run build` | 0 | 可执行入口与构建检查通过 |
+| `npm run test` | 0 | 846 tests，846 pass，0 fail，0 skipped，46 suites |
 
-Owner 旧 gate=1 评论绑定 spec_commit `c221adc0028a9f8671ad230c2861d4f454c0b304`、contract_sha `d80a1e64e97730f058ecf867b50d92332d0d1ba21671d2858beadd4e42676fb6`；审批产物提交为 `7ae9c19`。旧评论、01-decisions 历史落款和 registry user_gate 均保留；新契约为 DRAFT 待重新授权。
+定向复验：`node --test --test-concurrency=1 tests/unit/todo-managed-execution.test.js tests/unit/adr-0030-m1-contract-gate1.test.js`，exit 0，9/9 通过。
 
-在本地修订上执行 `approve contract sync-command --prepare`：exit 1，`工作区不干净，Spec-Commit 无法确定；请先提交`。前后原 Goal registry、宿主全局 registry、新契约文件的指纹均未改变。用户禁止本轮提交推送，因此没有伪造可发布 spec_commit 或新授权模板。后续允许提交并推送后，在新 PR head clean worktree 重新 prepare，由 Owner 审阅新 hash/提交并授权。
+诊断轮次不计作最终通过：未提交合并树的首轮全量为 836 pass / 4 fail / 6 skipped，4 项失败由受管 Todo 的写范围守卫发现未提交主干改动引起；没有修改守卫或减少测试。首次沙箱驱动继承了不应全局注入的 registry 环境变量，导致一项 canonical registry 反例，已中止该诊断轮次、销毁沙箱，并移除驱动层全局注入后从头完成上表全量验证。
 
-未执行正式 approve、Gate2、merge 或生成质量 Receipt；本地四门禁不等于已提交 HEAD 的严格收据。未验证真实 GitHub HTTP 429/503、Windows/其他 LoopX 版本，未据 Mock 外推。
+Real-vs-Mock：门面与本地 Git 子进程实际运行；真实 LoopX Canary 使用隔离 registry/runtime；GitHub 网络与负向故障边界仍由既有替身覆盖，不把替身结果外推为真实网络验证。
+
+## Gate1 哈希口径与实际阻断
+
+- Owner 最新授权：PR #135 的 `issuecomment-7338946120`，作者 `JustinIanAI`，时间 `2026-12-02T08:03:19Z`。
+- 签署的 `contract_sha`：`be2f5f86b6057f3ba244789cd242c83e5283233641f72e2a081dcba0d6aebf88`。
+- 签署的 `spec_commit`：`5f1171a8bdce07236c55cfed6f6ee15e69be3d82`，仍为合并提交祖先。
+- 当前 `04-contract.md` 原始字节 SHA256：`5de19f87ba2d256498b643fec9ff2668980c2ffa9dbc0cae4f20d33d670a76af`，本轮未改变任何字节。
+- 按 `cmd_approve` 的既有准备逻辑，仅将状态行转换为 `FROZEN & APPROVED` 后的 SHA256 恰为上述 `be2f5f86…`。两个哈希的差异是 DRAFT/审批态字节口径，不是本轮契约内容漂移；本轮没有写入审批态字节或授权记录。
+- 可读取的既有 `sync-command-goal` 已启用严格 change-quality 资格，但没有 `progress_review.contract_revision` 锁；契约仍为 `DRAFT (Reapproval Required)`。
+
+在合并提交的干净工作区，显式指定既有项目 registry 执行 `./bin/loopx-flow --registry <existing-project-registry> check sync-command`：exit 1。Goal 资格前置通过，随后 `gate verify contract` 返回“阶段 4 契约未冻结或未批准”，`check` 在四门禁/ingest/Receipt 写入之前停止；未创建替代 Goal、影子 registry 或伪造通过状态。
+
+契约正文无需因本次同步 main 而修改。若在当前新 head 直接执行正式批准，旧评论的 `spec_commit` 不等于当前 HEAD；须由 Owner 核对新准备材料并完成当前提交的授权及正式 `approve contract`。本次没有代签或执行正式批准。
+
+## 后续门禁
+
+Owner 完成 Gate1 落盘后，在干净、已发布的最终 head 重新执行 `gate verify contract`、`check`，由 ingest 生成严格 Receipt 并重写本文件；任何新提交都须重新核对收据 head。归档的 CLI Proof 与 `npm run prove:freshness` 只证明相应表面证据新鲜，不替代此 Receipt。
+
+独立代码审阅可以检查冲突处理；正式 QA、审查准入与 Gate2 仍待当前 head 的严格 Receipt。未 Approve、未 Merge、未关闭 Issue #6。
