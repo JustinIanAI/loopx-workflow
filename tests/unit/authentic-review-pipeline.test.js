@@ -25,6 +25,7 @@ const { createHermeticRepo } = require('./helpers/hermetic-repo');
 const sandbox = createHermeticRepo({ prefix: 'auth-review-project-' });
 const PROJECT_ROOT = sandbox.root;
 const SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-review.js');
+const IMPL_SCRIPT = path.join(PROJECT_ROOT, 'lib/workflows/authentic-review.js');
 
 const HEAD = '1111111111111111111111111111111111111111';
 
@@ -814,7 +815,7 @@ describe('P0-A1 gates env isolation', () => {
   });
 
   test('stage2 manifest includes priorEntries with the sandbox and stage2 files', () => {
-    const src = fs.readFileSync(SCRIPT, 'utf8');
+    const src = fs.readFileSync(IMPL_SCRIPT, 'utf8');
     assert.match(
       src,
       /const stage2Manifest = formatArtifactManifest\(\[\.\.\.sandboxEntries, \.\.\.priorEntries, \.\.\.stage2Entries\]\);/,
@@ -899,7 +900,7 @@ ${stage2Script}
   });
 
   test('ghApiWithBackoff PATCH passes separate -X and PATCH tokens (no leading space method)', () => {
-    const src = fs.readFileSync(SCRIPT, 'utf8');
+    const src = fs.readFileSync(IMPL_SCRIPT, 'utf8');
     assert.strictEqual(src.includes("'-X', 'PATCH'"), true, 'must pass -X and PATCH as separate args');
     assert.strictEqual(src.includes('`-X PATCH`'), false, 'must not embed space in -X PATCH single arg');
   });

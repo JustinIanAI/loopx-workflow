@@ -196,13 +196,7 @@ preflight_change_quality_qualification() {
     # 会让 JSON.parse 失败并回落空对象，UNKNOWN 被误判为 OK，跳过前置阻断空跑四大门禁。
     prepare_rc=0
     payload="$(read_loopx_json change-quality.prepare change-quality prepare --goal-id "$goal_id" --repo-path "$PROJECT_ROOT" --base-ref "$base_ref" --format json)" || prepare_rc=$?
-    verdict="$(node -e '
-let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{
-let p={};try{p=JSON.parse(d)}catch(_){}
-if(p.ok===false)process.stdout.write("UNKNOWN");
-else if(p.status==="disabled"||(p.policy&&p.policy.enabled===false))process.stdout.write("DISABLED");
-else process.stdout.write("OK");
-})' <<< "$payload")"
+    verdict="$(node "$WORKFLOW_ROOT/lib/cli.js" cq-verdict <<< "$payload")"
     if [[ "$prepare_rc" -ne 0 ]]; then
         verdict="UNKNOWN"
     fi
@@ -298,179 +292,9 @@ USAGETXT
 # 控制面一致性 + GitHub API 预算基线检查（环境治理，见 ADR-0007）
 # 只做「诊断 + 可执行修复指令」，不在此处硬阻断（doctor 是阶段 0 体检，不是交付门禁）。
 cmd_doctor_control_plane() {
-    local fail=0
-    echo -e "\n${BLUE}==> [2/3] 控制面一致性检查 (runtime route / registry / 运行时工件)...${NC}"
-
-    # 1. runtime root 路由与项目 registry 声明是否一致
-    # 统一 JSON wrapper：schema_version 白名单校验在此生效；doctor 属诊断视图，
-    # 校验失败时降级为 WARN（下方 runtime_root 为空即告警），不硬阻断体检。
-    local route_json runtime_root declared_root registry_for_root effective_registry=""
-    route_json="$(read_loopx_json status --format json status || echo '{}')"
-    runtime_root="$(node -e '
-const firstJson=(s)=>{let depth=0,inStr=false,esc=false;for(let i=0;i<s.length;i++){const c=s[i];if(inStr){if(esc){esc=false}else if(c==="\\"){esc=true}else if(c==="\""){inStr=false}continue}if(c==="\""){inStr=true;continue}if(c==="{"){depth++}else if(c==="}"){depth--;if(depth===0)return s.slice(0,i+1)}}return null};
-let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{let out="";try{out=JSON.parse(d).runtime_root||""}catch(_){const j=firstJson(d);if(j){try{out=JSON.parse(j).runtime_root||""}catch(__){}}}process.stdout.write(out)})' <<< "$route_json")"
-    # 比对基准必须与命令路径同一解析口径：本地 registry 缺失时改用 LoopX 自报的生效文件，
-    # 否则 declared_root 恒为空，runtime_root 非空就会打印空转绿灯（#111 复审 P3）。
-    registry_for_root="$LOOPX_REGISTRY_PATH"
-    if [[ ! -f "$registry_for_root" && "$LOOPX_REGISTRY_EXPLICIT" -eq 0 ]] && ! wf_is_linked_worktree "$PROJECT_ROOT"; then
-        if effective_registry="$(wf_loopx_default_registry 2>/dev/null)" && [[ -n "$effective_registry" ]]; then
-            registry_for_root="$effective_registry"
-        fi
-    fi
-    declared_root="$(node -e '
-const fs=require("fs");
-try{const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write(r.common_runtime_root||"")}catch(_){}
-' "$registry_for_root" 2>/dev/null)"
-    if [[ ! -f "$LOOPX_REGISTRY_PATH" ]]; then
-        if [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 0 ]] && wf_is_linked_worktree "$PROJECT_ROOT"; then
-            local main_root=""
-            main_root="$(wf_main_checkout_root "$PROJECT_ROOT" 2>/dev/null || true)"
-            echo -e "${YELLOW}[WARN] 项目 registry 缺失: $LOOPX_REGISTRY_PATH${NC}"
-            echo -e "       🛠️ 修复: 在主 checkout 执行 loopx bootstrap --project \"${main_root:-<主 checkout>}\" --goal-id <goal>"
-            echo -e "       或在当前 worktree 显式导出 LOOPX_REGISTRY=<主 checkout>/.loopx/registry.json"
-            fail=1
-        elif [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 1 ]]; then
-            # 显式指定却不存在时不得再探询 LoopX 自报：否则 doctor 会打印绿色「生效 registry」，
-            # 而同一配置下 approve/check/todo 一律以「显式指定的 registry 不存在」阻断（#111 复审）。
-            echo -e "${YELLOW}[WARN] 显式指定的 LoopX registry 不存在: $LOOPX_REGISTRY_PATH${NC}"
-            echo -e "       🛠️ 修复: 检查 --registry / LOOPX_REGISTRY 指向的路径；该状态下 approve/check/todo 会 fail-closed"
-            fail=1
-        else
-            # ADR-0024：与非 worktree 命令路径同一解析——先看 LoopX 自报的生效 registry，
-            # 解析不出才告警 bootstrap，避免 doctor 与 approve/check 给出互相矛盾的口径。
-            if [[ -n "$effective_registry" && -f "$effective_registry" ]]; then
-                echo -e "${GREEN}[✓] 本地 .loopx/registry.json 缺失，生效 registry = LoopX 自报: $effective_registry${NC}"
-            else
-                echo -e "${YELLOW}[WARN] 本地 LoopX registry 缺失: $LOOPX_REGISTRY_PATH${NC}"
-                echo -e "       🛠️ 修复: loopx bootstrap --project \"$PROJECT_ROOT\"，或确认 loopx status 能解析出 registry"
-                fail=1
-            fi
-        fi
-    fi
-    if wf_is_linked_worktree "$PROJECT_ROOT" && [[ -f "$PROJECT_ROOT/.loopx/registry.json" ]]; then
-        if ! [[ "$PROJECT_ROOT/.loopx/registry.json" -ef "$LOOPX_REGISTRY_PATH" ]]; then
-            echo -e "${YELLOW}[WARN] 检测到 worktree 本地 registry 影子: $PROJECT_ROOT/.loopx/registry.json${NC}"
-            echo -e "       🛠️ 修复: 先确认其中 Goal 已在主 registry 或显式 --registry 下可见，再删除影子文件；不要用 mv 隐藏问题"
-        fi
-    fi
-    # 项目 registry 可能是运行时 registry 的子集：默认视图会看不到只存在于运行时
-    # registry 的旧 Goal。doctor 必须提示，而不是让人误以为 Goal 已消失。
-    local runtime_registry="" registry_gap=""
-    runtime_registry="$(node -e '
-const fs=require("fs");
-try{
-  const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
-  const root=String(d.common_runtime_root||"");
-  if(root) process.stdout.write(root.replace(/\/+$/,"")+"/registry.global.json");
-}catch(_){}
-' "$LOOPX_REGISTRY_PATH" 2>/dev/null || true)"
-    if [[ -z "$runtime_registry" ]]; then
-        runtime_registry="$HOME/.loopx/registry.global.json"
-    fi
-    if [[ -f "$LOOPX_REGISTRY_PATH" && -f "$runtime_registry" ]] \
-        && ! [[ "$LOOPX_REGISTRY_PATH" -ef "$runtime_registry" ]]; then
-        registry_gap="$(node -e '
-const fs=require("fs");
-const [localPath, runtimePath, project] = process.argv.slice(1);
-const read=(p)=>{try{return JSON.parse(fs.readFileSync(p,"utf8"));}catch(_){return {};}};
-const local=new Set((read(localPath).goals||[]).map(g=>g&&g.id).filter(Boolean));
-const missing=(read(runtimePath).goals||[]).filter(g=>{
-  if(!g||!g.id||local.has(g.id))return false;
-  const repo=String(g.repo||"");
-  const src=String(g.source_registry||"");
-  return repo===project || src.startsWith(project+"/");
-});
-process.stdout.write(missing.length?missing.length+":"+missing.slice(0,5).map(g=>g.id).join(","):"0");
-' "$LOOPX_REGISTRY_PATH" "$runtime_registry" "${GOAL_PROJECT_ROOT:-$PROJECT_ROOT}" 2>/dev/null || true)"
-        if [[ "$registry_gap" =~ ^[1-9][0-9]*: ]]; then
-            echo -e "${YELLOW}[WARN] 项目 registry 缺少本仓库 Goal: ${registry_gap#*:} 等（共 ${registry_gap%%:*} 个）${NC}"
-            echo -e "       🛠️ 修复: 旧 Goal 可继续用 --registry \"$runtime_registry\" 访问；如需纳入项目 registry，需另立 ADR/Issue 做显式迁移"
-        fi
-    fi
-    if [[ -n "$runtime_root" && -n "$declared_root" && "$runtime_root" != "$declared_root" ]]; then
-        echo -e "${YELLOW}[WARN] runtime root 不一致: 生效=$runtime_root 项目声明=$declared_root${NC}"
-        echo -e "       🛠️ 修复: loopx bootstrap --project . --goal-id <goal> 重新同步，或统一 registry 的 common_runtime_root"
-        fail=1
-    elif [[ -n "$runtime_root" && -n "$declared_root" ]]; then
-        echo -e "${GREEN}[✓] runtime root 路由一致: $runtime_root${NC}"
-    elif [[ -n "$runtime_root" ]]; then
-        # 没有可比的声明值时不得宣称「一致」：这不是绿灯，只是无法比对。
-        echo -e "${YELLOW}[i] runtime root 由 LoopX 自报: ${runtime_root}（生效 registry 未声明 common_runtime_root，无法比对）${NC}"
-    fi
-
-    # 2. 目标路由 ~/.loopx 是否被半迁移残留占用（会阻塞 migrate-local-state）
-    if [[ -d "$HOME/.loopx" ]]; then
-        local residue_count
-        residue_count="$(find "$HOME/.loopx" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
-        if [[ ! -f "$HOME/.loopx/registry.global.json" && "$residue_count" -gt 0 ]]; then
-            echo -e "${YELLOW}[WARN] ~/.loopx 存在半迁移残留（$residue_count 项，无 registry.global.json）→ 会阻塞 loopx migrate-local-state${NC}"
-            echo -e "       🛠️ 修复: 先备份后移除残留（示例）: mkdir -p ~/.loopx-backup && mv ~/.loopx/* ~/.loopx-backup/ && rmdir ~/.loopx"
-            fail=1
-        fi
-    fi
-
-    # 3. registry 中缺 state_file 的畸形 goal 记录
-    # 扫描口径必须与「生效 registry」一致：本地路径缺失但 LoopX 自报成功时，
-    # 扫描自报文件与 runtime_root，而不是不存在的本地路径；不得硬编码 ~/.loopx
-    # （自定义 runtime_root 时会宣布 A 却扫描 B，#111 复审）。
-    local scan_registry="$LOOPX_REGISTRY_PATH" bad_goals
-    if [[ ! -f "$scan_registry" && -n "${effective_registry:-}" ]]; then scan_registry="$effective_registry"; fi
-    bad_goals="$(node -e '
-const fs=require("fs"),os=require("os"),path=require("path");
-const roots=[process.argv[2],path.join(os.homedir(),".loopx"),path.join(process.argv[3],"loopx")].filter(Boolean);
-const files=[process.argv[1],...roots.map(r=>path.join(r,"registry.global.json"))].filter(Boolean);
-const bad=[];
-for(const f of [...new Set(files)]){try{const d=JSON.parse(fs.readFileSync(f,"utf8"));for(const g of (d.goals||[])){if(g&&g.id&&!g.state_file)bad.push(f+"#"+g.id)}}catch(_){}}
-process.stdout.write([...new Set(bad)].join(" "))
-' "$scan_registry" "$runtime_root" "$(wf_codex_home)" 2>/dev/null)"
-    if [[ -n "$bad_goals" ]]; then
-        echo -e "${YELLOW}[WARN] registry 存在缺 state_file 的 goal（会阻塞迁移/审批）: $bad_goals${NC}"
-        echo -e "       🛠️ 修复: 补 state_file 指向 <project>/.codex/goals/<goal>/ACTIVE_GOAL_STATE.md，或 retire 该 goal"
-        fail=1
-    else
-        echo -e "${GREEN}[✓] registry goal 记录完整（state_file 无缺失）${NC}"
-    fi
-
-    # 4. 运行时工件不得进入 Git 跟踪面（会污染 exact scope / 收据证据）
-    local tracked_runtime
-    tracked_runtime="$(git -C "$PROJECT_ROOT" ls-files 2>/dev/null | grep -E '^(\.codex/|\.loopx/|qa-acceptance/)' | head -5 || true)"
-    if [[ -n "$tracked_runtime" ]]; then
-        echo -e "${YELLOW}[WARN] 运行时工件仍被 Git 跟踪（会进入 exact scope）:${NC}"
-        echo "$tracked_runtime" | sed 's/^/         /'
-        echo -e "       🛠️ 修复: git rm --cached <path> 并确认 .gitignore 覆盖"
-        fail=1
-    else
-        echo -e "${GREEN}[✓] 运行时工件未被 Git 跟踪${NC}"
-    fi
-
-    echo -e "\n${BLUE}==> [3/3] GitHub API 预算基线检查 (官方上限 50% 安全基线)...${NC}"
-    if ! command -v gh >/dev/null 2>&1; then
-        echo -e "${YELLOW}[WARN] 未检测到 gh CLI，跳过 API 预算检查${NC}"
-        return "$fail"
-    fi
-    local rl core_limit core_remaining content_hint
-    rl="$(gh api rate_limit 2>/dev/null || echo '{}')"
-    core_limit="$(node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(d).resources.core.limit||0))}catch(_){}})' <<< "$rl")"
-    core_remaining="$(node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(d).resources.core.remaining||0))}catch(_){}})' <<< "$rl")"
-    if [[ -z "$core_limit" || "$core_limit" == "0" ]]; then
-        echo -e "${YELLOW}[WARN] gh api rate_limit 不可用（令牌失效/网络），无法评估 API 预算${NC}"
-        return "$fail"
-    fi
-    local baseline=$(( core_limit / 2 ))
-    echo -e "    core REST: limit=${core_limit}/h  remaining=${core_remaining}  → 50% 安全基线=${baseline}/h"
-    echo -e "    secondary: ≤ 900 points/min（GET=1, POST/PATCH=5）、≤ 80 content/min、≤ 500 content/h"
-    echo -e "    → 安全基线建议: ${baseline} req/h、450 points/min、40 content/min、250 content/h"
-    if (( core_remaining < baseline )); then
-        echo -e "${YELLOW}[WARN] 当前剩余额度已低于 50% 基线（remaining=${core_remaining} < ${baseline}），请降低评审频次或等待窗口重置${NC}"
-        fail=1
-    else
-        echo -e "${GREEN}[✓] 当前额度高于 50% 安全基线${NC}"
-    fi
-    return "$fail"
+    LOOPX_REGISTRY_PATH="$LOOPX_REGISTRY_PATH" LOOPX_REGISTRY_EXPLICIT="$LOOPX_REGISTRY_EXPLICIT" node "$WORKFLOW_ROOT/lib/workflows/doctor.js"
 }
 
-# change-quality 资格与默认基线诊断（GitHub Issue #13）：阶段 0 体检，WARN 不硬阻断。
-# ADR-0030 M1：统一从分支名提取 feature / slice（支持 feature/<name> 与 feature/<name>/<slice>）。
 wf_feature_from_branch() {
     local branch="${1:-}" out=""
     [[ -n "$branch" ]] || return 1
@@ -487,68 +311,13 @@ wf_slice_from_branch() {
     printf '%s' "$out"
 }
 
-cmd_doctor_change_quality() {
-    local fail=0 goal="" branch base_ref
-    echo -e "\n${BLUE}==> change-quality 资格与远程默认基线诊断 (GitHub Issue #13)...${NC}"
-    if base_ref="$(resolve_change_quality_base_ref)"; then
-        echo -e "${GREEN}[✓] 远程默认基线解析: $base_ref${NC}"
-    else
-        echo -e "${YELLOW}[WARN] 无法解析远程默认基线（origin/HEAD / origin/main / origin/master 均不存在）${NC}"
-        echo -e "       🛠️ 修复: git fetch origin && git remote set-head origin -a"
-        fail=1
-    fi
-    if ! command -v loopx >/dev/null 2>&1; then
-        echo -e "${YELLOW}[WARN] 未检测到 loopx，跳过 Goal 资格诊断${NC}"
-        return "$fail"
-    fi
-    branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
-    local _bf=""
-    if _bf="$(wf_feature_from_branch "$branch")"; then
-        goal="${_bf}-goal"
-    fi
-    if [[ -z "$goal" ]]; then
-        echo -e "${YELLOW}[i] 当前非 feature/<name> 分支，跳过 Goal 资格诊断（可用: loopx-flow check --goal-id <id> 触发）${NC}"
-        return "$fail"
-    fi
-    if preflight_change_quality_qualification "$goal" doctor; then
-        echo -e "${GREEN}[✓] Goal '$goal' 已启用 change-quality 资格${NC}"
-    else
-        echo -e "${YELLOW}[WARN] Goal '$goal' 资格未启用或未注册（详见上方诊断卡）${NC}"
-        fail=1
-    fi
-    return "$fail"
-}
-
-doctor_branch_protection() {
-    local mode="$1" script out
-    script="$WORKFLOW_ROOT/scripts/setup-branch-protection.sh"
-    if [[ ! -f "$script" ]]; then
-        echo -e "${YELLOW}[WARN] 缺少分支保护检查脚本: $script${NC}"
-        return 1
-    fi
-    if out="$(bash "$script" --check --mode "$mode" 2>&1)"; then
-        echo -e "${GREEN}[✓] 分支保护与 authorization_mode=$mode 匹配${NC}"
-        return 0
-    fi
-    echo -e "${YELLOW}[WARN] 分支保护未满足 authorization_mode=$mode: ${out:-<no output>}${NC}"
-    echo -e "       🛠️ 修复指令: bash scripts/setup-branch-protection.sh --apply --mode $mode"
-    return 1
-}
-
 doctor_authorization_config() {
     local f mode
     f="$(auth_config_path)"
-    echo -e "\n${BLUE}==> [3/3] Gate 授权配置与交付基础设施检查 (ADR-0009 / ADR-0012)...${NC}"
-    if [[ ! -f "$f" ]]; then
-        echo -e "${YELLOW}[WARN] 未找到 ${f}：authorization_mode 尚未确认，Gate1/Gate2 授权路径不可用。${NC}"
-        echo -e "       🛠️ 修复指令: loopx-flow init（需 TTY 确认 authorization_mode）"
-        return 0
-    fi
+    [[ -f "$f" ]] || return 0
     auth_require_config
     mode="$(auth_mode)"
     echo -e "${GREEN}[✓] 授权配置合法: authorization_mode=$mode${NC}"
-    # Gate1 上下文：CI/分支保护只 WARN，不阻断契约审批（ADR-0012 决策 5）
-    doctor_branch_protection "$mode" || true
 }
 
 init_authorization_config() {
@@ -580,55 +349,13 @@ init_authorization_config() {
         [[ "$confirm" == "YES" ]] || { echo -e "[-] [FAIL-CLOSED] 未接受 single_owner 风险，配置未写入" >&2; exit 1; }
         accepted_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
     fi
-    node -e '
-const fs = require("fs");
-const mode = process.argv[1], file = process.argv[2], by = process.argv[3] || "", at = process.argv[4] || "";
-const d = { schema_version: "loopx_workflow_config_v0", authorization_mode: mode };
-if (mode === "single_owner") d.single_owner_risk_acceptance = { accepted_by: by, accepted_at: at };
-fs.writeFileSync(file, JSON.stringify(d, null, 2) + "\n");
-' "$mode" "$f" "$accepted_by" "$accepted_at"
+    node "$WORKFLOW_ROOT/lib/cli.js" auth-write "$mode" "$f" "${accepted_by:-}" "${accepted_at:-}"
     auth_require_config
     echo -e "${GREEN}[✓] 已写入授权配置: $f (authorization_mode=$mode)${NC}"
 }
 
 cmd_doctor() {
-    echo -e "${BLUE}==> [1/3] 运行流水线前置哨兵体检 (Preflight Sentinel)...${NC}"
-    "$WORKFLOW_ROOT/scripts/preflight-check.sh"
-
-    echo -e "\n${BLUE}==> [2/3] 运行 LoopX 原生健康自检 (LoopX Doctor)...${NC}"
-    if command -v loopx >/dev/null 2>&1; then
-        if ! loopx doctor; then
-            echo -e "\n${RED}[-] [FAIL-CLOSED] LoopX 原生健康自检失败！${NC}" >&2
-            echo -e "💡 为什么阻断？LoopX 控制面存在配置损坏或环境缺失，继续执行可能导致状态丢失。" >&2
-            echo -e "🛠️ 修复指令: 查看上方详细自检日志，或运行 python3 -m pip install --upgrade loopx 进行修复。" >&2 # loopx-allow: install hint text
-            exit 1
-        fi
-    else
-        echo -e "${RED}[-] [FAIL-CLOSED] 未检测到 loopx CLI，流水线控制面不可用。${NC}" >&2
-        echo -e "    原因: 本机 PATH 中没有 loopx，无法注册 Goal、锁定契约、核验收据或合入锁。" >&2
-        echo -e "    影响: approve/check/merge/issue/integrate/todo 等承重命令将全部阻断。" >&2
-        echo -e "🛠️ 修复指令: python3 -m pip install --upgrade loopx && loopx doctor" >&2 # loopx-allow: install hint text
-        exit 1
-    fi
-
-    # 环境治理：路由/registry 一致性 + API 预算基线（WARN 不阻断，但给出可执行修复指令）
-    if ! cmd_doctor_control_plane; then
-        echo -e "\n${YELLOW}[i] 控制面一致性检查存在告警：不影响本地门禁，但会影响 approve/check/迁移的稳定性。${NC}"
-    fi
-
-    # 环境治理：change-quality 资格与远程默认基线（GitHub Issue #13）
-    if ! cmd_doctor_change_quality; then
-        echo -e "\n${YELLOW}[i] change-quality 诊断存在告警：check 会在前置阶段 fail-closed，请按诊断卡修复。${NC}"
-    fi
-
-    # Required Capability Set 能力矩阵（ADR-0010 决策 4 / ADR-0015 决策 4）：
-    # 三层探针共用同一矩阵，doctor 是诊断视图，始终 exit 0（不阻断体检汇总）。
-    echo -e "\n${BLUE}==> LoopX 能力矩阵 (Required Capability Set · PASS / WARN / BLOCK / UNKNOWN)${NC}"
-    probe_loopx_capabilities --scope doctor || true
-    echo -e "${YELLOW}[i] 缺失 BLOCK 能力或探测 UNKNOWN 的 L0 命令会 fail-closed 阻断；版本号变化仅软提示不阻断。${NC}"
-
-    # Gate 授权配置 + 交付基础设施（配置非法 fail-closed；分支保护在 Gate1 只 WARN）
-    doctor_authorization_config
+    LOOPX_REGISTRY_PATH="$LOOPX_REGISTRY_PATH" LOOPX_REGISTRY_EXPLICIT="$LOOPX_REGISTRY_EXPLICIT" node "$WORKFLOW_ROOT/lib/workflows/doctor.js"
 }
 
 ensure_loopx_tmp_dir() {
@@ -918,35 +645,22 @@ auth_require_config() {
         echo "[-] [FAIL-CLOSED] 缺少授权配置: $f" >&2
         exit 1
     fi
-    if ! node -e '
-const fs = require("fs");
-let d;
-try { d = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); }
-catch (_) { console.error("配置不是合法 JSON"); process.exit(2); }
-if (d.schema_version !== "loopx_workflow_config_v0") { console.error("schema_version 非法"); process.exit(2); }
-if (!["independent", "single_owner"].includes(d.authorization_mode)) { console.error("authorization_mode 非法"); process.exit(2); }
-if (d.authorization_mode === "single_owner") {
-  const r = d.single_owner_risk_acceptance;
-  if (!r || typeof r.accepted_by !== "string" || !r.accepted_by || typeof r.accepted_at !== "string" || !r.accepted_at) {
-    console.error("single_owner 缺 risk acceptance"); process.exit(2);
-  }
-}
-' "$f"; then
+    if ! node "$WORKFLOW_ROOT/lib/cli.js" auth-validate "$f"; then
         echo "[-] [FAIL-CLOSED] 授权配置校验失败: $f" >&2
         exit 1
     fi
 }
 
 auth_mode() {
-    node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write(d.authorization_mode||"")' "$(auth_config_path)" 2>/dev/null || true
+    node "$WORKFLOW_ROOT/lib/cli.js" json-get authorization_mode "$(auth_config_path)" 2>/dev/null || true
 }
 
 auth_accepted_by() {
-    node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write((d.single_owner_risk_acceptance||{}).accepted_by||"")' "$(auth_config_path)" 2>/dev/null || true
+    node "$WORKFLOW_ROOT/lib/cli.js" json-get single_owner_risk_acceptance.accepted_by "$(auth_config_path)" 2>/dev/null || true
 }
 
 auth_accepted_at() {
-    node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write((d.single_owner_risk_acceptance||{}).accepted_at||"")' "$(auth_config_path)" 2>/dev/null || true
+    node "$WORKFLOW_ROOT/lib/cli.js" json-get single_owner_risk_acceptance.accepted_at "$(auth_config_path)" 2>/dev/null || true
 }
 
 gh_login() {
@@ -955,7 +669,7 @@ gh_login() {
 
 sha256_file() {
     if command -v node >/dev/null 2>&1; then
-        node -e 'const fs=require("fs"),crypto=require("crypto");console.log(crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"))' "$1"
+        node "$WORKFLOW_ROOT/lib/cli.js" sha256-file "$1"
     elif command -v sha256sum >/dev/null 2>&1; then
         sha256sum "$1" | awk '{print $1}'
     else
@@ -1050,14 +764,7 @@ gate1_publication_preflight() {
         echo "🛠️ 修复指令: loopx-flow pr create $feature --draft" >&2
         return 1
     fi
-    if ! pr_meta="$(printf '%s' "$pr_json" | node -e '
-let d = {};
-try { d = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch (_) { process.exit(1); }
-const number = Number(d.number || 0);
-if (!number || !d.url) process.exit(1);
-if (String(d.state || "").toUpperCase() !== "OPEN") process.exit(1);
-process.stdout.write(number + " " + String(d.headRefOid || ""));
-')"; then
+    if ! pr_meta="$(printf '%s' "$pr_json" | node "$WORKFLOW_ROOT/lib/cli.js" pr-meta-open)"; then
         echo "[-] [FAIL-CLOSED] Gate1 发布前置失败: 分支 $branch 的 PR 不可读或不是 OPEN 状态。" >&2
         echo "🛠️ 修复指令: loopx-flow pr create $feature --draft" >&2
         return 1
@@ -1133,13 +840,13 @@ resolve_pr_role() {
     local pr_id="$1" head_ref="$2" meta="" role="" slice=""
     meta="$(pr_meta_marker_json "$pr_id" 2>/dev/null || true)"
     if [[ -n "$meta" ]]; then
-        role="$(node -e 'let d={};try{d=JSON.parse(process.argv[1])}catch(_){}process.stdout.write(String(d.pr_role||""))' "$meta" 2>/dev/null || true)"
+        role="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get-arg pr_role "$meta" 2>/dev/null || true)"
     fi
     if [[ -z "$role" ]]; then
         local body=""
         body="$(gh pr view "$pr_id" --json body --jq '.body // ""' 2>/dev/null || true)"
         if [[ -n "$body" ]]; then
-            role="$(printf '%s' "$body" | pr_marker_from_body topic "" 2>/dev/null | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{let d={};try{d=JSON.parse(s)}catch(_){}process.stdout.write(String(d.pr_role||""))})' 2>/dev/null || true)"
+            role="$(printf '%s' "$body" | pr_marker_from_body topic "" 2>/dev/null | node "$WORKFLOW_ROOT/lib/cli.js" json-get pr_role 2>/dev/null || true)"
         fi
     fi
     if [[ -z "$role" ]]; then
@@ -1156,55 +863,7 @@ resolve_pr_role() {
 # PR body 机器标记的统一解析（唯一实现）：$1=meta|impact，$2=目标 Issue 编号（仅 impact 用）。
 # 只认 HTML 注释标记，跳过围栏/行内 code 里的示例；正文里任意位置的 "goal_id": "..." 不算声明。
 pr_marker_from_body() {
-    node -e '
-let raw = "";
-process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
-  const kind = String(process.argv[1] || "impact");
-  const issueId = String(process.argv[2] || "");
-  let text = String(raw);
-  text = text.replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1[^\n]*$/gm, "");
-  const open = text.search(/^[ \t]*(```|~~~)[^\n]*$/m);
-  if (open >= 0) text = text.slice(0, open);
-  text = text.replace(/`[^`\n]*`/g, "");
-  const re = new RegExp("<!--\\s*loopx-" + kind + ":\\s*(\\{[\\s\\S]*?\\})\\s*-->", "g");
-  const found = [];
-  let m;
-  while ((m = re.exec(text)) !== null) {
-    try {
-      const d = JSON.parse(m[1]);
-      if (d && typeof d === "object" && !Array.isArray(d)) found.push(d);
-    } catch (e) { /* 非法标记忽略，调用方按缺失处理 */ }
-  }
-  // 同一 Issue 的 loopx-impact 必须唯一：追加第二条同 issue 的标记（例如把
-  // contract_impact 改成 none）会让「最后一条生效」变成绕过 ADR 授权的口子。
-  // 重复即返回哨兵，调用方 fail-closed（Review 25 P0）。
-  if (kind === "impact" && issueId) {
-    const sameIssue = found.filter((d) => String(d.issue || "") === issueId);
-    if (sameIssue.length > 1) {
-      process.stdout.write(JSON.stringify({ __duplicate__: "impact", issue: issueId }));
-      return;
-    }
-  }
-  let pick = null;
-  if (kind !== "impact") {
-    pick = found.length ? found[found.length - 1] : null;
-  } else if (issueId) {
-    for (let i = found.length - 1; i >= 0 && !pick; i -= 1) {
-      if (String(found[i].issue || "") === issueId) pick = found[i];
-    }
-    if (!pick && found.length) {
-      const last = found[found.length - 1];
-      // 显式声明了别的 Issue 时返回它，让合并侧以 ISSUE_MISMATCH 硬阻断；
-      // 未声明 issue 的旧标记只在唯一时才兜底，多条并存视为未声明。
-      if (String(last.issue || "")) pick = last;
-      else if (found.length === 1) pick = last;
-    }
-  } else if (found.length) {
-    pick = found[found.length - 1];
-  }
-  if (pick) process.stdout.write(JSON.stringify(pick));
-});
-' "$1" "${2:-}"
+    node "$WORKFLOW_ROOT/lib/cli.js" pr-marker "${1:-impact}" "${2:-}"
 }
 
 # PR 变更文件全集：`gh pr view --json files` 在大 PR 上会截断（默认上限），
@@ -1229,7 +888,7 @@ resolve_pr_goal_id() {
     local pr_id="$1" marker
     marker="$(pr_meta_marker_json "$pr_id")" || return 2
     [[ -n "$marker" ]] || return 0
-    node -e 'try { const d = JSON.parse(process.argv[1]); if (typeof d.goal_id === "string") process.stdout.write(d.goal_id); } catch (e) {}' "$marker"
+    node "$WORKFLOW_ROOT/lib/cli.js" json-get-arg goal_id "$marker"
 }
 
 # ADR-0019：single_owner 的 Gate1 由 accepted_by 本人在 PR 上的 gate=1 评论签发。
@@ -1260,15 +919,7 @@ gate1_user_gate_evidence() {
         return 2
     fi
     [[ -n "$json" ]] || return 2
-    node -e '
-const fs = require("fs");
-const sha = process.argv[1];
-let data = {};
-try { data = JSON.parse(fs.readFileSync(0, "utf8")); } catch (_) { process.exit(2); }
-const rows = (data.todos || []).filter((t) => t.task_class === "user_gate" && t.decision_outcome === "approve" && t.decision_scope && t.decision_scope.scope_key === sha && !t.superseded_by);
-if (!rows.length) process.exit(1);
-process.stdout.write(String(rows[rows.length - 1].evidence || ""));
-' "$sha" <<< "$json"
+    node "$WORKFLOW_ROOT/lib/cli.js" gate1-evidence "$sha" <<< "$json"
 }
 
 gate1_verify_authorization() {
@@ -1288,21 +939,7 @@ gate1_verify_authorization() {
     accepted_by="$(auth_accepted_by)"
     accepted_at="$(auth_accepted_at)"
     risk="$accepted_by@$accepted_at"
-    if ! node -e '
-const mode = process.argv[1], sha = process.argv[2], acceptedBy = process.argv[3], risk = process.argv[4];
-const text = process.argv[5] || "";
-const fields = {};
-for (const part of text.split(/[;\n]/)) { const i = part.indexOf("="); if (i <= 0) continue; const k = part.slice(0, i).trim(); if (/^[A-Za-z0-9_]+$/.test(k)) fields[k] = part.slice(i + 1).trim(); }
-const base = ["authorization_mode","contract_sha","spec_commit","feature","principal"];
-for (const k of base) if (!fields[k]) { console.error("evidence 缺键: " + k); process.exit(1); }
-if (fields.authorization_mode !== mode) { console.error("evidence mode 与配置不一致"); process.exit(1); }
-if (fields.contract_sha !== sha) { console.error("evidence contract_sha 与当前 SHA 不一致"); process.exit(1); }
-if (mode === "single_owner") {
-  if (!fields.risk_acceptance) { console.error("single_owner evidence 缺 risk_acceptance"); process.exit(1); }
-  if (fields.principal !== acceptedBy) { console.error("principal 与 accepted_by 不一致"); process.exit(1); }
-  if (fields.risk_acceptance !== risk) { console.error("risk_acceptance 与配置不一致"); process.exit(1); }
-} else if (!fields.principal) { console.error("independent evidence 缺 principal"); process.exit(1); }
-' "$mode" "$sha" "$accepted_by" "$risk" "$evidence"; then
+    if ! node "$WORKFLOW_ROOT/lib/cli.js" gate1-verify-auth "$mode" "$sha" "$accepted_by" "$risk" "$evidence"; then
         exit 1
     fi
     echo "[✓] Gate1 授权记录核验通过 ($mode)"
@@ -1333,65 +970,11 @@ agent_comment_ok() {
     [[ -n "$repo" ]] || return 1
     marker="<!-- loopx-flow:review:${pr_id}@$(printf '%s' "$head_oid" | tr 'A-Z' 'a-z') -->"
     reviews="$(gh api "repos/$repo/pulls/$pr_id/reviews" --paginate 2>/dev/null || true)"
-    if node -e '
-const fs = require("fs");
-const head = process.argv[1];
-const raw = fs.readFileSync(0, "utf8").trim();
-const rows = [];
-try {
-  let i = 0;
-  while (i < raw.length) {
-    while (i < raw.length && /\s/.test(raw[i])) i++;
-    if (i >= raw.length) break;
-    if (raw[i] !== "[") process.exit(1);
-    let depth = 0, inStr = false, esc = false, start = i;
-    for (; i < raw.length; i++) {
-      const c = raw[i];
-      if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === "\"") inStr = false; continue; }
-      if (c === "\"") { inStr = true; continue; }
-      if (c === "[") depth++;
-      else if (c === "]") { depth--; if (depth === 0) { i++; break; } }
-    }
-    if (depth !== 0) process.exit(1);
-    rows.push(...JSON.parse(raw.slice(start, i)));
-  }
-} catch (_) { process.exit(1); }
-if (!Array.isArray(rows)) process.exit(1);
-const ok = rows.some((r) => {
-  const st = String(r.state || "").toUpperCase();
-  return (st === "COMMENTED" || st === "COMMENT") && String(r.commit_id || (r.commit || {}).oid || "") === head;
-});
-process.exit(ok ? 0 : 1);
-' "$head_oid" <<< "$reviews"; then
+    if node "$WORKFLOW_ROOT/lib/cli.js" agent-comment-reviews "$head_oid" <<< "$reviews"; then
         return 0
     fi
     comments="$(gh api "repos/$repo/issues/$pr_id/comments" --paginate 2>/dev/null || true)"
-    node -e '
-const fs = require("fs");
-const marker = process.argv[1];
-const raw = fs.readFileSync(0, "utf8").trim();
-const rows = [];
-try {
-  let i = 0;
-  while (i < raw.length) {
-    while (i < raw.length && /\s/.test(raw[i])) i++;
-    if (i >= raw.length) break;
-    if (raw[i] !== "[") process.exit(1);
-    let depth = 0, inStr = false, esc = false, start = i;
-    for (; i < raw.length; i++) {
-      const c = raw[i];
-      if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === "\"") inStr = false; continue; }
-      if (c === "\"") { inStr = true; continue; }
-      if (c === "[") depth++;
-      else if (c === "]") { depth--; if (depth === 0) { i++; break; } }
-    }
-    if (depth !== 0) process.exit(1);
-    rows.push(...JSON.parse(raw.slice(start, i)));
-  }
-} catch (_) { process.exit(1); }
-if (!Array.isArray(rows)) process.exit(1);
-process.exit(rows.some((r) => String(r.body || "").includes(marker)) ? 0 : 1);
-' "$marker" <<< "$comments"
+    node "$WORKFLOW_ROOT/lib/cli.js" agent-comment-body "$marker" <<< "$comments"
 }
 
 # Mode B：release-authorization 评论必须绑定当前 head、当前契约 SHA 与 accepted_by（ADR-0012 决策 10）
@@ -1442,11 +1025,7 @@ mode_a_readiness_ok() {
     [[ -n "$goal_id" ]] && goal_flag=(--goal-id "$goal_id")
     out="$(run_loopx pr-review ${goal_flag[@]+"${goal_flag[@]}"} --check-merge-readiness "$pr_id@$head_oid" --format json 2>&1 || true)"
     parsed="$(readiness_json_field "$out")" || return 1
-    node -e '
-let d = {};
-try { d = JSON.parse(process.argv[1]); } catch (_) { process.exit(1); }
-process.exit(d.ready === true ? 0 : 1);
-' "$parsed"
+    node "$WORKFLOW_ROOT/lib/cli.js" mode-a-readiness "$parsed"
 }
 
 # Mode B readiness：blocking_reasons 三档判定（ADR-0012 决策 2③ 允许/忽略列表）
@@ -1456,23 +1035,7 @@ mode_b_readiness_ok() {
     [[ -n "$goal_id" ]] && goal_flag=(--goal-id "$goal_id")
     out="$(run_loopx pr-review ${goal_flag[@]+"${goal_flag[@]}"} --check-merge-readiness "$pr_id@$head_oid" --format json 2>&1 || true)"
     parsed="$(readiness_json_field "$out")" || return 1
-    node -e '
-const allow = new Set(["pull_request_not_open","draft_pull_request","remote_head_mismatch","status_checks_missing","status_checks_failed","status_checks_pending","status_checks_incomplete","review_threads_incomplete","unresolved_review_threads","merge_state_requires_update","merge_state_unverified","repository_merge_state_blocked"]);
-const ignore = new Set(["current_head_review_missing_or_invalid","current_head_conclusion_not_approval","github_review_decision_not_approved"]);
-let d = {};
-try { d = JSON.parse(process.argv[1]); } catch (_) { process.exit(1); }
-const obs = (d.readiness_observation && typeof d.readiness_observation === "object") ? d.readiness_observation : {};
-const raw = Array.isArray(d.blocking_reasons) ? d.blocking_reasons : (Array.isArray(obs.blocking_reasons) ? obs.blocking_reasons : null);
-if (!raw) { process.stderr.write("blocking_reasons 缺失或不可解析\n"); process.exit(1); }
-for (const row of raw) {
-  const code = typeof row === "string" ? row : String((row && (row.code || row.reason || row.kind)) || "");
-  if (!code) { process.stderr.write("blocking_reasons 含无法识别的条目\n"); process.exit(1); }
-  if (allow.has(code)) { process.stderr.write("Mode B readiness 命中允许列表阻断项: " + code + "\n"); process.exit(1); }
-  if (ignore.has(code)) continue;
-  process.stderr.write("Mode B readiness 命中未知阻断项: " + code + "\n"); process.exit(1);
-}
-process.exit(0);
-' "$parsed"
+    node "$WORKFLOW_ROOT/lib/cli.js" mode-b-readiness "$parsed"
 }
 
 # CI/分支保护是 Gate2 前置；缺失时 merge fail-closed（ADR-0012 决策 5）
@@ -1622,15 +1185,7 @@ merge_goal_acceptance_enabled_from_config() {
     local cfg
     cfg="$(auth_config_path)"
     [[ -f "$cfg" ]] || { printf 'false'; return 0; }
-    node -e '
-const fs=require("fs");
-try {
-  const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
-  const m=d.merge_goal_acceptance;
-  if (m && m.enabled === true) process.stdout.write("true");
-  else process.stdout.write("false");
-} catch (_) { process.stdout.write("false"); }
-' "$cfg" 2>/dev/null || printf 'false'
+    node "$WORKFLOW_ROOT/lib/cli.js" goal-acceptance-enabled "$cfg" 2>/dev/null || printf 'false'
 }
 
 # merge 中可选 goal-acceptance 校验（复用 W4 三层探针与 W1 noise-tolerant JSON 解析）
@@ -1651,40 +1206,7 @@ merge_goal_acceptance_verify() {
     out="$(read_loopx_json goal-acceptance.verify goal-acceptance verify --goal-id "$goal_id" --execute --format json 2>&1)" || rc=$?
     # 容忍前置噪声提取 JSON（复用 W1 加固的 readiness_json_field）；纯文本 CLI 错误无载荷。
     parsed="$(readiness_json_field "$out" 2>/dev/null)" || parsed=""
-    node -e '
-const probe = require(process.argv[1]);
-const rc = Number(process.argv[2]) || 0;
-const parsed = process.argv[3] || "";
-const raw = process.argv[4] || "";
-const fail = (code, detail) => {
-  console.error("blocking_reasons: " + code + ": " + detail);
-  console.error("    raw_output: " + raw.slice(0, 500));
-  process.exit(1);
-};
-let payload = null;
-if (parsed) { try { payload = JSON.parse(parsed); } catch (_) { payload = null; } }
-if (!payload) {
-  if (rc !== 0) fail("cli_error", "loopx goal-acceptance verify 退出码 " + rc + "，输出中没有 JSON 载荷");
-  fail("contract_unrecognized", "输出中没有可识别的 goal-acceptance JSON 载荷");
-}
-if (payload.ok === false) {
-  const detail = String(payload.error_code || payload.error || payload.reason_code || "unknown");
-  fail("cli_error", "上游返回 ok=false: " + detail.slice(0, 400));
-}
-const verdict = probe.validatePayload("goal-acceptance.verify", payload);
-if (!verdict.ok) fail(verdict.code || "schema_drift", verdict.reason || "载荷契约不匹配");
-// 显式成功谓词：只承认「真的执行且全部检查通过」。planned/executed:false 一律阻断。
-if (payload.executed !== true) {
-  fail("acceptance_failed", "executed=" + String(payload.executed) + " status=" + String(payload.status) + "（--execute 未生效或上游只返回计划）");
-}
-if (payload.checks_passed !== true) {
-  fail("acceptance_failed", "checks_passed=" + String(payload.checks_passed) + " acceptance_ready=" + String(payload.acceptance_ready));
-}
-if (payload.acceptance_ready === false) {
-  fail("acceptance_failed", "acceptance_ready=false");
-}
-process.exit(0);
-' "$CAPABILITY_PROBE_LIB" "$rc" "$parsed" "$out" || return 1
+    node "$WORKFLOW_ROOT/lib/cli.js" goal-acceptance-verify "$rc" "$parsed" "$out" || return 1
     echo -e "    ${GREEN}[✓] goal-acceptance 校验通过（--execute 已执行，checks_passed=true）: Goal $goal_id${NC}"
     return 0
 }
@@ -1776,15 +1298,7 @@ cmd_approve() {
     mkdir -p "$LOOPX_TMP_DIR"
     temp_contract="$(mktemp "$LOOPX_TMP_DIR/contract.XXXXXX")"
     wf_register_temp_file "$temp_contract"
-    node -e '
-const fs = require("fs");
-const src = process.argv[1], dst = process.argv[2];
-let text = fs.readFileSync(src, "utf8");
-const line = "- **Contract-Status**: FROZEN & APPROVED";
-if (/Contract-Status/i.test(text)) text = text.replace(/.*Contract-Status.*$/m, line);
-else text = line + "\n" + text;
-fs.writeFileSync(dst, text);
-' "$contract_file" "$temp_contract"
+    node "$WORKFLOW_ROOT/lib/cli.js" contract-freeze "$contract_file" "$temp_contract"
 
     # 评论、configure-goal、evidence、最终落盘共用这一份字节的 SHA
     local contract_sha
@@ -1922,7 +1436,7 @@ fs.writeFileSync(dst, text);
     if ! add_out="$(read_loopx_json todo.add --format json todo add --goal-id "$goal_id" --role user --task-class user_gate --text "Gate1 specification authorization: $feature" --decision-scope "other:goal:$contract_sha" --global-gate)"; then
         rm -f "$temp_contract"; echo "[-] [FAIL-CLOSED] 写 user_gate 授权记录失败: $add_out" >&2; exit 1
     fi
-    todo_id="$(node -e 'const fs=require("fs");let d={};try{d=JSON.parse(fs.readFileSync(0,"utf8"))}catch(_){};process.stdout.write(String(d.todo_id||""))' <<< "$add_out")"
+    todo_id="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get todo_id <<< "$add_out")"
     [[ -n "$todo_id" ]] || { rm -f "$temp_contract"; echo "[-] [FAIL-CLOSED] user_gate 未返回 todo_id" >&2; exit 1; }
     local complete_out
     if ! complete_out="$(read_loopx_json todo.complete --format json todo complete --goal-id "$goal_id" --todo-id "$todo_id" --agent-id "$agent" --decision-outcome approve --evidence "$evidence")"; then
@@ -1935,52 +1449,14 @@ fs.writeFileSync(dst, text);
     if [[ -f "$decision_file" ]]; then
         # 落款写失败必须停下：否则会出现「契约已冻结、user_gate 已写、决策未落款」的半成品，
         # gate verify decisions 会把它当未批准（见 #109 评审）。
-        if ! node -e '
-const fs=require("fs");const file=process.argv[1],op=process.argv[2],ts=process.argv[3];
-const stamp="APPROVED BY HUMAN ("+op+"@"+ts+")";
-let text=fs.readFileSync(file,"utf8");
-// 落款必须覆盖解析器认识的**全部载体**（与 decisions_status_lines 同一集合），否则
-// `**Status**: PROPOSED` / `- **方案状态**：PROPOSED` / `> **状态**：PROPOSED` 会各自
-// 留下旧 PROPOSED，与新落款并存（#109 复审 P0：同一文件两种状态）。
-// 裸 `status:` 也算载体（解析器认它），与加粗载体同一遍替换，避免只改加粗行。
-const carrier=/^([ \t]*(?:>[ \t]*)*)(?:[-*][ \t]*)?(?:\*\*(Status|方案状态|状态|决策状态)\*\*[ \t]*[:：]|status[ \t]*:)[^\r\n]*/gim;
-let hitCount=0;
-text=text.replace(carrier,(m,prefix,label)=>{hitCount++;return prefix+(label?"- **Status**: ":"status: ")+stamp;});
-// frontmatter 胶囊（`---` 开头）必须在块内替换/新增 status 键；贴在 `---` 之前会写坏 YAML（#109 复审）。
-// 首行必须是 `---` 才算 frontmatter：正文里的成对 `---` 分隔线不是 YAML 块（#109 复审 P2）。
-const hasFrontmatter=/^---[ \t]*\r?\n/.test(text);
-const fm=hasFrontmatter?/^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?=\r?\n|$)/m.exec(text):null;
-if (fm) {
-  const nl=fm[0].includes("\r\n")?"\r\n":"\n";
-  const body=fm[1].replace(/\r?\n$/,"");
-  const lines=body?body.split(/\r?\n/):[];
-  const idx=lines.findIndex((l)=>/^status[ \t]*:/i.test(l));
-  if (idx>=0) {
-    // 同一文件同时含 frontmatter status 与项目符号状态时，两处都必须是新落款，
-    // 否则会留一个陈旧值、形成同一文件两种状态（#109 复审 P3）。
-    lines[idx]="status: "+stamp;
-    text="---"+nl+lines.join(nl)+nl+"---"+text.slice(fm[0].length);
-  } else if (hitCount===0) {
-    lines.unshift("status: "+stamp);
-    text="---"+nl+lines.join(nl)+nl+"---"+text.slice(fm[0].length);
-  }
-} else if (hitCount===0) {
-  text="- **Status**: "+stamp+"\n"+text;
-}
-fs.writeFileSync(file,text);
-' "$decision_file" "$principal" "$timestamp"; then
+        if ! node "$WORKFLOW_ROOT/lib/cli.js" decisions-stamp "$decision_file" "$principal" "$timestamp"; then
             echo "[-] [FAIL-CLOSED] 契约与 user_gate 已写入，但决策落款写失败（${decision_file}）。" >&2
             echo "    恢复: 修好该文件权限/路径后重跑 loopx-flow approve contract <feature>（幂等）。" >&2
             exit 1
         fi
     fi
     if [[ -f "$index_file" ]]; then
-        node -e '
-const fs=require("fs");const file=process.argv[1];let text=fs.readFileSync(file,"utf8");
-if (/\*{0,2}Contract Status\*{0,2}\s*[:：]/.test(text)) text=text.replace(/^.*\*{0,2}Contract Status\*{0,2}\s*[:：].*$/m,"- **Contract Status**: FROZEN & APPROVED");
-if (/\*{0,2}Current Status\*{0,2}\s*[:：]/.test(text)) text=text.replace(/^.*\*{0,2}Current Status\*{0,2}\s*[:：].*$/m,"- **Current Status**: APPROVED (Stage 5 TDD Ready)");
-fs.writeFileSync(file,text);
-' "$index_file"
+        node "$WORKFLOW_ROOT/lib/cli.js" index-stamp "$index_file"
     fi
 
     if ! sync_global_required "$goal_id"; then
@@ -2108,54 +1584,37 @@ cmd_check() {
     echo -e "${BOLD}[1/3] 正在运行本地四大硬门禁 (Typecheck, Lint, Build, Test)...${NC}"
     wf_run_dir check
     gate_results_file="$WF_RUN_DIR/gate-results.json"
-    node -e '
-const fs = require("fs");
-fs.writeFileSync(process.argv[1], JSON.stringify({ schema_version: "loopx_flow_gate_results_v0", gates: [] }, null, 2));
-' "$gate_results_file"
     local gate_failed=0 gate_name gate_out gate_code gate_status
-    for gate_name in typecheck lint build test; do
-        if [[ "$gate_failed" -ne 0 ]]; then
-            node -e '
-const fs = require("fs");
-const file = process.argv[1], name = process.argv[2];
-const d = JSON.parse(fs.readFileSync(file, "utf8"));
-d.gates = d.gates.filter((g) => g.name !== name);
-d.gates.push({ name, command: "npm run " + name, exit_code: null, status: "not_run" });
-fs.writeFileSync(file, JSON.stringify(d, null, 2));
-' "$gate_results_file" "$gate_name"
-            continue
-        fi
-        if gate_out="$(cd "$PROJECT_ROOT" && gate_child_env npm run "$gate_name" 2>&1)"; then
-            gate_code=0; gate_status="passed"
-        else
-            gate_code=$?; gate_status="failed"
-        fi
-        echo "$gate_out"
-        node -e '
-const fs = require("fs");
-const file = process.argv[1], name = process.argv[2], code = process.argv[3], status = process.argv[4];
-const d = JSON.parse(fs.readFileSync(file, "utf8"));
-d.gates = d.gates.filter((g) => g.name !== name);
-d.gates.push({ name, command: "npm run " + name, exit_code: Number(code), status });
-fs.writeFileSync(file, JSON.stringify(d, null, 2));
-' "$gate_results_file" "$gate_name" "$gate_code" "$gate_status"
-        if [[ "$gate_code" -ne 0 ]]; then gate_failed=1; fi
-    done
-    # 把本次实测固化为 PR 可直接引用的证据（带 head，避免用旧结果冒充新提交）。
     local gate_state_dir="$PROJECT_ROOT/.loopx/state" # loopx-allow: run-state dir under the project, ignored by git
     mkdir -p "$gate_state_dir"
     local gate_scope="${feature:-$resolved_goal}" gate_scope_file=""
     if [[ -n "$gate_scope" ]]; then
         gate_scope_file="$gate_state_dir/gate-results-${gate_scope//[^A-Za-z0-9._-]/_}.json"
     fi
-    node -e '
-const fs = require("fs");
-const [src, head, ...dsts] = process.argv.slice(1);
-const d = JSON.parse(fs.readFileSync(src, "utf8"));
-d.head = head;
-for (const dst of dsts) fs.writeFileSync(dst, JSON.stringify(d, null, 2));
-' "$gate_results_file" "$(git -C "$PROJECT_ROOT" rev-parse HEAD 2>/dev/null || echo '')" \
-        "$gate_state_dir/gate-results.json" ${gate_scope_file:+"$gate_scope_file"}
+    if node "$WORKFLOW_ROOT/lib/workflows/gate-cache.js" check-hit "$PROJECT_ROOT" "$gate_scope" >/dev/null 2>&1; then
+        echo -e "    ${GREEN}[✓] 命中同 HEAD + tree_oid 干净树门禁收据，跳过重复四门禁执行。${NC}"
+        cp "$gate_state_dir/gate-results.json" "$gate_results_file"
+    else
+        node "$WORKFLOW_ROOT/lib/cli.js" gate-results-init "$gate_results_file"
+        for gate_name in typecheck lint build test; do
+            if [[ "$gate_failed" -ne 0 ]]; then
+                node "$WORKFLOW_ROOT/lib/cli.js" gate-results-update "$gate_results_file" "$gate_name" "null" "not_run"
+                continue
+            fi
+            if gate_out="$(cd "$PROJECT_ROOT" && gate_child_env npm run "$gate_name" 2>&1)"; then
+                gate_code=0; gate_status="passed"
+            else
+                gate_code=$?; gate_status="failed"
+            fi
+            echo "$gate_out"
+            node "$WORKFLOW_ROOT/lib/cli.js" gate-results-update "$gate_results_file" "$gate_name" "$gate_code" "$gate_status"
+            if [[ "$gate_code" -ne 0 ]]; then gate_failed=1; fi
+        done
+        node "$WORKFLOW_ROOT/lib/cli.js" gate-results-finalize "$gate_results_file" \
+            "$(git -C "$PROJECT_ROOT" rev-parse HEAD 2>/dev/null || echo '')" \
+            "$(git -C "$PROJECT_ROOT" rev-parse 'HEAD^{tree}' 2>/dev/null || echo '')" \
+            "$gate_state_dir/gate-results.json" ${gate_scope_file:+"$gate_scope_file"}
+    fi
     if [[ "$gate_failed" -ne 0 ]]; then
         if [[ -n "$feature" ]]; then
             echo -e "${RED}[-] [FAIL-CLOSED] 四大硬门禁未全绿；仍会写 05-evidence 的 failed/not_run 实测，但禁止进入交付。${NC}" >&2
@@ -2170,10 +1629,10 @@ for (const dst of dsts) fs.writeFileSync(dst, JSON.stringify(d, null, 2));
     echo -e "\n${BOLD}[2/3] 正在执行代码级审查与质量适配映射...${NC}"
     if [[ "$with_ocr" == "true" && "$gate_failed" -eq 0 ]]; then
         echo -e "    检测到启用阿里 OCR 选配项，调用技能内自闭环脚本..."
-        "$WORKFLOW_ROOT/skills/open-code-review/run-ocr.sh" "$cq_base_ref" "$feature" "$gate_results_file"
+        "$WORKFLOW_ROOT/skills/open-code-review/tools/run-ocr.sh" "$cq_base_ref" "$feature" "$gate_results_file"
     else
         echo -e "    调用默认语义契约审查并送入 LoopX Quality 适配器..."
-        node "$WORKFLOW_ROOT/skills/code-review/scripts/ingest-to-loopx-quality.js" ${feature:+--feature "$feature"} ${slice_id:+--slice "$slice_id"} --goal-id "$resolved_goal" --base-ref "$cq_base_ref" --gate-results "$gate_results_file"
+        node "$WORKFLOW_ROOT/lib/workflows/quality-ingest.js" ${feature:+--feature "$feature"} ${slice_id:+--slice "$slice_id"} --goal-id "$resolved_goal" --base-ref "$cq_base_ref" --gate-results "$gate_results_file"
     fi
     if [[ "$gate_failed" -ne 0 ]]; then
         if [[ -n "$feature" ]]; then
@@ -2193,12 +1652,7 @@ for (const dst of dsts) fs.writeFileSync(dst, JSON.stringify(d, null, 2));
     fi
     local cq_json cq_ok
     cq_json="$(read_loopx_json change-quality.verify change-quality verify --goal-id "$resolved_goal" --repo-path "$PROJECT_ROOT" --base-ref "$cq_base_ref" --format json || echo '{}')"
-    cq_ok="$(node -e '
-const fs = require("fs");
-let d = {};
-try { d = JSON.parse(fs.readFileSync(0, "utf8")); } catch (e) {}
-process.stdout.write(d.ok === true ? "true" : "false");
-' <<< "$cq_json")"
+    cq_ok="$(node "$WORKFLOW_ROOT/lib/cli.js" json-ok <<< "$cq_json")"
     if [[ "$cq_ok" != "true" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] LoopX change-quality 收据核验未通过 (ok=false)，禁止进入交付阶段。${NC}" >&2
         echo -e "${RED}    请先运行 prepare/review 并记录与当前 exact-scope 对齐的通过收据。${NC}" >&2
@@ -2228,7 +1682,7 @@ review_governance_lib() { node "$WORKFLOW_ROOT/lib/review-governance.js" "$@"; }
 review_max_rounds() {
     local cfg raw
     cfg="$(auth_config_path)"
-    raw="$(node -e 'try{const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const v=d&&d.review&&d.review.max_rounds;if(Number.isInteger(v)&&v>=1&&v<=5)process.stdout.write(String(v));}catch(e){}' "$cfg" 2>/dev/null || true)"
+    raw="$(node "$WORKFLOW_ROOT/lib/cli.js" review-max-rounds "$cfg" 2>/dev/null || true)"
     [[ "$raw" =~ ^[1-5]$ ]] && { printf '%s\n' "$raw"; return 0; }
     printf '3\n'
 }
@@ -2457,7 +1911,7 @@ review_emit_summary() {
             echo -e "${RED}[-] [FAIL-CLOSED] change-quality verify 失败（goal=${gid}）：${verify_out}${NC}" >&2
             return 1
         fi
-        verify_ok="$(printf '%s' "$verify_out" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).ok))}catch(_){process.stdout.write("false")}})' 2>/dev/null || echo false)"
+        verify_ok="$(printf '%s' "$verify_out" | node "$WORKFLOW_ROOT/lib/cli.js" json-ok 2>/dev/null || echo false)"
         [[ "$verify_ok" == "true" ]] || { echo -e "${RED}[-] [FAIL-CLOSED] 严格收据未通过（ok=${verify_ok:-false}, goal=${gid}）。${NC}" >&2; return 1; }
         printf 'head=%s\nchange-quality verify ok=true (goal=%s)\n' "$head" "$gid" > "$tmp_evidence"
     fi
@@ -2493,8 +1947,8 @@ review_emit_summary() {
     result="$(review_governance_lib summary --reports "$tmp_reports" --pr "$pr" --head "$head" --evidence "$tmp_evidence" ${ledger_arg[@]+"${ledger_arg[@]}"})"
     rc=$?
     set -e
-    ok="$(printf '%s' "$result" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).ok' 2>/dev/null || echo false)"
-    body="$(printf '%s' "$result" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const d=JSON.parse(s);process.stdout.write(d.body||"")})' 2>/dev/null || true)"
+    ok="$(printf '%s' "$result" | node "$WORKFLOW_ROOT/lib/cli.js" json-ok 2>/dev/null || echo false)"
+    body="$(printf '%s' "$result" | node "$WORKFLOW_ROOT/lib/cli.js" json-get body 2>/dev/null || true)"
     if [[ "$ok" != "true" ]]; then
         printf '%s\n' "$body" >&2
         echo -e "${RED}[-] [FAIL-CLOSED] 仍有未闭环 P0–P2，拒绝发布终局汇总。${NC}" >&2
@@ -2513,237 +1967,46 @@ review_jobs_dir() { printf '%s/.loopx/jobs' "$PROJECT_ROOT"; }
 
 review_job_path_for() {
     local pr="$1" head="$2" h10
-    h10="$(node -e 'process.stdout.write(String(process.argv[1]||"").slice(0,10).toLowerCase())' "$head")"
+    h10="${head:0:10}"
+    h10="${h10,,}"
     printf '%s/review-%s@%s.json' "$(review_jobs_dir)" "$pr" "$h10"
 }
 
-# review_job_write <path> <state> <phase> <pr> <head> <log_file> [extra-json]
 review_job_write() {
-    local path="$1" state="$2" phase="$3" pr="$4" head="$5" logf="$6" extra="${7:-}"
-    REVIEW_JOB_PATH="$path" REVIEW_JOB_STATE="$state" REVIEW_JOB_PHASE="$phase" \
-    REVIEW_JOB_PR="$pr" REVIEW_JOB_HEAD="$head" REVIEW_JOB_LOG="$logf" REVIEW_JOB_EXTRA="$extra" \
-    node -e '
-const fs = require("fs"), path = require("path"), crypto = require("crypto");
-const p = process.env.REVIEW_JOB_PATH;
-const now = new Date().toISOString();
-let prev = {};
-try { prev = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_) {}
-let extra = {};
-if (process.env.REVIEW_JOB_EXTRA) {
-  try { extra = JSON.parse(process.env.REVIEW_JOB_EXTRA); } catch (e) {
-    console.error("[FAIL-CLOSED] 非法 job extra: " + e.message); process.exit(1);
-  }
-}
-const h = {
-  schema_version: "loopx_flow_review_job_v1",
-  pr: Number(process.env.REVIEW_JOB_PR),
-  head_oid: String(process.env.REVIEW_JOB_HEAD || "").toLowerCase(),
-  state: process.env.REVIEW_JOB_STATE,
-  phase: process.env.REVIEW_JOB_PHASE,
-  pid: prev.pid || null,
-  started_at: prev.started_at || now,
-  updated_at: now,
-  resumable: Boolean(prev.resumable),
-  resume_from: prev.resume_from || null,
-  log_file: process.env.REVIEW_JOB_LOG,
-  stage_state_dir: prev.stage_state_dir || null,
-  artifact: prev.artifact || null,
-  last_error: prev.last_error || null,
-};
-Object.assign(h, prev, extra);
-h.schema_version = "loopx_flow_review_job_v1";
-h.updated_at = now;
-h.state = process.env.REVIEW_JOB_STATE;
-h.phase = process.env.REVIEW_JOB_PHASE;
-// 终态不可降级、running 不回退 queued：父进程 spawn 后的第二次写入可能晚于
-// worker 的 running/published，若无条件覆写会让已完成的作业看起来从未开始。
-const TERMINAL = new Set(["published", "failed"]);
-const force = process.env.REVIEW_JOB_FORCE === "1";
-if (!force && prev.state && (TERMINAL.has(prev.state) || (prev.state === "running" && h.state === "queued"))) {
-  h.state = prev.state;
-  h.phase = prev.phase || h.phase;
-}
-fs.mkdirSync(path.dirname(p), { recursive: true });
-const tmp = p + "." + process.pid + "." + crypto.randomBytes(3).toString("hex") + ".tmp";
-fs.writeFileSync(tmp, JSON.stringify(h, null, 2) + "\n");
-fs.renameSync(tmp, p);
-'
+    node "$WORKFLOW_ROOT/lib/workflows/review-job.js" write "$1" "$2" "$3" "$4" "$5" "$6" "${7:-}"
 }
 
-# 仅合并 pid（不动 state/phase）：spawn 后的回写不得把 worker 已写的 running/published 降级。
 review_job_set_pid() {
-    REVIEW_JOB_PATH="$1" REVIEW_JOB_PID="$2" node -e '
-const fs = require("fs");
-const p = process.env.REVIEW_JOB_PATH;
-let h = null;
-try { h = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_) { process.exit(0); }
-if (!h) process.exit(0);
-const pid = Number(process.env.REVIEW_JOB_PID);
-h.pid = Number.isFinite(pid) && pid > 0 ? pid : null;
-h.updated_at = new Date().toISOString();
-const tmp = `${p}.${process.pid}.tmp`;
-fs.writeFileSync(tmp, JSON.stringify(h, null, 2) + "\n");
-fs.renameSync(tmp, p);
-'
+    node "$WORKFLOW_ROOT/lib/workflows/review-job.js" set-pid "$1" "$2"
 }
 
-# 启动权占用（O_EXCL claim 文件）：填平「句柄 pid 尚未回写」的窗口，
-# 避免两次紧邻的 --async 各 fork 一个 worker 抢同一阶段目录。
-# 输出 owner pid（成功时为空表示本进程已获权）；非 0 表示已有活跃 owner。
 review_job_claim() {
-    # owner 必须是长命进程（调用方 bash 的 pid），不能是短命 node -e 的 pid：
-    # 后者在写锁后立即退出，第二个调用会判 ESRCH 直接抢锁（复审 #3 P2）。
-    REVIEW_CLAIM_PATH="${1%.json}.claim" REVIEW_CLAIM_OWNER="$$" node -e '
-const fs = require("fs"), path = require("path"), crypto = require("crypto");
-const p = process.env.REVIEW_CLAIM_PATH;
-const now = Date.now();
-const owner = Number(process.env.REVIEW_CLAIM_OWNER || process.ppid);
-const writeClaim = () => {
-  const body = JSON.stringify({ pid: owner, started_at: new Date(now).toISOString(), nonce: crypto.randomBytes(4).toString("hex") });
-  const fd = fs.openSync(p, "wx");
-  fs.writeSync(fd, body);
-  fs.closeSync(fd);
-};
-fs.mkdirSync(path.dirname(p), { recursive: true });
-let cur = null;
-try { cur = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_) {}
-if (cur && Number(cur.pid) > 0) {
-  let alive = true;
-  try { process.kill(Number(cur.pid), 0); } catch (_) { alive = false; }
-  const started = Date.parse(cur.started_at || "");
-  const fresh = Number.isFinite(started) && (now - started) / 1000 < 3600;
-  if (alive && fresh) { process.stdout.write(String(cur.pid)); process.exit(1); }
-  try { fs.unlinkSync(p); } catch (_) {}
-}
-try { writeClaim(); process.exit(0); } catch (_) {
-  process.stdout.write("busy");
-  process.exit(1);
-}
-'
+    node "$WORKFLOW_ROOT/lib/workflows/review-job.js" claim "$1" "$$"
 }
 
 review_job_release_claim() {
-    REVIEW_CLAIM_PATH="${1%.json}.claim" node -e '
-try { require("fs").unlinkSync(process.env.REVIEW_CLAIM_PATH); } catch (_) {}
-' 2>/dev/null || true
+    node "$WORKFLOW_ROOT/lib/workflows/review-job.js" release-claim "$1" 2>/dev/null || true
 }
 
-# 句柄里记录的 pid 是否仍存活；输出 pid 或空
 review_job_alive_pid() {
-    REVIEW_JOB_PATH="$1" node -e '
-const fs = require("fs");
-let h = {};
-try { h = JSON.parse(fs.readFileSync(process.env.REVIEW_JOB_PATH, "utf8")); } catch (_) { process.exit(0); }
-if (!h || !h.pid || Number(h.pid) <= 0) process.exit(0);
-if (h.state !== "queued" && h.state !== "running") process.exit(0);
-try { process.kill(Number(h.pid), 0); } catch (_) { process.exit(0); }
-process.stdout.write(String(h.pid));
-'
+    node "$WORKFLOW_ROOT/lib/workflows/review-job.js" alive-pid "$1"
 }
 
-# 找该 PR 最新句柄（按 updated_at，其次 mtime）；无则输出空
 review_job_find() {
-    REVIEW_JOBS_DIR="$(review_jobs_dir)" REVIEW_JOB_PR="$1" node -e '
-const fs = require("fs"), path = require("path");
-const dir = process.env.REVIEW_JOBS_DIR, pr = String(process.env.REVIEW_JOB_PR);
-let best = null;
-try {
-  for (const f of fs.readdirSync(dir)) {
-    if (!f.startsWith("review-" + pr + "@") || !f.endsWith(".json")) continue;
-    const p = path.join(dir, f);
-    let st; try { st = fs.statSync(p); } catch (_) { continue; }
-    let d = {}; try { d = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_) {}
-    const key = String(d.updated_at || "") + "|" + st.mtimeMs;
-    if (!best || key > best.key) best = { p, key };
-  }
-} catch (_) {}
-if (best) process.stdout.write(best.p);
-'
+    node "$WORKFLOW_ROOT/lib/workflows/review-job.js" find "$(review_jobs_dir)" "$1"
 }
 
 review_job_status() {
     local pr="$1" job
     job="$(review_job_find "$pr")"
-    REVIEW_JOB_PATH="$job" REVIEW_PR="$pr" REVIEW_REPO_ROOT="$PROJECT_ROOT" node -e '
-const fs = require("fs"), path = require("path");
-const root = process.env.REVIEW_REPO_ROOT;
-const pr = String(process.env.REVIEW_PR);
-const jobPath = process.env.REVIEW_JOB_PATH;
-const out = (s) => process.stdout.write(s + "\n");
-if (!jobPath) {
-  process.stderr.write("[-] [FAIL-CLOSED] 未找到 PR #" + pr + " 的作业句柄（.loopx/jobs/review-" + pr + "@<head10>.json）\n");
-  process.exit(1);
-}
-let h = null;
-try { h = JSON.parse(fs.readFileSync(jobPath, "utf8")); } catch (_) {}
-if (!h) {
-  process.stderr.write("[-] [FAIL-CLOSED] 作业句柄不可解析: " + jobPath + "\n");
-  process.exit(1);
-}
-const stallSeconds = Number(process.env.REVIEW_JOB_STALL_SECONDS || 900) || 900;
-const updatedMs = Date.parse(h.updated_at || "");
-const stalled = h.state === "running" && Number.isFinite(updatedMs) && (Date.now() - updatedMs) / 1000 > stallSeconds;
-out("job: " + jobPath);
-out("pr: " + h.pr + "  head: " + (h.head_oid || "-") + "  state: " + (h.state || "-") +
-    "  phase: " + (h.phase || "-") + (stalled ? "  stalled (resumable)" : ""));
-out("pid: " + (h.pid == null ? "-" : h.pid) + "  started_at: " + (h.started_at || "-") + "  updated_at: " + (h.updated_at || "-"));
-out("resumable: " + Boolean(h.resumable) + "  resume_from: " + (h.resume_from || "-"));
-if (h.last_error) out("last_error: " + h.last_error);
-// 阶段细节来自既有 <stage>.state.json（唯一事实源），句柄不复制阶段状态
-const stageDir = h.stage_state_dir || "";
-if (stageDir) {
-  let states = [];
-  try { states = fs.readdirSync(stageDir).filter((f) => f.endsWith(".state.json")); } catch (_) {}
-  for (const f of states) {
-    let d = {}; try { d = JSON.parse(fs.readFileSync(path.join(stageDir, f), "utf8")); } catch (_) {}
-    out("stage: " + f.replace(/\.state\.json$/, "") + "  status: " + (d.status || "-") +
-        "  attempt: " + (d.attempt == null ? "-" : d.attempt) + "  updated_at: " + (d.updated_at || "-"));
-  }
-  const logPath = path.join(stageDir, "pipeline.log");
-  try {
-    const lines = fs.readFileSync(logPath, "utf8").trimEnd().split("\n").slice(-5);
-    if (lines.length) out("pipeline.log tail:\n  " + lines.join("\n  "));
-  } catch (_) {}
-}
-// 完成判据：唯一认缓存 marker 的三条同时成立
-const markerPath = path.join(root, ".loopx", "cache", "reviews", pr + "@" + String(h.head_oid || "").toLowerCase() + ".json");
-let complete = false;
-if (h.head_oid && fs.existsSync(markerPath)) {
-  try {
-    const a = JSON.parse(fs.readFileSync(markerPath, "utf8"));
-    complete = a.schema_version === "loopx_flow_review_cache_v1" &&
-      Boolean(a.native_check) && a.native_check.ok === true &&
-      Boolean(a.result_payload) && a.result_payload.schema_version === "pull_request_review_result_v1";
-  } catch (_) { complete = false; }
-}
-out("completion_marker: " + markerPath + "  complete: " + complete);
-process.exit(h.state === "failed" ? 1 : 0);
-'
+    node "$WORKFLOW_ROOT/lib/workflows/review-job.js" status "$PROJECT_ROOT" "$pr" "$job"
 }
 
-# review_async_spawn <job> <worker args...> → 输出 pid
 review_async_spawn() {
     local job="$1"; shift
-    local logf="${job%.json}.log" script pid
-    mkdir -p "$LOOPX_TMP_DIR"
-    script="$(mktemp "$LOOPX_TMP_DIR/review-spawn-XXXXXX")"
-    cat > "$script" <<'SPAWNJS'
-const { spawn } = require('child_process');
-const fs = require('fs');
-const path = require('path');
-const [logFile, cwd, ...cmd] = process.argv.slice(2);
-fs.mkdirSync(path.dirname(logFile), { recursive: true });
-const fd = fs.openSync(logFile, 'a');
-const child = spawn(cmd[0], cmd.slice(1), { detached: true, stdio: ['ignore', fd, fd], cwd });
-child.unref();
-process.stdout.write(String(child.pid || ''));
-SPAWNJS
-    if ! pid="$(node "$script" "$logf" "$PROJECT_ROOT" node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" "$@")"; then
-        rm -f "$script"
-        echo "[-] [FAIL-CLOSED] 无法 fork detached worker" >&2
-        return 1
-    fi
-    rm -f "$script"
+    local logf="${job%.json}.log" pid
+    pid="$(node "$WORKFLOW_ROOT/lib/workflows/review-job.js" spawn "$logf" "$PROJECT_ROOT" node "$WORKFLOW_ROOT/lib/workflows/authentic-review.js" "$@")" || return 1
+    [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 0 ]] || return 1
     printf '%s' "$pid"
 }
 
@@ -2994,25 +2257,7 @@ HELPTXT
             exit 1
         fi
         local job_check
-        if ! job_check="$(REVIEW_JOB_PATH="$job_path" REVIEW_REMOTE_HEAD="$head_oid" node -e '
-const fs = require("fs"), path = require("path");
-const p = process.env.REVIEW_JOB_PATH;
-let h = null; try { h = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_) {}
-if (!h) { console.error("句柄不可解析"); process.exit(1); }
-const remote = String(process.env.REVIEW_REMOTE_HEAD || "").toLowerCase();
-const localHead = String(h.head_oid || "").toLowerCase();
-if (!remote || remote !== localHead) {
-  console.error("HEAD DRIFT: handle=" + (localHead || "-") + " remote=" + (remote || "-"));
-  process.exit(1);
-}
-if (h.resumable !== true) { console.error("句柄 resumable=false，不可续跑"); process.exit(1); }
-const dir = h.stage_state_dir || "";
-if (!dir || !fs.existsSync(path.join(dir, "stage1.state.json"))) {
-  console.error("阶段 1 产物未落盘，禁止续跑（不得重跑阶段 1 冒充续跑）");
-  process.exit(1);
-}
-process.stdout.write(String(h.resume_from || "stage2"));
-')"; then
+        if ! job_check="$(node "$WORKFLOW_ROOT/lib/cli.js" review-job-resume-check "$job_path" "$head_oid")"; then
             review_job_release_claim "$job_path"
             echo -e "${RED}[-] [FAIL-CLOSED] 续跑前置未满足（HEAD DRIFT / 不可续跑 / 阶段1产物缺失）${NC}" >&2
             exit 1
@@ -3031,7 +2276,7 @@ process.stdout.write(String(h.resume_from || "stage2"));
         exit 0
     fi
 
-    if ! node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" "${args[@]}"; then
+    if ! node "$WORKFLOW_ROOT/lib/workflows/authentic-review.js" "${args[@]}"; then
         echo -e "${RED}[-] [FAIL-CLOSED] 真实审查管线未通过 (NOT_VERIFIED / HEAD 漂移 / 门禁失败 / check-result 拒绝)。${NC}" >&2
         exit 1
     fi
@@ -3082,29 +2327,29 @@ HELPTXT
 
     echo -e "${BLUE}==> [Review 回复] 复用 LoopX 原生五段式格式，执行门禁实测并生成逐项闭环汇报 (Commit $short_sha)...${NC}"
 
-    # 真实执行验证，失败一票熔断 (Fail-Closed)
-    echo -e "    [1/5] 执行 Typecheck..."
-    if ! gate_child_env npm run typecheck >/dev/null 2>&1; then
-        echo -e "${RED}[-] [FAIL-CLOSED] Typecheck 失败，阻断回复发布！${NC}" >&2
-        exit 1
-    fi
-
-    echo -e "    [2/5] 执行 Lint..."
-    if ! gate_child_env npm run lint >/dev/null 2>&1; then
-        echo -e "${RED}[-] [FAIL-CLOSED] Lint 失败，阻断回复发布！${NC}" >&2
-        exit 1
-    fi
-
-    echo -e "    [3/5] 执行 Build..."
-    if ! gate_child_env npm run build >/dev/null 2>&1; then
-        echo -e "${RED}[-] [FAIL-CLOSED] Build 失败，阻断回复发布！${NC}" >&2
-        exit 1
-    fi
-
-    echo -e "    [4/5] 执行 Test..."
-    if ! gate_child_env npm test >/dev/null 2>&1; then
-        echo -e "${RED}[-] [FAIL-CLOSED] Test 失败，阻断回复发布！${NC}" >&2
-        exit 1
+    if node "$WORKFLOW_ROOT/lib/workflows/gate-cache.js" check-hit "$PROJECT_ROOT" >/dev/null 2>&1; then
+        echo -e "    ${GREEN}[✓] 命中同 HEAD + tree_oid 干净树门禁收据，跳过重复四门禁。${NC}"
+    else
+        echo -e "    [1/5] 执行 Typecheck..."
+        if ! gate_child_env npm run typecheck >/dev/null 2>&1; then
+            echo -e "${RED}[-] [FAIL-CLOSED] Typecheck 失败，阻断回复发布！${NC}" >&2
+            exit 1
+        fi
+        echo -e "    [2/5] 执行 Lint..."
+        if ! gate_child_env npm run lint >/dev/null 2>&1; then
+            echo -e "${RED}[-] [FAIL-CLOSED] Lint 失败，阻断回复发布！${NC}" >&2
+            exit 1
+        fi
+        echo -e "    [3/5] 执行 Build..."
+        if ! gate_child_env npm run build >/dev/null 2>&1; then
+            echo -e "${RED}[-] [FAIL-CLOSED] Build 失败，阻断回复发布！${NC}" >&2
+            exit 1
+        fi
+        echo -e "    [4/5] 执行 Test..."
+        if ! gate_child_env npm test >/dev/null 2>&1; then
+            echo -e "${RED}[-] [FAIL-CLOSED] Test 失败，阻断回复发布！${NC}" >&2
+            exit 1
+        fi
     fi
 
     echo -e "    [5/5] 执行 LoopX Status..."
@@ -3137,7 +2382,7 @@ HELPTXT
     [[ -n "$resolutions_file" ]] && helper_args+=(--resolutions-file "$resolutions_file")
 
     if [[ "$dry_run" == "true" ]]; then
-        if ! node "$WORKFLOW_ROOT/skills/code-review/scripts/respond-report.js" "${helper_args[@]}" --print; then
+        if ! node "$WORKFLOW_ROOT/lib/workflows/respond.js" "${helper_args[@]}" --print; then
             echo -e "${RED}[-] [FAIL-CLOSED] 原生格式回复生成失败（dry-run），未发布。${NC}" >&2
             exit 1
         fi
@@ -3147,7 +2392,7 @@ HELPTXT
 
     # 流优先（ADR-0013 / §2.1）：正文通过 stdout 捕获并由 stdin 管道直传 gh，零临时文件。
     local report_body
-    if ! report_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/respond-report.js" "${helper_args[@]}" --print)"; then
+    if ! report_body="$(node "$WORKFLOW_ROOT/lib/workflows/respond.js" "${helper_args[@]}" --print)"; then
         echo -e "${RED}[-] [FAIL-CLOSED] 原生格式回复生成失败（缺少评审产物或格式不符），未发布。${NC}" >&2
         exit 1
     fi
@@ -3167,7 +2412,7 @@ ${marker}"
     local existing_comment_id=""
     if [[ "${REVIEW_UPSERT_PUBLISH:-1}" == "1" ]]; then
         if existing_comment_id="$(gh api "repos/${repo}/issues/${pr_id}/comments?per_page=100" 2>/dev/null \
-            | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{const a=JSON.parse(d);const m=a.find(c=>c.body&&c.body.includes(process.argv[1]));process.stdout.write(m?String(m.id):'')}catch(_){process.stdout.write('')}})" "$marker" 2>/dev/null || true)"; then
+            | node "$WORKFLOW_ROOT/lib/cli.js" respond-find-comment "$marker" 2>/dev/null || true)"; then
             if [[ -n "$existing_comment_id" ]]; then
                 echo -e "${YELLOW}[THROTTLE-UPSERT] 复用既有 respond comment id=${existing_comment_id}（PATCH 更新，不再新增）${NC}"
                 if printf '%s' "$posted_body" | gh api -X PATCH "repos/${repo}/issues/comments/${existing_comment_id}" -F body=@- >/dev/null 2>&1; then
@@ -3233,7 +2478,7 @@ HELPTXT
                 echo -e "${RED}[-] 错误: 请指定特性名称或检出 feature/<name> 分支。${NC}" >&2
                 exit 1
             fi
-            node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature"
+            node "$WORKFLOW_ROOT/lib/workflows/authentic-review.js" --generate-pr-body --feature "$feature"
             ;;
         create)
             local base="main"
@@ -3430,7 +2675,7 @@ HELPTXT
             if [[ "$(printf '%s' "$conflict_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).conflict')" == "true" ]]; then
                 echo -e "${RED}[-] [FAIL-CLOSED] 同一主题已有在途 PR：$(printf '%s' "$conflict_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).with.map(n=>"#"+n).join(", ")')${NC}" >&2
                 echo -e "    共享 authority roots: $(printf '%s' "$conflict_json" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).shared.join(", ")')" >&2
-                printf '%s' "$conflict_json" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); for(const r of (d.reasons||[])) console.error(`    - 冲突原因 (#${r.pr}): ${r.reason} (${r.detail})`);'
+                printf '%s' "$conflict_json" | node "$WORKFLOW_ROOT/lib/cli.js" pr-conflict-print
                 echo -e "    🛠️ 如属堆叠，使用 --stack-on <pr>；如属替代，先运行 loopx-flow pr supersede <old_pr>" >&2
                 exit 2
             fi
@@ -3548,15 +2793,15 @@ HELPTXT
                         echo -e "${YELLOW}[WARN] LoopX 未核验到 ${goal_id} 的严格收据；不引用本地 gate-results.json，PR 验证矩阵由本次生成时的实测结果填充。${NC}" >&2
                     fi
                 fi
-                pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" "${body_args[@]}")"
+                pr_body="$(node "$WORKFLOW_ROOT/lib/workflows/authentic-review.js" "${body_args[@]}")"
                 wf_unregister_temp_file "$issue_body_file"
                 rm -f "$issue_body_file"
                 local adrs_json="[]" regressions_json="[]"
                 if [[ ${#adrs[@]} -gt 0 ]]; then
-                    adrs_json="$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' "${adrs[@]}")"
+                    adrs_json="$(node "$WORKFLOW_ROOT/lib/cli.js" json-array "${adrs[@]}")"
                 fi
                 if [[ ${#regressions[@]} -gt 0 ]]; then
-                    regressions_json="$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' "${regressions[@]}")"
+                    regressions_json="$(node "$WORKFLOW_ROOT/lib/cli.js" json-array "${regressions[@]}")"
                 else
                     regressions_json="[\"tests/unit/issues/issue-${issue_id}.test.js\"]"
                 fi
@@ -3573,15 +2818,10 @@ HELPTXT
 
 ${meta_marker}<!-- loopx-impact: ${impact_marker_json} -->"
             else
-                pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature")"
+                pr_body="$(node "$WORKFLOW_ROOT/lib/workflows/authentic-review.js" --generate-pr-body --feature "$feature")"
                 if [[ -n "$slice_id" || -n "$pr_role" ]]; then
                     local f_meta_json
-                    f_meta_json="$(FEATURE="$feature" GOAL="${goal_id:-${feature}-goal}" CSHA="${feature_contract_sha:-}" SLICE="${slice_id:-}" ROLE="${pr_role:-full}" node -e '
-const obj = { feature: process.env.FEATURE, goal_id: process.env.GOAL, pr_role: process.env.ROLE };
-if (process.env.CSHA) obj.contract_sha = process.env.CSHA;
-if (process.env.SLICE) obj.slice_id = process.env.SLICE;
-process.stdout.write(JSON.stringify(obj));
-')"
+                    f_meta_json="$(FEATURE="$feature" GOAL="${goal_id:-${feature}-goal}" CSHA="${feature_contract_sha:-}" SLICE="${slice_id:-}" ROLE="${pr_role:-full}" node "$WORKFLOW_ROOT/lib/cli.js" feature-meta-json)"
                     pr_body="${pr_body}
 
 <!-- loopx-meta: ${f_meta_json} -->"
@@ -3618,18 +2858,7 @@ ${topic_marker}"
                 if [[ -n "$marker" ]]; then
                     # presentation=pending 必须可观测且持久：Gate1 approve 读取该标记并 BLOCK（不再是 WARN）。
                     mkdir -p "$(dirname "$marker")"
-                    node -e '
-const fs = require("fs");
-const [file, feature, draft, reason] = process.argv.slice(1);
-fs.writeFileSync(file, JSON.stringify({
-  schema_version: "loopx_flow_presentation_v0",
-  feature,
-  presentation: "pending",
-  draft: draft === "true",
-  reason,
-  recorded_at: new Date().toISOString()
-}, null, 2) + "\n");
-' "$marker" "$feature" "$draft" "${pr_err:-gh pr create failed}"
+                    node "$WORKFLOW_ROOT/lib/cli.js" presentation-pending-write "$marker" "$feature" "$draft" "${pr_err:-gh pr create failed}"
                     echo -e "${RED}[-] PR 创建失败（presentation=pending）。${NC}" >&2
                 else
                     echo -e "${RED}[-] PR 创建失败（Issue 修复路径无 Feature 胶囊，不写 presentation 标记）。${NC}" >&2
@@ -3747,7 +2976,7 @@ fs.writeFileSync(file, JSON.stringify({
                     echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 的 loopx-meta，拒绝重绑 Goal。${NC}" >&2
                     exit 1
                 }
-                upd_meta_goal="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (typeof d.goal_id === "string") process.stdout.write(d.goal_id); } catch (e) {}' "$upd_prev_meta")"
+                upd_meta_goal="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get-arg goal_id "$upd_prev_meta")"
                 if [[ -z "$upd_goal" ]]; then
                     upd_goal="$upd_meta_goal"
                     [[ -n "$upd_goal" ]] || upd_goal="issue-${upd_issue}-goal"
@@ -3762,7 +2991,7 @@ fs.writeFileSync(file, JSON.stringify({
                             echo -e "${RED}[-] [FAIL-CLOSED] 无法读取 PR #$pr_id 正文，拒绝在无法核对 Issue 归属时重写。${NC}" >&2
                             exit 1
                         }
-                        upd_bind_issue="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && d.issue !== undefined) process.stdout.write(String(d.issue)); } catch (e) {}' "$upd_bind_marker")"
+                        upd_bind_issue="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get-arg issue "$upd_bind_marker")"
                         if [[ "$upd_bind_issue" != "$upd_issue" ]]; then
                             echo -e "${RED}[-] [FAIL-CLOSED] PR #$pr_id 的 head 分支 $upd_pr_head 不属于 Issue #${upd_issue}：既不是 fix/issue-${upd_issue}，也没有绑定 issue-$upd_issue-goal。${NC}" >&2
                             exit 1
@@ -3781,7 +3010,7 @@ fs.writeFileSync(file, JSON.stringify({
                     exit 1
                 fi
                 local upd_prev_level
-                upd_prev_level="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.level === "string") process.stdout.write(d.level.toUpperCase()); } catch (e) {}' "$upd_prev_marker")"
+                upd_prev_level="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get-arg level "$upd_prev_marker" | tr '[:lower:]' '[:upper:]')"
                 if [[ "$upd_impact_explicit" != "true" ]]; then
                     upd_impact="$upd_prev_level"
                 fi
@@ -3815,13 +3044,13 @@ fs.writeFileSync(file, JSON.stringify({
                 fi
                 [[ -n "$upd_impact" ]] || upd_impact="R1"
                 local upd_prev_contract
-                upd_prev_contract="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.contract_impact === "string") process.stdout.write(d.contract_impact); } catch (e) {}' "$upd_prev_marker")"
+                upd_prev_contract="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get-arg contract_impact "$upd_prev_marker")"
                 if [[ "$upd_contract_explicit" != "true" ]]; then
                     if [[ -n "$upd_prev_contract" ]]; then upd_contract="$upd_prev_contract"; fi
                 fi
                 # 契约说明同样继承：否则一次仅改标题的 update 会丢掉 contract_impact=none 的理由。
                 if [[ -z "$upd_rationale" ]]; then
-                    upd_rationale="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (typeof d.contract_rationale === "string") process.stdout.write(d.contract_rationale); } catch (e) {}' "$upd_prev_marker")"
+                    upd_rationale="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get-arg contract_rationale "$upd_prev_marker")"
                 fi
                 # 显式参数只能抬、不能降：R2→R1 或 changed→none 会让 merge 侧的 rollback/ADR 义务直接消失。
                 if [[ "$upd_impact_explicit" == "true" && "$upd_prev_level" =~ ^R[012]$ ]]; then
@@ -3859,7 +3088,8 @@ fs.writeFileSync(file, JSON.stringify({
                 fi
                 if [[ "$upd_contract" == "changed" && ${#upd_adrs[@]} -eq 0 ]]; then
                     local upd_prev_adrs_count
-                    upd_prev_adrs_count="$(node -e 'try { const d = JSON.parse(process.argv[1]); const a = Array.isArray(d.adrs) ? d.adrs : []; process.stdout.write(String(a.length)); } catch (e) { process.stdout.write("0"); }' "$upd_prev_marker")"
+                    upd_prev_adrs_count="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get-arg adrs.length "$upd_prev_marker" 2>/dev/null || echo 0)"
+                    [[ -n "$upd_prev_adrs_count" ]] || upd_prev_adrs_count=0
                     if [[ "$upd_prev_adrs_count" == "0" ]]; then
                         echo -e "${RED}[-] [FAIL-CLOSED] --contract-impact changed 必须用 --adr 指明至少一份 ADR（merge 会核验其在 PR head 上为 Accepted）。${NC}" >&2
                         exit 1
@@ -3885,16 +3115,16 @@ fs.writeFileSync(file, JSON.stringify({
                         echo -e "${YELLOW}[WARN] LoopX 未核验到 ${upd_goal} 的严格收据；不引用本地 gate-results.json，PR 验证矩阵由本次生成时的实测结果填充。${NC}" >&2
                     fi
                 fi
-                pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" "${upd_args[@]}")"
+                pr_body="$(node "$WORKFLOW_ROOT/lib/workflows/authentic-review.js" "${upd_args[@]}")"
                 wf_unregister_temp_file "$upd_body_file"
                 rm -f "$upd_body_file"
                 local upd_adrs_json="[]"
                 if [[ ${#upd_adrs[@]} -gt 0 ]]; then
-                    upd_adrs_json="$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' "${upd_adrs[@]}")"
+                    upd_adrs_json="$(node "$WORKFLOW_ROOT/lib/cli.js" json-array "${upd_adrs[@]}")"
                 fi
                 local upd_marker_json upd_regressions_json="[]"
                 if [[ ${#upd_regressions[@]} -gt 0 ]]; then
-                    upd_regressions_json="$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' "${upd_regressions[@]}")"
+                    upd_regressions_json="$(node "$WORKFLOW_ROOT/lib/cli.js" json-array "${upd_regressions[@]}")"
                 fi
                 upd_marker_json="$(build_impact_marker_json "$upd_issue" "$upd_impact" "$upd_contract" "$upd_adrs_json" "$upd_regressions_json" "$upd_prev_marker" "$upd_rationale" "$upd_rollback")"
                 local upd_meta_marker=""
@@ -3907,15 +3137,10 @@ fs.writeFileSync(file, JSON.stringify({
 
 ${upd_meta_marker}<!-- loopx-impact: ${upd_marker_json} -->"
             else
-                pr_body="$(node "$WORKFLOW_ROOT/skills/code-review/scripts/authentic-review.js" --generate-pr-body --feature "$feature")"
+                pr_body="$(node "$WORKFLOW_ROOT/lib/workflows/authentic-review.js" --generate-pr-body --feature "$feature")"
                 if [[ -n "$slice_id" || -n "$pr_role" ]]; then
                     local f_meta_json
-                    f_meta_json="$(FEATURE="$feature" GOAL="${goal_id:-${feature}-goal}" CSHA="${feature_contract_sha:-}" SLICE="${slice_id:-}" ROLE="${pr_role:-full}" node -e '
-const obj = { feature: process.env.FEATURE, goal_id: process.env.GOAL, pr_role: process.env.ROLE };
-if (process.env.CSHA) obj.contract_sha = process.env.CSHA;
-if (process.env.SLICE) obj.slice_id = process.env.SLICE;
-process.stdout.write(JSON.stringify(obj));
-')"
+                    f_meta_json="$(FEATURE="$feature" GOAL="${goal_id:-${feature}-goal}" CSHA="${feature_contract_sha:-}" SLICE="${slice_id:-}" ROLE="${pr_role:-full}" node "$WORKFLOW_ROOT/lib/cli.js" feature-meta-json)"
                     pr_body="${pr_body}
 
 <!-- loopx-meta: ${f_meta_json} -->"
@@ -4250,14 +3475,14 @@ cmd_status_next() {
         gh_out="$(XDG_STATE_HOME="$gh_state_dir" gh pr list --head "$branch_name" --state all --limit 30 --json number,state,isDraft,url,headRefOid,reviewDecision,mergeable 2>/dev/null)" || gh_rc=$?
         # Shell 侧与 Node 侧 github_pr 权威（下方 pr 对象）同规则：优先 OPEN，按 number DESC 取最大。
         # 单次计算同时产出 number 与 headRefOid，避免两次独立解析产生不一致的 pr-review 目标。
-        status_next_select_pr() { printf '%s' "$1" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s);if(!Array.isArray(a)||!a.length)return;const open=a.filter(x=>x&&x.state==="OPEN");const pool=open.length?open:a;const p=[...pool].sort((x,y)=>((y.number||0)-(x.number||0)))[0];if(p)process.stdout.write(String(p.number||"")+" "+String(p.headRefOid||"")+" "+String(p.headRefName||""))}catch(e){}})' 2>/dev/null; }
+        status_next_select_pr() { printf '%s' "$1" | node "$WORKFLOW_ROOT/lib/cli.js" status-next-select-pr 2>/dev/null; }
         pr_sel="$(status_next_select_pr "$gh_out")"
         # ADR-0030：显式传入 feature 且当前 checkout 不在其分支上时，PR 可能挂在切片分支
         # feature/<feature>/<slice>。按 feature 前缀再检索一次，避免误报「无 PR」。
         if [[ -z "$pr_sel" && "$branch_name" == "feature/$feature" ]]; then
             local gh_wide gh_filtered
             gh_wide="$(XDG_STATE_HOME="$gh_state_dir" gh pr list --state all --limit 100 --json number,state,isDraft,url,headRefOid,reviewDecision,mergeable,headRefName 2>/dev/null)" || gh_wide=""
-            gh_filtered="$(printf '%s' "$gh_wide" | FEATURE="$feature" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let a=[];try{a=JSON.parse(s)}catch(e){process.stdout.write("[]");return}const f=process.env.FEATURE;const keep=(Array.isArray(a)?a:[]).filter(x=>x&&typeof x.headRefName==="string"&&(x.headRefName===`feature/${f}`||x.headRefName.startsWith(`feature/${f}/`)));process.stdout.write(JSON.stringify(keep))})' 2>/dev/null)"
+            gh_filtered="$(printf '%s' "$gh_wide" | node "$WORKFLOW_ROOT/lib/cli.js" status-next-filter-prs "$feature" 2>/dev/null)"
             if [[ -n "$gh_filtered" && "$gh_filtered" != "[]" ]]; then
                 gh_out="$gh_filtered"
                 pr_sel="$(status_next_select_pr "$gh_out")"
@@ -4278,13 +3503,7 @@ cmd_status_next() {
 
     local evidence_file="$active_dir/05-evidence.md" has_evidence="false"
     if [[ -f "$evidence_file" ]]; then
-        if EVID_FILE="$evidence_file" WORKFLOW_ROOT_DIR="$WORKFLOW_ROOT" node -e '
-const fs = require("fs");
-const path = require("path");
-const { hasValidEvidenceContent } = require(path.join(process.env.WORKFLOW_ROOT_DIR, "lib/domain/conductor.js"));
-const txt = fs.readFileSync(process.env.EVID_FILE, "utf8");
-process.exit(hasValidEvidenceContent(txt) ? 0 : 1);
-' 2>/dev/null; then
+        if node "$WORKFLOW_ROOT/lib/cli.js" has-valid-evidence "$evidence_file" 2>/dev/null; then
             has_evidence="true"
         fi
     fi
@@ -4304,379 +3523,7 @@ process.exit(hasValidEvidenceContent(txt) ? 0 : 1);
     STATUS_NEXT_PR_NUMBER="$pr_number" STATUS_NEXT_PR_HEAD="$pr_head" \
     STATUS_NEXT_FORMAT="$format" STATUS_NEXT_HAS_EVIDENCE="$has_evidence" \
     STATUS_NEXT_WORKFLOW_ROOT="$WORKFLOW_ROOT" STATUS_NEXT_PROJECT_ROOT="$PROJECT_ROOT" \
-    node <<'NODE'
-const env = process.env;
-const now = new Date().toISOString();
-const parse = (s) => { try { return JSON.parse(s); } catch (_) { return null; } };
-const firstJson = (s) => {
-  if (!s) return null;
-  const start = s.indexOf('{');
-  if (start < 0) return null;
-  let depth = 0, inStr = false, esc = false;
-  for (let i = start; i < s.length; i++) {
-    const c = s[i];
-    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
-    if (c === '"') { inStr = true; continue; }
-    if (c === '{') depth++;
-    else if (c === '}') { depth--; if (depth === 0) { try { return JSON.parse(s.slice(start, i + 1)); } catch (_) { return null; } } }
-  }
-  return null;
-};
-const feature = env.STATUS_NEXT_CONTEXT;
-const goalId = env.STATUS_NEXT_GOAL;
-const terminal = env.STATUS_NEXT_TERMINAL;
-const mode = env.STATUS_NEXT_MODE || null;
-const principal = env.STATUS_NEXT_PRINCIPAL || null;
-const contractPresent = env.STATUS_NEXT_CONTRACT_PRESENT === 'true';
-const contractFrozen = env.STATUS_NEXT_CONTRACT_FROZEN === 'true';
-const contractSha = env.STATUS_NEXT_CONTRACT_SHA || null;
-const gateRc = Number(env.STATUS_NEXT_GATE_RC);
-const gateOut = env.STATUS_NEXT_GATE_OUT || '';
-const loopxRc = Number(env.STATUS_NEXT_LOOPX_RC);
-const cqRc = Number(env.STATUS_NEXT_CQ_RC);
-const ghRc = Number(env.STATUS_NEXT_GH_RC);
-const prRc = Number(env.STATUS_NEXT_PR_RC);
-const prNumber = env.STATUS_NEXT_PR_NUMBER || '';
-const prHead = env.STATUS_NEXT_PR_HEAD || '';
-
-const authority = (source, status, query, detail, data) => ({ source, status, observed_at: now, query, detail: detail || null, data: status === 'not_verified' ? null : data });
-
-// ---- gate1_contract ----
-let gate1;
-if (terminal !== 'active') {
-  gate1 = authority('gate1_contract', 'not_applicable', 'loopx-flow gate verify contract ' + feature, null, null);
-} else if (!contractPresent) {
-  gate1 = authority('gate1_contract', 'absent', 'loopx-flow gate verify contract ' + feature, 'contract missing', {
-    approved: false, contract_sha256: null, authorization_mode: mode, principal, reason_code: 'contract_missing'
-  });
-} else if (gateRc === 0) {
-  gate1 = authority('gate1_contract', 'ok', 'loopx-flow gate verify contract ' + feature, null, {
-    approved: true, contract_sha256: contractSha, authorization_mode: mode, principal, reason_code: 'approved'
-  });
-} else {
-  const map = [
-    ['未找到契约文件', 'contract_missing', 'absent'],
-    ['阶段 4 契约未冻结或未批准', 'contract_not_frozen', 'absent'],
-    ['CONTRACT_TAMPERED', 'contract_tampered', 'blocked'],
-    ['契约已被篡改', 'contract_tampered', 'blocked'],
-    ['GOAL_NOT_FOUND', 'goal_not_found', 'blocked'],
-    ['MISSING_LOCKED_CONTRACT_REVISION', 'contract_revision_missing', 'blocked'],
-    ['缺少当前 SHA 对应的 user_gate approve 授权记录', 'user_gate_missing', 'blocked'],
-    ['读取 user_gate 授权记录失败', 'user_gate_unreadable', 'blocked']
-  ];
-  let reason = 'probe_error', status = 'not_verified';
-  for (const [needle, code, st] of map) { if (gateOut.includes(needle)) { reason = code; status = st; break; } }
-  gate1 = authority('gate1_contract', status, 'loopx-flow gate verify contract ' + feature, gateOut.trim().split('\n').slice(-2).join(' ').slice(0, 300), {
-    approved: false, contract_sha256: contractSha, authorization_mode: mode, principal, reason_code: reason
-  });
-}
-
-// ---- loopx_status_task_graph ----
-let loopxAuth;
-const loopxData = firstJson(env.STATUS_NEXT_LOOPX_OUT || '');
-if (terminal !== 'active') {
-  loopxAuth = authority('loopx_status_task_graph', 'not_applicable', 'loopx status --goal-id ' + goalId + ' --include-task-graph', null, null);
-} else if (loopxRc !== 0 || !loopxData) {
-  loopxAuth = authority('loopx_status_task_graph', 'not_verified', 'loopx status --goal-id ' + goalId + ' --include-task-graph', 'status payload unavailable', null);
-} else {
-  const goals = (loopxData.run_history && Array.isArray(loopxData.run_history.goals)) ? loopxData.run_history.goals : [];
-  const g = goals.find((x) => x && x.goal_id === goalId) || null;
-  const queue = (loopxData.attention_queue && Array.isArray(loopxData.attention_queue.items)) ? loopxData.attention_queue.items : [];
-  const qi = queue.find((x) => x && x.goal_id === goalId) || null;
-  if (!g && !qi) {
-    loopxAuth = authority('loopx_status_task_graph', 'not_verified', 'loopx status --goal-id ' + goalId + ' --include-task-graph', 'payload does not prove current goal', null);
-  } else {
-    const chan = (g && g.goal_channel_projection) || (qi && qi.goal_channel_projection) || loopxData.goal_channel_projection || {};
-    const rawTodos = []
-      .concat(Array.isArray(chan.user_todos) ? chan.user_todos : [])
-      .concat(Array.isArray(chan.agent_todos) ? chan.agent_todos : []);
-    // 契约：chan 无 todo 时 fallback 到 todo_index.items。
-    const todoItems = rawTodos.length ? rawTodos : ((loopxData.todo_index && Array.isArray(loopxData.todo_index.items)) ? loopxData.todo_index.items : []);
-    const sortById = (arr) => [...arr].sort((a,b)=>String(a.todo_id).localeCompare(String(b.todo_id)));
-    const todos = sortById(todoItems.map((t) => ({
-      todo_id: String(t.todo_id || t.id || ''),
-      status: ['open', 'done', 'blocked', 'deferred'].includes(t.status) ? t.status : 'unknown',
-      role: t.role || null, task_class: t.task_class || null, owner: t.owner || t.claimed_by || null,
-      unblocks: Array.isArray(t.unblocks) ? t.unblocks.map(String) : []
-    })));
-    const leases = (Array.isArray(chan.active_leases) ? chan.active_leases : []).map((l) => ({
-      todo_id: String(l.todo_id || ''), owner: l.owner || null,
-      state: ['active', 'expired', 'released'].includes(l.state) ? l.state : 'unknown',
-      expires_at: l.expires_at || null
-    }));
-    // 契约：任务图来自 run_history.goals[0].explore_graph（--include-task-graph 提供时）。
-    const graphSrc = Array.isArray(g && g.explore_graph) ? g.explore_graph : (Array.isArray(loopxData.explore_graph) ? loopxData.explore_graph : []);
-    const graph = sortById(graphSrc.map((n) => ({
-      todo_id: String(n.todo_id || n.id || ''),
-      depends_on: Array.isArray(n.depends_on) ? n.depends_on.map(String) : [],
-      blocked_by: Array.isArray(n.blocked_by) ? n.blocked_by.map(String) : []
-    })));
-    const sortedLeases = sortById(leases);
-    loopxAuth = authority('loopx_status_task_graph', 'ok', 'loopx status --goal-id ' + goalId + ' --include-task-graph', null, {
-      goal_id: goalId, goal_status: (g && g.status) || null, lifecycle_phase: (g && g.lifecycle_phase) || null,
-      projection_schema_version: (loopxData.projection_envelope && loopxData.projection_envelope.schema_version) || '',
-      todo_index_schema_version: (loopxData.todo_index && loopxData.todo_index.schema_version) || null,
-      task_graph_schema_version: graph.length ? 'task_graph_projection_v0' : null,
-      todos, leases: sortedLeases, task_graph: graph, next_action: chan.next_action || null
-    });
-  }
-}
-
-// ---- change_quality_verify ----
-let cqAuth;
-const cqData = firstJson(env.STATUS_NEXT_CQ_OUT || '');
-if (terminal !== 'active') {
-  cqAuth = authority('change_quality_verify', 'not_applicable', 'loopx change-quality verify --goal-id ' + goalId, null, null);
-} else if (cqRc !== 0 && !cqData) {
-  cqAuth = authority('change_quality_verify', 'not_verified', 'loopx change-quality verify --goal-id ' + goalId, 'change-quality payload unavailable', null);
-} else if (!cqData || typeof cqData.ok !== 'boolean') {
-  cqAuth = authority('change_quality_verify', 'not_verified', 'loopx change-quality verify --goal-id ' + goalId, 'change-quality payload malformed', null);
-} else if (typeof cqData.enforcement_applied !== 'boolean') {
-  cqAuth = authority('change_quality_verify', 'not_verified', 'loopx change-quality verify --goal-id ' + goalId, 'enforcement_applied missing or non-boolean', null);
-} else if (cqData.status === 'disabled' || cqData.enforcement_applied === false) {
-  cqAuth = authority('change_quality_verify', 'not_applicable', 'loopx change-quality verify --goal-id ' + goalId, null, {
-    goal_id: goalId, ok: cqData.ok, schema_version: cqData.schema_version || null,
-    qualification_status: cqData.status === 'disabled' ? 'disabled' : 'unknown',
-    enforcement_applied: cqData.enforcement_applied === true, base_ref: cqData.base_ref || null, scope_fingerprint: cqData.scope_fingerprint || null
-  });
-} else if (cqData.ok === true) {
-  cqAuth = authority('change_quality_verify', 'ok', 'loopx change-quality verify --goal-id ' + goalId, null, {
-    goal_id: goalId, ok: true, schema_version: cqData.schema_version || null, qualification_status: 'enabled',
-    enforcement_applied: true, base_ref: cqData.base_ref || null, scope_fingerprint: cqData.scope_fingerprint || null
-  });
-} else {
-  cqAuth = authority('change_quality_verify', 'blocked', 'loopx change-quality verify --goal-id ' + goalId, 'change-quality ok=false', {
-    goal_id: goalId, ok: false, schema_version: cqData.schema_version || null, qualification_status: 'enabled',
-    enforcement_applied: true, base_ref: cqData.base_ref || null, scope_fingerprint: cqData.scope_fingerprint || null
-  });
-}
-
-// ---- github_pr ----
-let ghAuth;
-const ghData = parse(env.STATUS_NEXT_GH_OUT || '');
-const prList = Array.isArray(ghData) ? ghData : null;
-const pr = (() => {
-  if (!prList || !prList.length) return null;
-  const open = prList.filter((x) => x && x.state === 'OPEN');
-  const pool = open.length ? open : prList;
-  return [...pool].sort((a,b)=>((b.number||0)-(a.number||0)))[0] || null;
-})();
-if (terminal !== 'active') {
-  ghAuth = authority('github_pr', 'not_applicable', 'gh pr list --head <branch>', null, null);
-} else if (ghRc !== 0 || !prList) {
-  ghAuth = authority('github_pr', 'not_verified', 'gh pr list --head <branch> --state all --limit 1', 'gh payload unavailable', null);
-} else if (!pr) {
-  ghAuth = authority('github_pr', 'absent', 'gh pr list --head <branch> --state all --limit 1', null, {
-    present: false, selector: 'branch', number: null, url: null, state: 'NONE', is_draft: null,
-    head_ref_oid: null, review_decision: null, mergeable: null
-  });
-} else if (!['OPEN', 'CLOSED', 'MERGED'].includes(pr.state)
-  || typeof pr.number !== 'number'
-  || typeof pr.isDraft !== 'boolean'
-  || typeof pr.url !== 'string'
-  || typeof pr.headRefOid !== 'string' || !/^[0-9a-f]{40}$/i.test(pr.headRefOid)) {
-  ghAuth = authority('github_pr', 'not_verified', 'gh pr list --head <branch> --state all --limit 1', 'pr payload field type mismatch', null);
-} else {
-  ghAuth = authority('github_pr', 'ok', 'gh pr list --head <branch> --state all --limit 1', null, {
-    present: true, selector: String(pr.number), number: typeof pr.number === 'number' ? pr.number : null,
-    url: pr.url || null, state: pr.state,
-    is_draft: typeof pr.isDraft === 'boolean' ? pr.isDraft : null, head_ref_oid: pr.headRefOid || null,
-    review_decision: pr.reviewDecision || null, mergeable: pr.mergeable || null
-  });
-}
-
-// ---- pr_review ----
-let prAuth;
-const prData = firstJson(env.STATUS_NEXT_PR_OUT || '');
-if (terminal !== 'active' || !pr) {
-  prAuth = authority('pr_review', 'not_applicable', 'loopx pr-review --check-merge-readiness <pr>@<head>', null, null);
-} else if (prRc !== 0 && !prData) {
-  prAuth = authority('pr_review', 'not_verified', 'loopx pr-review --check-merge-readiness ' + prNumber + '@' + prHead, 'readiness payload unavailable', null);
-} else if (!prData || typeof prData.ready !== 'boolean' || !Array.isArray(prData.blocking_reasons)) {
-  prAuth = authority('pr_review', 'not_verified', 'loopx pr-review --check-merge-readiness ' + prNumber + '@' + prHead, 'readiness payload malformed', null);
-} else {
-  prAuth = authority('pr_review', prData.ready ? 'ok' : 'blocked', 'loopx pr-review --check-merge-readiness ' + prNumber + '@' + prHead, prData.ready ? null : 'readiness ready=false', {
-    target: prNumber + '@' + prHead, ok: typeof prData.ok === 'boolean' ? prData.ok : null, ready: prData.ready,
-    blocking_reasons: prData.blocking_reasons.map((r) => (typeof r === 'string' ? r : String((r && (r.code || r.reason || r.kind)) || ''))).filter(Boolean),
-    schema_version: prData.schema_version || null
-  });
-}
-
-// ---- 结果域 ----
-const auths = [gate1, loopxAuth, cqAuth, ghAuth, prAuth];
-const anyNotVerified = auths.some((a) => a.status === 'not_verified');
-// Gate2 等人工授权待办：pr-review 仅因「尚未审批」不 ready，而不是 CI/冲突等实质阻断。
-// 与 merge 的 Mode B readiness 忽略列表对齐（ADR-0012），只把纯审批待办提升为 NEEDS_HUMAN。
-// 「尚未审查」不是审批待办，必须先跑 review；只有审批结论类原因才提升为 Gate2。
-const gate2ApprovalReasons = new Set(['current_head_conclusion_not_approval', 'github_review_decision_not_approved']);
-// Draft 是流程阶段而不是阻断：排除后 SUCCESS 分支才能给出 `pr ready` 建议。
-const draftOnlyReasons = new Set(['draft_pull_request']);
-const prAuthGate2Only = prAuth.status === 'blocked' && prAuth.data && Array.isArray(prAuth.data.blocking_reasons)
-  && prAuth.data.blocking_reasons.length > 0 && prAuth.data.blocking_reasons.every((r) => gate2ApprovalReasons.has(r));
-const prAuthDraftOnly = prAuth.status === 'blocked' && prAuth.data && Array.isArray(prAuth.data.blocking_reasons)
-  && prAuth.data.blocking_reasons.length > 0 && prAuth.data.blocking_reasons.every((r) => draftOnlyReasons.has(r));
-const anyBlocked = auths.some((a) => a.status === 'blocked' && !(a.source === 'pr_review' && (prAuthGate2Only || prAuthDraftOnly)));
-const gate1Absent = gate1.status === 'absent' && terminal === 'active';
-const gate2Pending = prAuthGate2Only && ghAuth.status === 'ok' && ghAuth.data && ghAuth.data.present === true && ghAuth.data.is_draft === false;
-let result, exitCode, humanGate = null, command = null, reason = '';
-if (terminal === 'unknown') {
-  result = 'SUCCESS'; exitCode = 0; command = 'loopx-flow feature ' + feature; reason = 'specs/features/' + feature + '/ 与 specs/archive/' + feature + '/ 均不存在。';
-} else if (terminal === 'archived') {
-  result = 'SUCCESS'; exitCode = 0; command = null; reason = '该特性已交付并归档到 specs/archive/' + feature + '/。';
-} else if (anyNotVerified) {
-  result = 'NOT_VERIFIED'; exitCode = 1; command = 'loopx-flow doctor';
-  reason = '存在不可读/不可解析的必需权威源，禁止把缺失当空。';
-} else if (anyBlocked) {
-  result = 'BLOCKED'; exitCode = 1; reason = '存在已核实的阻断事实。';
-  // 契约 §5/§12：BLOCKED 必须给出可追溯的修复命令，不能只打印 Next: none。
-  if (gate1.status === 'blocked') command = 'loopx-flow approve contract ' + feature;
-  else if (cqAuth.status === 'blocked') command = 'loopx-flow check';
-  else if (prAuth.status === 'blocked') command = prNumber ? 'loopx-flow review ' + prNumber : null;
-  else command = 'loopx-flow doctor';
-} else if (gate2Pending) {
-  result = 'NEEDS_HUMAN'; exitCode = 1; humanGate = 'gate2';
-  command = mode === 'single_owner' ? 'loopx-flow release-approve ' + prNumber : 'GitHub: Approve PR #' + prNumber;
-  reason = '投影完整，等待 Gate2 人工授权。';
-} else {
-  result = 'SUCCESS'; exitCode = 0;
-  if (gate1Absent) { humanGate = 'gate1'; command = 'loopx-flow approve contract ' + feature; reason = '规格包尚未授权（Gate1 未冻结）；其余权威源可读。'; }
-  else if (cqAuth.status === 'ok' && env.STATUS_NEXT_HAS_EVIDENCE !== 'true') { command = 'loopx-flow check'; reason = '契约已批准，等待质量证据。'; }
-  else if (ghAuth.status === 'absent') { command = 'loopx-flow pr create'; reason = '尚无 PR；按阶段推荐创建 Draft PR。'; }
-  else if (ghAuth.data && ghAuth.data.is_draft) { command = 'loopx-flow pr ready ' + prNumber; reason = 'Draft PR 尚未 Ready。'; }
-  else if (prAuth.status === 'ok') { command = 'loopx-flow review ' + prNumber; reason = 'readiness 通过，进入审查。'; }
-  else { command = null; reason = '投影完整，暂无必需动作。'; }
-}
-
-// 阶段推导必须与 recommendation 一致：证据齐备前是 5_implementation，
-// 证据/收据齐备但 PR 未就绪（无 PR 或仍是 Draft）是 6_evidence，
-// PR 已 Ready 后是 7_review；仅剩 Gate2 人工授权时是 gate2。
-const evidenceReady = env.STATUS_NEXT_HAS_EVIDENCE === 'true' && cqAuth.status === 'ok';
-const stage = terminal === 'archived' ? 'delivered' : terminal === 'unknown' ? 'unknown'
-  : !contractPresent
-    ? (env.STATUS_NEXT_HAS_STORIES === 'true' ? '3_stories'
-      : env.STATUS_NEXT_HAS_PRD === 'true' ? '2_slicing'
-      : env.STATUS_NEXT_HAS_DECISIONS === 'true' ? '1_decisions' : '0_preflight')
-  : !contractFrozen ? '4_contract'
-  : gate1.status !== 'ok' ? 'gate1'
-  : (gate2Pending && !anyBlocked && ghAuth.data && ghAuth.data.present && ghAuth.data.is_draft === false) ? 'gate2'
-  : !evidenceReady ? '5_implementation'
-  : !(ghAuth.data && ghAuth.data.present) ? '6_evidence'
-  : ghAuth.data.is_draft === true ? '6_evidence'
-  : '7_review';
-
-const branchName = env.STATUS_NEXT_BRANCH || null;
-const identity = { feature, goal_id: goalId, branch: branchName, capsule_path: env.STATUS_NEXT_CAPSULE || null,
-  archive_path: env.STATUS_NEXT_ARCHIVE || null, terminal, authorization_mode: mode };
-// ADR-0030 决策 12：只读推导 9 态生命周期 + ADR-0006 五态兼容映射（严禁写盘）
-let featureLifecycle = { feature_stage: terminal === 'archived' ? 'Archived' : 'Proposed', adr0006_state: terminal === 'archived' ? 'Archived' : 'Proposed' };
-try {
-  const pathMod = require('path');
-  const closeoutMod = require(pathMod.join(env.STATUS_NEXT_WORKFLOW_ROOT, 'lib/feature-closeout.js'));
-  const prProgramMod = require(pathMod.join(env.STATUS_NEXT_WORKFLOW_ROOT, 'lib/pr-program.js'));
-  const snap = closeoutMod.loadSnapshotFromFileOrCache(env.STATUS_NEXT_PROJECT_ROOT, feature, '');
-  const goalRow = (loopxAuth.data && loopxAuth.data.goal) ? loopxAuth.data.goal : null;
-  const goalStatusStr = goalRow ? String(goalRow.status || '').toLowerCase() : '';
-  const goalBound = Boolean(goalRow) || (terminal === 'active' && Boolean(goalId) && loopxAuth.status !== 'absent');
-  const goalStopped = ['stopped', 'retired', 'completed', 'closed', 'archived'].includes(goalStatusStr);
-  const todosArr = (loopxAuth.data && Array.isArray(loopxAuth.data.todos)) ? loopxAuth.data.todos : [];
-  const hasActiveTodo = todosArr.some((t) => t && !['done', 'completed', 'cancelled', 'canceled'].includes(String(t.status || '').toLowerCase()));
-  const snapPrs = (snap && Array.isArray(snap.change_requests)) ? snap.change_requests : [];
-  const hasOpenPr = (ghAuth.data && ghAuth.data.present && ghAuth.data.state === 'OPEN')
-    || snapPrs.some((p) => String(p.state || '').toLowerCase() === 'open');
-  const hasMergedSlicePr = (ghAuth.data && ghAuth.data.present && ghAuth.data.state === 'MERGED')
-    || snapPrs.some((p) => String(p.state || '').toLowerCase() === 'merged');
-  let allRequiredPrsMergedAndComplete = false;
-  if (snap) {
-    const snapCheck = prProgramMod.checkCloseEligibility(snap);
-    allRequiredPrsMergedAndComplete = Boolean(snapCheck && snapCheck.ok);
-  } else if (ghAuth.data && ghAuth.data.present && ghAuth.data.state === 'MERGED' && !hasActiveTodo) {
-    allRequiredPrsMergedAndComplete = true;
-  }
-  featureLifecycle = closeoutMod.deriveFeatureLifecycle9State({
-    terminal,
-    goalBound,
-    goalStopped,
-    specComplete: contractPresent && contractFrozen,
-    gate1Approved: gate1.status === 'ok',
-    hasActiveTodoOrOpenPr: hasActiveTodo || hasOpenPr,
-    hasMergedSlicePr,
-    allRequiredPrsMergedAndComplete,
-  });
-} catch (_) { /* 降级保持默认映射，不影响既有 status --next 契约 */ }
-const stageSeg = {
-  stage,
-  label: stage,
-  feature_stage: featureLifecycle.feature_stage,
-  adr0006_state: featureLifecycle.adr0006_state,
-  authority: 'git_capsule',
-  reason: '由胶囊文件与权威源状态推导'
-};
-const completed = [], pending = [], blocked = [];
-if (gate1.status === 'ok') completed.push({ id: 'gate1', summary: 'Gate1 规格授权通过', authority: 'gate1_contract', ref: contractSha });
-else if (gate1.status === 'absent' && terminal === 'active') pending.push({ id: 'gate1', summary: '等待 Gate1 规格授权', authority: 'gate1_contract', ref: null });
-if (loopxAuth.data && loopxAuth.data.todos) for (const t of loopxAuth.data.todos) {
-  const item = { id: t.todo_id, summary: (t.task_class || 'todo') + ' ' + t.status, authority: 'loopx_status_task_graph', ref: t.todo_id };
-  if (t.status === 'done') completed.push(item); else if (t.status === 'blocked') blocked.push(item); else pending.push(item);
-}
-if (cqAuth.status === 'ok') completed.push({ id: 'change-quality', summary: 'change-quality 严格收据通过', authority: 'change_quality_verify', ref: cqAuth.data ? cqAuth.data.scope_fingerprint : null });
-if (cqAuth.status === 'blocked') blocked.push({ id: 'change-quality', summary: 'change-quality ok=false', authority: 'change_quality_verify', ref: null });
-// completed 只登记真实完成态（已合入或 readiness 已通过）；开放中的 PR 属待办。
-if (ghAuth.data && ghAuth.data.present) {
-  const prItem = { id: 'pr', summary: 'PR #' + ghAuth.data.number + ' ' + ghAuth.data.state, authority: 'github_pr', ref: ghAuth.data.url };
-  if (ghAuth.data.state === 'MERGED' || prAuth.status === 'ok') completed.push(prItem); else pending.push(prItem);
-}
-if (prAuth.status === 'blocked') blocked.push({ id: 'pr-review', summary: 'readiness ready=false', authority: 'pr_review', ref: prAuth.data ? prAuth.data.target : null });
-for (const a of auths) if (a.status === 'not_verified') blocked.push({ id: a.source, summary: '权威源不可读', authority: a.source, ref: null });
-// Inv-10 确定性：completed/pending/blocked 按 (source 优先级 + id) 稳定排序，保证同一权威状态下可复现。
-const sourcePriority = { gate1_contract: 0, loopx_status_task_graph: 1, change_quality_verify: 2, github_pr: 3, pr_review: 4, git_capsule: 5 };
-for (const arr of [completed, pending, blocked]) arr.sort((a,b)=>((sourcePriority[a.authority]??5)-(sourcePriority[b.authority]??5)) || String(a.id).localeCompare(String(b.id)));
-
-const conductorMod = require(require('path').join(env.STATUS_NEXT_WORKFLOW_ROOT, 'lib/domain/conductor.js'));
-const recommendedSkill = conductorMod.recommendSkillForStage(stageSeg.stage);
-const gateReqs = conductorMod.buildGateRequirements(stageSeg.stage, mode);
-const driftAlarms = conductorMod.evaluateCrossAuthorityDrift({
-  currentHead: null,
-  gateResultHead: cqAuth && cqAuth.data && cqAuth.data.head ? cqAuth.data.head : null,
-  prHead: ghAuth && ghAuth.data && ghAuth.data.head_ref_oid ? ghAuth.data.head_ref_oid : null,
-  activeLeases: (loopxAuth && loopxAuth.data && Array.isArray(loopxAuth.data.leases)) ? loopxAuth.data.leases : [],
-});
-
-const projection = {
-  schema_version: 'loopx_flow_status_next_v1', feature, goal_id: goalId, branch: branchName,
-  capsule: { active_path: env.STATUS_NEXT_CAPSULE || null, archive_path: env.STATUS_NEXT_ARCHIVE || null, terminal },
-  result, exit_code: exitCode, read_only: true,
-  gate_requirements: gateReqs,
-  drift_alarms: driftAlarms,
-  segments: {
-    identity, stage: stageSeg, completed, pending, blocked,
-    recommendation: { command, human_gate: humanGate, skill: recommendedSkill, reason },
-    authorities: { gate1_contract: gate1, loopx_status_task_graph: loopxAuth, change_quality_verify: cqAuth, github_pr: ghAuth, pr_review: prAuth }
-  }
-};
-
-if (env.STATUS_NEXT_FORMAT === 'json') {
-  process.stdout.write(JSON.stringify(projection, null, 2) + '\n');
-} else {
-  const a = projection.segments.authorities;
-  const statusLabel = terminal === 'archived' ? 'Archived (delivered)' : terminal === 'unknown' ? 'Unknown feature' : 'Active';
-  const lines = [
-    'Result: ' + result,
-    'Status: ' + statusLabel,
-    'Read-only projection; no state mutation.',
-    'Feature: ' + feature,
-    'Stage: ' + stageSeg.stage,
-    'Feature-Stage: ' + stageSeg.feature_stage + ' (ADR-0006: ' + stageSeg.adr0006_state + ')',
-    'Completed: ' + (completed.length ? completed.map((x) => x.summary).join('; ') : 'none'),
-    'Pending: ' + (pending.length ? pending.map((x) => x.summary).join('; ') : 'none'),
-    'Blocked: ' + (blocked.length ? blocked.map((x) => x.summary).join('; ') : 'none'),
-    'Next: ' + (terminal === 'archived' ? 'none' : terminal === 'unknown' ? 'loopx-flow feature ' + feature : (command || 'none')),
-    'Reason: ' + reason,
-    'Authorities: gate1_contract=' + a.gate1_contract.status + ', loopx_status_task_graph=' + a.loopx_status_task_graph.status + ', change_quality_verify=' + a.change_quality_verify.status + ', github_pr=' + a.github_pr.status + ', pr_review=' + a.pr_review.status
-  ];
-  process.stdout.write(lines.join('\n') + '\n');
-}
-process.exit(exitCode);
-NODE
+    node "$WORKFLOW_ROOT/lib/workflows/status-next.js"
     local status_next_rc=$?
     LOOPX_TMP_DIR="$caller_tmp"
     rm -rf -- "$status_next_tmp" 2>/dev/null || true
@@ -4687,43 +3534,9 @@ NODE
 # Issue 正文的 impact 分级（唯一实现）：优先 loopx-impact 机器标记，其次 `Impact:` 行。
 # 空输出 = 未声明；INVALID:<值> = 声明了非法值。cmd_issue 与 pr create --issue 共用。
 issue_impact_from_body() {
-    node -e '
-let raw = "";
-process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
-  // 与 pr_marker_from_body 同一套剥离规则：围栏代码块与行内 code 里的示例标记/Impact 行
-  // 是文档示例，不是声明；未闭合的围栏从这里起整段丢弃，不给示例冒充分级的机会。
-  raw = raw
-    .replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1[^\n]*$/gm, "")
-    .replace(/`[^`\n]*`/g, "");
-  const unclosed = /^[ \t]*(```|~~~)[^\n]*\n[\s\S]*$/m;
-  if (unclosed.test(raw)) raw = raw.slice(0, raw.search(unclosed));
-  const tag = /<!--\s*loopx-impact:\s*(\{[\s\S]*?\})\s*-->/.exec(raw);
-  if (tag) {
-    try {
-      const marker = JSON.parse(tag[1]);
-      if (marker && typeof marker.level === "string") {
-        const level = marker.level.toUpperCase();
-        process.stdout.write(/^R[012]$/.test(level) ? level : `INVALID:${marker.level}`);
-        return;
-      }
-    } catch (e) { /* 落到人读行 */ }
-  }
-  const line = /(?:^|\n)[ \t]*(?:[-*][ \t]*)?\**[ \t]*impact[ \t]*\**[ \t]*[:：][ \t]*`?\**[ \t]*([A-Za-z0-9]+)/i.exec(raw);
-  if (line) {
-    // 人读行只有形如 R<n> 的 token 才是分级声明：R0/R1/R2 合法，R7 之类非法值必须
-    // fail-closed；自然语言（如 "Impact: users cannot log in"）不是声明，忽略。
-    const value = String(line[1] || "").toUpperCase();
-    if (/^R[012]$/.test(value)) process.stdout.write(value);
-    // 形如 R7、R2x 这类「以 R+数字开头但不可解析」的 token 也是非法声明，
-    // 不能被当成自然语言静默忽略（Review 24 P1）。
-    else if (/^R\d/.test(value)) process.stdout.write(`INVALID:${line[1]}`);
-  }
-});
-'
+    node "$WORKFLOW_ROOT/lib/cli.js" issue-impact-from-body
 }
 
-# check 固化的门禁实测证据路径：优先按 feature/goal 区分的文件，避免同一 checkout 内
-# 不同 Goal 并发 check 交叉覆盖（head 绑定只能事后发现，不能防止改写）。
 gate_evidence_path() {
     local feature="$1" goal_id="$2" state_dir="$PROJECT_ROOT/.loopx/state" scope # loopx-allow: run-state dir under the project, ignored by git
     scope="${feature:-$goal_id}"
@@ -4734,21 +3547,15 @@ gate_evidence_path() {
     printf '%s' "$state_dir/gate-results.json"
 }
 
-# loopx-impact 标记选取的唯一实现：跳过围栏/行内代码里的示例标记，按本分支 Issue 编号匹配；
-# 多条却都不匹配时视为未声明（fail-closed），只有唯一一条无 issue 字段的旧标记才兜底。
-# 输出选中标记 JSON。
-# loopx-impact 标记（唯一实现）：按本分支 Issue 编号选取，规则同 pr_marker_from_body。
 pr_impact_marker_json() { pr_marker_read "$1" impact "${2:-}"; }
 
-# loopx-meta 标记：取最后一条（生成的标记永远追加在末尾）。
 pr_meta_marker_json() { pr_marker_read "$1" meta; }
 
-# 标记等级（唯一实现，Goal 门与 impact 校验共用同一份选择规则）。
 pr_impact_level() {
     local marker
     marker="$(pr_impact_marker_json "$1" "$2")" || return 2
     [[ -n "$marker" ]] || return 0
-    node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.level === "string") process.stdout.write(d.level.toUpperCase()); } catch (e) {}' "$marker"
+    node "$WORKFLOW_ROOT/lib/cli.js" json-get-arg level "$marker" | tr '[:lower:]' '[:upper:]'
 }
 
 # Issue 修复（R1/R2）在合入前必须能核验到该 Goal 的 LoopX 严格收据（ADR-0023）：
@@ -4769,7 +3576,7 @@ merge_require_issue_receipt() {
     else
         json="$(read_loopx_json change-quality.verify change-quality verify --goal-id "$goal_id" --repo-path "$PROJECT_ROOT" --format json 2>/dev/null || echo '{}')"
     fi
-    ok="$(node -e 'let d = {}; try { d = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch (e) {} process.stdout.write(d.ok === true ? "true" : "false");' <<< "$json")"
+    ok="$(node "$WORKFLOW_ROOT/lib/cli.js" json-ok <<< "$json")"
     if [[ "$ok" != "true" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] 未核验到 ${goal_id} 的 LoopX change-quality 严格收据 (ok=false)：R1/R2 必须先在当前 head 跑 loopx-flow check --goal-id ${goal_id}。${NC}" >&2
         return 1
@@ -4806,7 +3613,7 @@ merge_enforce_issue_impact() {
             return 1
         fi
         issue_declared="$(printf '%s' "$issue_body_text" | issue_impact_from_body)"
-        marker_level_now="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && typeof d.level === "string") process.stdout.write(d.level.toUpperCase()); } catch (e) {}' "$marker")"
+        marker_level_now="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get-arg level "$marker" | tr '[:lower:]' '[:upper:]')"
         case "$issue_declared" in
             R0|R1|R2)
                 local declared_rank="" marker_rank=""
@@ -4825,72 +3632,7 @@ merge_enforce_issue_impact() {
                 ;;
         esac
     fi
-    verdict="$(printf '%s' "$files" | node -e '
-let raw = "";
-process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
-  const [markerText, issueId] = process.argv.slice(1);
-  const files = new Set(raw.split("\n").map((s) => s.trim()).filter(Boolean));
-  if (!markerText) { console.log("MISSING"); return; }
-  let marker;
-  try { marker = JSON.parse(markerText); } catch (e) { console.log("INVALID"); return; }
-  if (marker.__duplicate__) { console.log("DUPLICATE_IMPACT_MARKER"); return; }
-  if (marker.issue !== undefined && issueId && String(marker.issue) !== String(issueId)) {
-    console.log("ISSUE_MISMATCH " + marker.issue);
-    return;
-  }
-  const level = String(marker.level || "").toUpperCase();
-  if (!/^R[012]$/.test(level)) { console.log("INVALID"); return; }
-  // 契约义务与影响级别正交：任何级别都可以声明 contract_impact=changed，
-  // 只按 level === R2 检查会让 R1 PR 带着契约变更跳过 ADR 与授权评论（Review P0）。
-  const contract = String(marker.contract_impact || "none");
-  if (contract !== "none" && contract !== "changed") { console.log("INVALID"); return; }
-  if (level === "R0" && contract !== "none") { console.log("INVALID"); return; }
-  if (level === "R0") {
-    // 纯文档面按「目录 + 扩展名」判定，不能只看前缀：docs/*.js、README-generator.mjs
-    // 这类代码文件必须是 R1，否则可以借 R0 免 Goal/收据合入。
-    // AGENTS.md 是 Agent 自动加载的指令面，改动可能改变管线行为，因此不在豁免内。
-    const DOC_EXT = /\.(md|mdx|txt|rst|adoc|png|jpe?g|gif|svg|webp)$/i;
-    const isDoc = (f) => {
-      if (/^(docs|specs)\//.test(f)) return DOC_EXT.test(f);
-      if (/^\.github\/ISSUE_TEMPLATE\//.test(f)) return /\.(md|ya?ml)$/i.test(f);
-      if (!/^(README|LICENSE|CHANGELOG|GLOSSARY)(\.[A-Za-z0-9]+)?$/.test(f)) return false;
-      return !/\.[A-Za-z0-9]+$/.test(f) || DOC_EXT.test(f);
-    };
-    const codeFiles = [...files].filter((f) => !isDoc(f));
-    console.log(codeFiles.length ? "R0_WITH_CODE " + codeFiles.slice(0, 5).join(",") : "OK R0");
-    return;
-  }
-  const regression = Array.isArray(marker.regression) ? marker.regression.map(String) : [];
-  const required = regression.length ? regression : (issueId ? ["tests/unit/issues/issue-" + issueId + ".test.js"] : []);
-  if (!required.length) { console.log("REGRESSION_UNKNOWN"); return; }
-  // 「回归证据」必须是测试文件：把实现文件或文档写进 regression[] 等于没有复现证据。
-  const isTest = (f) => /(^|\/)tests?\//.test(f) || /\.(test|spec)\.(js|ts|mjs|cjs)$/i.test(f);
-  const nonTest = required.filter((f) => !isTest(f));
-  if (nonTest.length) { console.log("REGRESSION_NOT_TEST " + nonTest.join(",")); return; }
-  const missing = required.filter((f) => !files.has(f));
-  if (missing.length) { console.log("REGRESSION_MISSING " + missing.join(",")); return; }
-  if (level === "R2") {
-    if (!String(marker.rollback || "").trim()) { console.log("ROLLBACK_MISSING"); return; }
-  }
-  if (contract === "changed") {
-    const declared = Array.isArray(marker.adrs) ? marker.adrs.map(String) : [];
-    if (!declared.length) { console.log("ADR_MISSING"); return; }
-    // 本 PR 自己新增/修改的 ADR 不能靠作者自写「Accepted」自证，必须另有外部授权。
-    // 变更集不能只信 adrs[]：从 diff 推导出所有 docs/adr/*.md，漏报即绕过授权评论。
-    // README/index 只是 ADR 目录索引，不是带状态字段的 ADR 正文。
-    const inDiff = [...files].filter((f) => /^docs\/adr\/.+\.md$/i.test(f) && !/^docs\/adr\/(README|index)\.md$/i.test(f));
-    const all = [...new Set([...declared, ...inDiff])];
-    // 声明了 ADR 却不改任何 ADR 时，机器只能证明「head 上有一份 Accepted」，证明不了
-    // 它管本次改动：状态与授权评论照常核验，相关性由 contract_rationale 兜底（shell 侧判定）。
-    const declaredInDiff = declared.filter((a) => files.has(a));
-    console.log("ADR_CHECK " + all.join(",") + "|" + inDiff.join(",") + "|" + ((declaredInDiff.length || inDiff.length) ? "0" : "1"));
-    return;
-  }
-  // contract_impact=none 的 R2 允许无 ADR，但必须书面说明为何不改契约（ADR-0023 决策 4）。
-  if (level === "R2" && !String(marker.contract_rationale || "").trim()) { console.log("CONTRACT_RATIONALE_MISSING"); return; }
-  console.log((regression.length ? "OK " : "WARN_NO_REGRESSION ") + level);
-});
-' "$marker" "$issue_id")"
+    verdict="$(printf '%s' "$files" | node "$WORKFLOW_ROOT/lib/cli.js" merge-impact-verdict "$marker" "$issue_id")"
 
     local repo adr content list
     local -a adrs
@@ -4976,19 +3718,7 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
                         fi
                     fi
                     comments_json="$(gh api "repos/$repo/issues/$pr_id/comments" --paginate 2>/dev/null || true)"
-                    if ! printf '%s' "$comments_json" | node -e '
-let raw = "";
-process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
-  const [login, adr, head] = process.argv.slice(1);
-  let rows;
-  try { rows = JSON.parse(raw.replace(/\]\s*\[/g, ",")); } catch (e) { process.exit(1); }
-  if (!Array.isArray(rows)) process.exit(1);
-  const ok = rows.some((r) => String((r.user || {}).login || "").trim().toLowerCase() === String(login || "").trim().toLowerCase()
-    && String(r.body || "").includes("adr-accepted: " + adr)
-    && String(r.body || "").includes("head=" + head));
-  process.exit(ok ? 0 : 1);
-});
-' "$accepted_by" "$adr" "$head_oid"; then
+                    if ! printf '%s' "$comments_json" | node "$WORKFLOW_ROOT/lib/cli.js" adr-accepted-ok "$accepted_by" "$adr" "$head_oid"; then
                         echo -e "${RED}[-] [FAIL-CLOSED] $adr 由本 PR 新增/修改，作者自写 Accepted 不能自证。${NC}" >&2
                         echo -e "    需要 ${accepted_by} 在 PR #$pr_id 上发布含 \`adr-accepted: $adr\` 与 \`head=$head_oid\` 的授权评论（\`release-approve $pr_id --prepare\` 会自动带上该行）。${NC}" >&2
                         return 1
@@ -4997,7 +3727,7 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
             done
             if [[ "$declared_not_in_diff" == "1" ]]; then
                 local adr_rationale
-                adr_rationale="$(node -e 'try { const d = JSON.parse(process.argv[1]); process.stdout.write(String(d.contract_rationale || "")); } catch (e) {}' "$marker")"
+                adr_rationale="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get-arg contract_rationale "$marker")"
                 if [[ -z "$(printf '%s' "$adr_rationale" | tr -d '[:space:]')" ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] [ADR_NOT_IN_DIFF] contract_impact=changed，但 adrs[] 没有一份随本 PR 变更。${NC}" >&2
                     echo -e "    💡 让该 ADR 随本 PR 更新，或用 --contract-rationale 说明既有 ADR 为何仍然适用。${NC}" >&2
@@ -5031,55 +3761,16 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
 # regression 缺省回落到本 Issue 的默认用例，rollback 缺省固定文案。
 # 参数：<issue> <level> <contract> <adrsJson> <regressionsJson> <prevMarkerJson> <rationale>
 build_impact_marker_json() {
-    node -e '
-const [issue, level, contract, adrsJson, regressionsJson, prevJson, rationale, rollbackArg] = process.argv.slice(1);
-let prev = {};
-try { prev = JSON.parse(prevJson || "{}") || {}; } catch (e) {}
-const parseList = (raw) => {
-  let out = [];
-  try { out = JSON.parse(raw || "[]"); } catch (e) { out = []; }
-  return Array.isArray(out) ? out.map(String) : [];
-};
-const adrs = [...new Set([...parseList(adrsJson), ...(Array.isArray(prev.adrs) ? prev.adrs.map(String) : [])])];
-const explicitRegression = parseList(regressionsJson);
-const regression = explicitRegression.length
-  ? explicitRegression
-  : (Array.isArray(prev.regression) && prev.regression.length
-    ? prev.regression.map(String)
-    : ["tests/unit/issues/issue-" + issue + ".test.js"]);
-// 默认文案是一条可执行的回滚指令（本分支按 squash 合入 ⇒ revert 该单一提交）。
-// 显式 --rollback 必须能覆盖已有标记：否则首次创建时的说明会被永久冻结、无法修正（Review 21）；
-// 未显式传参时才继承既有标记。
-const rollback = String(rollbackArg || "").trim() || String(prev.rollback || "").trim() || "revert the squash commit of this PR";
-const contractRationale = String(rationale || prev.contract_rationale || "");
-process.stdout.write(JSON.stringify({ level, issue: Number(issue), contract_impact: contract, adrs, regression, rollback, contract_rationale: contractRationale }));
-' "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8"
+    node "$WORKFLOW_ROOT/lib/cli.js" build-impact-marker-json "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8"
 }
 
 release_adr_accept_lines() {
     local pr_id="$1" marker files
     marker="$(pr_impact_marker_json "$pr_id" "")" || return 2
     [[ -n "$marker" ]] || return 0
-    # 读不到变更文件就不能断言「没有需要接受的 ADR」：返回 2 让 Gate2 模板生成失败，
-    # 而不是产出一份缺 adr-accepted 行的模板、把问题推迟到 merge 才暴露。
     files="$(pr_changed_files "$pr_id")" || return 2
     [[ -n "$files" ]] || return 2
-    printf '%s' "$files" | node -e '
-let raw = "";
-process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
-  let marker;
-  try { marker = JSON.parse(process.argv[1]); } catch (e) { return; }
-  if (String(marker.contract_impact || "none") !== "changed") return;
-  const files = new Set(raw.split("\n").map((s) => s.trim()).filter(Boolean));
-  const declared = Array.isArray(marker.adrs) ? marker.adrs.map(String) : [];
-  // 与 merge 的 ADR_CHECK 同口径：diff 里出现的 ADR 一律需要授权评论，漏报不算数。
-  // 索引文件不签发 adr-accepted，否则 merge 会把 README 当成缺状态字段的 ADR。
-  const touched = [...files].filter((f) => /^docs\/adr\/.+\.md$/i.test(f) && !/^docs\/adr\/(README|index)\.md$/i.test(f));
-  for (const a of [...new Set([...declared, ...touched])]) {
-    if (files.has(a)) console.log("adr-accepted: " + a);
-  }
-});
-' "$marker"
+    printf '%s' "$files" | node "$WORKFLOW_ROOT/lib/cli.js" release-adr-accept-lines "$marker"
 }
 
 cmd_merge() {
@@ -5176,7 +3867,7 @@ cmd_merge() {
         fi
         if [[ -n "$impact_probe" ]]; then
             local probe_issue
-            probe_issue="$(node -e 'try { const d = JSON.parse(process.argv[1]); if (d && d.issue !== undefined) process.stdout.write(String(d.issue)); } catch (e) {}' "$impact_probe")"
+            probe_issue="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get-arg issue "$impact_probe")"
             if [[ ! "$probe_issue" =~ ^[0-9]+$ ]]; then probe_issue=""; fi
             # Feature PR 正文里引用一段示例标记（围栏外）不该被当成 Issue 交付：
             # 这类 PR 没有 issue 声明，走 Feature 胶囊/Gate1 即可；Issue 交付的标记一定带 issue。
@@ -5272,12 +3963,7 @@ cmd_merge() {
         echo -e "${BOLD}[1/4] 正在校验 GitHub PR 决议与 HEAD SHA...${NC}"
         # ADR-0030 决策 7 / T12：Stacked PR 在父 PR 合入前不得进入 Gate2 合入（须待父 PR 合入并 rebase 重跑精确收据）。
         local stacked_parent=""
-        stacked_parent="$(gh pr view "$pr_id" --json body --jq '.body // ""' 2>/dev/null | node -e '
-const fs = require("fs");
-const rg = require(process.argv[1]);
-const m = rg.parseTopicMarker(fs.readFileSync(0, "utf8"));
-if (m && Number.isInteger(m.stack_parent) && m.stack_parent > 0) process.stdout.write(String(m.stack_parent));
-' "$WORKFLOW_ROOT/lib/review-governance.js" 2>/dev/null || true)"
+        stacked_parent="$(gh pr view "$pr_id" --json body --jq '.body // ""' 2>/dev/null | node "$WORKFLOW_ROOT/lib/cli.js" stacked-parent-from-body 2>/dev/null || true)"
         if [[ -n "$stacked_parent" ]]; then
             local parent_state=""
             parent_state="$(gh pr view "$stacked_parent" --json state --jq .state 2>/dev/null || echo "")"
@@ -5397,7 +4083,8 @@ if (m && Number.isInteger(m.stack_parent) && m.stack_parent > 0) process.stdout.
                 # 三层探针：goal.acceptance 能力（默认 WARN 档；启用时若探针未明确 PASS 或能力缺失则 fail-closed）
                 local _ga_matrix _ga_status
                 _ga_matrix="$(probe_loopx_capabilities --scope doctor --format json 2>/dev/null || true)"
-                _ga_status="$(node -e 'let d={};try{d=JSON.parse(process.argv[1])}catch(_){}let e=(d.entries||[]).find(x=>x.id==="goal.acceptance");if(e&&e.status==="PASS"){process.stdout.write("PASS")}else{process.stdout.write(e?e.status||"FAIL":"FAIL")}' "$_ga_matrix" 2>/dev/null || echo "FAIL")"
+                _ga_status="$(node "$WORKFLOW_ROOT/lib/cli.js" capability-status "$_ga_matrix" goal.acceptance 2>/dev/null || echo "FAIL")"
+        [[ -n "$_ga_status" ]] || _ga_status="FAIL"
                 if [[ "$_ga_status" != "PASS" ]]; then
                     echo -e "${RED}[-] [FAIL-CLOSED] goal-acceptance 已启用但能力探针未通过: status=$_ga_status${NC}" >&2
                     echo -e "    blocking_reasons: goal-acceptance capability unavailable (status=$_ga_status)" >&2
@@ -5757,7 +4444,7 @@ EOF
 
     local goal_id="$goal_id_flag"
     if [[ -z "$goal_id" && -f "$PROJECT_ROOT/specs/features/$feature/04-contract.md" ]]; then
-        goal_id="$(node "$WORKFLOW_ROOT/lib/contract-spec.js" parse --file "$PROJECT_ROOT/specs/features/$feature/04-contract.md" 2>/dev/null | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{let d={};try{d=JSON.parse(s)}catch(_){}process.stdout.write(String(d.goal_id||""))})' 2>/dev/null || true)"
+        goal_id="$(node "$WORKFLOW_ROOT/lib/contract-spec.js" parse --file "$PROJECT_ROOT/specs/features/$feature/04-contract.md" 2>/dev/null | node "$WORKFLOW_ROOT/lib/cli.js" json-get goal_id 2>/dev/null || true)"
     fi
     [[ -n "$goal_id" ]] || goal_id="${feature}-goal"
 
@@ -5811,12 +4498,7 @@ EOF
         eval_out="$(node "$WORKFLOW_ROOT/lib/feature-closeout.js" "${eval_args[@]}" 2>&1)" || eval_rc=$?
         if [[ "$eval_rc" -ne 0 ]]; then
             echo -e "${RED}[-] [FAIL-CLOSED] Feature $feature 终验未通过，Goal 保持活跃且未归档:${NC}" >&2
-            node -e '
-let d={};try{d=JSON.parse(process.argv[1])}catch(_){}
-const list = Array.isArray(d.failures) ? d.failures : [];
-if (!list.length) { console.error("    " + process.argv[1]); process.exit(0); }
-for (const f of list) console.error("    - [Check " + f.check + "][" + f.code + "] " + f.message);
-' "$eval_out" >&2
+            node "$WORKFLOW_ROOT/lib/cli.js" close-failures-print "$eval_out" >&2
             rm -rf -- "$close_tmp" 2>/dev/null || true
             exit 1
         fi
@@ -5902,7 +4584,7 @@ cmd_gate() {
             # Double-anchor SHA256 physical verification against LoopX locked contract revision
             local current_sha
             if command -v node >/dev/null 2>&1; then
-                current_sha="$(node -e 'const fs=require("fs"),crypto=require("crypto");console.log(crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"))' "$contract_file")"
+                current_sha="$(node "$WORKFLOW_ROOT/lib/cli.js" sha256-file "$contract_file")"
             elif command -v sha256sum >/dev/null 2>&1; then
                 current_sha="$(sha256sum "$contract_file" | awk '{print $1}')"
             else
@@ -5923,21 +4605,7 @@ cmd_gate() {
             fi
 
             local check_info
-            check_info="$(node -e '
-                const fs = require("fs");
-                try {
-                    const reg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-                    const g = reg.goals?.find(item => item.id === process.argv[2] || item.goal_id === process.argv[2] || item.id === process.argv[3] || item.goal_id === process.argv[3]);
-                    if (!g) {
-                        process.stdout.write("NOT_FOUND:");
-                    } else {
-                        const rev = g?.control_plane?.progress_review?.contract_revision || g?.progress_review?.contract_revision || "";
-                        process.stdout.write("FOUND:" + rev);
-                    }
-                } catch (e) {
-                    process.stdout.write("NOT_FOUND:");
-                }
-            ' "$reg_file" "$goal_id" "${feature}-feature" 2>/dev/null || echo "NOT_FOUND:")"
+            check_info="$(node "$WORKFLOW_ROOT/lib/cli.js" gate-contract-check "$reg_file" "$goal_id" "${feature}-feature" 2>/dev/null || echo "NOT_FOUND:")"
 
             if [[ "$check_info" =~ ^FOUND:(.*) ]]; then
                 goal_found="true"
@@ -5995,71 +4663,13 @@ cmd_context() {
 write_archive_state_snapshot() {
     local feature="$1" goal_id="$2" archive_dir="$3"
     local reg_file="$LOOPX_REGISTRY_PATH"
-    # 快照时间必须是稳定值：取胶囊来源提交时间（首次引入该目录的提交）。用运行时钟会让
-    # 每次重跑都写出不同的 generated_at，`git diff --cached` 永远非空，归档永不幂等（GitHub #156）。
-    local snapshot_at=""
-    snapshot_at="$(git -C "$PROJECT_ROOT" log -1 --diff-filter=A --format=%cI -- "specs/features/$feature" 2>/dev/null | head -n 1 || true)"
+    local snapshot_at
+    snapshot_at="$(git -C "$PROJECT_ROOT" log -1 --format=%cI -- "specs/features/$feature" 2>/dev/null || true)"
     if [[ -z "$snapshot_at" ]]; then
-        snapshot_at="$(git -C "$PROJECT_ROOT" log -1 --diff-filter=A --format=%cI -- "specs/archive/$feature" 2>/dev/null | head -n 1 || true)"
+        snapshot_at="$(git -C "$PROJECT_ROOT" log -1 --format=%cI -- "specs/archive/$feature" 2>/dev/null || true)"
     fi
-    [[ -n "$snapshot_at" ]] || snapshot_at="not_recorded"
-    node -e '
-const fs = require("fs");
-const path = require("path");
-const [projectRoot, feature, goalId, archiveDir, regFile, snapshotAt] = process.argv.slice(1);
-if (!fs.existsSync(archiveDir)) process.exit(0);
-let stateFile = "";
-let goalStatus = "stopped";
-try {
-  const reg = JSON.parse(fs.readFileSync(regFile, "utf8"));
-  const g = (reg.goals || []).find((item) => item && (item.id === goalId || item.goal_id === goalId || item.id === feature + "-feature"));
-  if (g) {
-    if (g.state_file) stateFile = g.state_file;
-    // goal-lifecycle 停机写的是 activation.state（loopx_goal_activation_v1），
-    // 顶层 status 可能仍是遗留的 active；快照必须报告实际停机结果，不能与补偿日志矛盾。
-    const activationState = g.activation && typeof g.activation === "object" ? g.activation.state : "";
-    if (activationState) goalStatus = String(activationState);
-    else if (g.status) goalStatus = String(g.status);
-  }
-} catch (_) {}
-const candidates = [
-  stateFile ? (path.isAbsolute(stateFile) ? stateFile : path.join(projectRoot, stateFile)) : "",
-  path.join(projectRoot, ".loopx", "goals", goalId, "ACTIVE_GOAL_STATE.md"),
-  path.join(archiveDir, "ACTIVE_STATE.md")
-].filter(Boolean);
-let sourcePath = "";
-let raw = "";
-for (const p of candidates) {
-  if (fs.existsSync(p)) {
-    sourcePath = p;
-    raw = fs.readFileSync(p, "utf8");
-    break;
-  }
-}
-for (const stray of ["ACTIVE_STATE.md", "ACTIVE_STATE.md.lock"]) {
-  const p = path.join(archiveDir, stray);
-  if (fs.existsSync(p)) fs.rmSync(p, { force: true });
-}
-const snapPath = path.join(archiveDir, "ACTIVE_STATE.snapshot.md");
-const excerpt = raw ? raw.trim().split("\n").slice(0, 40).join("\n") : "_No runtime state file found at archive time._";
-const body = [
-  "# Historical Goal State Snapshot: " + goalId,
-  "",
-  "- **historical_snapshot**: `true`",
-  "- **authority**: `none (read-only archive snapshot; do not recover runtime authority from this file)`",
-  "- **feature**: `" + feature + "`",
-  "- **goal_id**: `" + goalId + "`",
-  "- **goal_status**: `" + goalStatus + "`",
-  "- **generated_at**: `" + snapshotAt + "`",
-  "- **runtime_source**: `" + (sourcePath ? path.relative(projectRoot, sourcePath) : "not_found") + "`",
-  "",
-  "## State Summary",
-  "",
-  excerpt,
-  ""
-].join("\n");
-fs.writeFileSync(snapPath, body, "utf8");
-' "$PROJECT_ROOT" "$feature" "$goal_id" "$archive_dir" "$reg_file" "$snapshot_at"
+    [[ -n "$snapshot_at" ]] || snapshot_at="1970-01-01T00:00:00Z"
+    node "$WORKFLOW_ROOT/lib/cli.js" write-archive-snapshot "$PROJECT_ROOT" "$feature" "$goal_id" "$archive_dir" "$reg_file" "$snapshot_at"
 }
 
 cmd_archive() {
@@ -6084,30 +4694,10 @@ cmd_archive() {
 
 # Issue 修复管线的 Goal 是否已登记（项目 registry 或全局 registry 任一命中即可）。
 issue_goal_registered() {
-    local gid="$1" project_root="${2:-}"
-    node -e '
-const fs = require("fs");
-const os = require("os");
-const path = require("path");
-const gid = process.argv[1];
-// 与 doctor 同源：显式 registry、~/.loopx 全局 registry、CODEX_HOME 下的全局 registry 都要认。
-// --project 指向的项目也要读：Goal 是 bootstrap 到那个项目的，只读调用方 checkout
-// 会让 `issue <id> --project <other> --init-goal` 每次都重复 bootstrap。
-const files = [process.argv[2], process.argv[4] ? path.join(process.argv[4], ".loopx", "registry.json") : "",
-  path.join(os.homedir(), ".loopx", "registry.global.json"),
-  process.argv[3] ? path.join(process.argv[3], "loopx", "registry.global.json") : ""].filter(Boolean);
-for (const file of files) {
-  let data = {};
-  try { data = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { continue; }
-  const hit = (data.goals || []).some((goal) => goal && (goal.id === gid || goal.goal_id === gid));
-  if (hit) process.exit(0);
-}
-process.exit(1);
-' "$gid" "$LOOPX_REGISTRY_PATH" "$(wf_codex_home)" \
-        "$project_root"
+    local gid="$1" project_arg="${2:-}"
+    node "$WORKFLOW_ROOT/lib/cli.js" issue-goal-registered "$gid" "$LOOPX_REGISTRY_PATH" "$(wf_codex_home)" "$project_arg"
 }
 
-# 为 Issue 修复创建（或幂等复用）每 Issue Goal，并启用 change-quality 严格收据。
 issue_ensure_goal() {
     local gid="$1" title="$2" project_root="${3:-$PROJECT_ROOT}"
     require_goal_project_root || return 1
@@ -6138,18 +4728,9 @@ issue_ensure_goal() {
     echo -e "    ${GREEN}[✓] Goal ${gid} 已启用 change-quality 严格收据${NC}"
 }
 
-# 从能力矩阵 JSON 读取单个能力的探测状态（PASS / WARN / BLOCK / UNKNOWN）。
 capability_status_of() {
     local capability_id="$1" matrix_json="$2"
-    node -e '
-let raw = "";
-process.stdin.on("data", (chunk) => { raw += chunk; }).on("end", () => {
-  let payload = {};
-  try { payload = JSON.parse(raw); } catch (e) { process.exit(0); }
-  const entry = (payload.entries || []).find((item) => item && item.id === process.argv[1]);
-  process.stdout.write(entry ? String(entry.status || "") : "");
-});
-' "$capability_id" <<< "$matrix_json"
+    node "$WORKFLOW_ROOT/lib/cli.js" capability-status "$matrix_json" "$capability_id"
 }
 
 cmd_issue() {
@@ -6251,14 +4832,9 @@ cmd_issue() {
     fi
 
     local issue_title issue_impact_raw
-    issue_title="$(node -e '
-const fs = require("fs");
-let d = {};
-try { d = JSON.parse(fs.readFileSync(0, "utf8")); } catch (e) {}
-process.stdout.write(String(d.title ?? ""));
-' <<< "$issue_json")"
+    issue_title="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get title <<< "$issue_json")"
     # 影响分级：优先读机器标记 loopx-impact，其次读正文的 Impact: 行；缺省 R1，非法值非 0。
-    issue_impact_raw="$(node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(String(d.body || ""))' <<< "$issue_json" | issue_impact_from_body)"
+    issue_impact_raw="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get body <<< "$issue_json" | issue_impact_from_body)"
 
     if [[ "$issue_impact_raw" == INVALID:* ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] Issue #$issue_id 的影响分级非法: ${issue_impact_raw#INVALID:}（只接受 R0|R1|R2）。${NC}" >&2
@@ -6336,22 +4912,9 @@ process.stdout.write(String(d.title ?? ""));
 
     local route reason_codes
     # 路由事实在 decision.route（LoopX issue-fix schema），不在顶层 route（ADR-0012 决策 7）
-    route="$(node -e '
-const fs = require("fs");
-let d = {};
-try { d = JSON.parse(fs.readFileSync(0, "utf8")); } catch (e) {}
-const decision = (d && typeof d.decision === "object" && d.decision) ? d.decision : {};
-process.stdout.write(String(decision.route ?? ""));
-' <<< "$feasibility_json")"
+    route="$(node "$WORKFLOW_ROOT/lib/cli.js" issue-feasibility-info route <<< "$feasibility_json")"
     # LoopX 2.3.0 feasibility schema 只提供 decision.reason_codes[]（没有 rationale）。
-    reason_codes="$(node -e '
-const fs = require("fs");
-let d = {};
-try { d = JSON.parse(fs.readFileSync(0, "utf8")); } catch (e) {}
-const decision = (d && typeof d.decision === "object" && d.decision) ? d.decision : {};
-const codes = Array.isArray(decision.reason_codes) ? decision.reason_codes : [];
-process.stdout.write(codes.map((code) => String(code)).join(", "));
-' <<< "$feasibility_json")"
+    reason_codes="$(node "$WORKFLOW_ROOT/lib/cli.js" issue-feasibility-info codes <<< "$feasibility_json")"
 
     if [[ -z "$route" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] LoopX issue-fix feasibility 未输出 decision.route (fix_pr|comment_only|triage_only)，操作已阻断。${NC}" >&2
@@ -6434,19 +4997,7 @@ process.stdout.write(codes.map((code) => String(code)).join(", "));
                     exit 1
                 fi
                 echo -e "    ${GREEN}[✓] workflow-plan 已生成（todo_writeback_preview 仅为规划建议，不等于已写入 Todo）${NC}"
-                node -e '
-let raw = "";
-process.stdin.on("data", (chunk) => { raw += chunk; }).on("end", () => {
-  let payload = {};
-  try { payload = JSON.parse(raw); } catch (e) { console.log("    [WARN] workflow-plan 输出不是 JSON"); return; }
-  const keys = ["branch_plan", "validation_plan", "next_safe_action", "ordered_loopx_todo_writeback_preview"];
-  for (const key of keys) {
-    if (payload[key] !== undefined && payload[key] !== null) {
-      console.log(`    ${key}: ${JSON.stringify(payload[key])}`);
-    }
-  }
-});
-' <<< "$plan_json"
+                node "$WORKFLOW_ROOT/lib/cli.js" issue-workflow-plan-print <<< "$plan_json"
             else
                 echo -e "    ${YELLOW}[WARN] 当前 loopx 缺少 issue-fix workflow-plan（${wp_status:-UNKNOWN}）；dry-run 跳过计划生成。${NC}"
             fi
@@ -6469,16 +5020,7 @@ process.stdin.on("data", (chunk) => { raw += chunk; }).on("end", () => {
                     echo -e "${RED}[-] [FAIL-CLOSED] LoopX issue-fix caller-repo-branch 失败，未创建修复分支。${NC}" >&2
                     exit 1
                 fi
-                node -e '
-let raw = "";
-process.stdin.on("data", (chunk) => { raw += chunk; }).on("end", () => {
-  let payload = {};
-  try { payload = JSON.parse(raw); } catch (e) { return; }
-  const action = payload.branch_action || payload.action || "unknown";
-  const branch = payload.issue_branch || payload.branch || "";
-  console.log(`    branch_action: ${action}${branch ? ` | issue_branch: ${branch}` : ""}`);
-});
-' <<< "$branch_json"
+                node "$WORKFLOW_ROOT/lib/cli.js" issue-branch-print <<< "$branch_json"
                 echo -e "    ${GREEN}[✓] 修复分支已就绪: ${BOLD}$issue_branch${NC}"
             fi
 
@@ -6680,53 +5222,7 @@ resolve_claim_owner() {
         else
             read_loopx_json agent-directory --format json agent-directory --goal-id "$goal_id" --cursor "$cursor" >"$page_file" 2>"$page_err" || true
         fi
-        meta="$(node - "$page_file" <<'NODE'
-const fs = require("fs");
-let raw = "";
-try { raw = fs.readFileSync(process.argv[2], "utf8"); }
-catch (_) { process.stdout.write("BAD"); process.exit(0); }
-function firstJson(text) {
-  const start = text.indexOf("{");
-  if (start < 0) return null;
-  let depth = 0, inStr = false, esc = false;
-  for (let i = start; i < text.length; i++) {
-    const c = text[i];
-    if (inStr) {
-      if (esc) esc = false;
-      else if (c === "\\") esc = true;
-      else if (c === "\"") inStr = false;
-      continue;
-    }
-    if (c === "\"") { inStr = true; continue; }
-    if (c === "{") depth++;
-    else if (c === "}") {
-      depth--;
-      if (depth === 0) return text.slice(start, i + 1);
-    }
-  }
-  return null;
-}
-let payload;
-try { payload = JSON.parse(firstJson(raw) || ""); }
-catch (_) { process.stdout.write("BAD"); process.exit(0); }
-if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-  process.stdout.write("BAD");
-  process.exit(0);
-}
-if (payload.ok === false && payload.error_code === "goal_not_registered") {
-  process.stdout.write("GOAL_MISSING");
-  process.exit(0);
-}
-if (payload.ok !== true) { process.stdout.write("BAD"); process.exit(0); }
-const next = payload.next_cursor;
-if (next == null || next === "") { process.stdout.write("END"); process.exit(0); }
-if (typeof next !== "string" || /[\s\u0000]/.test(next)) {
-  process.stdout.write("BAD");
-  process.exit(0);
-}
-process.stdout.write("NEXT " + next);
-NODE
-)"
+        meta="$(node "$WORKFLOW_ROOT/lib/workflows/todo-helpers.js" agent-dir-page-meta "$page_file")"
         case "$meta" in
             END|GOAL_MISSING)
                 break
@@ -6767,77 +5263,7 @@ NODE
         esac
     done
 
-    node - "$page_dir" <<'NODE'
-const fs = require("fs");
-const path = require("path");
-const dir = process.argv[2];
-const envRaw = String(process.env.LOOPX_AGENT_ID || "").trim();
-const fold = (value) => String(value || "").trim().toLowerCase().replace(/ /g, "-");
-function firstJson(text) {
-  const start = text.indexOf("{");
-  if (start < 0) return null;
-  let depth = 0, inStr = false, esc = false;
-  for (let i = start; i < text.length; i++) {
-    const c = text[i];
-    if (inStr) {
-      if (esc) esc = false;
-      else if (c === "\\") esc = true;
-      else if (c === "\"") inStr = false;
-      continue;
-    }
-    if (c === "\"") { inStr = true; continue; }
-    if (c === "{") depth++;
-    else if (c === "}") {
-      depth--;
-      if (depth === 0) return text.slice(start, i + 1);
-    }
-  }
-  return null;
-}
-function write(verdict, extra) {
-  const fields = extra || {};
-  fs.writeFileSync(path.join(dir, "verdict"), verdict);
-  fs.writeFileSync(path.join(dir, "owner"), fields.owner || "");
-  fs.writeFileSync(path.join(dir, "env_id"), fields.env || "");
-  fs.writeFileSync(path.join(dir, "registered"), (fields.registered || []).join("\n"));
-}
-const files = fs.readdirSync(dir).filter((name) => /^page-\d+\.json$/.test(name)).sort();
-let goalMissing = false;
-let declared = null;
-const registered = [];
-for (const name of files) {
-  const raw = fs.readFileSync(path.join(dir, name), "utf8");
-  let payload;
-  try { payload = JSON.parse(firstJson(raw) || ""); }
-  catch (_) { write("LOOKUP_FAILED"); process.exit(0); }
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    write("LOOKUP_FAILED");
-    process.exit(0);
-  }
-  if (payload.ok === false && payload.error_code === "goal_not_registered") {
-    goalMissing = true;
-    continue;
-  }
-  if (payload.ok !== true) { write("LOOKUP_FAILED"); process.exit(0); }
-  const count = Number(payload.registered_agent_count);
-  if (Number.isFinite(count)) declared = declared == null ? count : Math.max(declared, count);
-  for (const row of Array.isArray(payload.rows) ? payload.rows : []) {
-    if (!row || row.registered !== true || typeof row.agent_id !== "string" || !row.agent_id) continue;
-    if (!registered.includes(row.agent_id)) registered.push(row.agent_id);
-  }
-}
-if (goalMissing) { write("GOAL_MISSING"); process.exit(0); }
-if (declared != null && declared > registered.length) { write("LOOKUP_FAILED"); process.exit(0); }
-if (envRaw) {
-  const match = registered.find((id) => id === envRaw || fold(id) === fold(envRaw));
-  if (match) write("OK", { owner: match });
-  else write("UNREGISTERED", { env: envRaw, registered });
-  process.exit(0);
-}
-if (registered.length === 1) write("OK", { owner: registered[0] });
-else if (registered.length === 0) write("MISSING");
-else write("AMBIGUOUS", { registered });
-NODE
+    node "$WORKFLOW_ROOT/lib/workflows/todo-helpers.js" agent-dir-resolve "$page_dir"
 
     local verdict="" owner_id="" env_id="" known=""
     verdict="$(cat "$page_dir/verdict" 2>/dev/null || true)"
@@ -6952,14 +5378,7 @@ todo_task_repository() {
     local url
     url="$(git -C "$PROJECT_ROOT" remote get-url origin 2>/dev/null || true)"
     [[ -n "$url" ]] || return 1
-    node -e '
-let u = String(process.argv[1] || "").trim();
-let m = u.match(/^git@([^:]+):(.+)$/);
-if (m) u = "https://" + m[1] + "/" + m[2];
-m = u.match(/^https?:\/\/(?:[^@\/]+@)?([^\/]+)\/(.+?)(?:\.git)?$/);
-if (!m) process.exit(1);
-process.stdout.write("git:" + m[1] + "/" + m[2]);
-' "$url" 2>/dev/null
+    node "$WORKFLOW_ROOT/lib/workflows/todo-helpers.js" repo-from-remote "$url" 2>/dev/null
 }
 
 cmd_todo_plan() {
@@ -7008,7 +5427,7 @@ cmd_todo_plan() {
     local spec_json="" spec_rc=0
     spec_json="$(node "$WORKFLOW_ROOT/lib/contract-spec.js" verify --contract "$contract" --stories "$stories" --json 2>/dev/null)" || spec_rc=$?
     local contract_goal_id=""
-    contract_goal_id="$(printf '%s' "$spec_json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).goal_id||""))}catch(_){}})')"
+    contract_goal_id="$(printf '%s' "$spec_json" | node "$WORKFLOW_ROOT/lib/cli.js" json-get goal_id)"
     goal_id="${goal_id:-${contract_goal_id:-${feature}-goal}}"
 
     if ! require_loopx_capabilities todo; then
@@ -7045,85 +5464,13 @@ cmd_todo_plan() {
     repo_id="$(todo_task_repository || true)"
 
     PLAN_RAW="$plan_out" SPEC_RAW="$spec_json" FEATURE="$feature" GOAL_ID="$goal_id" AGENT_ID="$agent_id" \
-        CONTRACT_SHA="$contract_sha" TASK_REPO="$repo_id" FORMAT_JSON="$format_json" node <<'NODE'
-const planRaw = process.env.PLAN_RAW || '';
-const specRaw = process.env.SPEC_RAW || '{}';
-const feature = process.env.FEATURE || '';
-const goalId = process.env.GOAL_ID || '';
-const agentId = process.env.AGENT_ID || '';
-const contractSha = process.env.CONTRACT_SHA || '';
-const taskRepo = process.env.TASK_REPO || '';
-const formatJson = process.env.FORMAT_JSON === 'true';
-
-let plan;
-try { plan = JSON.parse(planRaw); }
-catch (err) {
-  console.error(`[-] [FAIL-CLOSED] loopx todo plan 输出非有效 JSON: ${err.message}`);
-  process.exit(1);
-}
-if (!plan || plan.ok !== true || plan.read_only !== true) {
-  console.error(`[-] [FAIL-CLOSED] loopx todo plan 未确认只读成功 (ok=${plan && plan.ok}, read_only=${plan && plan.read_only})`);
-  process.exit(1);
-}
-let spec = {};
-try { spec = JSON.parse(specRaw); } catch (_) { spec = {}; }
-
-const summary = {
-  ok: true,
-  read_only: true,
-  feature,
-  goal_id: goalId,
-  agent_id: agentId,
-  contract_sha: contractSha,
-  task_domain: 'code',
-  task_repository: taskRepo || null,
-  contract_summary: {
-    zero_story: Boolean(spec.zero_story),
-    story_ids: Array.isArray(spec.story_ids) ? spec.story_ids : [],
-    allowed_write_scopes: Array.isArray(spec.allowed_write_scopes) ? spec.allowed_write_scopes : []
-  },
-  loopx_plan: plan
-};
-
-if (formatJson) {
-  process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
-  process.exit(0);
-}
-
-const scopes = summary.contract_summary.allowed_write_scopes;
-const stories = summary.contract_summary.story_ids;
-const existing = Array.isArray(plan.existing_todos) ? plan.existing_todos.length : 0;
-const runnable = Array.isArray(plan.runnable_todo_ids) ? plan.runnable_todo_ids.length : 0;
-const blocking = Array.isArray(plan.blocking_todo_ids) ? plan.blocking_todo_ids.length : 0;
-console.log(`[✓] todo plan 只读检查点完成（零 Todo 写入）`);
-console.log(`    Feature        : ${feature}`);
-console.log(`    Goal           : ${goalId}`);
-console.log(`    Agent          : ${agentId}`);
-console.log(`    Contract SHA   : ${contractSha}`);
-console.log(`    Stories        : ${stories.length ? stories.join(', ') : '(0 Story / Technical Requirement)'}`);
-console.log(`    Write Scopes   : ${scopes.length ? scopes.join(', ') : '(未声明)'}`);
-console.log(`    Task Repository: ${taskRepo || '(未解析到 origin remote)'}`);
-console.log(`    LoopX Frontier : existing=${existing}, runnable=${runnable}, blocking=${blocking}, input_digest=${plan.input_digest || ''}`);
-console.log(`    下一步         : 使用原生 loopx todo add --goal-id ${goalId} --role agent --task-domain code${taskRepo ? ` --task-repository ${taskRepo}` : ''} --required-write-scope <glob> --text '<task>' 创建受管 Todo。`);
-NODE
+        CONTRACT_SHA="$contract_sha" TASK_REPO="$repo_id" FORMAT_JSON="$format_json" node "$WORKFLOW_ROOT/lib/workflows/todo-helpers.js" todo-plan-render
 }
 
 todo_scope_info() {
     local goal_id="$1" todo_id="$2" list
     list="$(read_loopx_json todo.list --format json todo list --goal-id "$goal_id" --todo-id "$todo_id")" || return 1
-    printf '%s' "$list" | node -e '
-let s = "";
-process.stdin.on("data", (d) => { s += d; }).on("end", () => {
-  try {
-    const d = JSON.parse(s);
-    const arr = Array.isArray(d.todos) ? d.todos : [];
-    const t = arr.find((x) => x && x.todo_id === process.argv[1])
-      || (d.todo && d.todo.todo_id === process.argv[1] ? d.todo : null);
-    const role = (t && t.role) || "unknown";
-    const scopes = ((t && t.required_write_scopes) || []).join(",");
-    process.stdout.write(role + "|" + scopes);
-  } catch (_) {}
-});' "$todo_id"
+    printf '%s' "$list" | node "$WORKFLOW_ROOT/lib/workflows/todo-helpers.js" todo-scope-info "$todo_id"
 }
 
 todo_paths_since() {
@@ -7144,17 +5491,8 @@ write_scope_match_guard() {
         return 0
     fi
     out="$(printf '%s\n' "$paths" | node "$WORKFLOW_ROOT/lib/write-scope-guard.js" match-scopes --scopes "$scopes")" || rc=$?
-    ok="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).ok===true))}catch(_){process.stdout.write("false")}})')"
+    ok="$(printf '%s' "$out" | node "$WORKFLOW_ROOT/lib/workflows/todo-helpers.js" write-scope-verdict)"
     if [[ "$rc" -ne 0 || "$ok" != "true" ]]; then
-        printf '%s' "$out" | node -e '
-let s = "";
-process.stdin.on("data", (d) => { s += d; }).on("end", () => {
-  try {
-    for (const v of (JSON.parse(s).violations || [])) console.error("    - 越界: " + v);
-  } catch (_) {
-    if (s.trim()) console.error(s.trim());
-  }
-});'
         return 1
     fi
     return 0
@@ -7173,7 +5511,7 @@ todo_done_scope_guard() {
         fi
         return 0
     fi
-    baseline="$(CACHE="$cache_path" node -e 'try{const d=JSON.parse(require("fs").readFileSync(process.env.CACHE,"utf8"));process.stdout.write(String(d.baseline_head||""))}catch(_){}')"
+    baseline="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get baseline_head "$cache_path" 2>/dev/null || true)"
     if [[ -z "$baseline" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] claim 凭证缺少 baseline_head，无法核验单任务增量。${NC}" >&2
         echo -e "🛠️ 修复指令: 重跑 loopx-flow todo claim $todo_id --goal-id ${goal_id}（幂等）记录基线后再 done。${NC}" >&2
@@ -7213,27 +5551,7 @@ todo_check_scope_guard() {
     [[ -n "$slice_scopes" ]] && guard_args+=(--slice-scopes "$slice_scopes")
     verdict="$(printf '%s\n' "$paths" | node "$WORKFLOW_ROOT/lib/write-scope-guard.js" "${guard_args[@]}")" || rc=$?
     local status_line
-    status_line="$(printf '%s' "$verdict" | node -e '
-let s = "";
-process.stdin.on("data", (d) => { s += d; }).on("end", () => {
-  try {
-    const d = JSON.parse(s);
-    if (d.ok && d.skipped) {
-      console.error("[!] WARN " + (d.message || "跳过写范围核验"));
-      process.stdout.write("SKIP");
-    } else if (d.ok) {
-      process.stdout.write("PASS|" + (d.source || ""));
-    } else {
-      console.error("[-] [FAILED] " + (d.message || "写范围核验失败") + "，不写收据。");
-      for (const v of (d.slice_violations || [])) console.error("    - Slice 越出契约 Allowed Write Scope: " + v);
-      for (const v of (d.path_violations || [])) console.error("    - 越界: " + v);
-      process.stdout.write("FAIL");
-    }
-  } catch (_) {
-    console.error("[-] [FAIL-CLOSED] 写范围守卫返回异常: " + s);
-    process.stdout.write("FAIL");
-  }
-});')"
+    status_line="$(printf '%s' "$verdict" | node "$WORKFLOW_ROOT/lib/workflows/todo-helpers.js" check-scope-verdict)"
     if [[ "$rc" -ne 0 || "$status_line" == "FAIL" ]]; then
         return 1
     fi
@@ -7265,298 +5583,42 @@ todo_claim_cache_path() {
 }
 
 canonical_registry_path() {
-    node -e '
-const fs = require("fs");
-const path = require("path");
-const raw = process.argv[1];
-const absolute = path.resolve(raw);
-try { process.stdout.write(fs.realpathSync(absolute)); }
-catch (_) { process.stdout.write(absolute); }
-' "$LOOPX_REGISTRY_PATH"
+    node "$WORKFLOW_ROOT/lib/workflows/todo-helpers.js" canonical-path "$LOOPX_REGISTRY_PATH"
 }
 
 write_todo_claim_cache() {
     local cache_path="$1" op="$2" goal_id="$3" todo_id="$4" owner="$5" registry_path="$6" mode="$7"
     local baseline_head
-    baseline_head="$(CACHE="$cache_path" node -e 'try{const d=JSON.parse(require("fs").readFileSync(process.env.CACHE,"utf8"));const b=String(d.baseline_head||"");if(b)process.stdout.write(b)}catch(_){}')"
+    baseline_head="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get baseline_head "$cache_path" 2>/dev/null || true)"
     [[ -n "$baseline_head" ]] || baseline_head="$(git -C "$PROJECT_ROOT" rev-parse HEAD 2>/dev/null || true)"
     mkdir -p "$(dirname "$cache_path")"
-    CLAIM_CACHE_PATH="$cache_path" node - "$op" "$goal_id" "$todo_id" "$owner" "$registry_path" "$mode" "$baseline_head" <<'NODE'
-const fs = require("fs");
-const [op, goalId, todoId, agentId, registryPath, handoffMode, baselineHead] = process.argv.slice(2);
-const target = process.env.CLAIM_CACHE_PATH;
-const payload = {
-  schema_version: "loopx_flow_claim_cache_v0",
-  claim_operation_id: op,
-  goal_id: goalId,
-  todo_id: todoId,
-  agent_id: agentId,
-  registry_path: registryPath,
-  handoff_mode: handoffMode,
-  baseline_head: baselineHead || null,
-  created_at: new Date().toISOString()
-};
-const tmp = `${target}.tmp.${process.pid}`;
-try {
-  fs.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(tmp, target);
-} catch (error) {
-  try { fs.unlinkSync(tmp); } catch (_) {}
-  process.stderr.write(`无法写入 claim 凭证缓存: ${error.message}\n`);
-  process.exit(1);
-}
-NODE
+    CLAIM_CACHE_PATH="$cache_path" node "$WORKFLOW_ROOT/lib/workflows/todo-helpers.js" claim-cache-write "$op" "$goal_id" "$todo_id" "$owner" "$registry_path" "$mode" "$baseline_head"
 }
 
 read_todo_claim_cache() {
     local cache_path="$1" goal_id="$2" todo_id="$3" owner="$4" registry_path="$5" expected_mode="$6"
     CLAIM_CACHE_PATH="$cache_path" CACHE_GOAL_ID="$goal_id" CACHE_TODO_ID="$todo_id" \
         CACHE_AGENT_ID="$owner" CACHE_REGISTRY_PATH="$registry_path" CACHE_HANDOFF_MODE="$expected_mode" \
-        node <<'NODE'
-const fs = require("fs");
-const target = process.env.CLAIM_CACHE_PATH;
-const expected = {
-  goal_id: process.env.CACHE_GOAL_ID || "",
-  todo_id: process.env.CACHE_TODO_ID || "",
-  agent_id: process.env.CACHE_AGENT_ID || "",
-  registry_path: process.env.CACHE_REGISTRY_PATH || "",
-  handoff_mode: process.env.CACHE_HANDOFF_MODE || ""
-};
-if (!fs.existsSync(target)) {
-  process.stdout.write("missing\t凭证缓存不存在\n");
-  process.exit(0);
-}
-let payload;
-try {
-  payload = JSON.parse(fs.readFileSync(target, "utf8"));
-} catch (error) {
-  process.stdout.write(`invalid\t凭证缓存 JSON 损坏: ${error.message}\n`);
-  process.exit(0);
-}
-if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-  process.stdout.write("invalid\t凭证缓存不是 JSON 对象\n");
-  process.exit(0);
-}
-if (payload.schema_version !== "loopx_flow_claim_cache_v0") {
-  process.stdout.write("invalid\t凭证缓存 schema_version 不兼容\n");
-  process.exit(0);
-}
-if (typeof payload.claim_operation_id !== "string" || !payload.claim_operation_id) {
-  process.stdout.write("invalid\t凭证缓存缺少 claim_operation_id\n");
-  process.exit(0);
-}
-for (const field of ["goal_id", "todo_id", "agent_id", "registry_path", "handoff_mode"]) {
-  if (payload[field] !== expected[field]) {
-    process.stdout.write(`invalid\t五元组字段 ${field} 不匹配: cache=${JSON.stringify(payload[field])} current=${JSON.stringify(expected[field])}\n`);
-    process.exit(0);
-  }
-}
-process.stdout.write(`ok\t${payload.claim_operation_id}\n`);
-NODE
+        node "$WORKFLOW_ROOT/lib/workflows/todo-helpers.js" claim-cache-read
 }
 
 parse_todo_claim_result() {
-    CLAIM_RAW="$1" node <<'NODE'
-const raw = process.env.CLAIM_RAW || "";
-function firstJson(text) {
-  const start = text.indexOf("{");
-  if (start < 0) return null;
-  let depth = 0, inStr = false, esc = false;
-  for (let i = start; i < text.length; i++) {
-    const c = text[i];
-    if (inStr) {
-      if (esc) esc = false;
-      else if (c === "\\") esc = true;
-      else if (c === "\"") inStr = false;
-      continue;
-    }
-    if (c === "\"") { inStr = true; continue; }
-    if (c === "{") depth++;
-    else if (c === "}") {
-      depth--;
-      if (depth === 0) return text.slice(start, i + 1);
-    }
-  }
-  return null;
-}
-let payload;
-try { payload = JSON.parse(firstJson(raw) || ""); }
-catch (_) { process.stdout.write("bad\tclaim 返回不是可解析 JSON\n"); process.exit(0); }
-if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-  process.stdout.write("bad\tclaim 返回不是 JSON 对象\n"); process.exit(0);
-}
-if (payload.ok !== true) {
-  process.stdout.write(`bad\tLoopX claim 拒绝: ${payload.error_code || "unknown"}\n`); process.exit(0);
-}
-if (payload.schema_version !== "loopx_coordination_todo_claim_result_v0") {
-  process.stdout.write(`bad\tclaim schema_version 不在白名单: ${payload.schema_version || "missing"}\n`); process.exit(0);
-}
-if (typeof payload.claim_operation_id !== "string" || !payload.claim_operation_id) {
-  process.stdout.write("bad\tclaim 返回缺少 claim_operation_id\n"); process.exit(0);
-}
-if (payload.handoff_mode !== "hard_lease" && payload.handoff_mode !== "soft_claim") {
-  process.stdout.write(`bad\tclaim handoff_mode 未知: ${payload.handoff_mode || "missing"}\n`); process.exit(0);
-}
-process.stdout.write(`ok\t${payload.claim_operation_id}\t${payload.handoff_mode}\n`);
-NODE
+    CLAIM_RAW="$1" node "$WORKFLOW_ROOT/lib/workflows/todo-helpers.js" parse-claim
 }
 
 parse_todo_complete_result() {
-    COMPLETE_RAW="$1" node <<'NODE'
-const raw = process.env.COMPLETE_RAW || "";
-function firstJson(text) {
-  const start = text.indexOf("{");
-  if (start < 0) return null;
-  let depth = 0, inStr = false, esc = false;
-  for (let i = start; i < text.length; i++) {
-    const c = text[i];
-    if (inStr) {
-      if (esc) esc = false;
-      else if (c === "\\") esc = true;
-      else if (c === "\"") inStr = false;
-      continue;
-    }
-    if (c === "\"") { inStr = true; continue; }
-    if (c === "{") depth++;
-    else if (c === "}") {
-      depth--;
-      if (depth === 0) return text.slice(start, i + 1);
-    }
-  }
-  return null;
-}
-let payload;
-try { payload = JSON.parse(firstJson(raw) || ""); }
-catch (_) { process.stdout.write("bad\tcomplete 返回不是可解析 JSON\n"); process.exit(0); }
-if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-  process.stdout.write("bad\tcomplete 返回不是 JSON 对象\n"); process.exit(0);
-}
-if (payload.ok !== true) {
-  process.stdout.write(`bad\tLoopX complete 拒绝: ${payload.error_code || payload.reason_code || "unknown"}\n`); process.exit(0);
-}
-if (payload.schema_version !== "loopx_coordination_todo_terminal_lifecycle_result_v0") {
-  process.stdout.write(`bad\tcomplete schema_version 不在白名单: ${payload.schema_version || "missing"}\n`); process.exit(0);
-}
-if (payload.completed !== true || payload.status !== "done") {
-  process.stdout.write(`bad\tcomplete 未确认原子完成: status=${payload.status || "missing"} completed=${payload.completed}\n`); process.exit(0);
-}
-process.stdout.write("ok\n");
-NODE
+    COMPLETE_RAW="$1" node "$WORKFLOW_ROOT/lib/workflows/todo-helpers.js" parse-complete
 }
 
 parse_todo_observation() {
-    INSPECT_RAW="$1" TODO_RAW="$2" node <<'NODE'
-const inspectRaw = process.env.INSPECT_RAW || "";
-const todoRaw = process.env.TODO_RAW || "";
-function firstJson(text) {
-  const start = text.indexOf("{");
-  if (start < 0) return null;
-  let depth = 0, inStr = false, esc = false;
-  for (let i = start; i < text.length; i++) {
-    const c = text[i];
-    if (inStr) {
-      if (esc) esc = false;
-      else if (c === "\\") esc = true;
-      else if (c === "\"") inStr = false;
-      continue;
-    }
-    if (c === "\"") { inStr = true; continue; }
-    if (c === "{") depth++;
-    else if (c === "}") {
-      depth--;
-      if (depth === 0) return text.slice(start, i + 1);
-    }
-  }
-  return null;
-}
-function parse(raw) {
-  try { return JSON.parse(firstJson(raw) || ""); } catch (_) { return null; }
-}
-const inspect = parse(inspectRaw);
-const todoPayload = parse(todoRaw);
-if (!inspect || typeof inspect !== "object" || Array.isArray(inspect)) {
-  process.stdout.write("bad\t无法解析 task-lease inspect\n"); process.exit(0);
-}
-if (inspect.ok !== true) {
-  process.stdout.write(`bad\ttask-lease inspect 拒绝: ${inspect.error_code || "unknown"}\n`); process.exit(0);
-}
-if (!todoPayload || typeof todoPayload !== "object" || Array.isArray(todoPayload)) {
-  process.stdout.write("bad\t无法解析 todo list\n"); process.exit(0);
-}
-if (todoPayload.ok !== true) {
-  process.stdout.write(`bad\ttodo list 拒绝: ${todoPayload.error_code || "unknown"}\n`); process.exit(0);
-}
-const todo = todoPayload.todo && typeof todoPayload.todo === "object" ? todoPayload.todo : null;
-if (!todo) {
-  process.stdout.write("bad\ttodo list 未返回目标 Todo\n"); process.exit(0);
-}
-const lease = inspect.lease && typeof inspect.lease === "object" ? inspect.lease : null;
-const mode = typeof inspect.handoff_mode === "string" ? inspect.handoff_mode : "";
-const active = inspect.active === true ? "true" : "false";
-const leaseStatus = lease && typeof lease.status === "string" ? lease.status : "";
-const leaseOwner = lease && typeof lease.owner === "string" ? lease.owner : "";
-const expiresAt = lease && typeof lease.expires_at === "string" ? lease.expires_at : "";
-const todoStatus = typeof todo.status === "string" ? todo.status : "";
-const todoClaimed = typeof todo.claimed_by === "string" ? todo.claimed_by : "";
-const todoDone = todo.done === true ? "true" : "false";
-process.stdout.write(["ok", mode, active, leaseStatus, leaseOwner, expiresAt, todoStatus, todoClaimed, todoDone].join("|") + "\n");
-NODE
+    INSPECT_RAW="$1" TODO_RAW="$2" node "$WORKFLOW_ROOT/lib/workflows/todo-helpers.js" parse-observation
 }
 
 emit_todo_q1_failure() {
     local code="$1" action="$2" reason="$3" next_step="$4" inspect_raw="$5" todo_raw="$6" goal_id="$7" todo_id="$8" owner="$9"
     Q1_CODE="$code" Q1_ACTION="$action" Q1_REASON="$reason" Q1_NEXT="$next_step" \
         Q1_GOAL_ID="$goal_id" Q1_TODO_ID="$todo_id" Q1_OWNER="$owner" \
-        INSPECT_RAW="$inspect_raw" TODO_RAW="$todo_raw" node <<'NODE'
-const inspectRaw = process.env.INSPECT_RAW || "";
-const todoRaw = process.env.TODO_RAW || "";
-function firstJson(text) {
-  const start = text.indexOf("{");
-  if (start < 0) return null;
-  let depth = 0, inStr = false, esc = false;
-  for (let i = start; i < text.length; i++) {
-    const c = text[i];
-    if (inStr) {
-      if (esc) esc = false;
-      else if (c === "\\") esc = true;
-      else if (c === "\"") inStr = false;
-      continue;
-    }
-    if (c === "\"") { inStr = true; continue; }
-    if (c === "{") depth++;
-    else if (c === "}") {
-      depth--;
-      if (depth === 0) return text.slice(start, i + 1);
-    }
-  }
-  return null;
-}
-function parse(raw) {
-  try { return JSON.parse(firstJson(raw) || ""); } catch (_) { return null; }
-}
-const goalId = process.env.Q1_GOAL_ID || "";
-const todoId = process.env.Q1_TODO_ID || "";
-const owner = process.env.Q1_OWNER || "";
-const action = process.env.Q1_ACTION || "claim_task";
-const payload = {
-  ok: false,
-  schema_version: "loopx_flow_todo_q1_result_v0",
-  error_code: process.env.Q1_CODE || "claim_receipt_unavailable",
-  recovery: {
-    action,
-    execution_authority_granted: false,
-    reason: process.env.Q1_REASON || "",
-    next: process.env.Q1_NEXT || "",
-    claim: {
-      command: "loopx todo claim",
-      cli_args: ["--goal-id", goalId, "--todo-id", todoId, "--agent-id", owner, "--claimed-by", owner]
-    }
-  },
-  loopx_task_lease_inspect: parse(inspectRaw),
-  loopx_todo: parse(todoRaw)
-};
-process.stdout.write(`${JSON.stringify(payload)}\n`);
-NODE
+        INSPECT_RAW="$inspect_raw" TODO_RAW="$todo_raw" node "$WORKFLOW_ROOT/lib/workflows/todo-helpers.js" emit-q1-failure
 }
 
 cmd_todo_lease() {
@@ -7706,7 +5768,7 @@ cmd_todo_lease() {
         local q1_reason="无法确认有效且同 Owner 的 claim receipt；不得静默重新 claim。" q1_next=""
         local expired="0"
         if [[ -n "$lease_expires" ]]; then
-            expired="$(EXPIRES_AT="$lease_expires" node -e 'const t = Date.parse(process.env.EXPIRES_AT || ""); process.stdout.write(Number.isFinite(t) && t <= Date.now() ? "1" : "0");')"
+            expired="$(EXPIRES_AT="$lease_expires" node "$WORKFLOW_ROOT/lib/workflows/todo-helpers.js" is-expired)"
         fi
         if [[ "$current_mode" == "soft_claim" ]]; then
             if [[ "$todo_status" == "deferred" ]]; then
@@ -7893,6 +5955,7 @@ case "$ACTION" in
     archive) cmd_archive "$@" ;;
     issue) cmd_issue "$@" ;;
     integrate) cmd_integrate "$@" ;;
+    advance) node "$WORKFLOW_ROOT/lib/workflows/advance.js" "$@" ;;
     doctor) cmd_doctor "$@" ;;
     capabilities) probe_loopx_capabilities "$@" ;;
     gc) cmd_gc "$@" ;;

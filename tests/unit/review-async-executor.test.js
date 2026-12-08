@@ -27,6 +27,8 @@ const {
 } = require('../../skills/code-review/scripts/authentic-review.js');
 
 const SRC = path.join(__dirname, '../../skills/code-review/scripts/authentic-review.js');
+const IMPL_SRC = path.join(__dirname, '../../lib/workflows/authentic-review.js');
+const JOB_SRC = path.join(__dirname, '../../lib/workflows/review-job.js');
 const HEAD = 'b'.repeat(40);
 const OK_JSON = JSON.stringify({
   review_body: '## 动机\nbody',
@@ -206,9 +208,10 @@ esac
     assert.match(handle.log_file, /\.log$/);
   });
 
-  test('AC2.3/AC4.5 源码断言：detached+stdio+unref，mktemp 模板以 X 结尾且落在沙箱', () => {
+  test('AC2.3/AC4.5 源码断言：detached+stdio+unref，mktemp 模板以 X 结尾', () => {
     const src = fs.readFileSync(BIN, 'utf8');
-    const spawnBlock = src.slice(src.indexOf('review_async_spawn'), src.indexOf('cmd_review() {'));
+    const jobSrc = fs.readFileSync(JOB_SRC, 'utf8');
+    const spawnBlock = jobSrc.slice(jobSrc.indexOf('function spawnDetached'));
     assert.match(spawnBlock, /detached: true/);
     assert.match(spawnBlock, /stdio: \['ignore', fd, fd\]/);
     assert.match(spawnBlock, /\.unref\(\)/);
@@ -216,8 +219,7 @@ esac
     for (const m of src.matchAll(/mktemp\s+"([^"]+)"/g)) {
       assert.match(m[1], /X$/, `mktemp 模板必须以 X 结尾: ${m[1]}`);
     }
-    assert.match(spawnBlock, /mktemp "\$LOOPX_TMP_DIR\/review-spawn-XXXXXX"/);
-    assert.match(fs.readFileSync(SRC, 'utf8'), /process\.on\('exit'/, 'AC4.4：worker 必须有 exit 兜底');
+    assert.match(fs.readFileSync(IMPL_SRC, 'utf8'), /process\.on\('exit'/, 'AC4.4：worker 必须有 exit 兜底');
   });
 
   test('AC2.5 v0 缓存（缺 cache schema）不算完成', () => {
@@ -291,7 +293,9 @@ esac
 
   test('复审 #1：--resume 不追加 --force-recheck（不得重跑阶段 1）', () => {
     const src = fs.readFileSync(BIN, 'utf8');
-    const resumeBlock = src.slice(src.indexOf('job_check="$(REVIEW_JOB_PATH'), src.indexOf('echo -e "${GREEN}[✓] 续跑已排队'));
+    const startIdx = src.indexOf('review-job-resume-check');
+    assert.ok(startIdx >= 0, '应能定位 review-job-resume-check');
+    const resumeBlock = src.slice(startIdx, src.indexOf('echo -e "${GREEN}[✓] 续跑已排队', startIdx));
     assert.doesNotMatch(resumeBlock, /--force-recheck/, '续跑必须复用阶段 1，不得强制重检');
     assert.match(resumeBlock, /--job "\$job_path"/);
   });

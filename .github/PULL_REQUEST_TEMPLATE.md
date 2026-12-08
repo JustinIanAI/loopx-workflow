@@ -41,7 +41,7 @@ Fixes #<!-- 可选：关联的 GitHub Issue 编号，例如 Fixes #123 -->
 ---
 
 ## L1 代码级审查凭据 (L1 Review Evidence)
-- **审查工具**：`code-review`（默认） / `skills/open-code-review/run-ocr.sh`（`--with-ocr` 选配）
+- **审查工具**：`code-review`（默认） / `skills/open-code-review/tools/run-ocr.sh`（`--with-ocr` 选配）
 - **审查结论**：`0 Actionable Defects`
 - **证据文件**：`specs/features/<feature>/05-evidence.md`（合入后归档至 `specs/archive/<feature>/`）
 

@@ -22,7 +22,9 @@ function makePrng(seed = 20261208) {
 }
 
 function makeCliSandbox({ branch = 'fast-fix/issue-99-1700000', prAuthor = 'alice', reviewAuthor = 'bob', reviewBody = '', prBody = '', comments = [] } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inv-prop-'));
+  const tmpRoot = process.env.LOOPX_TMP_DIR || path.join(ROOT, '.loopx/tmp');
+  fs.mkdirSync(tmpRoot, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'inv-prop-'));
   copyWorkflowRuntime(ROOT, dir);
   fs.mkdirSync(path.join(dir, '.mockbin'), { recursive: true });
   fs.mkdirSync(path.join(dir, '.loopx/tmp'), { recursive: true });

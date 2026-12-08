@@ -72,5 +72,5 @@ test('6. helper copies untracked production files into the clone', () => {
 });
 
 test('7. gate-lint enforces the hermetic and temp-artifact boundary in code', () => {
-  assert.match(read('scripts/gate-lint.sh'), /os\\\.tmpdir|LOOPX_TMP_DIR/);
+  assert.match(read('scripts/lint-runner.js'), /os\\\.tmpdir|LOOPX_TMP_DIR/);
 });

@@ -25,6 +25,10 @@ function makeSandbox({ git = true } = {}) {
   const gate = path.join(root, 'scripts/gate-lint.sh');
   fs.copyFileSync(GATE_LINT, gate);
   fs.chmodSync(gate, 0o755);
+  for (const helper of ['lint-runner.js', 'arch-guard.js']) {
+    const src = path.join(PROJECT_ROOT, 'scripts', helper);
+    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(root, 'scripts', helper));
+  }
   if (git) execFileSync('git', ['init', '-q'], { cwd: root });
   return root;
 }

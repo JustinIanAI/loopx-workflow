@@ -4,6 +4,7 @@
 // the scan root; every remaining argument is passed through to node --test.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
@@ -144,7 +145,7 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
       batches.push({ args: ['--test-concurrency=1', ...extraArgs, ...reporterArgs, ...serialFiles] });
     }
     if (parallelFiles.length > 0) {
-      const jobs = process.env.LOOPX_TEST_CONCURRENCY || '4';
+      const jobs = process.env.LOOPX_TEST_CONCURRENCY || String(Math.min(10, Math.max(4, os.cpus().length)));
       batches.push({ args: [`--test-concurrency=${jobs}`, ...extraArgs, ...reporterArgs, ...parallelFiles] });
     }
   }

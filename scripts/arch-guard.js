@@ -47,6 +47,16 @@ function main() {
     }
   }
 
+  // Unidirectional dependency: skills/** -> lib/**. Neither lib/** nor scripts/** may depend on skills/**.
+  for (const dir of ['lib', 'lib/domain', 'lib/pr', 'lib/adapters', 'lib/infra', 'lib/workflows', 'lib/eval', 'scripts']) {
+    for (const rel of listJs(dir)) {
+      const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+      if (/require\(\s*['"][^'"]*skills\//.test(src)) {
+        errors.push(`${rel}: lib/scripts must not import skills/** (unidirectional skills -> lib)`);
+      }
+    }
+  }
+
   if (errors.length) {
     process.stderr.write(errors.map((e) => `[arch-guard] ${e}`).join('\n') + '\n');
     process.exit(1);

@@ -70,17 +70,8 @@ echo "    - 提交信息: ${COMMIT_MSG}"
 resolve_mode() {
     local mode=""
     [[ -f "$CONFIG_PATH" ]] || return 1
-    mode="$(node -e '
-const fs = require("fs");
-let d;
-try { d = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); }
-catch (_) { process.exit(2); }
-if (!d || typeof d !== "object" || Array.isArray(d)) process.exit(2);
-if (typeof d.schema_version !== "undefined" && d.schema_version !== "loopx_workflow_config_v0") process.exit(3);
-const mode = d.authorization_mode;
-if (mode !== "independent" && mode !== "single_owner") process.exit(4);
-process.stdout.write(mode);
-' "$CONFIG_PATH" 2>/dev/null || true)"
+    node "$WORKFLOW_ROOT/lib/cli.js" auth-validate "$CONFIG_PATH" >/dev/null 2>&1 || return 1
+    mode="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get authorization_mode "$CONFIG_PATH" 2>/dev/null || true)"
     case "$mode" in
         independent|single_owner) printf '%s' "$mode" ;;
         *) return 1 ;;

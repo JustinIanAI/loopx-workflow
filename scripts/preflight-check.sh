@@ -29,33 +29,7 @@ WARNINGS=0
 # LoopX doctor 把技能检查标成 required:false，退出码 0 不能当成技能就绪。
 # 本机没有 loopx 时不调用这里（ADR-0003：缺 CLI 只告警）。
 verify_loopx_skill_readiness() {
-    node - "$SCRIPT_DIR/loopx-skill-readiness.js" <<'NODE'
-const { spawnSync } = require('node:child_process');
-const { evaluateDoctorPayload, formatFailure } = require(process.argv[2]);
-const r = spawnSync('loopx', ['doctor', '--format', 'json'], { encoding: 'utf8' });
-if (r.status !== 0) {
-  process.stdout.write(`      - LoopX skills/routes/新鲜度: \x1b[0;31mFAIL\x1b[0m (loopx doctor 退出码 ${r.status ?? 1})\n`);
-  process.stdout.write('        \x1b[0;31m[FAIL-CLOSED] loopx doctor 验证未通过，不得把环境标记为就绪。\x1b[0m\n');
-  if (r.stderr && r.stderr.trim()) {
-    for (const line of r.stderr.replace(/\n$/, '').split('\n')) {
-      process.stdout.write(`        ${line}\n`);
-    }
-  }
-  process.stdout.write('        修复指令: loopx doctor --format json\n');
-  process.stdout.write('        若提示 skills 缺失或过期，再执行: loopx workflow-skills --install && loopx slash-commands --install && loopx doctor --format json\n');
-  process.exit(1);
-}
-let payload = null;
-try { payload = r.stdout && r.stdout.trim() ? JSON.parse(r.stdout) : null; } catch (_) {}
-const result = evaluateDoctorPayload(payload);
-if (!result.ok) {
-  process.stderr.write(formatFailure(result));
-  process.stdout.write('      - LoopX skills/routes/新鲜度: \x1b[0;31mFAIL\x1b[0m\n');
-  process.exit(1);
-}
-process.stdout.write('LoopX required skills、routes 与安装新鲜度通过。\n');
-process.stdout.write('      - LoopX skills/routes/新鲜度: \x1b[0;32mPASS\x1b[0m\n');
-NODE
+    node "$SCRIPT_DIR/loopx-skill-readiness.js" --check-loopx-doctor
 }
 
 echo -e "${BLUE}======================================================================${NC}"
@@ -90,11 +64,7 @@ for tool in "${REQUIRED_TOOLS[@]}"; do
     if command -v "$tool" >/dev/null 2>&1; then
         if [[ "$tool" == "node" ]]; then
             NODE_VER=$(node -v | sed "s/v//")
-            NODE_OK=$(node -e '
-                const [major, minor, patch] = process.versions.node.split(".").map(Number);
-                const ok = major > 22 || (major === 22 && (minor > 22 || (minor === 22 && patch >= 3)));
-                process.stdout.write(ok ? "true" : "false");
-            ')
+            NODE_OK=$(node "$SCRIPT_DIR/loopx-skill-readiness.js" --check-node-version)
             if [[ "$NODE_OK" == "true" ]]; then
                 echo -e "      - 必需工具 node: ${GREEN}INSTALLED${NC} ($(command -v node), v${NODE_VER} >= 22.22.3)"
             else

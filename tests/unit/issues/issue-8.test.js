@@ -79,7 +79,7 @@ test('1. 生产源码（bin/scripts/skills/lib）静态卫生守卫（零豁免�
   const offenders = [];
   for (const file of files) {
     const rel = path.relative(PROJECT_ROOT, file);
-    if (rel === 'scripts/gate-lint.sh') continue;
+    if (rel === 'scripts/gate-lint.sh' || rel === 'scripts/lint-runner.js') continue;
     const lines = fs.readFileSync(file, 'utf8').split('\n');
     lines.forEach((line, idx) => {
       if (isCommentOrExplicitAllow(line)) return;
@@ -122,7 +122,7 @@ test('2. .gitignore 与 Git 跟踪边界：.loopx/.codex/qa-acceptance 不入库
     .filter(Boolean);
   const secretViolations = [];
   for (const rel of trackedFiles) {
-    if (rel === 'scripts/gate-lint.sh' || rel === 'scripts/git-hooks/pre-commit' || rel.startsWith('tests/') || rel === 'docs/plans/2026-11-15-temp-artifact-remediation-plan.md') {
+    if (rel === 'scripts/gate-lint.sh' || rel === 'scripts/lint-runner.js' || rel === 'scripts/git-hooks/pre-commit' || rel.startsWith('tests/') || rel === 'docs/plans/2026-11-15-temp-artifact-remediation-plan.md') {
       continue;
     }
     const abs = path.join(PROJECT_ROOT, rel);

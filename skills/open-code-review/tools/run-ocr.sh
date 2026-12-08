@@ -43,7 +43,7 @@ if [[ ! -f "$OUTPUT_JSON" ]]; then
 fi
 
 echo "==> [OCR 选配闭环] [3/3] 将 OCR 审查结果送入 LoopX 代码质量契约适配器..."
-node "$WORKFLOW_ROOT/skills/code-review/scripts/ingest-to-loopx-quality.js" \
+node "$WORKFLOW_ROOT/lib/workflows/quality-ingest.js" \
   --ocr-json "$OUTPUT_JSON" \
   --base-ref "$BASE_REF" \
   ${GATE_RESULTS_FILE:+--gate-results "$GATE_RESULTS_FILE"} \

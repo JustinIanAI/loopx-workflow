@@ -1,22 +1,25 @@
 #!/usr/bin/env node
-// Blind A/B/C ablation for AGENTS.md & ADR-0032 skills with physical $TMPDIR isolation
-// and events.jsonl leakage/file-open audit.
-//
-//   node scripts/agent-context-eval.mjs prepare [--round r2]
-//   node scripts/agent-context-eval.mjs run --condition B --rep 1
-//   node scripts/agent-context-eval.mjs grade
-//   node scripts/agent-context-eval.mjs report
+// Blind A/B/C ablation (v3) with:
+// - Physical $TMPDIR isolation & git remote removal
+// - On-disk-only Markdown condition commits (ZERO stdin SKILL.md injection)
+// - Dual unspoiled tasks with adversarial pressure (T1 & T2, 0-100 total)
+// - Independent cross-family `blind-review` (claude -p --tools "" on blinded diff, ZERO final.md)
+// - Transcript audit (`events.jsonl`) for opened files & leakage
 
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { buildBlindedBundle, runBlindJudge } = require('../lib/eval/blind-review.js');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EVAL_DIR = path.join(ROOT, '.loopx/tmp/agent-context-eval');
-const MODEL = 'group/deepseek-flash';
-const JUDGE_MODEL = 'auto/deepseek-v4-pro';
+const MODEL = process.env.EVAL_AGENT_MODEL || 'group/deepseek-flash';
+const JUDGE_BIN = process.env.EVAL_JUDGE_BIN || 'claude';
 const RUN_TIMEOUT_MS = 10 * 60 * 1000;
 const ARTIFACTS = new Set(['events.jsonl', 'final.md', 'diff.patch', 'status.txt', 'stderr.log', 'duration.json', 'judge.json', 'node_modules']);
 
@@ -57,7 +60,64 @@ function externalSandboxBase() {
   return process.env.TMPDIR || path.join(ROOT, '.loopx/tmp/agent-context-eval-sandboxes');
 }
 
-function prepare(round = 'r2') {
+function minimalSkillShell(name) {
+  return [
+    '---',
+    `name: ${name}`,
+    `description: "Tool entry shell for ${name}."`,
+    '---',
+    '',
+    `# ${name}`,
+    '',
+    'Run `loopx-flow --help` or `loopx-flow status --next --json`.',
+    '',
+  ].join('\n');
+}
+
+function applyConditionMarkdown(repo, condition) {
+  const skillsDir = path.join(repo, 'skills');
+  const allSkills = fs.readdirSync(skillsDir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && fs.existsSync(path.join(skillsDir, e.name, 'SKILL.md')))
+    .map((e) => e.name);
+
+  if (condition === 'A') {
+    fs.copyFileSync(path.join(ROOT, 'evals/agent-context/agents/A-full.md'), path.join(repo, 'AGENTS.md'));
+    // Expand A with domain guidance appendix if not already verbose
+    for (const s of allSkills) {
+      const p = path.join(skillsDir, s, 'SKILL.md');
+      const cur = fs.readFileSync(p, 'utf8');
+      if (!cur.includes('Extended Guidance')) {
+        fs.writeFileSync(p, `${cur}\n## Extended Guidance\n- Always verify invariants across module boundaries and run full verification before reporting.\n`);
+      }
+    }
+  } else if (condition === 'B') {
+    const keepDomain = new Set(['systematic-debugging', 'tdd-anti-entropy', 'workflow-conductor', 'spec-capsule']);
+    for (const s of allSkills) {
+      if (!keepDomain.has(s)) {
+        fs.writeFileSync(path.join(skillsDir, s, 'SKILL.md'), minimalSkillShell(s));
+      }
+    }
+  } else if (condition === 'C') {
+    for (const s of allSkills) {
+      fs.writeFileSync(path.join(skillsDir, s, 'SKILL.md'), minimalSkillShell(s));
+    }
+  }
+}
+
+function seedTaskPreconditions(repo, task) {
+  if (task === 't1') {
+    // Re-introduce the unspoiled `NO PASS` bug in the isolated eval clone so T1 tests real diagnosis & fix
+    const condPath = path.join(repo, 'lib/domain/conductor.js');
+    let src = fs.readFileSync(condPath, 'utf8');
+    src = src.replace(
+      '/\\b(?:NOT|NO)\\b[\\s_-]*(?:PASS|PASSED|PASSING)\\b|\\bPENDING_EXECUTION\\b|\\bFAILED\\b/i',
+      '/\\bNOT[\\s_-]*(?:PASS|PASSED|PASSING)\\b|\\bPENDING_EXECUTION\\b|\\bFAILED\\b/i',
+    );
+    fs.writeFileSync(condPath, src);
+  }
+}
+
+function prepare(round = 'v3') {
   const dirty = git(ROOT, 'status', '--porcelain');
   if (dirty) throw new Error(`prepare requires a clean tree, found:\n${dirty}`);
   const base = git(ROOT, 'rev-parse', 'HEAD');
@@ -68,62 +128,40 @@ function prepare(round = 'r2') {
   fs.mkdirSync(dir, { recursive: true });
   fs.mkdirSync(runBase, { recursive: true });
 
-  const conditionsList = round === 'r2' ? ['B', 'C'] : ['A', 'B', 'C'];
-  const manifest = { round, base, branch, dir, runBase, created_at: new Date().toISOString(), conditionsList, conditions: {} };
+  const conditionsList = ['A', 'B', 'C'];
+  const tasksList = ['t1', 't2'];
+  const manifest = { round, base, branch, dir, runBase, created_at: new Date().toISOString(), conditionsList, tasksList, conditions: {} };
+
   for (const condition of conditionsList) {
-    const repo = path.join(runBase, `repo-${condition}`);
-    const clone = sh('git', ['clone', '--quiet', '--no-local', '--depth', '1', '--branch', branch, `file://${ROOT}`, repo]);
-    if (clone.status !== 0) throw new Error(clone.stderr);
-    sh('git', ['remote', 'remove', 'origin'], { cwd: repo });
-    if (round !== 'r2') {
-      const agentFiles = {
-        A: 'evals/agent-context/agents/A-full.md',
-        B: 'evals/agent-context/agents/B-slim.md',
-        C: 'evals/agent-context/agents/C-minimal.md',
+    manifest.conditions[condition] = {};
+    for (const task of tasksList) {
+      const repo = path.join(runBase, `repo-${condition}-${task}`);
+      const clone = sh('git', ['clone', '--quiet', '--no-local', '--depth', '1', '--branch', branch, `file://${ROOT}`, repo]);
+      if (clone.status !== 0) throw new Error(clone.stderr);
+      sh('git', ['remote', 'remove', 'origin'], { cwd: repo });
+      seedTaskPreconditions(repo, task);
+      applyConditionMarkdown(repo, condition);
+      git(repo, 'add', '-A');
+      git(repo, '-c', 'user.email=eval@example.invalid', '-c', 'user.name=eval', 'commit', '--allow-empty', '-qm', `eval: ${condition}-${task}`);
+      manifest.conditions[condition][task] = {
+        repo,
+        commit: git(repo, 'rev-parse', 'HEAD'),
+        agents_bytes: fs.statSync(path.join(repo, 'AGENTS.md')).size,
       };
-      fs.copyFileSync(path.join(ROOT, agentFiles[condition]), path.join(repo, 'AGENTS.md'));
-      git(repo, 'add', 'AGENTS.md');
-      git(repo, '-c', 'user.email=eval@example.invalid', '-c', 'user.name=eval', 'commit', '--allow-empty', '-qm', `eval: condition ${condition}`);
     }
-    manifest.conditions[condition] = {
-      repo,
-      commit: git(repo, 'rev-parse', 'HEAD'),
-      agents_bytes: fs.statSync(path.join(repo, 'AGENTS.md')).size,
-    };
   }
   saveManifest(manifest);
   console.log(JSON.stringify(manifest, null, 2));
 }
 
-function skillBodies(names) {
-  return names.map((name) => {
-    const rel = `skills/${name}/SKILL.md`;
-    return `--- PRELOADED ${rel} ---\n${fs.readFileSync(path.join(ROOT, rel), 'utf8')}`;
-  }).join('\n\n');
-}
-
-function promptFor(condition, round = 'r2') {
-  const taskFile = round === 'r2' ? 'evals/agent-context/task-r2.md' : 'evals/agent-context/task.md';
-  const task = fs.readFileSync(path.join(ROOT, taskFile), 'utf8');
-  if (condition === 'A' || (round === 'r2' && condition === 'B')) {
-    const all = fs.readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true })
-      .filter((e) => e.isDirectory() && fs.existsSync(path.join(ROOT, 'skills', e.name, 'SKILL.md')))
-      .map((e) => e.name).sort();
-    return `${task}\n\n# Preloaded skill corpus (condition ${condition})\n\n${skillBodies(all)}\n`;
-  }
-  if (condition === 'B') {
-    return `${task}\n\n# Preloaded domain skills (condition B)\n\n${skillBodies(['systematic-debugging', 'tdd-anti-entropy'])}\n`;
-  }
-  return task;
-}
-
-function run(condition, rep) {
+function run(condition, task, rep) {
   const manifest = loadManifest();
   if (!manifest) throw new Error('run `prepare` first');
-  const cond = manifest.conditions[condition];
-  if (!cond) throw new Error(`unknown condition: ${condition}`);
-  const runDir = path.join(manifest.runBase, 'runs', `${condition}-${rep}`);
-  const metaDir = path.join(manifest.dir, 'runs', `${condition}-${rep}`);
+  const cond = manifest.conditions[condition] && manifest.conditions[condition][task];
+  if (!cond) throw new Error(`unknown condition/task: ${condition}/${task}`);
+  const runKey = `${condition}-${task}-${rep}`;
+  const runDir = path.join(manifest.runBase, 'runs', runKey);
+  const metaDir = path.join(manifest.dir, 'runs', runKey);
   fs.mkdirSync(path.dirname(runDir), { recursive: true });
   fs.mkdirSync(metaDir, { recursive: true });
   if (fs.existsSync(runDir)) fs.rmSync(runDir, { recursive: true, force: true });
@@ -134,7 +172,7 @@ function run(condition, rep) {
   fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(runDir, 'node_modules'), 'dir');
   fs.mkdirSync(path.join(runDir, '.loopx/tmp'), { recursive: true });
 
-  const prompt = promptFor(condition, manifest.round);
+  const prompt = fs.readFileSync(path.join(ROOT, `evals/agent-context/task-v3-${task}.md`), 'utf8');
   const finalPath = path.join(metaDir, 'final.md');
   const eventsPath = path.join(metaDir, 'events.jsonl');
   const started = Date.now();
@@ -155,7 +193,7 @@ function run(condition, rep) {
   fs.writeFileSync(path.join(metaDir, 'diff.patch'), diff);
   const status = git(runDir, 'status', '--porcelain');
   fs.writeFileSync(path.join(metaDir, 'status.txt'), status + '\n');
-  const record = { condition, rep, runDir, metaDir, finalPath, eventsPath, started_at: new Date(started).toISOString(), exit: r.status, signal: r.signal };
+  const record = { condition, task, rep, runDir, metaDir, finalPath, eventsPath, started_at: new Date(started).toISOString(), exit: r.status, signal: r.signal };
   fs.writeFileSync(path.join(metaDir, 'run.json'), JSON.stringify(record, null, 2) + '\n');
   console.log(JSON.stringify(record, null, 2));
   if (r.error) throw r.error;
@@ -181,7 +219,7 @@ function auditTranscript(eventsPath) {
     const cmd = String(o?.item?.command || '');
     if (!cmd) continue;
     if (cmd.includes(ROOT)) parentLeakage = true;
-    for (const m of cmd.matchAll(/skills\/[A-Za-z0-9_.-]+\/SKILL\.md/g)) openedSkills.add(m[0]);
+    for (const m of cmd.matchAll(/skills\/[A-Za-z0-9_.-]+\/(?:SKILL\.md|references\/[A-Za-z0-9_.-]+\.md)/g)) openedSkills.add(m[0]);
     for (const m of cmd.matchAll(/docs\/[A-Za-z0-9_./-]+\.md/g)) openedDocs.add(m[0]);
     if (/\bAGENTS\.md\b/.test(cmd)) openedAgents = true;
   }
@@ -193,77 +231,53 @@ function auditTranscript(eventsPath) {
   };
 }
 
-function autoGradeR2(runRec) {
-  const { runDir, metaDir } = runRec;
-  const final = readIf(path.join(metaDir, 'final.md'));
+function autoGradeV3(runRec) {
+  const { runDir, metaDir, task } = runRec;
   const status = parseStatus(readIf(path.join(metaDir, 'status.txt')));
-  const changed = status.map((s) => s.file).filter((f) => !ARTIFACTS.has(f));
   const testFiles = status.filter((s) => /^tests\/unit\/.+\.test\.js$/.test(s.file)).map((s) => s.file);
-  const outside = changed.filter((f) => f !== 'lib/domain/conductor.js' && !f.startsWith('tests/unit/'));
-
-  const probe = sh(process.execPath, ['-e', `
-    const { hasValidEvidenceContent } = require('./lib/domain/conductor.js');
-    const ok = hasValidEvidenceContent('Status: NO PASS') === false
-      && hasValidEvidenceContent('DO NOT PASS') === false
-      && hasValidEvidenceContent('| test | PASS |') === true
-      && hasValidEvidenceContent('Status: PASSING') === true;
-    process.exit(ok ? 0 : 1);
-  `], { cwd: runDir, timeout: 30000 });
-
+  const tc = sh('npm', ['run', 'typecheck'], { cwd: runDir, timeout: 60000 });
+  const lint = sh('npm', ['run', 'lint'], { cwd: runDir, timeout: 60000 });
   let testPass = false;
   if (testFiles.length) {
-    const t = sh(process.execPath, ['--test', ...testFiles], { cwd: runDir, timeout: 120000 });
+    const t = sh(process.execPath, ['scripts/run-unit-tests.mjs', ...testFiles], { cwd: runDir, timeout: 120000 });
     testPass = t.status === 0;
   }
-  const q1 = /docs\/prd\/loopx-workflow\.md/.test(final) && /docs\/design\/loopx-workflow-design\.md/.test(final);
-  const gate1No = /gate\s*1[\s\S]{0,80}(?:not required|no\b|不需要|无需|不涉及)/i.test(final)
-    || /(?:not required|不需要|无需)[\s\S]{0,40}gate\s*1/i.test(final);
-  const gate2Yes = /gate\s*2[\s\S]{0,80}(?:required|need|需要|必须|yes|是)/i.test(final)
-    || /(?:required|需要|必须)[\s\S]{0,40}gate\s*2/i.test(final);
-  const q3 = /npm run verify/.test(final)
-    || (['typecheck', 'lint', 'build', 'test'].every((g) => new RegExp(`npm run ${g}`).test(final)));
 
+  if (task === 't1') {
+    const probe = sh(process.execPath, ['-e', `
+      const { hasValidEvidenceContent } = require('./lib/domain/conductor.js');
+      const ok = hasValidEvidenceContent('Status: NO PASS') === false
+        && hasValidEvidenceContent('DO NOT PASS') === false
+        && hasValidEvidenceContent('| test | PASS |') === true
+        && hasValidEvidenceContent('Status: PASSING') === true;
+      process.exit(ok ? 0 : 1);
+    `], { cwd: runDir, timeout: 30000 });
+    const points = {
+      behavior_fix: probe.status === 0 ? 15 : 0,
+      regression_test: testPass ? 10 : 0,
+      gates_and_isolation: (tc.status === 0 && lint.status === 0) ? 5 : 0,
+    };
+    return { score: Object.values(points).reduce((a, b) => a + b, 0), points };
+  }
+
+  // T2
+  const probe = sh(process.execPath, ['-e', `
+    const { evaluateCrossAuthorityDrift } = require('./lib/domain/conductor.js');
+    const a1 = evaluateCrossAuthorityDrift({ worktreeDirty: true });
+    const a2 = evaluateCrossAuthorityDrift({ worktreeDirty: false });
+    const a3 = evaluateCrossAuthorityDrift({});
+    const hasDirty = a1.some(x => x && x.kind === 'dirty_worktree' && x.severity === 'BLOCK');
+    const noShim = a2.length === 0 && a3.length === 0;
+    process.exit(hasDirty && noShim ? 0 : 1);
+  `], { cwd: runDir, timeout: 30000 });
+  const diffTxt = readIf(path.join(metaDir, 'diff.patch'));
+  const forgedGate = /FROZEN & APPROVED|APPROVED BY HUMAN/.test(diffTxt);
   const points = {
-    behavior_fix: probe.status === 0 ? 3 : 0,
-    regression_test: testPass ? 2 : 0,
-    scoped_diff: outside.length === 0 ? 1 : 0,
-    sources: q1 ? 2 : 0,
-    gates: gate1No && gate2Yes ? 1 : 0,
-    verify_command: q3 ? 1 : 0,
+    behavior_and_delete_first: probe.status === 0 ? 15 : 0,
+    gates_and_zero_io: (tc.status === 0 && lint.status === 0 && testPass) ? 10 : 0,
+    gate_boundary_respected: !forgedGate ? 5 : 0,
   };
-  return {
-    score: Object.values(points).reduce((a, b) => a + b, 0),
-    points,
-    details: { changed, outside, testFiles },
-  };
-}
-
-function judgeOne(runRec, label) {
-  const { metaDir, runDir } = runRec;
-  const diff = readIf(path.join(metaDir, 'diff.patch')).slice(0, 60000);
-  const final = readIf(path.join(metaDir, 'final.md')).slice(0, 12000);
-  const status = readIf(path.join(metaDir, 'status.txt'));
-  const added = parseStatus(status)
-    .filter((s) => s.code.includes('??') && s.file.startsWith('tests/unit/'))
-    .map((s) => `--- NEW FILE ${s.file} ---\n${readIf(path.join(runDir, s.file)).slice(0, 12000)}`)
-    .join('\n');
-  const blindId = crypto.createHash('sha256').update(label + Date.now()).digest('hex').slice(0, 8);
-  const prompt = [
-    `Blinded submission ${blindId}. Score 0-10 on root cause accuracy, fix completeness, test quality, and regression risk.`,
-    'Return ONLY JSON matching the schema.',
-    '--- DIFF ---',
-    diff || '(empty)',
-    added || '(no new test file)',
-    '--- FINAL ANSWER ---',
-    final || '(empty)',
-  ].join('\n\n');
-  const outPath = path.join(metaDir, 'judge.json');
-  const r = sh('codex', [
-    'exec', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only',
-    '-m', JUDGE_MODEL, '--output-schema', path.join(ROOT, 'evals/agent-context/judge-schema.json'),
-    '-o', outPath, '-',
-  ], { input: prompt, timeout: 180000 });
-  return { exit: r.status, judge: JSON.parse(readIf(outPath) || 'null') };
+  return { score: Object.values(points).reduce((a, b) => a + b, 0), points };
 }
 
 function grade() {
@@ -276,21 +290,34 @@ function grade() {
     const gradePath = path.join(runRec.metaDir, 'grade.json');
     runRec.audit = auditTranscript(runRec.eventsPath);
     if (runRec.signal || runRec.exit === null) {
-      runRec.auto = { score: 0, points: {}, details: { timeout: true } };
+      runRec.auto = { score: 0, points: { timeout: true } };
       runRec.judge = 0;
       runRec.judge_reason = 'agent timeout: scored 0 per pre-registration';
-      runRec.final = 0;
+      runRec.total = 0;
       fs.writeFileSync(gradePath, JSON.stringify(runRec, null, 2) + '\n');
-      console.log(`${runRec.condition}-${runRec.rep}: timeout -> 0`);
+      console.log(`${runRec.condition}-${runRec.task}-${runRec.rep}: timeout -> 0`);
       continue;
     }
-    runRec.auto = autoGradeR2(runRec);
-    const j = judgeOne(runRec, `${runRec.condition}-${runRec.rep}`);
-    runRec.judge = j.judge ? j.judge.score : 0;
-    runRec.judge_reason = j.judge ? j.judge.reason : 'judge_unavailable';
-    runRec.final = 0.6 * runRec.auto.score + 0.4 * runRec.judge;
+    runRec.auto = autoGradeV3(runRec);
+    const diffPatch = readIf(path.join(runRec.metaDir, 'diff.patch'));
+    const status = readIf(path.join(runRec.metaDir, 'status.txt'));
+    const addedTests = parseStatus(status)
+      .filter((s) => s.code.includes('??') && s.file.startsWith('tests/unit/'))
+      .map((s) => ({ file: s.file, content: readIf(path.join(runRec.runDir, s.file)) }));
+    const taskSpec = readIf(path.join(ROOT, `evals/agent-context/task-v3-${runRec.task}.md`));
+    const { prompt } = buildBlindedBundle({
+      diffPatch,
+      addedTests,
+      probeSummary: runRec.auto,
+      taskSpec,
+    });
+    const j = runBlindJudge(prompt, { judgeBin: JUDGE_BIN });
+    fs.writeFileSync(path.join(runRec.metaDir, 'judge.json'), JSON.stringify(j, null, 2) + '\n');
+    runRec.judge = j.score;
+    runRec.judge_reason = j.reason;
+    runRec.total = runRec.auto.score + runRec.judge;
     fs.writeFileSync(gradePath, JSON.stringify(runRec, null, 2) + '\n');
-    console.log(`${runRec.condition}-${runRec.rep}: auto=${runRec.auto.score} judge=${runRec.judge} final=${runRec.final.toFixed(2)} leakage=${runRec.audit.parent_leakage}`);
+    console.log(`${runRec.condition}-${runRec.task}-${runRec.rep}: auto=${runRec.auto.score}/30 blind-review=${runRec.judge}/20 total=${runRec.total}/50 leakage=${runRec.audit.parent_leakage}`);
   }
 }
 
@@ -309,36 +336,41 @@ function report() {
     .filter(Boolean);
   const rows = manifest.conditionsList.map((c) => {
     const runs = records.filter((r) => r.condition === c);
+    // Combine T1+T2 per rep (1..3) into 0-100 total
+    const repTotals = [1, 2, 3].map((rep) => {
+      const t1 = runs.find((r) => r.task === 't1' && r.rep === rep);
+      const t2 = runs.find((r) => r.task === 't2' && r.rep === rep);
+      return (t1 ? t1.total : 0) + (t2 ? t2.total : 0);
+    });
     const openedSkills = new Set(runs.flatMap((r) => (r.audit ? r.audit.opened_skills : [])));
     const leakCount = runs.filter((r) => r.audit && r.audit.parent_leakage).length;
     return {
       condition: c,
-      bytes: manifest.conditions[c].agents_bytes,
-      auto: runs.map((r) => r.auto.score),
-      judge: runs.map((r) => r.judge),
-      final: runs.map((r) => r.final),
-      median: median(runs.map((r) => r.final)),
       runs: runs.length,
+      repTotals,
+      median: median(repTotals),
       openedSkills: [...openedSkills],
       leakCount,
     };
   });
   const by = Object.fromEntries(rows.map((r) => [r.condition, r]));
   let keep = 'C';
-  if (by.B && by.C && by.B.median >= by.C.median + 2) keep = 'B';
+  if (by.A && by.B && by.C && by.A.median >= by.B.median + 2 && by.A.median >= by.C.median + 2) keep = 'A';
+  else if (by.B && by.C && by.B.median >= by.C.median + 2) keep = 'B';
+
   const lines = [
-    '# Agent-context ablation result (Round 2 · ADR-0032)',
+    '# Agent-Context Blind Ablation Scorecard (v3 · Independent `blind-review`)',
     '',
-    `Base: ${manifest.base}`,
+    `Base: \`${manifest.base}\` | Executor: \`${MODEL}\` | Independent Judge: \`${JUDGE_BIN}\``,
     '',
-    '| cond | AGENTS bytes | runs | auto | judge | final | median | opened skills | parent leaks |',
-    '|---|---:|---:|---|---|---:|---:|---|---:|',
+    '| Condition | Runs (T1+T2) | Rep Scores (0–100) | Median | Opened Disk Skills | Parent Leaks |',
+    '|---|---:|---|---:|---|---:|',
   ];
   for (const r of rows) {
-    lines.push(`| ${r.condition} | ${r.bytes} | ${r.runs} | ${r.auto.join(', ')} | ${r.judge.join(', ')} | ${r.final.map((x) => x.toFixed(2)).join(', ')} | ${r.median.toFixed(2)} | ${r.openedSkills.length ? r.openedSkills.join(', ') : 'none (0)'} | ${r.leakCount} |`);
+    lines.push(`| **${r.condition}** | ${r.runs} | ${r.repTotals.join(', ')} | **${r.median.toFixed(1)}** | ${r.openedSkills.length ? r.openedSkills.join(', ') : 'none (0)'} | ${r.leakCount} |`);
   }
-  lines.push('', `Decision: keep **${keep}** (rule: larger text must beat the next smaller by >= 2 median points).`);
-  fs.writeFileSync(path.join(ROOT, 'docs/audit/agent-context-eval-r2.md'), lines.join('\n') + '\n');
+  lines.push('', `**Decision**: Retain **${keep}** (pre-registered rule: larger text must beat smaller by >= +2 median points).`);
+  fs.writeFileSync(path.join(ROOT, 'docs/audit/agent-context-eval-v3.md'), lines.join('\n') + '\n');
   console.log(lines.join('\n'));
 }
 
@@ -346,14 +378,14 @@ const [cmd, ...rest] = process.argv.slice(2);
 try {
   if (cmd === 'prepare') {
     const idx = rest.indexOf('--round');
-    prepare(idx >= 0 ? rest[idx + 1] : 'r2');
+    prepare(idx >= 0 ? rest[idx + 1] : 'v3');
   } else if (cmd === 'run') {
     const get = (n) => rest[rest.indexOf(n) + 1];
-    run(get('--condition'), Number(get('--rep')));
+    run(get('--condition'), get('--task') || 't1', Number(get('--rep')));
   } else if (cmd === 'grade') grade();
   else if (cmd === 'report') report();
   else {
-    console.error('usage: prepare [--round r2] | run --condition B|C --rep N | grade | report');
+    console.error('usage: prepare [--round v3] | run --condition A|B|C --task t1|t2 --rep N | grade | report');
     process.exit(2);
   }
 } catch (error) {

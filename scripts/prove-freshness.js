@@ -85,7 +85,7 @@ const {
   scopeManifestEquals,
   sourceScopeFingerprint,
   sourceScopePaths,
-} = require('../skills/verification-harness/scripts/prove-cli-surface');
+} = require('../lib/workflows/prove-surface');
 
 const HELP_TEXT = [
   'Usage: node scripts/prove-freshness.js [--feature <name>] [-h|--help]',

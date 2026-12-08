@@ -77,7 +77,7 @@ test('3. Pipeline scripts syntax and executable permissions', () => {
     'scripts/preflight-check.sh',
     'scripts/workflow-init.sh',
     'scripts/fast-fix-push.sh',
-    'skills/open-code-review/run-ocr.sh',
+    'skills/open-code-review/tools/run-ocr.sh',
     'bin/loopx-flow'
   ];
 

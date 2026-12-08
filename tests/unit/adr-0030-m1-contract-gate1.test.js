@@ -31,10 +31,14 @@ function resolveRealLoopx() {
     '/usr/local/bin/loopx',
   ].filter(Boolean);
   for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
+    if (fs.existsSync(c) && spawnSync(c, ['--version'], { encoding: 'utf8' }).status === 0) return c;
   }
   const r = spawnSync('sh', ['-c', 'command -v loopx'], { encoding: 'utf8' });
-  return r.status === 0 ? r.stdout.trim() : '';
+  if (r.status === 0) {
+    const found = r.stdout.trim();
+    if (found && spawnSync(found, ['--version'], { encoding: 'utf8' }).status === 0) return found;
+  }
+  return '';
 }
 
 function initGitRepo(dir) {
