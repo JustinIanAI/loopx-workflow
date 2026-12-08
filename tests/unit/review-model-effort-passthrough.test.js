@@ -12,7 +12,7 @@ const SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-rev
 const FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const {
   reviewAgentArgs, resolveReviewRuntimeSelection, declaredModelFamily,
-  resolveReviewerDeclaration, isolatedGateEnv,
+  resolveReviewerDeclaration, isolatedGateEnv, finalizeReviewBody,
 } = require(SCRIPT);
 
 const runDir = { dir: '/sandbox/review-pr67' };
@@ -98,6 +98,30 @@ function hostLoopxPython() {
   } catch (_) { return ''; }
   return py && spawnSync(py, ['-c', 'from loopx.capabilities.pr_review_queue.result_check import _reviewer_errors'], { encoding: 'utf8' }).status === 0 ? py : '';
 }
+
+// CI-runnable pin of the 2.4 Reviewer line contract: this must not depend on a
+// host loopx install (the loopx-dependent test below skips on minimal CI, which
+// is why the legacy-key regression could have shipped unexercised — review P2).
+test('Reviewer line carries only model/provider/source/reasoning_effort and keeps head out of it', () => {
+  const head = 'b'.repeat(40);
+  const body = finalizeReviewBody([
+    '## 动机', 'x', '## 改动思路', 'x', '## 具体改动', 'x', '## 对主干的风险', 'x', '## 我的整体评价', 'x',
+    'Reviewer: model_agent · model=legacy · declaration=self_reported · head=deadbeef',
+  ].join('\n'), {
+    headOid: head,
+    verdict: 'REQUEST_CHANGES',
+    reviewer: { declared_model: 'gpt-5.4-codex', declared_provider: 'openai', declaration_source: 'runtime_reported', declared_reasoning_effort: 'high' },
+    motivation: '',
+    authorOwned: false,
+    problemContext: null,
+  });
+  const reviewerLines = body.split('\n').filter((line) => /^Reviewer\s*:/i.test(line.trim()));
+  assert.strictEqual(reviewerLines.length, 1, 'exactly one Reviewer line must be published');
+  const keys = [...reviewerLines[0].matchAll(/([A-Za-z_]+)=/g)].map((m) => m[1]);
+  assert.deepStrictEqual(keys.sort(), ['model', 'provider', 'reasoning_effort', 'source']);
+  assert.doesNotMatch(reviewerLines[0], /(?:^|\s)(?:declaration|head|effort)=/);
+  assert.match(body, new RegExp(`^Reviewed head: ${head}$`, 'm'));
+});
 
 test('sanitized family and finalizeReviewBody pass loopx 2.3/2.4 reviewer declaration; raw router id and legacy keys do not', (t) => {
   const py = hostLoopxPython();

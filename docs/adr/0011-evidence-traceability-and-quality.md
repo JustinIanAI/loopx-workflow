@@ -16,7 +16,7 @@
 2. **六种证据状态**：`passed / failed / blocked / not_run / not_applicable / deferred`。禁止把 `not_run/blocked/deferred` 自动变 `passed`；`deferred` 必须带 owner + 期限（**期限只是索引字段，到期不会自动失效；失效仍按 freshness 矩阵**）；`not_applicable` 必须带理由；Mock 验证必须标 `mock`；真实入口验证标 `real`。**四门禁（typecheck/lint/build/test）不得标 `not_applicable`：它们必须 `required: true` 并出现在 LoopX `validation` 行；`not_applicable` 只用于非门禁证据。**
 3. **独立 Oracle 与门禁来源**：每条证据必须有可复跑命令/独立断言作为 Oracle；禁止「被测实现自己产生预期」。`ingest` **不重复运行四门禁**：它消费 `check` 已拿到的 typecheck/lint/build/test 退出码与实测输出；缺这四份结果时拒绝写 `passed`（可写 failed/not_run 并让 `check` 非 0）。
 4. **质量裁决归属**：Review Engine/Skill 负责发现 Findings；Adapter 只做格式翻译 + 机械前置护栏 + 实测 validation；**LoopX `change-quality` 是唯一质量裁决**。Adapter 不得新增独立判定规则/第二质量引擎；`change-quality verify` 只验指纹/ schema/guardrails，不重跑四门禁；**`ingest` 只把 `check` 的退出码原样写入，缺结果就拒绝写 `passed`**（以决策 3 为准，不另加判断）。
-5. **Freshness（复用指纹，不建账本）**：05-evidence ↔ receipt `scope_fingerprint`；review artifact ↔ PR `headRefOid`；Gate1 ↔ `contract_revision`。失效矩阵：contract SHA 变 → Gate1 授权失效；head 变 → review/respond 失效；scope diff 变 → 证据失效；**纯 docs 变更不使代码证据失效——判据：diff 全部落在 `docs/**` 与非契约 `*.md`；`04-contract.md` 变化只走 Gate1 的 SHA**；依赖变化 → **`package.json` / `package-lock.json` 的 blob 变化使全部 Test 行证据失效（按 blob SHA 比对；锁文件 blob 分不出哪个测试受影响）**。**不引入 TTL / freshness 数据库**。
+5. **Freshness（复用指纹，不建账本）**：05-evidence ↔ receipt `scope_fingerprint`；review artifact ↔ PR `headRefOid`；Gate1 ↔ `contract_revision`；**VerifyTree L1 Proof ↔ 只读叶节点裁决**（2026-12-08 增补：`overall_status` 必须显式为 `passed`，`steps[]` 必须存在且每个叶子的 `status` 属于 `passed/failed/verified_unreachable/unavailable/not_applicable`，`failed` 与不可用叶、无 reason/condition 的 `not_applicable`、字段缺失一律 fail-closed exit 2；只读 HEAD 中的已提交 Proof，不建平行状态）。失效矩阵：contract SHA 变 → Gate1 授权失效；head 变 → review/respond 失效；scope diff 变 → 证据失效；**纯 docs 变更不使代码证据失效——判据：diff 全部落在 `docs/**` 与非契约 `*.md`；`04-contract.md` 变化只走 Gate1 的 SHA**；依赖变化 → **`package.json` / `package-lock.json` 的 blob 变化使全部 Test 行证据失效（按 blob SHA 比对；锁文件 blob 分不出哪个测试受影响）**。**不引入 TTL / freshness 数据库**。
 6. **追溯引用（不新造编号）**：沿用既有编号——产品需求用 `REQ-*`，Story 用 `03-stories.md` 的既有编号/标题，AC 行用 `04-contract.md` 的既有条目；链为 REQ→Story→AC→Contract→Todo→Test→Diff→Evidence→PR。Gate1 前：**用 ADR-0009 的 AC 矩阵**阻断（不在 `02-prd.md` 找第二份 AC）；实现期：Todo 无 Story、Test 无 AC → `check` **WARN**；Receipt 指纹与当前 scope 不一致 → **阻断**。**不建 trace registry/图数据库，不新增 `<feature>-REQ-01` 这类本地编号**。
 7. **PR 正文六问**：并入 `buildBody`——依据哪个 Goal/REQ/ADR、关闭哪个缺口、AC 哪些满足、哪些真实入口 vs Mock、当前 Head、哪些未验证/后续。验证矩阵增 `Real-vs-Mock` 列；无法生成写 `NOT_PROVIDED`。与 `.github/PULL_REQUEST_TEMPLATE.md` 的 8 项表**合并去重**，只保留一份生成正文。
 8. **Failure semantics**：收据缺失/失效/未验证 → 非 0 且不得推进；`respond` 精确 head 缺失时 **fail-closed**，不得回退旧 artifact；review/PR 正文缺段写 `NOT_PROVIDED`，禁止静态「已通过」。
@@ -57,6 +57,7 @@
 - **设计**：§8 审查/证据；新增 §8.2「Evidence Contract 与 Freshness」；§10 失败矩阵补 stale/缺失/回退行。
 - **AGENTS.md**：铁律 6 补「validation 实测、六状态、不得伪造」；阶段 6 补 05-evidence 生成口径。
 - **退役**：ingest 静态 `passed`/乐观 PASSING；respond 回退旧 artifact；PR 模板重复 8 项表。
+- **2026-12-08 增补**：Freshness 在指纹/契约绑定之外增加 VerifyTree L1 只读叶节点裁决（决策 5）；实现为 `scripts/prove-freshness.js#validateProofLeafVerdict`，缺失 `steps[]`/`overall_status` 或未知叶子状态同样 fail-closed，防止删字段后仍报 `[FRESH]`。
 
 ## 不做什么
 

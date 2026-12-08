@@ -419,11 +419,38 @@ function evaluate(root, feature) {
   return { exitCode: EXIT_STALE };
 }
 
+const PROOF_LEAF_STATUSES = new Set([
+  'passed',
+  'failed',
+  'verified_unreachable',
+  'unavailable',
+  'not_applicable',
+]);
+
 function validateProofLeafVerdict(proof) {
+  // A Proof that omits `steps`/`overall_status` is indistinguishable from a
+  // healthy one unless absence itself is rejected: the Proof directory is not
+  // part of `scope_fingerprint`, so deleting those fields used to keep
+  // `[FRESH]` (review P1). Absence and unknown leaf statuses fail closed.
   const steps = Array.isArray(proof.steps) ? proof.steps : null;
-  if (steps) {
+  if (!steps || steps.length === 0) {
+    return {
+      ok: false,
+      error: 'VerifyTree leaf status=invalid: committed Proof has no steps[] leaves; a Proof without leaf evidence cannot be certified [FRESH].',
+    };
+  }
+  {
+    const unknownSteps = steps
+      .filter((s) => !s || typeof s.status !== 'string' || !PROOF_LEAF_STATUSES.has(s.status.trim()))
+      .map((s) => (s && (s.id || s.name)) || '(unnamed)');
+    if (unknownSteps.length > 0) {
+      return {
+        ok: false,
+        error: `VerifyTree leaf status=invalid: committed Proof has step(s) without a recognized status [${unknownSteps.join(', ')}]; expected one of ${[...PROOF_LEAF_STATUSES].join('/')}.`,
+      };
+    }
     const failedSteps = steps
-      .filter((s) => s && s.status === 'failed')
+      .filter((s) => s.status.trim() === 'failed')
       .map((s) => s.id || s.name || '(unnamed)');
     if (failedSteps.length > 0) {
       return {
@@ -432,7 +459,7 @@ function validateProofLeafVerdict(proof) {
       };
     }
     const unavailableSteps = steps
-      .filter((s) => s && (s.status === 'verified_unreachable' || s.status === 'unavailable'))
+      .filter((s) => s.status.trim() === 'verified_unreachable' || s.status.trim() === 'unavailable')
       .map((s) => s.id || s.name || '(unnamed)');
     if (unavailableSteps.length > 0) {
       return {
@@ -441,7 +468,7 @@ function validateProofLeafVerdict(proof) {
       };
     }
     const ungroundedNA = steps
-      .filter((s) => s && s.status === 'not_applicable' && !(typeof s.reason === 'string' && s.reason.trim()) && !(typeof s.condition === 'string' && s.condition.trim()))
+      .filter((s) => s.status.trim() === 'not_applicable' && !(typeof s.reason === 'string' && s.reason.trim()) && !(typeof s.condition === 'string' && s.condition.trim()))
       .map((s) => s.id || s.name || '(unnamed)');
     if (ungroundedNA.length > 0) {
       return {
@@ -450,26 +477,24 @@ function validateProofLeafVerdict(proof) {
       };
     }
   }
-  if (proof.overall_status !== undefined) {
-    const st = typeof proof.overall_status === 'string' ? proof.overall_status.trim() : '';
-    if (st === 'failed') {
-      return {
-        ok: false,
-        error: 'VerifyTree leaf status=failed: committed Proof overall_status is "failed" and cannot be certified [FRESH].',
-      };
-    }
-    if (st === 'partial') {
-      return {
-        ok: false,
-        error: 'VerifyTree leaf status=unavailable: committed Proof overall_status is "partial" (incomplete evidence) and cannot be certified [FRESH].',
-      };
-    }
-    if (st !== 'passed') {
-      return {
-        ok: false,
-        error: `VerifyTree leaf status=invalid: committed Proof overall_status=${JSON.stringify(proof.overall_status)} (expected "passed").`,
-      };
-    }
+  const st = typeof proof.overall_status === 'string' ? proof.overall_status.trim() : '';
+  if (st === 'failed') {
+    return {
+      ok: false,
+      error: 'VerifyTree leaf status=failed: committed Proof overall_status is "failed" and cannot be certified [FRESH].',
+    };
+  }
+  if (st === 'partial') {
+    return {
+      ok: false,
+      error: 'VerifyTree leaf status=unavailable: committed Proof overall_status is "partial" (incomplete evidence) and cannot be certified [FRESH].',
+    };
+  }
+  if (st !== 'passed') {
+    return {
+      ok: false,
+      error: `VerifyTree leaf status=invalid: committed Proof overall_status=${JSON.stringify(proof.overall_status)} (expected "passed").`,
+    };
   }
   return { ok: true };
 }

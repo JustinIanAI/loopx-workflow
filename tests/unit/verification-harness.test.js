@@ -228,6 +228,8 @@ function makeSquashMergedProofFixture(prefix) {
     scope_fingerprint: independentScopeFingerprint(origin, proofBase),
     scope_manifest: manifest,
     contract_revision: sha256File(path.join(origin, contractRel)),
+    overall_status: 'passed',
+    steps: [{ id: 'fixture-step', status: 'passed' }],
   };
   const proofRel = `${proofsRel}/cli-surface-proof.json`;
   fs.writeFileSync(path.join(origin, proofRel), `${JSON.stringify(proof, null, 2)}\n`);
@@ -1157,6 +1159,8 @@ test('19. prove:freshness: fresh=0, stale=1 (+[STALE] +both heads), missing/tamp
       scope_fingerprint: independentScopeFingerprint(repo, headA),
       scope_manifest: manifestA,
       contract_revision: sha256File(path.join(repo, 'specs/archive/verification-harness/04-contract.md')),
+      overall_status: 'passed',
+      steps: [{ id: 'fixture-step', status: 'passed' }],
       ...overrides,
     };
     fs.writeFileSync(proofPath, `${JSON.stringify(proof, null, 2)}\n`);
@@ -1380,6 +1384,8 @@ test('21. P3-4: uncommitted source-scope edits report [DIRTY] (exit 1); gitignor
     scope_fingerprint: independentScopeFingerprint(repo, head),
     scope_manifest: manifest,
     contract_revision: sha256File(path.join(repo, 'specs/archive/verification-harness/04-contract.md')),
+    overall_status: 'passed',
+    steps: [{ id: 'fixture-step', status: 'passed' }],
   }, null, 2)}\n`);
   // Freshness is judged against HEAD: the fixture Proof must be committed.
   commitAll(repo, 'chore: commit fixture Proof');
@@ -1447,6 +1453,8 @@ test('22. P1: a regenerated Proof left uncommitted reports [DIRTY] (exit 1), nev
       scope_fingerprint: independentScopeFingerprint(repo, rev),
       scope_manifest: manifest,
       contract_revision: sha256File(path.join(repo, contractRel)),
+      overall_status: 'passed',
+      steps: [{ id: 'fixture-step', status: 'passed' }],
     }, null, 2)}\n`);
   };
   const run = () => spawnSync(process.execPath, [FRESHNESS_SCRIPT], { cwd: repo, encoding: 'utf8', timeout: 60000 });
@@ -1519,6 +1527,8 @@ test('23. P1: an edited 04-contract.md left uncommitted reports [DIRTY] (exit 1)
     scope_fingerprint: independentScopeFingerprint(repo, head),
     scope_manifest: manifest,
     contract_revision: sha256File(contractPath),
+    overall_status: 'passed',
+    steps: [{ id: 'fixture-step', status: 'passed' }],
   };
   fs.writeFileSync(proofPath, `${JSON.stringify(proof, null, 2)}\n`);
   commitAll(repo, 'chore: commit fixture Proof');
@@ -1549,7 +1559,7 @@ test('23. P1: an edited 04-contract.md left uncommitted reports [DIRTY] (exit 1)
   assert.match(restored.stdout, /\[FRESH\]/);
 });
 
-test('23. VerifyTree L1: prove:freshness fails closed on failed/unavailable/ungrounded-not_applicable Proof leaves even when hashes match HEAD', () => {
+test('24. VerifyTree L1: prove:freshness fails closed on failed/unavailable/ungrounded-not_applicable/missing Proof leaves even when hashes match HEAD', () => {
   const scratchRoot = makeScratch('vh-verifytree-l1-');
   const repo = path.join(scratchRoot, 'repo');
   const proofsDir = path.join(repo, 'specs/archive/verification-harness/proofs');
@@ -1575,6 +1585,8 @@ test('23. VerifyTree L1: prove:freshness fails closed on failed/unavailable/ungr
     scope_fingerprint: independentScopeFingerprint(repo, head),
     scope_manifest: manifest,
     contract_revision: sha256File(contractPath),
+    overall_status: 'passed',
+    steps: [{ id: 'fixture-step', status: 'passed' }],
   };
   const commitProof = (overrides) => {
     fs.writeFileSync(proofPath, `${JSON.stringify({ ...baseProof, ...overrides }, null, 2)}\n`);
@@ -1616,4 +1628,22 @@ test('23. VerifyTree L1: prove:freshness fails closed on failed/unavailable/ungr
   });
   assert.strictEqual(ungrounded.status, 2, `not_applicable without reason must exit 2 (got ${ungrounded.status})`);
   assert.match(ungrounded.stderr, /not_applicable without explicit reason/);
+
+  // Counterexample 4 (P1): a Proof that simply drops `steps` must not read fresh.
+  const noSteps = commitProof({ overall_status: 'passed', steps: undefined });
+  assert.strictEqual(noSteps.status, 2, `Proof without steps[] must exit 2 (got ${noSteps.status})`);
+  assert.match(noSteps.stderr, /no steps\[\] leaves/);
+
+  // Counterexample 5 (P1): a Proof that drops `overall_status` must not read fresh.
+  const noOverall = commitProof({ overall_status: undefined });
+  assert.strictEqual(noOverall.status, 2, `Proof without overall_status must exit 2 (got ${noOverall.status})`);
+  assert.match(noOverall.stderr, /overall_status/);
+
+  // Counterexample 6 (P1): a leaf without a recognized status is not evidence.
+  const noLeafStatus = commitProof({
+    overall_status: 'passed',
+    steps: [{ id: 'step-unknown' }],
+  });
+  assert.strictEqual(noLeafStatus.status, 2, `leaf without status must exit 2 (got ${noLeafStatus.status})`);
+  assert.match(noLeafStatus.stderr, /without a recognized status/);
 });

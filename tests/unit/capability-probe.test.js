@@ -227,6 +227,15 @@ test('T5 layer 3: verified compatible anchors (2.3.0 & 2.4.2) emit no advisory; 
     assert.doesNotMatch(okMatrix.stdout, /版本软提示:/, `verified anchor ${verified} should not emit version advisory`);
   }
 
+  // 2.4.0 / 2.4.1 are NOT verified: they must stay a soft advisory rather than
+  // being silently accepted as "same 2.4.x family" (review P3).
+  for (const unverified of ['2.4.0', '2.4.1']) {
+    const unverifiedBin = makeFakeCli({ version: unverified });
+    const unverifiedMatrix = runModule(['matrix', '--scope', 'doctor', '--loopx-bin', unverifiedBin]);
+    assert.strictEqual(unverifiedMatrix.status, 0);
+    assert.match(unverifiedMatrix.stdout, new RegExp(`版本软提示: loopx ${unverified.replace(/\./g, '\\.')}`));
+  }
+
   const bin = makeFakeCli({ version: '2.9.0' });
   const r = runModule(['require', '--scope', 'todo', '--loopx-bin', bin]);
   assert.strictEqual(r.status, 0);
