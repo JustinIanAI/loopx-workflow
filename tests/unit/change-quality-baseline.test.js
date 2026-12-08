@@ -1,4 +1,5 @@
 'use strict';
+const { readFlowSource } = require('./helpers/flow-source');
 /**
  * Feature: change-quality-baseline — GitHub Issue #13 回归测试
  *
@@ -236,7 +237,7 @@ exit 0
   });
 
   test('check/doctor 与 ingest 的源码均包含 --base-ref 与资格诊断接线', () => {
-    const flow = fs.readFileSync(LOOPX_FLOW, 'utf8');
+    const flow = readFlowSource(LOOPX_FLOW);
     assert.match(flow, /resolve_change_quality_base_ref\(\)/, '应集中解析远程默认基线');
     assert.match(flow, /--base-ref/, 'check 必须向 loopx 传递 --base-ref');
     assert.match(flow, /configure-goal --goal-id .*--change-quality-enabled --execute/, '诊断卡必须含带 --execute 的启用命令');

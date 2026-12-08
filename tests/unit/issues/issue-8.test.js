@@ -1,4 +1,5 @@
 'use strict';
+const { readFlowSource } = require('../helpers/flow-source');
 /**
  * Issue #8 + Temp Artifact / Path Mapping Remediation 回归守卫：
  *
@@ -169,11 +170,11 @@ test('3. 生产 temp 分配器并行生成唯一路径且互不覆写', async ()
 });
 
 test('4. loopx-flow init 创建项目本地沙箱，PR 正文不再回退系统 /tmp', () => {
-  const script = fs.readFileSync(LOOPX_FLOW, 'utf8');
+  const script = readFlowSource(LOOPX_FLOW);
   const pathsSh = fs.readFileSync(PATHS_SH, 'utf8');
 
   const initStart = script.indexOf('cmd_init()');
-  const initEnd = script.indexOf('sync_global_required()');
+  const initEnd = script.indexOf('\n}', initStart);
   assert.ok(initStart >= 0 && initEnd > initStart, '应能在 bin/loopx-flow 中定位 cmd_init()');
   const initSection = script.slice(initStart, initEnd);
   assert.match(initSection, /\.loopx\/tmp/, 'loopx-flow init 必须创建 .loopx/tmp/');

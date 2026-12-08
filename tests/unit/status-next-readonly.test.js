@@ -1,4 +1,5 @@
 'use strict';
+const { readFlowSource } = require('./helpers/flow-source');
 /**
  * status-next-readonly：`status --next` 纯只读多权威聚合投影。
  *
@@ -546,7 +547,7 @@ test('R-4c4aa49-F1: 运行窗口内其他进程的 .loopx/tmp 沙箱不被删除
 });
 
 test('AC-S2-4: cmd_status_next 不重写 SHA/user_gate 解析，Gate1 复用 cmd_gate', () => {
-  const src = fs.readFileSync(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'), 'utf8');
+  const src = readFlowSource(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'));
   const start = src.indexOf('cmd_status_next() {');
   const end = src.indexOf('\n# Issue 正文的 impact 分级', start);
   assert.ok(start > 0 && end > start, '应能定位 cmd_status_next 函数体');
@@ -596,7 +597,7 @@ test('R-5462e22-F2: PR 字段类型不符（isDraft 非布尔/headRefOid 非法�
 });
 
 test('R-5462e22-F5: cmd_status_next 不重算 SHA256，展示哈希复用 contract_sha_for', () => {
-  const src = fs.readFileSync(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'), 'utf8');
+  const src = readFlowSource(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'));
   const start = src.indexOf('cmd_status_next() {');
   const end = src.indexOf('\n# Issue 正文的 impact 分级', start);
   assert.ok(start > 0 && end > start);

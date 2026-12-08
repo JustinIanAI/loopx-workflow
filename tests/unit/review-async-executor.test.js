@@ -1,4 +1,5 @@
 'use strict';
+const { readFlowSource } = require('./helpers/flow-source');
 /**
  * Feature: ADR-0017 Stage 1 — 审查管线异步执行器。
  *
@@ -209,7 +210,7 @@ esac
   });
 
   test('AC2.3/AC4.5 源码断言：detached+stdio+unref，mktemp 模板以 X 结尾', () => {
-    const src = fs.readFileSync(BIN, 'utf8');
+    const src = readFlowSource(BIN);
     const jobSrc = fs.readFileSync(JOB_SRC, 'utf8');
     const spawnBlock = jobSrc.slice(jobSrc.indexOf('function spawnDetached'));
     assert.match(spawnBlock, /detached: true/);
@@ -292,7 +293,7 @@ esac
   });
 
   test('复审 #1：--resume 不追加 --force-recheck（不得重跑阶段 1）', () => {
-    const src = fs.readFileSync(BIN, 'utf8');
+    const src = readFlowSource(BIN);
     const startIdx = src.indexOf('review-job-resume-check');
     assert.ok(startIdx >= 0, '应能定位 review-job-resume-check');
     const resumeBlock = src.slice(startIdx, src.indexOf('echo -e "${GREEN}[✓] 续跑已排队', startIdx));
@@ -427,7 +428,7 @@ describe('ADR-0028 review jobs: --status / --help / env 继承', () => {
   });
 
   test('复审 #3 P2：降载三件套 export 必须在作业分支之前（worker 需继承）', () => {
-    const src = fs.readFileSync(BIN, 'utf8');
+    const src = readFlowSource(BIN);
     const exportIdx = src.indexOf('export REVIEW_UPSERT_PUBLISH');
     const jobBranchIdx = src.indexOf('if [[ "$async_mode" == "true" || "$resume_mode" == "true" ]]');
     assert.ok(exportIdx > 0 && jobBranchIdx > 0);

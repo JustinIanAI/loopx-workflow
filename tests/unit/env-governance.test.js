@@ -1,4 +1,5 @@
 'use strict';
+const { readFlowSource } = require('./helpers/flow-source');
 /**
  * Feature: env-governance — 环境治理回归测试
  *
@@ -114,7 +115,7 @@ describe('运行时工件隔离（INV-ENV-3）', () => {
 });
 
 describe('doctor 控制面与 API 预算检查契约（REQ-ENV-1/2）', () => {
-  const script = fs.readFileSync(LOOPX_FLOW, 'utf8');
+  const script = readFlowSource(LOOPX_FLOW);
   const doctorSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/doctor.js'), 'utf8');
 
   test('doctor 调用 cmd_doctor_control_plane 且包含四类控制面检查', () => {

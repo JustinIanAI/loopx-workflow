@@ -145,31 +145,45 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
       batches.push({ args: ['--test-concurrency=1', ...extraArgs, ...reporterArgs, ...serialFiles] });
     }
     if (parallelFiles.length > 0) {
-      const jobs = process.env.LOOPX_TEST_CONCURRENCY || String(Math.min(10, Math.max(4, os.cpus().length)));
+      // Longest-processing-time-first heuristic (by file size descending) so large suites
+      // start at t=0 and do not create tail stragglers under --test-concurrency.
+      parallelFiles.sort((a, b) => fs.statSync(b).size - fs.statSync(a).size);
+      const jobs = process.env.LOOPX_TEST_CONCURRENCY || String(Math.min(12, Math.max(6, os.cpus().length)));
       batches.push({ args: [`--test-concurrency=${jobs}`, ...extraArgs, ...reporterArgs, ...parallelFiles] });
     }
   }
 
   let finalStatus = 0;
-  for (const batch of batches) {
-    const result = spawnSync(process.execPath, ['--test', ...batch.args], {
-      stdio: options.stdio || 'inherit',
-      cwd: options.cwd,
-      env: options.env,
-    });
-    if (result.error) {
-      stderr.write(`run-unit-tests: failed to spawn node --test: ${result.error.message}\n`);
-      finalStatus = 1;
-      break;
+  const repoRoot = path.resolve(rootDir, '../..');
+  const tmpBase = process.env.LOOPX_TMP_DIR || path.join(repoRoot, '.loopx', 'tmp');
+  const sharedCapCache = path.join(tmpBase, `loopx-unit-cap-cache-${process.pid}.json`);
+  const baseEnv = options.env || process.env;
+  const batchEnv = baseEnv.LOOPX_CAPABILITY_CACHE
+    ? baseEnv
+    : { ...baseEnv, LOOPX_CAPABILITY_CACHE: sharedCapCache, LOOPX_CAPABILITY_CACHE_BY_CONTENT: '1' };
+  try {
+    for (const batch of batches) {
+      const result = spawnSync(process.execPath, ['--test', ...batch.args], {
+        stdio: options.stdio || 'inherit',
+        cwd: options.cwd,
+        env: batchEnv,
+      });
+      if (result.error) {
+        stderr.write(`run-unit-tests: failed to spawn node --test: ${result.error.message}\n`);
+        finalStatus = 1;
+        break;
+      }
+      if (result.status === null) {
+        stderr.write(`run-unit-tests: node --test terminated by signal ${result.signal || 'unknown'}\n`);
+        finalStatus = 1;
+        break;
+      }
+      if (result.status !== 0) {
+        finalStatus = result.status;
+      }
     }
-    if (result.status === null) {
-      stderr.write(`run-unit-tests: node --test terminated by signal ${result.signal || 'unknown'}\n`);
-      finalStatus = 1;
-      break;
-    }
-    if (result.status !== 0) {
-      finalStatus = result.status;
-    }
+  } finally {
+    try { fs.rmSync(sharedCapCache, { force: true }); } catch (_) {}
   }
 
   let guardError = null;

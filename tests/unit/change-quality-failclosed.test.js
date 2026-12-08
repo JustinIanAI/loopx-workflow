@@ -1,3 +1,4 @@
+const { readFlowSource } = require('./helpers/flow-source');
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -107,7 +108,7 @@ test('2. Diff SHA256 Binding: 05-evidence.md must contain exact diff fingerprint
 
 test('3. LoopX-Flow Check Fail-Closed: loopx-flow check must propagate non-zero exit codes', () => {
   // Read bin/loopx-flow to ensure no '|| true' exists on change-quality verify
-  const flowScript = fs.readFileSync(LOOPX_FLOW, 'utf8');
+  const flowScript = readFlowSource(LOOPX_FLOW);
   assert.strictEqual(
     flowScript.includes('loopx change-quality verify --goal-id "${feature}-goal" --repo-path . || true'),
     false,
@@ -116,7 +117,7 @@ test('3. LoopX-Flow Check Fail-Closed: loopx-flow check must propagate non-zero 
 });
 
 test('#70 change-quality verify keeps stderr out of the --format json payload', () => {
-  const flow = fs.readFileSync(LOOPX_FLOW, 'utf8');
+  const flow = readFlowSource(LOOPX_FLOW);
   const line = flow.split('\n').find(l => l.includes('read_loopx_json change-quality.verify'));
   assert.ok(line, 'change-quality verify invocation must go through the unified JSON wrapper');
   assert.ok(!line.includes('2>&1'), 'stderr must not be merged into JSON stdout');

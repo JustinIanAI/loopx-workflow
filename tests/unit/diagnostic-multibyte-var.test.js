@@ -1,3 +1,4 @@
+const { readFlowSource } = require('./helpers/flow-source');
 const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -7,7 +8,7 @@ const { spawnSync } = require('node:child_process');
 const ROOT = path.resolve(__dirname, '../..');
 
 test('Issue #160: bin/loopx-flow has no unbraced $var followed by non-ASCII chars and bash -uc prints diagnostic', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'bin/loopx-flow'), 'utf8');
+  const src = readFlowSource(path.join(ROOT, 'bin/loopx-flow'));
   const bad = [];
   src.split('\n').forEach((line, idx) => {
     const m = line.match(/\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/g);
