@@ -9,6 +9,8 @@ const {
 
 test('conductor G5 (200h+ recovery): rejects spoofed NOT PASSING evidence, detects expired leases & SHA drift', () => {
   assert.strictEqual(hasValidEvidenceContent('Status: NOT PASSING'), false);
+  assert.strictEqual(hasValidEvidenceContent('Status: NO PASS'), false);
+  assert.strictEqual(hasValidEvidenceContent('DO NOT PASS'), false);
   assert.strictEqual(hasValidEvidenceContent('| test | PENDING_EXECUTION |'), false);
   assert.strictEqual(hasValidEvidenceContent('| test | FAILED |'), false);
   assert.strictEqual(hasValidEvidenceContent('| test | PASS |'), true);
