@@ -33,3 +33,4 @@
 ## 不做什么
 
 - 不另建平行于 LoopX 的状态控制面；`workflow-conductor` 仅消费 `loopx-flow status --next --json` 只读投影。
+- **零上游跨仓依赖**：不要求修改上游 `loopx` 仓库（`pr-review`、`todo claim`、`user_gate` 均为通用控制面原语）。孤儿分支阻断（V1）、GitHub 评论签名/围栏剥离/大小写归一（V2–V4）与长程租约漂移检测（G5）全部留在 `loopx-workflow` 应用编排层通过参数兼容与机械守卫闭环；后续如需透传 `loopx 2.4.2` `--ttl-seconds` 等参数，仅在本仓增量接入配置与 CLI 透传即可。
