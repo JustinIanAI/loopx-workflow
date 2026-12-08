@@ -2545,7 +2545,7 @@ review_emit_summary() {
             return 1
         fi
         verify_ok="$(printf '%s' "$verify_out" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).ok))}catch(_){process.stdout.write("false")}})' 2>/dev/null || echo false)"
-        [[ "$verify_ok" == "true" ]] || { echo -e "${RED}[-] [FAIL-CLOSED] 严格收据未通过（ok=${verify_ok:-false}, goal=$gid）。${NC}" >&2; return 1; }
+        [[ "$verify_ok" == "true" ]] || { echo -e "${RED}[-] [FAIL-CLOSED] 严格收据未通过（ok=${verify_ok:-false}, goal=${gid}）。${NC}" >&2; return 1; }
         printf 'head=%s\nchange-quality verify ok=true (goal=%s)\n' "$head" "$gid" > "$tmp_evidence"
     fi
     if [[ -n "$evidence_file" ]]; then
@@ -4072,7 +4072,7 @@ ${upd_topic}"
             printf '%s\n' "$old_files" | review_governance_lib candidate --files - > "$WF_RUN_DIR/supersede-candidate.json"
             old_topic="$(review_governance_lib topic-marker --candidate "$WF_RUN_DIR/supersede-candidate.json")"
             if ! printf '%s\n\n%s\n' "$old_body" "$old_topic" | gh pr edit "$old_pr" --body-file - >/dev/null; then
-                echo -e "${RED}[-] [FAIL-CLOSED] 无法把 loopx-topic 写入旧 PR body，未关闭 PR #$old_pr。${NC}" >&2
+                echo -e "${RED}[-] [FAIL-CLOSED] 无法把 loopx-topic 写入旧 PR body，未关闭 PR #${old_pr}。${NC}" >&2
                 exit 1
             fi
             printf '本 PR 由后续交付取代：%s\n\n<!-- loopx-superseded-by -->\n' "$reason" \
@@ -7218,7 +7218,7 @@ todo_done_scope_guard() {
         missing_role="$(todo_scope_info "$goal_id" "$todo_id" 2>/dev/null | cut -d'|' -f1 || true)"
         if [[ "$missing_role" == "agent" ]]; then
             echo -e "${RED}[-] [FAIL-CLOSED] agent Todo $todo_id 缺少 claim 凭证（无 baseline_head），无法核验单任务增量。${NC}" >&2
-            echo -e "🛠️ 修复指令: 先 loopx-flow todo claim $todo_id --goal-id $goal_id（幂等）记录基线，再 done。${NC}" >&2
+            echo -e "🛠️ 修复指令: 先 loopx-flow todo claim $todo_id --goal-id ${goal_id}（幂等）记录基线，再 done。${NC}" >&2
             return 1
         fi
         return 0
@@ -7226,7 +7226,7 @@ todo_done_scope_guard() {
     baseline="$(CACHE="$cache_path" node -e 'try{const d=JSON.parse(require("fs").readFileSync(process.env.CACHE,"utf8"));process.stdout.write(String(d.baseline_head||""))}catch(_){}')"
     if [[ -z "$baseline" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] claim 凭证缺少 baseline_head，无法核验单任务增量。${NC}" >&2
-        echo -e "🛠️ 修复指令: 重跑 loopx-flow todo claim $todo_id --goal-id $goal_id（幂等）记录基线后再 done。${NC}" >&2
+        echo -e "🛠️ 修复指令: 重跑 loopx-flow todo claim $todo_id --goal-id ${goal_id}（幂等）记录基线后再 done。${NC}" >&2
         return 1
     fi
     local scope_info role

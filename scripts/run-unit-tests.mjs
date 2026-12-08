@@ -55,16 +55,29 @@ export function discoverUnitTests(rootDir) {
 }
 
 export function parseRunnerArgs(argv, fallbackRoot = defaultUnitRoot()) {
-  const extraArgs = argv.slice();
+  const extraArgs = [];
+  const explicitFiles = [];
   let rootDir = fallbackRoot;
-  if (extraArgs.length > 0 && !extraArgs[0].startsWith('-')) {
-    const candidate = path.resolve(extraArgs[0]);
-    if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
-      rootDir = candidate;
-      extraArgs.shift();
+  let rootSet = false;
+  for (const arg of argv) {
+    if (!arg.startsWith('-')) {
+      const candidate = path.resolve(arg);
+      if (fs.existsSync(candidate)) {
+        const stat = fs.statSync(candidate);
+        if (stat.isFile()) {
+          explicitFiles.push(candidate);
+          continue;
+        }
+        if (stat.isDirectory() && !rootSet && explicitFiles.length === 0) {
+          rootDir = candidate;
+          rootSet = true;
+          continue;
+        }
+      }
     }
+    extraArgs.push(arg);
   }
-  return { rootDir, extraArgs };
+  return { rootDir, extraArgs, explicitFiles };
 }
 
 // `node --test` picks its default reporter by Node major version, and the
@@ -80,7 +93,8 @@ export function resolveTestReporterArgs(extraArgs = []) {
 }
 
 export function runUnitTests(rootDir, extraArgs = [], options = {}) {
-  const files = discoverUnitTests(rootDir);
+  const explicitFiles = Array.isArray(options.explicitFiles) ? options.explicitFiles : [];
+  const files = explicitFiles.length > 0 ? explicitFiles : discoverUnitTests(rootDir);
   const stderr = options.stderr || process.stderr;
   if (files.length === 0) {
     stderr.write(
@@ -136,7 +150,7 @@ function isDirectExecution() {
 }
 
 if (isDirectExecution()) {
-  const { rootDir, extraArgs } = parseRunnerArgs(process.argv.slice(2));
-  const code = runUnitTests(rootDir, extraArgs);
+  const { rootDir, extraArgs, explicitFiles } = parseRunnerArgs(process.argv.slice(2));
+  const code = runUnitTests(rootDir, extraArgs, { explicitFiles });
   process.exit(code);
 }

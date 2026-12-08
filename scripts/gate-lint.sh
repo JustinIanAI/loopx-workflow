@@ -143,6 +143,11 @@ function checkFile(abs) {
       && rel !== 'scripts/git-hooks/pre-commit' && rel !== 'scripts/gate-lint.sh') {
       violations.push(where + ' 禁止宿主机绝对路径字面量');
     }
+    if ((rel === 'bin/loopx-flow' || (rel.startsWith('scripts/') && rel.endsWith('.sh')))
+      && rel !== 'scripts/gate-lint.sh'
+      && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/.test(line)) {
+      violations.push(where + ' $var 紧邻非 ASCII 字符在 bash set -u 下会触发 unbound variable，请改用 ${var}');
+    }
   });
 }
 
