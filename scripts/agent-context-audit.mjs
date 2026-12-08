@@ -13,7 +13,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const AGENTS_BUDGET = 1200;
+const AGENTS_BUDGET = 600;
+const COLD_START_BUDGET = 2500;
 const SKILL_DESCRIPTION_BUDGET = 320;
 
 function git(args) {
@@ -83,10 +84,51 @@ function activeDocs(files) {
     rel === 'AGENTS.md'
     || rel === 'README.md'
     || rel === 'docs/QUICKSTART.md'
-    || rel.startsWith('docs/agents/')
     || (rel.startsWith('skills/') && !rel.includes('/upstream/'))
     || rel.startsWith('.github/')
   ));
+}
+
+function classifyStatement(rel, line) {
+  const s = line.trim();
+  if (/mattpocock|wayfinder|\/triage|run-ocr-audit\.sh/i.test(s)) return 'Bucket 1 (Duplicate/External)';
+  if (/\b(?:gate-lint|arch-guard|agent-context-audit|tsconfig|npm run|prove:freshness|createHermeticRepo|LOOPX_TMP_DIR|os\.tmpdir|check-result|change-quality|todo claim|todo plan|approve contract|status --next)\b/.test(s)) {
+    return 'Bucket 2 (Mechanically Enforceable)';
+  }
+  if (/^(?:[0-9]+\.|[-*])\s+/.test(s) && NORMATIVE.test(s)) {
+    return rel.startsWith('docs/prd/') || rel.startsWith('docs/design/')
+      ? 'Bucket 2 (Mechanically Enforceable)'
+      : 'Bucket 3 (Irreducible Judgment)';
+  }
+  return 'Bucket 3 (Irreducible Judgment)';
+}
+
+function statementAudit(files) {
+  const target = files.filter((rel) => rel.endsWith('.md') && (
+    rel === 'AGENTS.md'
+    || /^skills\/[^/]+\/SKILL\.md$/.test(rel)
+    || rel === 'skills/README.md'
+    || rel.startsWith('.github/')
+    || rel.startsWith('docs/prd/')
+    || rel.startsWith('docs/design/')
+  ));
+  const items = [];
+  for (const rel of target) {
+    const body = stripFences(read(rel).replace(/^---\n[\s\S]*?\n---\n?/, ''));
+    const lines = body.split('\n');
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i].trim();
+      if (!line || /^#+\s/.test(line) || /^\|[-\s|:]+\|$/.test(line) || /^<!--/.test(line)) continue;
+      if (!/^(?:[0-9]+\.|[-*])\s+/.test(line) && !NORMATIVE.test(line)) continue;
+      items.push({
+        file: rel,
+        line: i + 1,
+        bucket: classifyStatement(rel, line),
+        text: line.slice(0, 140),
+      });
+    }
+  }
+  return items;
 }
 
 function stripFences(text) {
@@ -230,6 +272,7 @@ function check(files) {
     errors.push(`AGENTS.md is ${agentsBytes} bytes (budget ${AGENTS_BUDGET}); move detail to docs/ or code`);
   }
 
+  let maxSkillBytes = 0;
   const dirs = skillDirs();
   const readme = read('skills/README.md');
   for (const dir of dirs) {
@@ -238,7 +281,9 @@ function check(files) {
       errors.push(`skills/${dir}: missing SKILL.md`);
       continue;
     }
-    const fm = frontmatter(read(rel));
+    const skillText = read(rel);
+    maxSkillBytes = Math.max(maxSkillBytes, Buffer.byteLength(skillText, 'utf8'));
+    const fm = frontmatter(skillText);
     if (!fm || !fm.name || !fm.description) {
       errors.push(`${rel}: missing name/description frontmatter`);
       continue;
@@ -254,6 +299,9 @@ function check(files) {
     if (/\$(?:ARGUMENTS|PRODUCT|FEATURE)\b/.test(body)) {
       errors.push(`${rel}: unreplaced host placeholder ($ARGUMENTS/$PRODUCT/$FEATURE)`);
     }
+  }
+  if (agentsBytes + maxSkillBytes > COLD_START_BUDGET) {
+    errors.push(`cold-start budget exceeded: AGENTS.md (${agentsBytes}) + max SKILL.md (${maxSkillBytes}) > ${COLD_START_BUDGET}`);
   }
   for (const m of readme.matchAll(/^\|\s*\*{0,2}`([a-z][a-z-]+)`\*{0,2}\s*\|/gm)) {
     if (!dirs.includes(m[1])) errors.push(`skills/README.md: lists missing skill ${m[1]}`);
@@ -283,17 +331,26 @@ function inventory(files) {
   return files.filter((f) => f.endsWith('.md')).map(stats).sort((a, b) => b.bytes - a.bytes);
 }
 
-function renderMarkdown(rows) {
+function renderMarkdown(rows, statements) {
   const groups = new Map();
   for (const row of rows) {
     if (!groups.has(row.category)) groups.set(row.category, []);
     groups.get(row.category).push(row);
+  }
+  const bucketCounts = new Map();
+  for (const st of statements) {
+    bucketCounts.set(st.bucket, (bucketCounts.get(st.bucket) || 0) + 1);
   }
   const out = ['# Agent-facing text inventory', '',
     `Total: ${rows.length} tracked Markdown files, ${rows.reduce((n, r) => n + r.bytes, 0)} bytes.`, '',
     '| category | files | bytes | auto-loaded |', '|---|---:|---:|---|'];
   for (const [group, items] of [...groups.entries()].sort()) {
     out.push(`| ${group} | ${items.length} | ${items.reduce((n, r) => n + r.bytes, 0)} | ${items.filter((r) => r.load_mode === 'auto').length} |`);
+  }
+  out.push('', '## Statement-Level 3-Bucket Summary (Layer 1 & Layer 2)', '',
+    '| Bucket | Statements |', '|---|---:|');
+  for (const [b, c] of [...bucketCounts.entries()].sort()) {
+    out.push(`| ${b} | ${c} |`);
   }
   out.push('', '| file | bytes | lines | normative lines | load mode |', '|---|---:|---:|---:|---|');
   for (const row of rows) {
@@ -304,6 +361,7 @@ function renderMarkdown(rows) {
 
 const files = tracked();
 const rows = inventory(files);
+const statements = statementAudit(files);
 const errors = check(files);
 
 if (process.argv.includes('--check')) {
@@ -311,9 +369,9 @@ if (process.argv.includes('--check')) {
     process.stderr.write(errors.map((e) => `[agent-context] ${e}`).join('\n') + '\n');
     process.exit(1);
   }
-  process.stdout.write(`agent-context: ${rows.length} Markdown files, ${rows.reduce((n, r) => n + r.bytes, 0)} bytes, no drift\n`);
+  process.stdout.write(`agent-context: ${rows.length} Markdown files, ${rows.reduce((n, r) => n + r.bytes, 0)} bytes, ${statements.length} audited statements, no drift\n`);
 } else if (process.argv.includes('--json')) {
-  process.stdout.write(JSON.stringify({ errors, files: rows }, null, 2) + '\n');
+  process.stdout.write(JSON.stringify({ errors, files: rows, statements }, null, 2) + '\n');
 } else {
-  process.stdout.write(renderMarkdown(rows) + '\n');
+  process.stdout.write(renderMarkdown(rows, statements) + '\n');
 }

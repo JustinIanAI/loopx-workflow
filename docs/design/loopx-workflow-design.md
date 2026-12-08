@@ -43,7 +43,7 @@ flowchart LR
   loopx == route_lease_receipt_lock ==> flow
 ```
 
-编排器是 `bin/loopx-flow`（bash），Conductor 以 Skill + Agent 指令 + 少量确定性脚本实现；Conductor 只读回状态、计算下一步、路由领域 Skill、校验产物并在 Gate 停，不拥有权威状态。编排器解析项目 registry：linked worktree 通过 `git-common-dir` 绑定主 checkout 的 `<main>/.loopx/registry.json`（[ADR-0027](../adr/0027-canonical-project-registry-for-linked-worktrees.md)）；单独 checkout 存在本地 `.loopx/registry.json` 时直接使用；非 linked worktree 本地缺失时向 LoopX 探询其运行时 registry（`loopx --format json status` 的 `registry` 字段）再传 `--registry`，探询失败保持 fail-closed（[ADR-0024](../adr/0024-resolve-runtime-registry-from-loopx.md)）。Goal 创建绑定 canonical 项目根，worktree 不生成第二份 registry。事实来源分三类：Git（规格/决策）、LoopX（执行控制）、GitHub/CI（交付/审批）。`review` 与 PR 正文调用 `skills/code-review/scripts/authentic-review.js`。`respond` 调用 `skills/code-review/scripts/respond-report.js`。质量收据适配在 `skills/code-review/scripts/ingest-to-loopx-quality.js`。
+编排器以 `bin/loopx-flow` 为薄入口，逻辑下沉至带类型的 `lib/{cli,workflows,domain,adapters,infra}/*` 分层模块（零 I/O 纯领域层与单向依赖由 `scripts/arch-guard.js` 在 `npm run lint` 强制；内联 Node 守卫清零）；原生技能拓扑遵循 [ADR-0032](../adr/0032-empirical-context-governance-and-skill-topology.md) 收敛为 7 个原生技能（`workflow-conductor`、`spec-capsule`、`tdd-anti-entropy`、`systematic-debugging`、`verification-harness`、`code-review`、`open-code-review`），由 `scripts/agent-context-audit.mjs --check` 强制零漂移。Conductor 只读回状态、计算下一步、路由领域 Skill、校验产物并在 Gate 停，不拥有权威状态。编排器解析项目 registry：linked worktree 通过 `git-common-dir` 绑定主 checkout 的 `<main>/.loopx/registry.json`（[ADR-0027](../adr/0027-canonical-project-registry-for-linked-worktrees.md)）；单独 checkout 存在本地 `.loopx/registry.json` 时直接使用；非 linked worktree 本地缺失时向 LoopX 探询其运行时 registry（`loopx --format json status` 的 `registry` 字段）再传 `--registry`，探询失败保持 fail-closed（[ADR-0024](../adr/0024-resolve-runtime-registry-from-loopx.md)）。Goal 创建绑定 canonical 项目根，worktree 不生成第二份 registry。事实来源分三类：Git（规格/决策）、LoopX（执行控制）、GitHub/CI（交付/审批）。`review` 与 PR 正文底层由 `lib/pr/body-generator.js` 与 `lib/workflows/authentic-review.js` 驱动，`respond` 与质量收据适配由 `lib/workflows/{respond,quality-ingest}.js` 驱动，技能目录仅保留轻量渐进式入口脚本。
 
 ## 3. 命令与需求
 
@@ -68,7 +68,7 @@ flowchart LR
 | `merge <pr> [feature]` | `cmd_merge` | `REQ-CHECKPOINT-2`、`REQ-CHECKPOINT-3`、`REQ-GATE2-MODE-1`、`REQ-CI-PROTECTION-1`、`REQ-GOAL-1`、`REQ-CAPSULE-1` | 见第 6 节；按 Mode A/B 校验审批与 readiness；已 MERGED 可重跑补步骤，任何未完成步骤非 0 |
 | `context <feature>` | `cmd_context` | 审阅入口 | 打印 `00-INDEX.md` |
 | `status` | `cmd_status` | 观察 | 只读；`loopx` 不可用时的退出码保持现状，不纳入失败即停 |
-| `status --next [feature] [--format text/json]` | `cmd_status_next` | `REQ-STATUS-NEXT-1` | 只读多权威聚合投影 + 下一步建议，不写状态；`--format json` 输出 `loopx_flow_status_next_v1` 七段结构；依赖本机 `loopx` 与 `gh`（缺失、未认证或离线时以非 `0` 的 `NOT_VERIFIED` 退出，不再恒 `0`；仅需文本建议的离线消费者应容忍该退出码）；不是 resume |
+| `status --next [feature] [--format text/json]` | `cmd_status_next` | `REQ-STATUS-NEXT-1`、`REQ-CONDUCTOR-1` | 只读多权威聚合投影 + 下一步建议，不写状态；`--format json` 输出 `loopx_flow_status_next_v1`（含 `recommendation.skill`、`gate_requirements` 与 `drift_alarms[]` 200h+ 漂移恢复）；依赖本机 `loopx` 与 `gh`（缺失、未认证或离线时以非 `0` 的 `NOT_VERIFIED` 退出，不再恒 `0`）；不是 resume |
 | `release-approve <pr>` | `cmd_release_approve` | `REQ-GATE2-MODE-1` | Mode B 专用；默认校验 `accepted_by` 的 GitHub `gate=2` 评论（`--prepare` 打印模板，`--interactive` 走 TTY 并写评论）；`--yes` 非 0 |
 | `archive <feature>` | `cmd_archive` | 手动归档 | 有目录则移动；合入由 `merge` 移动；重复移动前判重 |
 ### 3.1 L0 命令契约与能力矩阵
@@ -121,9 +121,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 
 **`goal.acceptance` 全局启用边界（有意设计，非缺陷）**：在 `loopx-workflow.config.json` 设 `merge_goal_acceptance.enabled=true` 后，`merge` 对无法解析目标 Goal 的 PR（`--goal-id` 缺失且无法从 PR 推导）一律 Fail-Closed 阻断并输出 `blocking_reasons: goal-acceptance enabled but goal_id unresolved`；R0/纯文档 PR 同样被阻断，必须显式 `--no-goal-acceptance` 才能放行。这是有意的 fail-closed 设计，不做 R0 自动豁免。
 
-> **目标态演进指针（[ADR-0030](../adr/0030-feature-object-model-and-multi-pr-delivery.md) Proposed，待 M1–M5 落地）**：
-> - **M2 命令与探针演进**：计划退役 `todo sync` 并将 `check` 写范围重锚至 `Contract Allowed Write Scope` + `PR Declared Slice Scope`；新增只读 `todo plan`（探测 `loopx todo plan --help`），`goal-acceptance verify --execute` 主战场迁至 `close <feature>`；多 PR 快照契约校验 `loopx_pr_program_snapshot_v0`（不探不存在的 `loopx pr-program` 子命令）。
-> - **M4 终验收口命令**：新增 L0 命令 `close <feature>` 承载 Feature Final Acceptance 8 项核验、汇总 `05-evidence.md` 与 Goal `stop/retire/sync` + 归档。
+| `close <feature>` | `cmd_close` | `REQ-FEATURE-FINAL-ACCEPTANCE-1`、`REQ-GOAL-1`、`REQ-CAPSULE-1` | ADR-0030 M4 终验收口：核验 PR Program 完整度、必需 PR 全 `MERGED`、全 AC 满足与 `goal-acceptance verify --execute` 后汇总 `05-evidence.md` 并停机/退役/归档 |
 
 `feature` 在分支成功后创建尚不存在的胶囊文件，并注册 Goal。它不代替阶段 1–4 的正文；契约审批与 `gate verify contract` 会按 `REQ-TRACE-2` 检查契约是否引用至少一条 REQ/ADR。
 
@@ -214,7 +212,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 | 2 需求切片 | `02-prd.md` 列出 `REQ-*` 或 ADR | 若行为超出 PRD，先改 PRD |
 | 3 故事 | `03-stories.md` | 按独立可验证的业务结果与边界拆分（不设 diff 行数上限，禁止为减小行数切碎代码；增量 PR 须声明剩余 gap、下一 owner 与独立可测性） |
 | 4 规格包与断点 1 | `04-contract.md`（签名/不变量 + AC 矩阵/Scope/Verification Plan/依赖顺序 + Story 执行表）；`00-INDEX.md` 规格包视图 | `approve contract`（Specification Authorization） |
-| 5 实现 | 代码与测试 | `todo sync` 注入 Story 执行表 → `todo claim` 后再改；红灯测试先写 |
+| 5 实现 | 代码与测试 | `todo plan` 只读检查点 → 原生 `todo add` / `todo claim` 后再改；红灯测试先写 |
 | 6 门禁 | `05-evidence.md` | `check` |
 | 7 预集成与 PR | GitHub PR | `integrate`，`pr ready`，`review` |
 | 8 断点 2 | 归档目录与已停机的 Goal | Mode A：GitHub 非作者 Approve；Mode B：`release-approve`；之后 `merge` |
@@ -242,7 +240,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 8. 读最新 `user_gate` 授权记录：`decision-scope == other:goal:<当前 SHA>`、`decision_outcome=approve`、未被 supersede。
 9. 解析其 `--evidence` 固定串：`authorization_mode` 与 `loopx-workflow.config.json` 一致；`contract_sha` == 当前 SHA；`single_owner` 要求 `principal == 配置 accepted_by` 且 `risk_acceptance == accepted_by@accepted_at`；`independent` 要求 `principal` 等于 ADR-0012 `gate=1` 评论的 approver（评论在 `approve` 时核验）。缺键/值不一致非 0。`spec_commit` 只作追溯，不参与比对。
 
-`gate verify decisions` 只做文本标记检查，不计算指纹。状态行统一取 frontmatter `status:`、列表项 `- **Status**:`、`- **方案状态**：`、`- **状态**：` 或 `- **决策状态**：` 五种载体（大小写无关；后两者是 ADR 的通用写法，胶囊沿用）；判定规则（ADR-0025）：状态值必须落在白名单 `PROPOSED`/`DRAFT`/`APPROVED`/`待评审`/`草案`/`提议`/`已批准`/`进行中` 的整值内（英文可带括注、中文不允许括注），任一状态行不在白名单（含 `REJECTED`/`DEFERRED`/`SUPERSEDED`/`DECLINED` 与中文 `已否决`/`挂起`/`驳回`）即 `GATE FAIL`（否决优先，未知状态 Fail-Closed）；`APPROVED` 判定作用在归一化状态值的**整值**上（`approved` / `approved by [human]` + 可选括注），整行子串匹配不成立：`DISAPPROVED`、`APPROVED FOR REVIEW`、`PROPOSED (previously APPROVED)`、`APPROVED (pending legal)`、`APPROVED (superseded)`、`APPROVED (needs revision)` 都不算批准；同一文件解析出的所有状态值必须一致为批准（`APPROVED` 与 `PROPOSED` 并存判非批准），`PROPOSED`/`DRAFT` 的括注命中**明确否决**词（`PROPOSED (rejected)`、`DRAFT (已否决)`）按否决 fail-closed；`pending`/`待`/`needs revision` 这类「等待批准」括注（脚手架默认 `DRAFT (Pending Human Approval)`）不算否决，否决词集与批准保留词集分开维护。未解析的状态样式行（表格/标题/加号载体）与已识别行并存时同样 fail-closed。落款写入覆盖同一载体集合：命中任一载体即整行改写为新落款，frontmatter 胶囊在块内替换/新增 `status:`（首行必须是 `---`）。`approve contract` 的前置同一口径：决策文件存在、除标题/分隔线外有正文、且未被否决；`APPROVED BY HUMAN` 落款由本命令在人工授权通过后写入，不作前置。
+`gate verify decisions` 只做文本标记检查，不计算指纹。状态载体识别、白名单（`PROPOSED`/`DRAFT`/`APPROVED`/中文等价态）、否决优先、混合载体阻断与落款改写逻辑均唯一收敛在 `lib/domain/decisions.js`（由 `tests/unit/` 覆盖，此处不复述正则细则）。`approve contract` 要求 `01-decisions.md` 存在、有有效正文且未被否决；`APPROVED BY HUMAN` 落款由命令在人工授权通过后回写，不作前置（ADR-0025）。
 
 `hard-guard` 胶囊里写过的 `docs/decisions/<feature>-decisions.md` 和 `.feat/specs/<feature>/tasks.md` 不是当前路径。不要按那份历史 PRD 恢复这两处。
 
@@ -262,7 +260,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 
 squash 不可回滚，merge 只做前向补偿；补偿以 PR/Goal/目录的可观测状态为准，不新增独立状态机。
 
-> **目标态演进指针（[ADR-0030](../adr/0030-feature-object-model-and-multi-pr-delivery.md) Proposed，M4 落地）**：`merge <pr>` 将收敛为单 PR Gate2 + Squash 合入 + PR Program 投影刷新（单 PR Feature 兼容 `--close-feature`），Goal Closeout 与归档前向补偿统一由 `close <feature>` 在 Feature Final Acceptance 全部通过后执行。
+> **已合入演进（[ADR-0030](../adr/0030-feature-object-model-and-multi-pr-delivery.md) M4）**：多 PR Feature 下 `merge <pr>` 仅完成单 PR Gate2 + Squash 合入 + PR Program 投影刷新（单 PR Feature 兼容 `--close-feature`），Goal Closeout 与归档前向补偿由 `close <feature>` 在 Feature Final Acceptance 全部通过后执行。
 
 ## 7. 管线 B：Issue
 

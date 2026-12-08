@@ -122,7 +122,7 @@ test('2. .gitignore 与 Git 跟踪边界：.loopx/.codex/qa-acceptance 不入库
     .filter(Boolean);
   const secretViolations = [];
   for (const rel of trackedFiles) {
-    if (rel === 'scripts/gate-lint.sh' || rel === 'scripts/git-hooks/pre-commit' || rel.startsWith('tests/') || rel === 'docs/design/temp-artifact-remediation-plan.md') {
+    if (rel === 'scripts/gate-lint.sh' || rel === 'scripts/git-hooks/pre-commit' || rel.startsWith('tests/') || rel === 'docs/plans/2026-11-15-temp-artifact-remediation-plan.md') {
       continue;
     }
     const abs = path.join(PROJECT_ROOT, rel);
