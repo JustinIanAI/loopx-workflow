@@ -1113,17 +1113,25 @@ try {
   }
 } catch (_) { process.exit(2); }
 for (const row of rows) {
-  const body = String(row.body || ""), login = String((row.user || {}).login || "");
+  const rawBody = String(row.body || ""), login = String((row.user || {}).login || "").trim();
+  const normLogin = login.toLowerCase();
+  const normId = idLogin.trim().toLowerCase();
+  const body = rawBody.replace(/```[\s\S]*?```/g, "").replace(/~~~[\s\S]*?~~~/g, "");
   if (!login || !body.includes(marker)) continue;
-  if (idMode === "eq" ? login !== idLogin : login === idLogin) continue;
+  if (idMode === "eq" ? normLogin !== normId : normLogin === normId) continue;
   const fields = {};
+  let dupKey = false;
   for (const part of body.split(/[;\n]/)) {
     const i = part.indexOf("=");
     if (i <= 0) continue;
     const k = part.slice(0, i).trim();
-    if (/^[A-Za-z0-9_]+$/.test(k)) fields[k] = part.slice(i + 1).trim();
+    if (/^[A-Za-z0-9_]+$/.test(k)) {
+      if (Object.prototype.hasOwnProperty.call(fields, k)) { dupKey = true; break; }
+      fields[k] = part.slice(i + 1).trim();
+    }
   }
-  if (selfKey !== "-" && fields[selfKey] !== login) continue;
+  if (dupKey) continue;
+  if (selfKey !== "-" && String(fields[selfKey] || "").trim().toLowerCase() !== normLogin) continue;
   if (!Object.entries(need).every(([k, v]) => fields[k] === v)) continue;
   process.stdout.write(login);
   process.exit(0);
@@ -1464,11 +1472,11 @@ mode_a_review_ok() {
 const fs = require("fs");
 let data;
 try { data = JSON.parse(fs.readFileSync(0, "utf8")); } catch (_) { process.exit(1); }
-const prAuthor = String(data[0] || ""), decision = String(data[1] || ""), isDraft = String(data[2] || "false"), reviews = Array.isArray(data[3]) ? data[3] : [];
+const prAuthor = String(data[0] || "").trim().toLowerCase(), decision = String(data[1] || ""), isDraft = String(data[2] || "false"), reviews = Array.isArray(data[3]) ? data[3] : [];
 const head = process.argv[1];
 if (isDraft === "true") process.exit(1);
 if (decision !== "APPROVED") process.exit(1);
-const ok = reviews.some((r) => String((r.author || {}).login || "") !== prAuthor && String((r.commit || {}).oid || r.commit_id || "") === head && String(r.state || "").toUpperCase() === "APPROVED");
+const ok = reviews.some((r) => String((r.author || {}).login || "").trim().toLowerCase() !== prAuthor && String((r.commit || {}).oid || r.commit_id || "") === head && String(r.state || "").toUpperCase() === "APPROVED");
 process.exit(ok ? 0 : 1);
 ' "$head_oid" <<< "$json"
 }
@@ -1484,9 +1492,9 @@ mode_a_approver_login() {
 const fs = require("fs");
 let data;
 try { data = JSON.parse(fs.readFileSync(0, "utf8")); } catch (_) { process.exit(1); }
-const prAuthor = String(data[0] || ""), reviews = Array.isArray(data[3]) ? data[3] : [];
+const prAuthor = String(data[0] || "").trim().toLowerCase(), reviews = Array.isArray(data[3]) ? data[3] : [];
 const head = process.argv[1];
-const hit = reviews.find((r) => String((r.author || {}).login || "") !== prAuthor
+const hit = reviews.find((r) => String((r.author || {}).login || "").trim().toLowerCase() !== prAuthor
   && String((r.commit || {}).oid || r.commit_id || "") === head
   && String(r.state || "").toUpperCase() === "APPROVED");
 process.stdout.write(hit ? String((hit.author || {}).login || "") : "");
@@ -2344,11 +2352,11 @@ process.stdin.on("data", c => { s += c; }).on("end", () => {
   let d;
   try { d = JSON.parse(s); } catch (_) { process.exit(1); }
   const marker = process.argv[1];
-  const allowed = new Set(String(process.argv[2] || "").split(",").filter(Boolean));
+  const allowed = new Set(String(process.argv[2] || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean));
   const author = d.author && d.author.login;
-  if (author) allowed.add(author);
+  if (author) allowed.add(String(author).trim().toLowerCase());
   const hit = (d.comments || []).some((c) => String(c.body || "").includes(marker)
-    && allowed.has(String((c.author || {}).login || "")));
+    && allowed.has(String((c.author || {}).login || "").trim().toLowerCase()));
   process.exit(hit ? 0 : 1);
 });
 ' "$marker" "$allowed"
@@ -2356,15 +2364,17 @@ process.stdin.on("data", c => { s += c; }).on("end", () => {
 
 pr_review_rounds() {
     local pr="$1" raw n
-    raw="$(pr_comments_bodies_json "$pr")"
-    # 纯 bash 计数：不依赖 node，避免测试桩/环境缺失把轮次误判为 0。
+    if ! raw="$(pr_comments_bodies_json "$pr")"; then
+        printf 'ERR\n'
+        return 1
+    fi
     n="$(printf '%s' "$raw" \
-        | grep -o "loopx-flow:review:${pr}@[0-9a-fA-F]\\{7,40\\}" \
-        | sed 's/.*@//' | tr 'A-F' 'a-f' | sort -u | wc -l | tr -d ' ')"
+        | node -e 'const fs=require("fs");const s=fs.readFileSync(0,"utf8").replace(/```[\s\S]*?```/g,"").replace(/~~~[\s\S]*?~~~/g,"");const re=new RegExp("loopx-flow:review:"+process.argv[1]+"@([0-9a-fA-F]{7,40})","g");const set=new Set();let m;while((m=re.exec(s))!==null)set.add(m[1].toLowerCase());process.stdout.write(String(set.size));' "$pr" 2>/dev/null || echo ERR)"
     if [[ "$n" =~ ^[0-9]+$ ]]; then
         printf '%s\n' "$n"
     else
         printf 'ERR\n'
+        return 1
     fi
 }
 
@@ -5048,7 +5058,7 @@ process.stdin.on("data", (c) => { raw += c; }).on("end", () => {
   let rows;
   try { rows = JSON.parse(raw.replace(/\]\s*\[/g, ",")); } catch (e) { process.exit(1); }
   if (!Array.isArray(rows)) process.exit(1);
-  const ok = rows.some((r) => String((r.user || {}).login || "") === login
+  const ok = rows.some((r) => String((r.user || {}).login || "").trim().toLowerCase() === String(login || "").trim().toLowerCase()
     && String(r.body || "").includes("adr-accepted: " + adr)
     && String(r.body || "").includes("head=" + head));
   process.exit(ok ? 0 : 1);
@@ -5228,9 +5238,10 @@ cmd_merge() {
     # Issue 管线的生效范围：分支 fix/issue-<id>，或 PR body 里带 loopx-impact 标记。
     # 只看分支名会让「换个分支名」变成绕过 impact 校验的捷径。
     local impact_active="false" impact_issue=""
-    if [[ "$head_ref" =~ ^fix/issue-([0-9]+) ]]; then
+    if [[ "$head_ref" =~ ^(?:fast-)?fix/issue-([0-9]+) ]]; then
         impact_active="true"
         impact_issue="${BASH_REMATCH[1]}"
+        [[ -n "$merge_goal_id" ]] || merge_goal_id="issue-${impact_issue}-goal"
     else
         local impact_probe impact_probe_rc=0
         impact_probe="$(pr_impact_marker_json "$pr_id" "")" || impact_probe_rc=$?
@@ -5258,6 +5269,11 @@ cmd_merge() {
         impact_active="true"
         impact_issue="${BASH_REMATCH[1]}"
     fi
+    if [[ "$state" != "MERGED" && -z "$merged_at" && -z "$feature" && "$impact_active" == "false" && -z "$merge_goal_id" ]] \
+        && ! pr_is_docs_only "$pr_id"; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 未分类分支 (${head_ref:-unknown}) 缺少 Feature / Issue / Goal 归属，禁止绕过门禁直接合入。${NC}" >&2
+        exit 1
+    fi
     if [[ "$state" != "MERGED" && -z "$merged_at" && "$impact_active" == "true" ]]; then
         merge_enforce_issue_impact "$pr_id" "$head_oid" "$head_ref" "$impact_issue" || exit 1
     fi
@@ -5284,6 +5300,11 @@ cmd_merge() {
     # R1/R2 的 Issue 交付在合入前必须能核验到该 Goal 的 LoopX 严格收据（ADR-0023）。
     # 注意不能加 `-n "$merge_goal_id"` 前提：非 fix/issue-* 分支只带标记、正文没有 meta 时
     # Goal 为空，加了就整段跳过，正好是绕过每 Issue Goal+Receipt 义务的口子。
+    if [[ "$state" != "MERGED" && -z "$merged_at" && -z "$feature" && "$impact_active" == "false" && -z "$merge_goal_id" ]] \
+        && ! pr_is_docs_only "$pr_id"; then
+        echo -e "${RED}[-] [FAIL-CLOSED] 未分类分支 (${head_ref:-unknown}) 缺少 Feature / Issue / Goal 归属，禁止绕过门禁直接合入。${NC}" >&2
+        exit 1
+    fi
     if [[ "$state" != "MERGED" && -z "$merged_at" && "$impact_active" == "true" ]]; then
         local issue_impact_level
         issue_impact_level="$(pr_impact_level "$pr_id" "$impact_issue")" || {
@@ -5619,7 +5640,11 @@ run_goal_closeout_and_archive() {
 
     if [[ "$failed" -eq 0 && -n "$feature" ]]; then
         if [[ "${LOOPX_FLOW_MERGE_SKIP_GIT_SYNC:-0}" == "1" ]]; then
-            if [[ -d "$PROJECT_ROOT/specs/features/$feature" ]]; then
+            if [[ -d "$PROJECT_ROOT/specs/features/$feature" && -d "$PROJECT_ROOT/specs/archive/$feature" ]]; then
+                failed=1
+                step_names+=("archive"); step_states+=("failed"); step_details+=("archive target already exists")
+                echo -e "${RED}[-] [FAIL-CLOSED] 归档目标 specs/archive/$feature/ 已存在，拒绝覆盖或嵌套移动。${NC}" >&2
+            elif [[ -d "$PROJECT_ROOT/specs/features/$feature" ]]; then
                 mkdir -p "$PROJECT_ROOT/specs/archive"
                 if mv "$PROJECT_ROOT/specs/features/$feature" "$PROJECT_ROOT/specs/archive/$feature"; then
                     write_archive_state_snapshot "$feature" "$goal_id" "$PROJECT_ROOT/specs/archive/$feature"
