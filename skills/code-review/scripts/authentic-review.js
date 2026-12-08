@@ -957,136 +957,45 @@ function capsuleSection(feature, file, maxChars, repoRoot) {
   return raw.length > maxChars ? `${raw.slice(0, maxChars)}\n\n[TRUNCATED]` : raw;
 }
 
+const {
+  demoteHeadings,
+  truncateMarkdown,
+  renderPrBody,
+} = require('../../../lib/pr/body-generator');
+
 // ---------------------------------------------------------------------------
-// PR 提交版式生成器（对齐 PR #7545 双语 4-Part）——保持原生 PR 描述结构
+// PR 提交版式生成器（对齐 PR #7545 双语 4-Part）——委托 lib/pr/body-generator.js
 // ---------------------------------------------------------------------------
 function describeFile(f, fileDiff) {
   if (fileDiff) return describeFileFromDiff(f, fileDiff);
   return 'NOT_PROVIDED（diff 中无该文件明细，禁止套用固定模板）';
 }
 
-function extractMotivation(feature, repoRoot) {
-  const raw = capsuleSection(feature, '02-prd.md', 6000, repoRoot);
-  if (!raw) return 'NOT_PROVIDED';
-  const prdClean = raw.replace(/^#\s+[^\n]+\n+/, '');
-  const m = prdClean.match(/##\s+1\.[^\n]*\n+([\s\S]*?)(?=\n##\s+2\.|\n##\s+承重假设|$)/i);
-  if (m && m[1].trim()) return m[1].trim();
-  const painMatch = prdClean.match(/###\s+核心痛点[\s\S]*?(?=\n###|\n##|$)/i);
-  if (painMatch && painMatch[0].trim()) return painMatch[0].trim();
-  return prdClean.slice(0, 800).trim();
-}
-
-function extractApproach(feature, repoRoot) {
-  const raw = capsuleSection(feature, '01-decisions.md', 6000, repoRoot);
-  if (!raw) return 'NOT_PROVIDED';
-  const noFrontmatter = raw.replace(/^---[\s\S]*?---\s*/, '');
-  const adrs = [...noFrontmatter.matchAll(/- id:\s*([^\n]+)[\s\S]*?question:\s*"?([^\n"]+)"?[\s\S]*?recommendation:\s*"?([^\n"]+)"?[\s\S]*?reason:\s*"?([^\n"]+)"?/g)];
-  if (adrs.length) {
-    return '通过确立以下核心架构决策治理：\n' + adrs.map(a => `- **${a[1].trim()}**: ${a[2].trim()}（结论: ${a[3].trim()} — ${a[4].trim()}）`).join('\n');
-  }
-  const sumMatch = noFrontmatter.match(/##\s+2\.\s*决策要点摘要[\s\S]*?(?=\n##|$)/i);
-  if (sumMatch) return sumMatch[0].replace(/##\s+2\.\s*决策要点摘要\s*/, '').trim();
-  return noFrontmatter.slice(0, 800).trim();
-}
-
-function extractRisks(feature, repoRoot) {
-  const raw = capsuleSection(feature, '02-prd.md', 6000, repoRoot);
-  if (!raw) return 'NOT_PROVIDED';
-  const riskMatch = raw.match(/##\s+2\.[^\n]*\n+([\s\S]*?)(?=\n##\s+3\.|\n##\s+验收准则|$)/i);
-  if (riskMatch && riskMatch[1].trim()) return riskMatch[1].trim();
-  const fallback = raw.match(/##\s+.*?(?:假设|风险|Risk)[\s\S]*?(?=\n##|$)/i);
-  if (fallback) return fallback[0].replace(/##\s+[^\n]+\n+/, '').trim();
-  return 'NOT_PROVIDED';
-}
-
-// Issue 正文里的标题要降一级再嵌入 4-Part 正文，否则自带的 `## 动机` 会与
-// `## 动机 / Motivation` 同级，出现重复章节。围栏代码块内的 # 注释不动。
-function demoteHeadings(text) {
-  let inFence = false;
-  return String(text || '').split('\n').map((line) => {
-    if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; return line; }
-    if (inFence) return line;
-    return line.replace(/^(#{1,5})(\s+)/, '#$1$2');
-  }).join('\n');
-}
-
-// Issue 正文超长时不能停在围栏中间：未闭合的 fence 会让 pr_marker_from_body 认为
-// 其后所有内容（包括本脚本追加的 loopx-impact 标记）都在代码块里，直接丢弃标记。
-function truncateMarkdown(text, max) {
-  const src = String(text || '');
-  if (src.length <= max) return src;
-  let cut = src.slice(0, max);
-  const brk = cut.lastIndexOf('\n\n');
-  if (brk > max * 0.6) cut = cut.slice(0, brk);
-  const fenceRe = /^[ \t]*(?:```|~~~)[^\n]*$/gm;
-  let m;
-  let last = -1;
-  let count = 0;
-  while ((m = fenceRe.exec(cut))) { last = m.index; count += 1; }
-  if (count % 2 === 1 && last >= 0) cut = cut.slice(0, last);
-  return cut.replace(/\s+$/, '') + '\n\n…（Issue 正文过长，已截断；完整内容见 Issue）';
-}
-
 function buildBody(feature, diff, repoRoot, opts = {}) {
   const root = repoRoot || resolveRepoRoot(process.cwd());
-  const files = [...new Set([...diff.matchAll(/^diff --git a\/(.+?) b\/(.+?)$/gm)].map(m => m[2]))];
-  const fileDiffs = splitFileDiffs(diff);
-  const changes = files.length
-    ? files.map(f => `- **\`${f}\`**:\n  - ${describeFile(f, fileDiffs.get(f))}`).join('\n')
-    : 'NOT_PROVIDED';
-
-  // Issue 修复模式：动机/思路/风险来自 Issue 正文，不读 Feature 胶囊（不写 05-evidence）。
-  let issueBody = '';
-  if (opts.issueBodyFile && fs.existsSync(opts.issueBodyFile)) {
-    // Issue 正文常自带 loopx-meta / loopx-impact 标记；不剥离就会在 PR body 里
-    // 先于生成标记出现，让 merge 读到 Issue 的分级而不是本次交付的分级。
-    issueBody = fs.readFileSync(opts.issueBodyFile, 'utf8')
-      .replace(/<!--\s*loopx-(?:meta|impact):[\s\S]*?-->/g, '')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-    issueBody = demoteHeadings(issueBody);
-  }
-  const motivation = issueBody ? truncateMarkdown(issueBody, 2000) : extractMotivation(feature, root);
-  const approach = issueBody
-    ? '按 Issue 的根因诊断（L1→L7）定位根本所有者，实施外科手术修复；复现测试先 FAIL，修复后四门禁全绿。详见 Issue 正文与讨论。'
-    : extractApproach(feature, root);
-  // Issue 模式的风险章节必须写明本次影响级别对应的合入义务（ADR-0023），
-  // 否则评审者只能看到一个固定句式，看不到 ADR 授权评论 / 收据 / 回滚这些真实门禁。
-  const impactLevel = String(opts.impact || 'R1').toUpperCase();
-  const impactObligations = impactLevel === 'R0'
-    ? 'impact:R0 为纯文档/无行为改动：不建 Goal、不跑 `loopx-flow check`，合入仍必须通过 Gate2；一旦 diff 出现代码文件即回落到 R1。'
-    : impactLevel === 'R2'
-      ? 'impact:R2 的合入义务：复现测试进入 diff、`loopx-flow check --goal-id` 严格收据、回归与回滚说明；若 `contract_impact=changed`，本 PR 新增/修改的每份 ADR 都必须在 head 上为 Accepted，并由 Owner 在 PR 上发布含 `adr-accepted: <path>` 与 `head=<oid>` 的授权评论（模板见 `release-approve --prepare`）。'
-      : 'impact:R1 的合入义务：复现测试进入 diff、`loopx-flow check --goal-id` 严格收据与 Gate2；若声明 `contract_impact=changed`，同样要求 ADR Accepted 与 Owner 授权评论。';
-  const risks = issueBody
-    ? '回归与回滚说明见 PR body 的 `loopx-impact` 机器标记与 Issue 正文。' + impactObligations + '本次修复不改变 Gate1/Gate2 的授权模型本身。'
-    : extractRisks(feature, root);
-
-  let body = '';
-  body += '## 动机 / Motivation\n\n' + motivation + '\n\n';
-  body += '---\n\n## 改动思路 / Approach\n\n' + approach + '\n\n';
-  body += '---\n\n## 具体改动 / Changes (关键代码讲解)\n\n' + changes + '\n\n';
-  body += '---\n\n## 对主干的风险 / Risks\n\n' + risks + '\n\n';
-
-  let matrix = '';
+  const prdText = capsuleSection(feature, '02-prd.md', 6000, root);
+  const decisionsText = capsuleSection(feature, '01-decisions.md', 6000, root);
   const evFile = feature ? path.join(root, 'specs', 'features', feature, '05-evidence.md') : '';
-  if (evFile && fs.existsSync(evFile)) {
-    const evText = fs.readFileSync(evFile, 'utf8');
-    const mMatch = evText.match(/###\s+验证矩阵[\s\S]*?(?=\n##|$)/);
-    if (mMatch) matrix = mMatch[0];
-  }
-  if (!matrix) {
-    const recorded = opts.gateResultsFile ? recordedGates(opts.gateResultsFile, root) : null;
-    const items = buildValidationMatrix(recorded || gates());
-    matrix = '### 验证矩阵\n\n| Check | Result | Details |\n|---|---|---|\n' +
-      items.map(i => `| \`${i.command_or_check}\` | ${i.status.toUpperCase()} | ${i.result} |`).join('\n');
-  }
-  body += matrix + '\n';
-  const scan = scanDiff(diff);
-  if (scan.length) {
-    body += '\n### 质量扫描\n\n' + scan.map(s => `- \`${s.rule}\`: ${s.line}`).join('\n') + '\n';
-  }
-  return body;
+  const evidenceText = evFile && fs.existsSync(evFile) ? fs.readFileSync(evFile, 'utf8') : '';
+  const issueBodyText = opts.issueBodyFile && fs.existsSync(opts.issueBodyFile)
+    ? fs.readFileSync(opts.issueBodyFile, 'utf8')
+    : '';
+  const matrixItems = evidenceText && /###\s+验证矩阵[\s\S]*?(?=\n##|$)/.test(evidenceText)
+    ? []
+    : buildValidationMatrix(opts.gateResultsFile ? recordedGates(opts.gateResultsFile, root) : gates());
+
+  return renderPrBody({
+    diff,
+    prdText,
+    decisionsText,
+    evidenceText,
+    issueBodyText,
+    impact: opts.impact || 'R1',
+    matrixItems,
+    scanFindings: scanDiff(diff),
+    describeFile,
+    splitFileDiffs,
+  });
 }
 
 let GATES_CACHE = null;
