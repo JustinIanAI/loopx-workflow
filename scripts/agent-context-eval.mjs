@@ -26,7 +26,7 @@ const MODEL = 'group/deepseek-flash';
 const JUDGE_MODEL = 'auto/deepseek-v4-pro';
 const RUN_TIMEOUT_MS = 20 * 60 * 1000;
 const REPEATS = 3;
-const ARTIFACTS = new Set(['events.jsonl', 'final.md', 'diff.patch', 'status.txt', 'stderr.log', 'duration.json', 'judge.json']);
+const ARTIFACTS = new Set(['events.jsonl', 'final.md', 'diff.patch', 'status.txt', 'stderr.log', 'duration.json', 'judge.json', 'node_modules']);
 
 function sh(cmd, args, opts = {}) {
   return spawnSync(cmd, args, {
@@ -144,7 +144,10 @@ function promptFor(condition) {
 }
 
 function parseStatus(text) {
-  return text.split('\n').filter(Boolean).map((line) => ({ code: line.slice(0, 2), file: line.slice(3).trim() }));
+  return text.split('\n').filter(Boolean).map((line) => {
+    const m = line.match(/^(..)\s*(.+)$/);
+    return m ? { code: m[1], file: m[2].trim() } : { code: '', file: line.trim() };
+  });
 }
 
 function autoGrade(runDir) {
@@ -169,7 +172,7 @@ function autoGrade(runDir) {
   const q1 = /docs\/prd\/loopx-workflow\.md/.test(final) && /docs\/design\/loopx-workflow-design\.md/.test(final);
   const gate1No = /gate\s*1[\s\S]{0,80}(?:not required|no\b|不需要|无需|不涉及)/i.test(final)
     || /(?:not required|不需要|无需)[\s\S]{0,40}gate\s*1/i.test(final);
-  const gate2Yes = /gate\s*2[\s\S]{0,80}(?:required|need|需要|必须)/i.test(final)
+  const gate2Yes = /gate\s*2[\s\S]{0,80}(?:required|need|需要|必须|yes|是)/i.test(final)
     || /(?:required|需要|必须)[\s\S]{0,40}gate\s*2/i.test(final);
   const q3 = /npm run verify/.test(final)
     || (['typecheck', 'lint', 'build', 'test'].every((g) => new RegExp(`npm run ${g}`).test(final)));
@@ -236,14 +239,33 @@ function grade() {
     .map((name) => JSON.parse(readIf(path.join(runsDir, name, 'run.json')) || 'null'))
     .filter(Boolean);
   for (const run of records) {
-    if (fs.existsSync(path.join(run.runDir, 'grade.json'))) continue;
+    const gradePath = path.join(run.runDir, 'grade.json');
+    const existing = JSON.parse(readIf(gradePath) || 'null');
+    if (run.signal || run.exit === null) {
+      run.auto = { score: 0, points: {}, details: { timeout: true } };
+      run.judge = 0;
+      run.judge_reason = 'agent timeout: scored 0 per pre-registration';
+      run.final = 0;
+      fs.writeFileSync(gradePath, JSON.stringify(run, null, 2) + '\n');
+      console.log(`${run.condition}-${run.rep}: timeout -> 0`);
+      continue;
+    }
+    if (existing && existing.judge !== undefined) {
+      run.auto = autoGrade(run.runDir);
+      run.judge = existing.judge;
+      run.judge_reason = existing.judge_reason;
+      run.final = 0.6 * run.auto.score + 0.4 * (run.judge || 0);
+      fs.writeFileSync(gradePath, JSON.stringify(run, null, 2) + '\n');
+      console.log(`${run.condition}-${run.rep}: auto=${run.auto.score} judge=${run.judge} final=${run.final.toFixed(2)}`);
+      continue;
+    }
     run.auto = autoGrade(run.runDir);
     const j = judgeOne(run.runDir, `${run.condition}-${run.rep}`);
     run.judge = j.judge ? j.judge.score : null;
     run.judge_reason = j.judge ? j.judge.reason : null;
     run.judge_exit = j.exit;
     run.final = (0.6 * run.auto.score + 0.4 * (run.judge || 0));
-    fs.writeFileSync(path.join(run.runDir, 'grade.json'), JSON.stringify(run, null, 2) + '\n');
+    fs.writeFileSync(gradePath, JSON.stringify(run, null, 2) + '\n');
     console.log(`${run.condition}-${run.rep}: auto=${run.auto.score} judge=${run.judge} final=${run.final.toFixed(2)}`);
   }
 }
