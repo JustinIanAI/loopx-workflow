@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-07T11:39:01.757Z",
-  "scope_fingerprint": "9f90fa37dfd82343fc765cab2835de4cc74f751c1aa0d725e6d41379011bf209",
-  "bound_head": "675ada103fc37d7af55da544893c630fa6e1e994",
-  "bound_tree": "ee32d80604ec1f88f539fea3b18eba55946df76d",
+  "generated_at": "2026-12-08T01:21:04.066Z",
+  "scope_fingerprint": "70f7ddc4c8dbcde76cf154b8c51db42d359a49a9f02939eb0e3e97bae3d07862",
+  "bound_head": "021290aef2bf17d63bf15efe75668faa3086c032",
+  "bound_tree": "63e2870c6424ae92015366e3fbe948fb295c1146",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,7 +31,7 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "cc959b91cc3f3db76b4d74d4267bc87416300a74"
+      "blob": "27a991619ba28b1c0d3a06b8ec3eb0e4365e141d"
     },
     {
       "path": "lib/capability-probe.js",
@@ -156,12 +156,12 @@
     {
       "path": "skills/code-review/scripts/authentic-review.js",
       "mode": "100644",
-      "blob": "cd22aea14861aeb78e7cf7358ab39470a71876fd"
+      "blob": "afe3fe1acfe8c59dab999c815ed5cc6dc29f4fcb"
     },
     {
       "path": "skills/code-review/scripts/evidence-builder.js",
       "mode": "100644",
-      "blob": "ff164b4db6beff7ed1895d774ddfe69de0b45134"
+      "blob": "9fd52f2efaf291e60ca323f6e122ae3ceae827d3"
     },
     {
       "path": "skills/code-review/scripts/ingest-to-loopx-quality.js",
@@ -261,7 +261,7 @@
     {
       "path": "tests/unit/authentic-review-evidence.test.js",
       "mode": "100644",
-      "blob": "714332c4c62dd8b81da8f7962e4afa7c099336d2"
+      "blob": "be6532ac55377b409599d678020734d670f231ab"
     },
     {
       "path": "tests/unit/authentic-review-pipeline.test.js",
@@ -506,7 +506,7 @@
     {
       "path": "tests/unit/review-anchor-head.test.js",
       "mode": "100644",
-      "blob": "6af75a8e16064d48192252fe71c607e83ab296e6"
+      "blob": "7e9a043ba4916fe36bbd5114265f4e84332e1b5f"
     },
     {
       "path": "tests/unit/review-async-executor.test.js",
@@ -660,17 +660,17 @@
     },
     {
       "id": "cli-todo-managed-canary",
-      "surface": "bin/loopx-flow todo claim + todo done (real loopx 2.4.2)",
+      "surface": "bin/loopx-flow todo claim + todo done (real loopx 2.3.0)",
       "status": "passed",
       "real_vs_mock": "real",
       "observations": [
-        "real loopx 2.4.2 bootstrap/register-agent/todo add succeeded in isolated runtime",
+        "real loopx 2.3.0 bootstrap/register-agent/todo add succeeded in isolated runtime",
         "todo claim wrote 5-tuple receipt (hard_lease) and todo done completed + removed cache (exit=0)"
       ]
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-hm47cn",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-5kbqkh",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
