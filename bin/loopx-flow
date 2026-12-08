@@ -2269,8 +2269,10 @@ pr_review_rounds() {
         printf 'ERR\n'
         return 1
     fi
-    n="$(printf '%s' "$raw" \
-        | node -e 'const fs=require("fs");const s=fs.readFileSync(0,"utf8").replace(/```[\s\S]*?```/g,"").replace(/~~~[\s\S]*?~~~/g,"");const re=new RegExp("loopx-flow:review:"+process.argv[1]+"@([0-9a-fA-F]{7,40})","g");const set=new Set();let m;while((m=re.exec(s))!==null)set.add(m[1].toLowerCase());process.stdout.write(String(set.size));' "$pr" 2>/dev/null || echo ERR)"
+    n="$(printf '%s\n' "$raw" \
+        | awk '/^[ \t]*(```|~~~)/{in_fence=!in_fence; next} !in_fence{print}' \
+        | grep -o "loopx-flow:review:${pr}@[0-9a-fA-F]\\{7,40\\}" \
+        | sed 's/.*@//' | tr 'A-F' 'a-f' | sort -u | wc -l | tr -d ' ')"
     if [[ "$n" =~ ^[0-9]+$ ]]; then
         printf '%s\n' "$n"
     else

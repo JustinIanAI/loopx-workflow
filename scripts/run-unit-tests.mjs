@@ -92,6 +92,17 @@ export function resolveTestReporterArgs(extraArgs = []) {
   return explicit ? [] : ['--test-reporter=tap'];
 }
 
+export function loadSerialOnlySet(rootDir) {
+  const listPath = path.join(path.resolve(rootDir), 'serial-only.list');
+  if (!fs.existsSync(listPath)) return new Set();
+  return new Set(
+    fs.readFileSync(listPath, 'utf8')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#')),
+  );
+}
+
 export function runUnitTests(rootDir, extraArgs = [], options = {}) {
   const explicitFiles = Array.isArray(options.explicitFiles) ? options.explicitFiles : [];
   const files = explicitFiles.length > 0 ? explicitFiles : discoverUnitTests(rootDir);
@@ -109,17 +120,56 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
   // variable starts an independent suite, which discovers those tests again
   // and re-enters `npm test`.
   const realProjectBefore = hermetic.snapshotRealProject();
-  const result = spawnSync(process.execPath, [
-    '--test',
-    '--test-concurrency=1',
-    ...extraArgs,
-    ...resolveTestReporterArgs(extraArgs),
-    ...files,
-  ], {
-    stdio: options.stdio || 'inherit',
-    cwd: options.cwd,
-    env: options.env,
-  });
+  const explicitConcurrency = extraArgs.some(
+    (a) => a === '--test-concurrency' || a.startsWith('--test-concurrency='),
+  );
+  const reporterArgs = resolveTestReporterArgs(extraArgs);
+  const serialOnly = loadSerialOnlySet(rootDir);
+  const rootAbs = path.resolve(rootDir);
+
+  let batches;
+  if (explicitFiles.length > 0 || explicitConcurrency || serialOnly.size === 0) {
+    const concFlag = explicitConcurrency ? [] : ['--test-concurrency=1'];
+    batches = [{ args: [...concFlag, ...extraArgs, ...reporterArgs, ...files] }];
+  } else {
+    const serialFiles = [];
+    const parallelFiles = [];
+    for (const f of files) {
+      const rel = path.relative(rootAbs, f).split(path.sep).join('/');
+      if (serialOnly.has(rel)) serialFiles.push(f);
+      else parallelFiles.push(f);
+    }
+    batches = [];
+    if (serialFiles.length > 0) {
+      batches.push({ args: ['--test-concurrency=1', ...extraArgs, ...reporterArgs, ...serialFiles] });
+    }
+    if (parallelFiles.length > 0) {
+      const jobs = process.env.LOOPX_TEST_CONCURRENCY || '4';
+      batches.push({ args: [`--test-concurrency=${jobs}`, ...extraArgs, ...reporterArgs, ...parallelFiles] });
+    }
+  }
+
+  let finalStatus = 0;
+  for (const batch of batches) {
+    const result = spawnSync(process.execPath, ['--test', ...batch.args], {
+      stdio: options.stdio || 'inherit',
+      cwd: options.cwd,
+      env: options.env,
+    });
+    if (result.error) {
+      stderr.write(`run-unit-tests: failed to spawn node --test: ${result.error.message}\n`);
+      finalStatus = 1;
+      break;
+    }
+    if (result.status === null) {
+      stderr.write(`run-unit-tests: node --test terminated by signal ${result.signal || 'unknown'}\n`);
+      finalStatus = 1;
+      break;
+    }
+    if (result.status !== 0) {
+      finalStatus = result.status;
+    }
+  }
 
   let guardError = null;
   try {
@@ -128,19 +178,11 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
     guardError = error;
   }
 
-  if (result.error) {
-    stderr.write(`run-unit-tests: failed to spawn node --test: ${result.error.message}\n`);
-    return 1;
-  }
-  if (result.status === null) {
-    stderr.write(`run-unit-tests: node --test terminated by signal ${result.signal || 'unknown'}\n`);
-    return 1;
-  }
   if (guardError) {
     stderr.write(`run-unit-tests: ${guardError.message}\n`);
-    if (result.status === 0) return 1;
+    if (finalStatus === 0) return 1;
   }
-  return result.status;
+  return finalStatus;
 }
 
 function isDirectExecution() {
