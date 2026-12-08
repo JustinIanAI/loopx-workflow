@@ -205,14 +205,9 @@ test('8. P0-B：真实 git-sync 归档先 pull main 再 git mv，远端拦截直
     execSync(`git init --bare -q -b main "${remote}"`);
     execSync(`git clone -q "${remote}" "${seed}"`);
     execSync('git config user.email t@example.com && git config user.name test', { cwd: seed });
-    fs.mkdirSync(path.join(seed, 'bin'), { recursive: true });
-    fs.mkdirSync(path.join(seed, 'lib'), { recursive: true });
+    const { copyWorkflowRuntime } = require('./helpers/copy-workflow-runtime');
     fs.mkdirSync(path.join(seed, 'scripts'), { recursive: true });
-    fs.copyFileSync(LOOPX_FLOW, path.join(seed, 'bin/loopx-flow'));
-    fs.chmodSync(path.join(seed, 'bin/loopx-flow'), 0o755);
-    fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/paths.sh'), path.join(seed, 'lib/paths.sh'));
-    fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/paths.js'), path.join(seed, 'lib/paths.js'));
-    fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/capability-probe.js'), path.join(seed, 'lib/capability-probe.js'));
+    copyWorkflowRuntime(PROJECT_ROOT, seed);
     fs.writeFileSync(path.join(seed, '.gitignore'), '.loopx/\n');
     fs.writeFileSync(path.join(seed, 'README.md'), '# seed\n');
     execSync('git add -A && git commit -qm init && git push -q -u origin main', { cwd: seed });

@@ -9,16 +9,11 @@ const ROOT = path.resolve(__dirname, '../..');
 
 function makeSandbox() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-gov-cli-'));
-  fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
-  fs.mkdirSync(path.join(dir, 'lib'), { recursive: true });
+  const { copyWorkflowRuntime } = require('./helpers/copy-workflow-runtime');
   fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
   fs.mkdirSync(path.join(dir, '.mockbin'), { recursive: true });
   fs.mkdirSync(path.join(dir, '.loopx/tmp'), { recursive: true });
-  for (const rel of ['bin/loopx-flow', 'lib/paths.sh', 'lib/paths.js', 'lib/capability-probe.js', 'lib/review-governance.js', 'scripts/docs-static-check.js']) {
-    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
-    fs.copyFileSync(path.join(ROOT, rel), path.join(dir, rel));
-  }
-  fs.chmodSync(path.join(dir, 'bin/loopx-flow'), 0o755);
+  copyWorkflowRuntime(ROOT, dir, { extraFiles: ['scripts/docs-static-check.js'] });
   // CI 没有 loopx：提供满足 review 能力探针的替身（--version + pr-review --help）。
   fs.writeFileSync(path.join(dir, '.mockbin/loopx'), `#!/usr/bin/env bash
 if [[ "$1" == "--version" ]]; then echo "loopx 2.3.0"; exit 0; fi
