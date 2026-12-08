@@ -12,6 +12,8 @@
     "types": ["node"]
   },
   "include": [
+    "types/**/*",
+    "lib/**/*",
     "skills/**/*",
     "tests/**/*",
     "scripts/**/*"

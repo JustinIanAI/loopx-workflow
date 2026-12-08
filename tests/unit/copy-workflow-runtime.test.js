@@ -46,11 +46,12 @@ test('copyWorkflowRuntime: A1-A5 syncs bin/loopx-flow, nested lib/**, non-git fa
     execFileSync('git', ['config', 'user.name', 't'], { cwd: fakeSrc });
     execFileSync('git', ['add', 'bin/loopx-flow', 'lib/domain/sample.js'], { cwd: fakeSrc });
     execFileSync('git', ['commit', '-qm', 'init'], { cwd: fakeSrc });
-    fs.writeFileSync(path.join(fakeSrc, 'lib/untracked-temp.js'), '// untracked');
+    fs.writeFileSync(path.join(fakeSrc, 'lib/.gitignore'), 'ignored-temp.js\n');
+    fs.writeFileSync(path.join(fakeSrc, 'lib/ignored-temp.js'), '// ignored');
     const dst3 = path.join(tmp, 'dst3');
     const copied3 = copyWorkflowRuntime(fakeSrc, dst3);
     assert.ok(copied3.includes('lib/domain/sample.js'));
-    assert.strictEqual(copied3.includes('lib/untracked-temp.js'), false);
+    assert.strictEqual(copied3.includes('lib/ignored-temp.js'), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

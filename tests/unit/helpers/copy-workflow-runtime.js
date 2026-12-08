@@ -6,7 +6,7 @@ const { execFileSync } = require('node:child_process');
 
 function listLibFilesViaGit(projectRoot) {
   try {
-    const out = execFileSync('git', ['-C', projectRoot, 'ls-files', '-z', '--', 'lib/'], {
+    const out = execFileSync('git', ['-C', projectRoot, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'lib/'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     });

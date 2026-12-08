@@ -1085,59 +1085,7 @@ process.stdout.write(number + " " + String(d.headRefOid || ""));
 gate_comment_author() {
     local comments="$1"
     shift
-    node -e '
-const fs = require("fs");
-const [marker, idMode, idLogin, selfKey, ...required] = process.argv.slice(1);
-const need = Object.fromEntries(required.map((pair) => {
-  const i = pair.indexOf("=");
-  return [pair.slice(0, i), pair.slice(i + 1)];
-}));
-const raw = fs.readFileSync(0, "utf8").trim();
-const rows = [];
-try {
-  let i = 0;
-  while (i < raw.length) {
-    while (i < raw.length && /\s/.test(raw[i])) i++;
-    if (i >= raw.length) break;
-    if (raw[i] !== "[") process.exit(2);
-    let depth = 0, inStr = false, esc = false, start = i;
-    for (; i < raw.length; i++) {
-      const c = raw[i];
-      if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === "\"") inStr = false; continue; }
-      if (c === "\"") { inStr = true; continue; }
-      if (c === "[") depth++;
-      else if (c === "]") { depth--; if (depth === 0) { i++; break; } }
-    }
-    if (depth !== 0) process.exit(2);
-    rows.push(...JSON.parse(raw.slice(start, i)));
-  }
-} catch (_) { process.exit(2); }
-for (const row of rows) {
-  const rawBody = String(row.body || ""), login = String((row.user || {}).login || "").trim();
-  const normLogin = login.toLowerCase();
-  const normId = idLogin.trim().toLowerCase();
-  const body = rawBody.replace(/```[\s\S]*?```/g, "").replace(/~~~[\s\S]*?~~~/g, "");
-  if (!login || !body.includes(marker)) continue;
-  if (idMode === "eq" ? normLogin !== normId : normLogin === normId) continue;
-  const fields = {};
-  let dupKey = false;
-  for (const part of body.split(/[;\n]/)) {
-    const i = part.indexOf("=");
-    if (i <= 0) continue;
-    const k = part.slice(0, i).trim();
-    if (/^[A-Za-z0-9_]+$/.test(k)) {
-      if (Object.prototype.hasOwnProperty.call(fields, k)) { dupKey = true; break; }
-      fields[k] = part.slice(i + 1).trim();
-    }
-  }
-  if (dupKey) continue;
-  if (selfKey !== "-" && String(fields[selfKey] || "").trim().toLowerCase() !== normLogin) continue;
-  if (!Object.entries(need).every(([k, v]) => fields[k] === v)) continue;
-  process.stdout.write(login);
-  process.exit(0);
-}
-process.exit(1);
-' "$@" <<< "$comments"
+    node "$WORKFLOW_ROOT/lib/cli.js" gate-comment-author "$@" <<< "$comments"
 }
 
 find_gate1_independent_comment() {
@@ -1468,17 +1416,7 @@ mode_a_review_ok() {
     local pr_id="$1" head_oid="$2" json
     json="$(gh pr view "$pr_id" --json reviews,author,reviewDecision,isDraft --jq '[(.author.login // ""), (.reviewDecision // ""), ((.isDraft // false) | tostring), (.reviews // [])] | @json' 2>/dev/null || true)"
     [[ -n "$json" ]] || return 1
-    node -e '
-const fs = require("fs");
-let data;
-try { data = JSON.parse(fs.readFileSync(0, "utf8")); } catch (_) { process.exit(1); }
-const prAuthor = String(data[0] || "").trim().toLowerCase(), decision = String(data[1] || ""), isDraft = String(data[2] || "false"), reviews = Array.isArray(data[3]) ? data[3] : [];
-const head = process.argv[1];
-if (isDraft === "true") process.exit(1);
-if (decision !== "APPROVED") process.exit(1);
-const ok = reviews.some((r) => String((r.author || {}).login || "").trim().toLowerCase() !== prAuthor && String((r.commit || {}).oid || r.commit_id || "") === head && String(r.state || "").toUpperCase() === "APPROVED");
-process.exit(ok ? 0 : 1);
-' "$head_oid" <<< "$json"
+    node "$WORKFLOW_ROOT/lib/cli.js" mode-a-review-ok "$head_oid" <<< "$json"
 }
 
 # independent 模式的 ADR 接受主体：绑定当前 head 的非作者 APPROVED formal review 的 GitHub 登录名。
@@ -1488,37 +1426,13 @@ mode_a_approver_login() {
     local pr_id="$1" head_oid="$2" json
     json="$(gh pr view "$pr_id" --json reviews,author,reviewDecision,isDraft --jq '[(.author.login // ""), (.reviewDecision // ""), ((.isDraft // false) | tostring), (.reviews // [])] | @json' 2>/dev/null || true)"
     [[ -n "$json" ]] || return 1
-    node -e '
-const fs = require("fs");
-let data;
-try { data = JSON.parse(fs.readFileSync(0, "utf8")); } catch (_) { process.exit(1); }
-const prAuthor = String(data[0] || "").trim().toLowerCase(), reviews = Array.isArray(data[3]) ? data[3] : [];
-const head = process.argv[1];
-const hit = reviews.find((r) => String((r.author || {}).login || "").trim().toLowerCase() !== prAuthor
-  && String((r.commit || {}).oid || r.commit_id || "") === head
-  && String(r.state || "").toUpperCase() === "APPROVED");
-process.stdout.write(hit ? String((hit.author || {}).login || "") : "");
-' "$head_oid" <<< "$json"
+    node "$WORKFLOW_ROOT/lib/cli.js" mode-a-approver "$head_oid" <<< "$json"
 }
 
 # readiness JSON 提取（容忍前后日志噪声）
 readiness_json_field() {
     local raw="$1"
-    node -e '
-const balancedFrom = (s, start) => { let depth = 0, inStr = false, esc = false; for (let i = start; i < s.length; i++) { const c = s[i]; if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === "\"") inStr = false; continue; } if (c === "\"") { inStr = true; continue; } if (c === "{") { depth++; } else if (c === "}") { depth--; if (depth === 0) return s.slice(start, i + 1); } } return null; };
-const raw = process.argv[1];
-for (let start = raw.indexOf("{"); start !== -1; start = raw.indexOf("{", start + 1)) {
-  const json = balancedFrom(raw, start);
-  if (!json) break;
-  try {
-    const d = JSON.parse(json);
-    process.stdout.write(JSON.stringify(d));
-    process.exit(0);
-  } catch (_) { /* 前置噪声里的伪 JSON 片段，继续向后探测 */ }
-}
-process.stderr.write("readiness JSON 解析失败\n");
-process.exit(1);
-' "$raw"
+    node "$WORKFLOW_ROOT/lib/cli.js" readiness-json "$raw"
 }
 
 # Mode A readiness：以 JSON ready 字段为准（ADR-0012 决策 2③）
@@ -2346,20 +2260,7 @@ pr_has_marker() {
 # 标记评论的作者必须是 PR 作者或 accepted_by；单纯正文子串匹配可被任何评论者伪造（ADR-0026 复审）。
 pr_marker_author_ok() {
     local pr="$1" marker="$2" allowed="$3"
-    gh pr view "$pr" --json comments,author --jq '.' 2>/dev/null | node -e '
-let s="";
-process.stdin.on("data", c => { s += c; }).on("end", () => {
-  let d;
-  try { d = JSON.parse(s); } catch (_) { process.exit(1); }
-  const marker = process.argv[1];
-  const allowed = new Set(String(process.argv[2] || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean));
-  const author = d.author && d.author.login;
-  if (author) allowed.add(String(author).trim().toLowerCase());
-  const hit = (d.comments || []).some((c) => String(c.body || "").includes(marker)
-    && allowed.has(String((c.author || {}).login || "").trim().toLowerCase()));
-  process.exit(hit ? 0 : 1);
-});
-' "$marker" "$allowed"
+    gh pr view "$pr" --json comments,author --jq '.' 2>/dev/null | node "$WORKFLOW_ROOT/lib/cli.js" pr-marker-author-ok "$marker" "$allowed"
 }
 
 pr_review_rounds() {
@@ -4374,7 +4275,17 @@ cmd_status_next() {
     fi
 
     local evidence_file="$active_dir/05-evidence.md" has_evidence="false"
-    [[ -f "$evidence_file" ]] && grep -qi 'PASSING' "$evidence_file" 2>/dev/null && has_evidence="true"
+    if [[ -f "$evidence_file" ]]; then
+        if EVID_FILE="$evidence_file" WORKFLOW_ROOT_DIR="$WORKFLOW_ROOT" node -e '
+const fs = require("fs");
+const path = require("path");
+const { hasValidEvidenceContent } = require(path.join(process.env.WORKFLOW_ROOT_DIR, "lib/domain/conductor.js"));
+const txt = fs.readFileSync(process.env.EVID_FILE, "utf8");
+process.exit(hasValidEvidenceContent(txt) ? 0 : 1);
+' 2>/dev/null; then
+            has_evidence="true"
+        fi
+    fi
 
     STATUS_NEXT_CONTEXT="$feature" STATUS_NEXT_GOAL="$goal_id" STATUS_NEXT_TERMINAL="$terminal" \
     STATUS_NEXT_CAPSULE="$capsule_path" STATUS_NEXT_ARCHIVE="$archive_path" \
@@ -4718,13 +4629,25 @@ for (const a of auths) if (a.status === 'not_verified') blocked.push({ id: a.sou
 const sourcePriority = { gate1_contract: 0, loopx_status_task_graph: 1, change_quality_verify: 2, github_pr: 3, pr_review: 4, git_capsule: 5 };
 for (const arr of [completed, pending, blocked]) arr.sort((a,b)=>((sourcePriority[a.authority]??5)-(sourcePriority[b.authority]??5)) || String(a.id).localeCompare(String(b.id)));
 
+const conductorMod = require(require('path').join(env.STATUS_NEXT_WORKFLOW_ROOT, 'lib/domain/conductor.js'));
+const recommendedSkill = conductorMod.recommendSkillForStage(stageSeg.stage);
+const gateReqs = conductorMod.buildGateRequirements(stageSeg.stage, mode);
+const driftAlarms = conductorMod.evaluateCrossAuthorityDrift({
+  currentHead: null,
+  gateResultHead: cqAuth && cqAuth.data && cqAuth.data.head ? cqAuth.data.head : null,
+  prHead: ghAuth && ghAuth.data && ghAuth.data.head_ref_oid ? ghAuth.data.head_ref_oid : null,
+  activeLeases: (loopxAuth && loopxAuth.data && Array.isArray(loopxAuth.data.leases)) ? loopxAuth.data.leases : [],
+});
+
 const projection = {
   schema_version: 'loopx_flow_status_next_v1', feature, goal_id: goalId, branch: branchName,
   capsule: { active_path: env.STATUS_NEXT_CAPSULE || null, archive_path: env.STATUS_NEXT_ARCHIVE || null, terminal },
   result, exit_code: exitCode, read_only: true,
+  gate_requirements: gateReqs,
+  drift_alarms: driftAlarms,
   segments: {
     identity, stage: stageSeg, completed, pending, blocked,
-    recommendation: { command, human_gate: humanGate, skill: null, reason },
+    recommendation: { command, human_gate: humanGate, skill: recommendedSkill, reason },
     authorities: { gate1_contract: gate1, loopx_status_task_graph: loopxAuth, change_quality_verify: cqAuth, github_pr: ghAuth, pr_review: prAuth }
   }
 };
@@ -5238,9 +5161,9 @@ cmd_merge() {
     # Issue 管线的生效范围：分支 fix/issue-<id>，或 PR body 里带 loopx-impact 标记。
     # 只看分支名会让「换个分支名」变成绕过 impact 校验的捷径。
     local impact_active="false" impact_issue=""
-    if [[ "$head_ref" =~ ^(?:fast-)?fix/issue-([0-9]+) ]]; then
+    if [[ "$head_ref" =~ ^(fast-fix|fix)/issue-([0-9]+) ]]; then
         impact_active="true"
-        impact_issue="${BASH_REMATCH[1]}"
+        impact_issue="${BASH_REMATCH[2]}"
         [[ -n "$merge_goal_id" ]] || merge_goal_id="issue-${impact_issue}-goal"
     else
         local impact_probe impact_probe_rc=0

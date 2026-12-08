@@ -1,0 +1,57 @@
+#!/usr/bin/env node
+// @ts-check
+'use strict';
+
+/**
+ * Mechanical architecture boundary guard (wired into `npm run lint`).
+ * Enforces zero-I/O on pure domain/PR modules and unidirectional dependencies.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..');
+
+/**
+ * @param {string} relDir
+ * @returns {string[]}
+ */
+function listJs(relDir) {
+  const full = path.join(ROOT, relDir);
+  if (!fs.existsSync(full)) return [];
+  return fs.readdirSync(full, { withFileTypes: true })
+    .filter((e) => e.isFile() && e.name.endsWith('.js'))
+    .map((e) => path.posix.join(relDir, e.name));
+}
+
+function main() {
+  const errors = [];
+  const pureFiles = [...listJs('lib/domain'), ...listJs('lib/pr')];
+  const forbiddenPure = [
+    { re: /require\(\s*['"](?:node:)?fs['"]\s*\)/, msg: 'pure domain/pr module must not import fs' },
+    { re: /require\(\s*['"](?:node:)?child_process['"]\s*\)/, msg: 'pure domain/pr module must not import child_process' },
+    { re: /require\(\s*['"](?:node:)?https?['"]\s*\)/, msg: 'pure domain/pr module must not import http/https' },
+    { re: /require\(\s*['"]\.\.\/(?:adapters|workflows)\//, msg: 'pure domain/pr module must not depend on adapters/workflows' },
+  ];
+
+  for (const rel of pureFiles) {
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    for (const rule of forbiddenPure) {
+      if (rule.re.test(src)) errors.push(`${rel}: ${rule.msg}`);
+    }
+  }
+
+  for (const rel of listJs('lib/adapters')) {
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    if (/require\(\s*['"]\.\.\/workflows\//.test(src)) {
+      errors.push(`${rel}: adapter must not import workflows`);
+    }
+  }
+
+  if (errors.length) {
+    process.stderr.write(errors.map((e) => `[arch-guard] ${e}`).join('\n') + '\n');
+    process.exit(1);
+  }
+  process.stdout.write(`arch-guard: checked ${pureFiles.length} pure domain/pr modules, 0 boundary violations\n`);
+}
+
+main();

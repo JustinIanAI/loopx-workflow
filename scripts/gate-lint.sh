@@ -254,6 +254,17 @@ else
 fi
 rm -f "$GATE_TMP_DIR/agent-context.$$.out"
 
+# 7. 分层架构边界守卫（lib/domain/* 与 lib/pr/* 零 I/O 与单向依赖）
+echo -n "    [7/7] 核验分层架构边界（zero-I/O & 单向依赖）... "
+if node "$PROJECT_ROOT/scripts/arch-guard.js" >"$GATE_TMP_DIR/arch-guard.$$.out" 2>&1; then
+    echo -e "${GREEN}PASS${NC}"
+else
+    echo -e "${RED}FAIL${NC}"
+    sed 's/^/      [!] /' "$GATE_TMP_DIR/arch-guard.$$.out"
+    ERRORS=$((ERRORS + 1))
+fi
+rm -f "$GATE_TMP_DIR/arch-guard.$$.out"
+
 if [[ $ERRORS -gt 0 ]]; then
     echo -e "${RED}[✗] Lint 门禁未通过，发现 $ERRORS 项阻断问题！${NC}" >&2
     exit 1
