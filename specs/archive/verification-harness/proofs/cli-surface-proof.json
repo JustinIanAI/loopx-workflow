@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-08T04:29:40.438Z",
-  "scope_fingerprint": "774af29686a0546b75fa0dd8e05cea785dd3084da52f6fcb4af98218b60709dd",
-  "bound_head": "7abd7b9c500165af61486783c269569838f22be9",
-  "bound_tree": "99672017816be8396a5534fd109d7cb6019a4499",
+  "generated_at": "2026-12-08T04:36:59.030Z",
+  "scope_fingerprint": "7b2f697539cc55ef6082ccf7bd3a76f7600168b1103316745c05a8315d2eb0b4",
+  "bound_head": "12d5462b0ed60e0ef9cb9fb0ff14685368f5d868",
+  "bound_tree": "21489e3fe6f1b2a3eba08acd00c035fb26186789",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -31,7 +31,7 @@
     {
       "path": "bin/loopx-flow",
       "mode": "100755",
-      "blob": "583ad7a22d7b3af691f20fb947e6039e4126c624"
+      "blob": "a7afc4b0a2da7a2d877bd6612228b838db677fa8"
     },
     {
       "path": "evals/agent-context/judge-schema.json",
@@ -161,7 +161,7 @@
     {
       "path": "scripts/gate-lint.sh",
       "mode": "100755",
-      "blob": "fddb94949bd75e69fd51212b77ed9ea571f7cb01"
+      "blob": "d6a6d4c4e577bcf3b2bd52e45090f79bda524c0b"
     },
     {
       "path": "scripts/git-hooks/pre-commit",
@@ -316,7 +316,7 @@
     {
       "path": "tests/unit/baseline-hygiene-guards.test.js",
       "mode": "100644",
-      "blob": "990a4770005abca764682ec273c76d8d3755e8f5"
+      "blob": "1604687256ee3e3bb4b780916ceb53c2b8457e8c"
     },
     {
       "path": "tests/unit/capability-gate-dispatch.test.js",
@@ -536,7 +536,7 @@
     {
       "path": "tests/unit/loopx-ecosystem-alignment.test.js",
       "mode": "100644",
-      "blob": "75d995c1ffcef3df2965171b2e0a543757e0452c"
+      "blob": "010e1135e7eaa90a2a46c4e9f9e32a82f28a313d"
     },
     {
       "path": "tests/unit/merge-compensation.test.js",
@@ -755,7 +755,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-hqzSre",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-jZz3Ag",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
