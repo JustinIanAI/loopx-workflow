@@ -265,31 +265,19 @@ function makeSquashMergedProofFixture(prefix) {
   };
 }
 
-test('1. Upstream pstack@0.15.46 R0 files & MIT LICENSE match verbatim SHA-256 with zero git/cache residue', () => {
-  for (const [rel, expectedSha] of Object.entries(UPSTREAM_EXPECTED_SHA256)) {
-    const abs = path.join(HARNESS_DIR, rel);
-    assert.strictEqual(fs.existsSync(abs), true, `Missing upstream file: skills/verification-harness/${rel}`);
-    assert.strictEqual(sha256File(abs), expectedSha, `Upstream R0 file modified from verbatim pstack@0.15.46: ${rel}`);
-  }
-
-  const licenseText = fs.readFileSync(path.join(HARNESS_DIR, 'LICENSE'), 'utf8');
-  assert.match(licenseText, /MIT License/);
-  assert.match(licenseText, /Copyright \(c\) 2026 Lauren Tan/);
-
-  // Ensure no nested .git or sparse-checkout clone residue inside skills/verification-harness
+test('1. Native verification-harness has zero upstream/pstack-r0 or nested .git residue (ADR-0032)', () => {
+  assert.strictEqual(fs.existsSync(path.join(HARNESS_DIR, 'upstream')), false, 'upstream/pstack-r0 must be retired per ADR-0032');
+  assert.strictEqual(fs.existsSync(path.join(HARNESS_DIR, 'LICENSE')), false, 'third-party MIT LICENSE must be removed with upstream/');
   const nestedGit = path.join(HARNESS_DIR, '.git');
-  const upstreamGit = path.join(HARNESS_DIR, 'upstream/.git');
   assert.strictEqual(fs.existsSync(nestedGit), false, 'Nested .git must not exist in skills/verification-harness');
-  assert.strictEqual(fs.existsSync(upstreamGit), false, 'Nested .git must not exist in upstream/');
 });
 
-test('2. SKILL.md, loopx-adaptation.md & Feature Map enforce 5-dim model, 4 H2s, 3-way triage, and ADR-0011 alignment', () => {
+test('2. SKILL.md & Feature Map enforce 5-dim model, 3-way triage, VerifyTree L1, and additive Proof fields', () => {
   const skillMdPath = path.join(HARNESS_DIR, 'SKILL.md');
-  const adaptationPath = path.join(HARNESS_DIR, 'references/loopx-adaptation.md');
   const mapReadmePath = path.join(HARNESS_DIR, 'features/README.md');
   const cliSurfacePath = path.join(HARNESS_DIR, 'features/cli-surface.md');
 
-  for (const p of [skillMdPath, adaptationPath, mapReadmePath, cliSurfacePath, PROVE_SCRIPT]) {
+  for (const p of [skillMdPath, mapReadmePath, cliSurfacePath, PROVE_SCRIPT]) {
     assert.strictEqual(fs.existsSync(p), true, `Required verification-harness asset missing: ${path.relative(PROJECT_ROOT, p)}`);
   }
 
@@ -298,33 +286,19 @@ test('2. SKILL.md, loopx-adaptation.md & Feature Map enforce 5-dim model, 4 H2s,
 
   const skillMd = fs.readFileSync(skillMdPath, 'utf8');
   assert.match(skillMd, /^---\n[\s\S]*?name:\s*verification-harness[\s\S]*?description:/, 'SKILL.md must have valid YAML frontmatter');
-  for (const section of ['## Launch', '## Doctor', '## Drive', '## Evidence', '## Cleanup', '## Helpers']) {
-    assert.strictEqual(skillMd.includes(section), true, `SKILL.md must contain Pstack required section: ${section}`);
-  }
-  assert.match(skillMd, /pstack@0\.15\.46/, 'SKILL.md must attribute upstream pstack@0.15.46');
-  assert.match(skillMd, /MIT/, 'SKILL.md must reference MIT license');
-  assert.match(skillMd, /prove-cli-surface\.js/, 'SKILL.md Helpers section must document prove-cli-surface.js invocation');
-
-  const adaptationMd = fs.readFileSync(adaptationPath, 'utf8');
   for (const dim of ['Surface', 'Run', 'Drive', 'Observe', 'Isolate']) {
-    assert.strictEqual(adaptationMd.includes(dim), true, `loopx-adaptation.md must cover dimension: ${dim}`);
+    assert.strictEqual(skillMd.includes(dim), true, `SKILL.md must cover dimension: ${dim}`);
   }
   for (const triage of ['Doc Drift', 'Harness Gap', 'Product Bug']) {
-    assert.strictEqual(adaptationMd.includes(triage), true, `loopx-adaptation.md must define triage class: ${triage}`);
+    assert.strictEqual(skillMd.includes(triage), true, `SKILL.md must define triage class: ${triage}`);
   }
-  assert.match(adaptationMd, /ADR-0011/, 'loopx-adaptation.md must map to ADR-0011 evidence contract');
-  assert.match(adaptationMd, /04-contract\.md/, 'loopx-adaptation.md must map to 04-contract.md');
-  assert.match(adaptationMd, /05-evidence\.md/, 'loopx-adaptation.md must map to 05-evidence.md');
+  assert.match(skillMd, /prove-cli-surface\.js/, 'SKILL.md must document prove-cli-surface.js invocation');
+  assert.match(skillMd, /VerifyTree L1/, 'SKILL.md must reference VerifyTree L1');
 
-  // PR #147 复审 P3-3: the additive Proof evidence fields must be documented in the
-  // non-frozen skill artifacts (the frozen 04-contract.md bytes are not re-signed
-  // for a field-list clarification), with a pointer to the governing ADR.
-  for (const [label, text] of [['SKILL.md', skillMd], ['loopx-adaptation.md', adaptationMd]]) {
-    for (const field of ['bound_head', 'bound_tree', 'scope_manifest', 'scope_manifest_schema']) {
-      assert.strictEqual(text.includes(field), true, `${label} must document the Proof field ${field}`);
-    }
-    assert.match(text, /ADR-0029/, `${label} must point at ADR-0029 for the additive-field rule`);
+  for (const field of ['bound_head', 'bound_tree', 'scope_manifest', 'scope_manifest_schema']) {
+    assert.strictEqual(skillMd.includes(field), true, `SKILL.md must document the Proof field ${field}`);
   }
+  assert.match(skillMd, /ADR-0029/, 'SKILL.md must point at ADR-0029 for the additive-field rule');
 
   const mapReadme = fs.readFileSync(mapReadmePath, 'utf8');
   assert.match(mapReadme, /cli-surface\.md/, 'features/README.md must index cli-surface.md');

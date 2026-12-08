@@ -195,17 +195,13 @@ fi
 echo -n "[6/6] 检查核心技能文件完整性... "
 MISSING_SKILLS=0
 CORE_SKILLS=(
-    "code-review"
-    "design-grill"
-    "create-prd"
-    "strategy-red-team"
-    "user-stories"
-    "prioritize-features"
-    "test-driven-development"
-    "open-code-review"
+    "workflow-conductor"
+    "spec-capsule"
+    "tdd-anti-entropy"
     "systematic-debugging"
-    "anti-entropy-governance"
     "verification-harness"
+    "code-review"
+    "open-code-review"
 )
 for s in "${CORE_SKILLS[@]}"; do
     if [[ ! -f "$TARGET_ROOT/skills/$s/SKILL.md" && ! -f "$WORKFLOW_ROOT/skills/$s/SKILL.md" ]]; then
