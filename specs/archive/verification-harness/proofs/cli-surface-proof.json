@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-08T07:26:14.401Z",
-  "scope_fingerprint": "a371e00511914053e933482e15abe047112564e84f8caebdd4afa524bda40923",
-  "bound_head": "f14fca34915df56c4fa99a93cc2f1f0402653c49",
-  "bound_tree": "92d92b644dec63107c1aab0ddc2208828002825e",
+  "generated_at": "2026-12-09T10:08:55.172Z",
+  "scope_fingerprint": "3d375ef930504497c7c48ef8b9860e9a4a0a4eff7cd3a4a870226825ccb359d4",
+  "bound_head": "3a353cd62d68be714259594896cf29ce5fe8c443",
+  "bound_tree": "7d998501490e2ff999fc20316b15be90856d29d1",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -156,7 +156,7 @@
     {
       "path": "skills/code-review/scripts/authentic-review.js",
       "mode": "100644",
-      "blob": "bea1862d6b1d1889cb9aba073ae642923a921a94"
+      "blob": "00437221086cd4e050f97fba1e59b55b647a9fe8"
     },
     {
       "path": "skills/code-review/scripts/evidence-builder.js",
@@ -266,7 +266,7 @@
     {
       "path": "tests/unit/authentic-review-pipeline.test.js",
       "mode": "100644",
-      "blob": "85416eb7d1fc6690ed85eba6e24f1664d3914eea"
+      "blob": "1221cc81d276d50a4a95ca353bf9d84c30b1e238"
     },
     {
       "path": "tests/unit/baseline-hygiene-guards.test.js",
@@ -501,7 +501,7 @@
     {
       "path": "tests/unit/respond-report.test.js",
       "mode": "100644",
-      "blob": "294e41d27fd0c6d9661b1b917515d003aaaccc81"
+      "blob": "8273564348a80af6c0171c88efcf94bca40eedf3"
     },
     {
       "path": "tests/unit/review-anchor-head.test.js",
@@ -541,7 +541,7 @@
     {
       "path": "tests/unit/review-pipeline-throttle.test.js",
       "mode": "100644",
-      "blob": "8baff4c14d908599f83a0fa35b80dc40bfb7fb0b"
+      "blob": "cf52809c9ad87d7eb034095ac3da169d1c0c48aa"
     },
     {
       "path": "tests/unit/review-retry-budget.test.js",
@@ -680,7 +680,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-fVctHx",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-VGhjjS",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
