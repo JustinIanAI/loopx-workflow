@@ -254,7 +254,7 @@ exit 0
     const r = spawnSync(path.join(work, 'bin/loopx-flow'), ['merge', '88', feature], {
       cwd: work,
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${mockBin}:${process.env.PATH}` },
+      env: { ...sandbox.env, PATH: `${mockBin}:${sandbox.env.PATH}` },
     });
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /已创建归档 PR: https:\/\/github\.com\/owner\/repo\/pull\/999/);

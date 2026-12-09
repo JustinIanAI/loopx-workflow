@@ -200,16 +200,16 @@ test('PR Pipeline End-to-End Simulation: Feature -> Approval -> Review -> Merge 
   const featureName = 'e2e-pipeline-demo';
   const featureDir = path.join(PROJECT_ROOT, 'specs/features', featureName);
   const archiveDir = path.join(PROJECT_ROOT, 'specs/archive', featureName);
-  const originalBranch = execSync('git rev-parse --abbrev-ref HEAD', { encoding: 'utf8' }).trim();
+  const originalBranch = execSync('git rev-parse --abbrev-ref HEAD', { cwd: PROJECT_ROOT, encoding: 'utf8' }).trim();
 
   // Clean before test
   if (fs.existsSync(featureDir)) fs.rmSync(featureDir, { recursive: true, force: true });
   if (fs.existsSync(archiveDir)) fs.rmSync(archiveDir, { recursive: true, force: true });
-  try { execSync("git branch -D feature/" + featureName, { stdio: "ignore" }); } catch (_) {}
+  try { execSync("git branch -D feature/" + featureName, { cwd: PROJECT_ROOT, stdio: "ignore" }); } catch (_) {}
 
   // 胶囊夹具会以一次提交进入临时分支（check 要求干净工作区），HEAD 因此后移：
   // currentHeadSha 在提交后更新并重灌 gh 替身，避免 review 阶段误报 HEAD 漂移。
-  let currentHeadSha = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
+  let currentHeadSha = execSync('git rev-parse HEAD', { cwd: PROJECT_ROOT, encoding: 'utf8' }).trim();
   let reviewCacheFile = path.join(PROJECT_ROOT, '.loopx/cache/reviews', `101@${currentHeadSha}.json`);
   const hadReviewCache = fs.existsSync(reviewCacheFile);
   const initialReviewCacheFile = reviewCacheFile;
@@ -335,17 +335,17 @@ test('PR Pipeline End-to-End Simulation: Feature -> Approval -> Review -> Merge 
     if (fs.existsSync(archiveDir)) fs.rmSync(archiveDir, { recursive: true, force: true });
     // Restore the developer's original branch: `loopx-flow feature` switches branches as a side effect
     try {
-      const currentBranch = execSync('git rev-parse --abbrev-ref HEAD', { encoding: 'utf8' }).trim();
+      const currentBranch = execSync('git rev-parse --abbrev-ref HEAD', { cwd: PROJECT_ROOT, encoding: 'utf8' }).trim();
       if (currentBranch !== originalBranch) {
-        execSync(`git checkout ${originalBranch}`, { encoding: 'utf8' });
+        execSync(`git checkout ${originalBranch}`, { cwd: PROJECT_ROOT, encoding: 'utf8' });
       }
-      try { execSync("git branch -D feature/" + featureName, { stdio: "ignore" }); } catch (_) {}
+      try { execSync("git branch -D feature/" + featureName, { cwd: PROJECT_ROOT, stdio: "ignore" }); } catch (_) {}
     } catch (_) {}
   }
 });
 
 test('Merge Readiness Fail-Closed: loopx-flow merge must block when LoopX readiness lock fails', (t) => {
-  const currentHeadSha = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
+  const currentHeadSha = execSync('git rev-parse HEAD', { cwd: PROJECT_ROOT, encoding: 'utf8' }).trim();
   setupMockGh(currentHeadSha);
   setupMockLoopx();
   const testEnv = {

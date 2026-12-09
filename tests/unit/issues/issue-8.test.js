@@ -315,7 +315,7 @@ printf '%s\n' "$@" > ${JSON.stringify(regLog)}
 echo '{"goals":[]}'
 exit 0
 `, { mode: 0o755 });
-    const env = { ...process.env, PATH: `${mockBin}:${process.env.PATH || ''}` };
+    const env = { ...process.env, LOOPX_REGISTRY: '', PATH: `${mockBin}:${process.env.PATH || ''}` };
 
     const autoRes = spawnSync(LOOPX_FLOW, ['todo', 'list'], { cwd: wtRepo, env, encoding: 'utf8' });
     assert.strictEqual(autoRes.status, 0, `linked worktree 必须默认使用主 registry: ${autoRes.stdout}\n${autoRes.stderr}`);

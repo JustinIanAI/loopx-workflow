@@ -133,6 +133,7 @@ test('T01–T03（Real Isolated CLI Canary）：创建 Feature、重入幂等、
     const env = {
       ...process.env,
       PATH: `${binDir}:${process.env.PATH}`,
+      LOOPX_REGISTRY: '',
       LOOPX_TMP_DIR: tmpDir,
       LOOPX_RUNTIME_ROOT: runtimeRoot,
     };

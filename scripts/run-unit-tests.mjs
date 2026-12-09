@@ -95,38 +95,50 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
   // variable starts an independent suite, which discovers those tests again
   // and re-enters `npm test`.
   const realProjectBefore = hermetic.snapshotRealProject();
-  const result = spawnSync(process.execPath, [
-    '--test',
-    '--test-concurrency=1',
-    ...extraArgs,
-    ...resolveTestReporterArgs(extraArgs),
-    ...files,
-  ], {
-    stdio: options.stdio || 'inherit',
-    cwd: options.cwd,
-    env: options.env,
-  });
-
-  let guardError = null;
+  const sandbox = hermetic.createHermeticRepo({ prefix: 'loopx-unit-runner-' });
   try {
-    hermetic.assertRealProjectUnchanged(realProjectBefore);
-  } catch (error) {
-    guardError = error;
-  }
+    const result = spawnSync(process.execPath, [
+      '--test',
+      '--test-concurrency=1',
+      ...extraArgs,
+      ...resolveTestReporterArgs(extraArgs),
+      ...files,
+    ], {
+      stdio: options.stdio || 'inherit',
+      cwd: options.cwd,
+      env: {
+        ...sandbox.env,
+        ...options.env,
+        HOME: sandbox.home,
+        LOOPX_RUNTIME_ROOT: sandbox.runtime,
+        LOOPX_REGISTRY: sandbox.registry,
+        LOOPX_TMP_DIR: sandbox.tmp,
+      },
+    });
 
-  if (result.error) {
-    stderr.write(`run-unit-tests: failed to spawn node --test: ${result.error.message}\n`);
-    return 1;
+    let guardError = null;
+    try {
+      hermetic.assertRealProjectUnchanged(realProjectBefore);
+    } catch (error) {
+      guardError = error;
+    }
+
+    if (result.error) {
+      stderr.write(`run-unit-tests: failed to spawn node --test: ${result.error.message}\n`);
+      return 1;
+    }
+    if (result.status === null) {
+      stderr.write(`run-unit-tests: node --test terminated by signal ${result.signal || 'unknown'}\n`);
+      return 1;
+    }
+    if (guardError) {
+      stderr.write(`run-unit-tests: ${guardError.message}\n`);
+      if (result.status === 0) return 1;
+    }
+    return result.status;
+  } finally {
+    sandbox.cleanup();
   }
-  if (result.status === null) {
-    stderr.write(`run-unit-tests: node --test terminated by signal ${result.signal || 'unknown'}\n`);
-    return 1;
-  }
-  if (guardError) {
-    stderr.write(`run-unit-tests: ${guardError.message}\n`);
-    if (result.status === 0) return 1;
-  }
-  return result.status;
 }
 
 function isDirectExecution() {

@@ -226,7 +226,7 @@ function invokedBinaries(sbx) {
 
 function run(sbx, args, envExtra) {
   const env = {
-    ...process.env,
+    ...sandbox.env,
     PATH: `${sbx.bin}:${process.env.PATH}`,
     AUTHENTIC_REVIEW_HEAD_OID: HEAD,
     LOOPX_TMP_DIR: sbx.tmpDir,

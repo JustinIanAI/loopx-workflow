@@ -26,6 +26,9 @@ LoopX 治理约定（issue #8 / ADR-0007）：仓库内所有业务脚本与测�
 - `scripts/run-unit-tests.mjs` 在测试前后对真实 registry、config、当前分支、
   `.loopx/goals`、`.loopx/cache/reviews` 与关键 tracked 文件做快照；任何变化即 fail-closed，
   不自动 restore 真实文件。
+- runner 每次调用通过同一 hermetic helper 注入临时 `HOME`、`LOOPX_RUNTIME_ROOT`、
+  `LOOPX_REGISTRY`、`LOOPX_TMP_DIR`，即使 caller 提供同名环境变量也不继承；
+  其他环境选项与 `NODE_TEST_CONTEXT` 保持透传，子进程结束后在 `finally` 中清理沙箱。
 - 真实 registry 的只读审计独立放在 `tests/unit/env-governance-real-registry.test.js`；
   通用规则测试使用 sandbox fixture，只读审计不得写真实控制面。
 
