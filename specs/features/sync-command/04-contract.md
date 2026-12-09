@@ -1,6 +1,6 @@
 # sync-command 契约
 
-- **Contract-Status**: DRAFT (Reapproval Required)
+- **Contract-Status**: FROZEN & APPROVED
 - 历史授权保留：Owner 的 gate=1 绑定 `c221adc0028a9f8671ad230c2861d4f454c0b304` / `d80a1e64e97730f058ecf867b50d92332d0d1ba21671d2858beadd4e42676fb6`；`7ae9c19` 落盘旧审批。本次新修订未获授权，不清除旧评论或 user_gate。
 - 引用：REQ-FACADE-1、REQ-FACADE-2、REQ-FAILCLOSED-1、REQ-CONTRACT-LOCK-1；ADR-0003、ADR-0007、ADR-0009、ADR-0024、ADR-0027。
 

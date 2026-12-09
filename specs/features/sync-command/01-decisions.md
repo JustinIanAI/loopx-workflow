@@ -1,6 +1,6 @@
 # 实现取舍：sync-command
 
-- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-11-30 16:38:58)
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-09 11:51:18)
 - 方案批准：kcolkcolkk 于 TRE-143 评论 `01a2170d-ce07-76b3-a02f-e8124150fe78` 明确回复“同意本方案，范围限于github #6 第4项，继续”。此记录仅表示方案共识；正式 Gate1 仍由 approve contract 写入契约锁和 user_gate。
 - 追溯：REQ-FACADE-1、REQ-FACADE-2、REQ-FAILCLOSED-1；ADR-0003、ADR-0007、ADR-0009。
 
