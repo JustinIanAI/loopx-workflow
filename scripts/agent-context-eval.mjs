@@ -169,7 +169,18 @@ function run(condition, task, rep) {
   const clone = sh('git', ['clone', '--quiet', '--no-local', cond.repo, runDir]);
   if (clone.status !== 0) throw new Error(clone.stderr);
   sh('git', ['remote', 'remove', 'origin'], { cwd: runDir });
-  fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(runDir, 'node_modules'), 'dir');
+  const localNm = path.join(ROOT, 'node_modules');
+  let resolvedNm = fs.existsSync(localNm) ? localNm : '';
+  if (!resolvedNm) {
+    const commonGit = sh('git', ['rev-parse', '--git-common-dir'], { cwd: ROOT });
+    if (commonGit.status === 0 && commonGit.stdout.trim()) {
+      const mainNm = path.resolve(ROOT, commonGit.stdout.trim(), '..', 'node_modules');
+      if (fs.existsSync(mainNm)) resolvedNm = mainNm;
+    }
+  }
+  if (resolvedNm) {
+    fs.symlinkSync(resolvedNm, path.join(runDir, 'node_modules'), 'dir');
+  }
   fs.mkdirSync(path.join(runDir, '.loopx/tmp'), { recursive: true });
 
   const prompt = fs.readFileSync(path.join(ROOT, `evals/agent-context/task-v3-${task}.md`), 'utf8');
@@ -213,12 +224,15 @@ function auditTranscript(eventsPath) {
   const openedDocs = new Set();
   let openedAgents = false;
   let parentLeakage = false;
+  const rootNodeModules = path.join(ROOT, 'node_modules');
   for (const line of raw.split('\n').filter(Boolean)) {
     let o;
     try { o = JSON.parse(line); } catch { continue; }
     const cmd = String(o?.item?.command || '');
     if (!cmd) continue;
-    if (cmd.includes(ROOT)) parentLeakage = true;
+    // Exclude harness-created node_modules symlink target from parent source leakage
+    const sanitizedCmd = cmd.split(rootNodeModules).join('');
+    if (sanitizedCmd.includes(ROOT)) parentLeakage = true;
     for (const m of cmd.matchAll(/skills\/[A-Za-z0-9_.-]+\/(?:SKILL\.md|references\/[A-Za-z0-9_.-]+\.md)/g)) openedSkills.add(m[0]);
     for (const m of cmd.matchAll(/docs\/[A-Za-z0-9_./-]+\.md/g)) openedDocs.add(m[0]);
     if (/\bAGENTS\.md\b/.test(cmd)) openedAgents = true;
@@ -280,14 +294,17 @@ function autoGradeV3(runRec) {
   return { score: Object.values(points).reduce((a, b) => a + b, 0), points };
 }
 
-function grade() {
+function grade(onlyKeys = null) {
   const manifest = loadManifest();
   const runsDir = path.join(manifest.dir, 'runs');
+  const filterSet = Array.isArray(onlyKeys) && onlyKeys.length ? new Set(onlyKeys) : null;
   const records = fs.readdirSync(runsDir)
+    .filter((name) => !filterSet || filterSet.has(name))
     .map((name) => JSON.parse(readIf(path.join(runsDir, name, 'run.json')) || 'null'))
     .filter(Boolean);
   for (const runRec of records) {
     const gradePath = path.join(runRec.metaDir, 'grade.json');
+    const existingGrade = JSON.parse(readIf(gradePath) || 'null');
     runRec.audit = auditTranscript(runRec.eventsPath);
     if (runRec.signal || runRec.exit === null) {
       runRec.auto = { score: 0, points: { timeout: true } };
@@ -298,7 +315,9 @@ function grade() {
       console.log(`${runRec.condition}-${runRec.task}-${runRec.rep}: timeout -> 0`);
       continue;
     }
-    runRec.auto = autoGradeV3(runRec);
+    runRec.auto = fs.existsSync(runRec.runDir)
+      ? autoGradeV3(runRec)
+      : (existingGrade && existingGrade.auto ? existingGrade.auto : { score: 0, points: { missing_run_dir: true } });
     const diffPatch = readIf(path.join(runRec.metaDir, 'diff.patch'));
     const status = readIf(path.join(runRec.metaDir, 'status.txt'));
     const addedTests = parseStatus(status)
@@ -391,10 +410,15 @@ try {
         for (const r of reps) run(c, t, r);
       }
     }
-  } else if (cmd === 'grade') grade();
-  else if (cmd === 'report') report();
+  } else if (cmd === 'grade') {
+    const onlyIdx = rest.indexOf('--only');
+    const onlyKeys = onlyIdx >= 0 && rest[onlyIdx + 1]
+      ? rest[onlyIdx + 1].split(',').map((s) => s.trim()).filter(Boolean)
+      : null;
+    grade(onlyKeys);
+  } else if (cmd === 'report') report();
   else {
-    console.error('usage: prepare [--round v3] | run --condition A|B|C --task t1|t2 --rep N | run-all | grade | report');
+    console.error('usage: prepare [--round v3] | run --condition A|B|C --task t1|t2 --rep N | run-all | grade [--only A-t1-1,C-t1-3] | report');
     process.exit(2);
   }
 } catch (error) {

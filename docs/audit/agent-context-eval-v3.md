@@ -65,6 +65,14 @@ Under imputation the rule finds neither `median(A) ≥ median(B)+2` nor `median(
 
 Evidence that *does* transfer: condition A lost 5–10 auto points on both tasks (25/20 vs 30/30) and ran slower at the median (237 s vs 195 s on C), consistent with verbose `AGENTS.md` hurting gate discipline. That supports pruning A, not retaining B over C.
 
+### Pragmatic Closure Decision (Option 1A)
+
+- **Retained state**: Keep Condition B's 4 lightweight domain skills (`spec-capsule`, `systematic-debugging`, `workflow-conductor`, `tdd-anti-entropy`; total `4,841 B` across all 7 `SKILL.md` files) alongside the `519 B` `AGENTS.md`.
+- **Transparent rationale**: After accounting for the `A-t1-1` / `C-t1-3` judge failures, Condition B and Condition C are effectively tied (`95` vs `~96` imputed) and `Opened Disk Skills` was `0/7` across all 18 runs. Condition B is therefore retained **strictly as a minimal-footprint progressive-disclosure entry layer**, not on a claim of a statistically proven score margin over C.
+- **Harness repairs applied**:
+  - `lib/eval/blind-review.js`: strips conflicting proxy/executor model env vars (`ANTHROPIC_MODEL` / `CLAUDE_MODEL` / `ANTHROPIC_DEFAULT_*_MODEL`) before invoking `claude -p` and adds 1 automatic retry on timeout (`exit=143`).
+  - `scripts/agent-context-eval.mjs`: excludes `${ROOT}/node_modules` symlink paths from `parent_leakage` detection (11/13 raw parent-leak hits were pure `node_modules` path strings; the remaining 2 were agents repairing the dangling worktree `node_modules` symlink), resolves worktree `node_modules` against the main repo, and adds `grade --only A-t1-1,C-t1-3` for targeted host re-judging without re-running the 18 Codex executions.
+
 ## 6. Host verification of the recorded commit
 
 | Check | Result |

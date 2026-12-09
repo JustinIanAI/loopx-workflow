@@ -148,7 +148,7 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
       // Longest-processing-time-first heuristic (by file size descending) so large suites
       // start at t=0 and do not create tail stragglers under --test-concurrency.
       parallelFiles.sort((a, b) => fs.statSync(b).size - fs.statSync(a).size);
-      const jobs = process.env.LOOPX_TEST_CONCURRENCY || String(Math.min(12, Math.max(6, os.cpus().length)));
+      const jobs = process.env.LOOPX_TEST_CONCURRENCY || String(Math.min(6, Math.max(2, os.cpus().length)));
       batches.push({ args: [`--test-concurrency=${jobs}`, ...extraArgs, ...reporterArgs, ...parallelFiles] });
     }
   }
