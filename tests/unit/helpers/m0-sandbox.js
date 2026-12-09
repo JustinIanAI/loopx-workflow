@@ -36,7 +36,14 @@ function getTemplateSandbox() {
 
 function makeSandbox(prefix = 'm0-sandbox-') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  fs.cpSync(getTemplateSandbox(), dir, { recursive: true });
+  // Copying the template's live `.git` tree is racy under parallel test
+  // processes on Linux (Node 22 `fs.cpSync` can observe a partially vanished
+  // `.git/objects`). Re-create the baseline commit in the copy instead.
+  fs.cpSync(getTemplateSandbox(), dir, {
+    recursive: true,
+    filter: (src) => path.basename(src) !== '.git',
+  });
+  execSync('git init -q && git config user.email sandbox@example.com && git config user.name sandbox && git add -A && git commit -qm sandbox-init', { cwd: dir, stdio: 'ignore' });
   return dir;
 }
 
