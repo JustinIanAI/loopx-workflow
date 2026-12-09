@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-09T09:52:41.623Z",
+  "generated_at": "2026-12-09T09:53:27.627Z",
   "scope_fingerprint": "2aa90ee03512a3b726afe2d4d6f143038100d70c389c2c8538601f3a644ff2b1",
-  "bound_head": "fb66665a41819ab1f7a2edbcf6a6777cbafea27c",
-  "bound_tree": "5a4087b8de16ee9071733104baa11f655647d588",
+  "bound_head": "3bc5af75f6113d436b71f90df72e5d26915c7ecd",
+  "bound_tree": "c5cfc7781b3e2a3c2d52602c5a514cd1f59985aa",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -910,7 +910,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-nqQV5d",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-ZcQEva",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
