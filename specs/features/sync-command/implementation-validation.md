@@ -65,4 +65,4 @@ LoopX 原生降级披露：仅运行 `loopx workflow-skills --install` 与 `loop
 
 修复后相关测试 `node --test tests/unit/sync-command.test.js tests/unit/sync-command-environments.test.js tests/unit/review-pipeline-throttle.test.js`：45/45 通过、0 失败、0 skipped（sync 37、限流 8）。既有断言未删除或弱化；合法成功夹具按请求返回对应 ID。503 测试以 t.after 清理自己的 repo/sandbox，包含断言失败路径。
 
-四门禁与 CI 将绑定提交后的最终 HEAD 单独核验，最终结果、确切 SHA、Gate1 prepare 由 PR 最新准备评论与 Multica 附件交付。此段仅记录已执行专项，不冒充后续全量/CI/正式 QA 或 Receipt。旧批准不覆盖修订。
+四门禁与 CI 将绑定提交后的最终 HEAD 单独核验，最终结果、确切 SHA、Gate1 prepare 以 PR 最新准备评论及随附交付附件为准。此段仅记录已执行专项，不冒充后续全量/CI/正式 QA 或 Receipt。旧批准不覆盖修订。
