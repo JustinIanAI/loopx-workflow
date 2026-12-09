@@ -4,7 +4,7 @@
 
 ## 差异
 
-- `bin/loopx-flow`：新增 `cmd_sync`、usage、路由；调用现有 `sync_global_required` → `run_loopx`，共享 helper 及 feature/approve/merge 均未改。
+- `bin/loopx-flow`：新增 `cmd_sync`、usage、路由；直接调用 `run_loopx`（复用 registry argv 构造与至多三次尝试），未复用 `sync_global_required` 封装；共享 helper 及 feature/approve/merge 均未改。
 - 无参不传 Goal；有效 Goal 原样传递；缺值、空白、重复、未知或多余参数 exit 2 且不调用 LoopX。
 - 缺环境或三次同步失败 exit 1；最后错误保留，给出带 shell 转义 registry/Goal 的门面重跑命令；仅成功时打印完成。
 - `tests/unit/sync-command.test.js`：10 项真实门面子进程测试，LoopX 使用 argv 记录替身；唯一临时 Git 仓库、HOME/registry 隔离并清理，不进行宿主真实全局同步。
