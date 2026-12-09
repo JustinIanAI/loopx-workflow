@@ -72,6 +72,7 @@ Evidence that *does* transfer: condition A lost 5–10 auto points on both tasks
 
 | Check | Result |
 |---|---|
+| `npm run verify` at final tree `6542754` (clean tree) | **typecheck + lint + build + 783/783 tests pass, 0 fail, 0 skipped**; test duration 408.6 s, wall clock 7 m 11 s |
 | `npm run verify` at `851c254` (clean tree) | **typecheck + lint + build + 783/783 tests pass, 0 fail, 0 skipped**; test duration 434.6 s, wall clock 7 m 32 s |
 | `npm test` at `5295585` (clean tree, earlier run) | **783/783 pass, 0 fail**, wall clock 388.8 s |
 | `node scripts/agent-context-audit.mjs --check` | 228 files / 1,205,514 B / 290 statements, no drift |
