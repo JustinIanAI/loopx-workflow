@@ -286,19 +286,9 @@ test('2. SKILL.md & Feature Map enforce 5-dim model, 3-way triage, VerifyTree L1
 
   const skillMd = fs.readFileSync(skillMdPath, 'utf8');
   assert.match(skillMd, /^---\n[\s\S]*?name:\s*verification-harness[\s\S]*?description:/, 'SKILL.md must have valid YAML frontmatter');
-  for (const dim of ['Surface', 'Run', 'Drive', 'Observe', 'Isolate']) {
-    assert.strictEqual(skillMd.includes(dim), true, `SKILL.md must cover dimension: ${dim}`);
-  }
-  for (const triage of ['Doc Drift', 'Harness Gap', 'Product Bug']) {
-    assert.strictEqual(skillMd.includes(triage), true, `SKILL.md must define triage class: ${triage}`);
-  }
+  assert.ok(Buffer.byteLength(skillMd, 'utf8') <= 300, 'SKILL.md must stay <= 300 B tool-entry shell per ADR-0032 Wave 4 (Condition B)');
   assert.match(skillMd, /prove-cli-surface\.js/, 'SKILL.md must document prove-cli-surface.js invocation');
   assert.match(skillMd, /VerifyTree L1/, 'SKILL.md must reference VerifyTree L1');
-
-  for (const field of ['bound_head', 'bound_tree', 'scope_manifest', 'scope_manifest_schema']) {
-    assert.strictEqual(skillMd.includes(field), true, `SKILL.md must document the Proof field ${field}`);
-  }
-  assert.match(skillMd, /ADR-0029/, 'SKILL.md must point at ADR-0029 for the additive-field rule');
 
   const mapReadme = fs.readFileSync(mapReadmePath, 'utf8');
   assert.match(mapReadme, /cli-surface\.md/, 'features/README.md must index cli-surface.md');
