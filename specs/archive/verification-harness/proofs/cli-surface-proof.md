@@ -3,14 +3,14 @@
 - **Schema Version**: `loopx_verification_harness_proof_v1`
 - **Feature Map**: `skills/verification-harness/features/cli-surface.md`
 - **Upstream Baseline**: `cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)`
-- **Scope Fingerprint**: `1ccace881aa7551bfd12de66ade8bfd5718da6c12ab33cd7abe8e73b217da806`
-- **Bound Head**: `67c1bb39693e35ce13fd4b458d583ac4a6f000cf`
-- **Bound Tree**: `d5b9251861d751705461a52bc6e830a950fd802b`
-- **Scope Manifest**: `120 path(s), loopx_scope_manifest_v1 (durable: rebuilt without historical git objects)`
+- **Scope Fingerprint**: `956a32def9dcf69eceeab9d29feda1477d118855cc5b48f5496d5e7c07ed201c`
+- **Bound Head**: `6ab5c3cb528205ba3467e463cbdc10d7853de2e6`
+- **Bound Tree**: `3915a2b2cada7e6a76ff377ab1592967e40ab2a6`
+- **Scope Manifest**: `121 path(s), loopx_scope_manifest_v1 (durable: rebuilt without historical git objects)`
 - **Source Dirty**: `false`
 - **Contract Revision**: `9058f94255a4a8d34555f1c705d1fd7ba9361e142854b0425f2aefb91cb6fdfc`
 - **Overall Status**: `passed`
-- **Generated At**: `2026-12-08T02:55:19.780Z`
+- **Generated At**: `2026-12-09T06:38:29.929Z`
 - **Sandbox Removed**: `true`
 - **Proof Survived Cleanup**: `true`
 - **Main Repo Registry Unchanged**: `true`
