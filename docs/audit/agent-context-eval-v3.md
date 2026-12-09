@@ -72,8 +72,11 @@ Evidence that *does* transfer: condition A lost 5–10 auto points on both tasks
 
 | Check | Result |
 |---|---|
-| `npm test` at `5295585` (clean tree) | **783/783 pass, 0 fail**, wall clock 388.8 s |
-| `node scripts/agent-context-audit.mjs --check` | 228 files / 1,199,180 B / 290 statements, no drift |
-| `prove-cli-surface.js` + `npm run prove:freshness` | `[FRESH]`, `bound_head=5295585`, `scope_fingerprint` matches `current_head` |
+| `npm run verify` at `851c254` (clean tree) | **typecheck + lint + build + 783/783 tests pass, 0 fail, 0 skipped**; test duration 434.6 s, wall clock 7 m 32 s |
+| `npm test` at `5295585` (clean tree, earlier run) | **783/783 pass, 0 fail**, wall clock 388.8 s |
+| `node scripts/agent-context-audit.mjs --check` | 228 files / 1,205,514 B / 290 statements, no drift |
+| `prove-cli-surface.js` + `npm run prove:freshness` at `851c254` | `[FRESH]`, `bound_head=2a9ce9e`, `current_head=851c254`, real loopx 2.3.0 todo-canary passed |
+
+Reproducible ruler at `851c254` (`node scripts/bench-baseline.mjs --compare`, same host, against the `d4e2588` baseline): `bin/loopx-flow` 401 lines / 21,218 B (−95.0 % lines), CLI sample median 2,884 ms with 5 Node spawns (baseline 7,325 ms / 42), unit suite 443.8 s (baseline 799.0 s). Earlier notes in this repo quoting 850 ms / 2 spawns were not reproducible on this tree and are superseded by this measurement.
 
 The 124.1 s runtime reported from the sandbox was not reproducible on the host (388.8 s); the ≤45 s goal remains unmet and is tracked separately from test correctness.
