@@ -9,6 +9,21 @@ const { spawnSync } = require('node:child_process');
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const INGEST_SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/ingest-to-loopx-quality.js');
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
+const { scanDiffForDefects } = require('../../lib/workflows/quality-ingest');
+
+test('0. Self-reference: scanner literals in lib/workflows/quality-ingest.js are not blockers', () => {
+  const selfDiff = [
+    '+++ b/lib/workflows/quality-ingest.js',
+    "+        if (line.includes('[BLOCKER_INJECTED]') || line.includes('HARDCODED_FATAL_SECRET_KEY')) {",
+  ].join('\n');
+  assert.deepStrictEqual(scanDiffForDefects(selfDiff), []);
+
+  const realDiff = [
+    '+++ b/lib/domain/example.js',
+    "+const key = 'HARDCODED_FATAL_SECRET_KEY';",
+  ].join('\n');
+  assert.strictEqual(scanDiffForDefects(realDiff).length, 1);
+});
 
 test('1. Fail-Closed on Blocker: ingest-to-loopx-quality must exit 1 when defects are present', () => {
   // issue #8：测试临时工件隔离在 os.tmpdir()+mkdtemp，禁止共享 /tmp 固定文件名。
