@@ -3,8 +3,8 @@
 - **Feature**: `review-evidence-closure`
 - **Branch**: `feature/review-evidence-closure`（基线 `aef3794`）
 - **LoopX Goal**: `review-evidence-closure-goal`
-- **Current Status**: PENDING (Gate1 待授权；实现未开始)
-- **Contract Status**: DRAFT (Pending Approval)
+- **Current Status**: APPROVED (Stage 5 TDD Ready)
+- **Contract Status**: FROZEN & APPROVED
 - **Product Basis**: [`REQ-QUALITY-1`、`REQ-EVIDENCE-1`、`REQ-EVIDENCE-FRESH-1`、`REQ-TRACE-3`、`REQ-RESPOND-1`、`REQ-PR-BODY-1`](../../../docs/prd/loopx-workflow.md)
 - **Design Basis**: [ADR-0011](../../../docs/adr/0011-evidence-traceability-and-quality.md)、[ADR-0012](../../../docs/adr/0012-delivery-authorization-and-recovery.md)
 - **ADR**: 无新增 ADR（行为由 Accepted ADR-0011/0012 裁决）

@@ -1,6 +1,6 @@
 # Feature Contract & Tasks: review-evidence-closure
 
-- **Contract-Status**: DRAFT (Pending Approval)
+- **Contract-Status**: FROZEN & APPROVED
 - **Feature**: review-evidence-closure
 - **Feature Branch**: feature/review-evidence-closure
 - **LoopX Goal**: review-evidence-closure-goal

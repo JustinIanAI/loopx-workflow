@@ -3,7 +3,7 @@
 - **Feature**: `review-evidence-closure`
 - **LoopX Goal**: `review-evidence-closure-goal`
 - **Branch**: `feature/review-evidence-closure`（基线 `aef3794`）
-- **方案状态**: Proposed（待 Gate1 规格授权；落款 `APPROVED BY HUMAN` 由 `loopx-flow approve contract` 在人工授权通过后写入）
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-09 11:57:18)
 - **关联 Issue**: Refs #44 / TRE-82（W6 Stage5/P1）
 
 ## 1. 关联决策（产品级取舍的唯一正文）
