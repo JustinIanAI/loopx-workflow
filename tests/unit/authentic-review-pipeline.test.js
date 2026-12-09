@@ -19,7 +19,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
 
 const sandbox = createHermeticRepo({ prefix: 'auth-review-project-' });
@@ -240,12 +240,11 @@ function run(sbx, args, envExtra) {
   delete env.REVIEW_MODEL;
   delete env.REVIEW_REASONING_EFFORT;
   if (envExtra) Object.assign(env, envExtra);
-  try {
-    const out = execFileSync('node', [SCRIPT, ...args], { env, encoding: 'utf8', cwd: PROJECT_ROOT, timeout: 120000 });
-    return { code: 0, out };
-  } catch (err) {
-    return { code: err.status ?? 1, out: `${err.stdout || ''}${err.stderr || ''}` };
-  }
+  // Fixture note: mock PR SHA/CLIs; temporary cwd may have no Git HEAD.
+  // Do not prefix the captured output — assertions must see the real captured output only.
+  const r = spawnSync('node', [SCRIPT, ...args], { env, encoding: 'utf8', cwd: PROJECT_ROOT, timeout: 120000 });
+  return { code: r.status ?? 1,
+    out: `${r.stdout || ''}${r.stderr || ''}${r.error || ''}` };
 }
 
 const FEATURE = 'native-dispatch-deep-integration';

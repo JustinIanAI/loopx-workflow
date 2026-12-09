@@ -643,7 +643,8 @@ function ghApiWithBackoff(apiArgs, { input } = {}) {
       || text.match(/retry[- ]?after[:\s]+([0-9]+)/i);
     if (attempt < THROTTLE.maxRetries && /429|503|abuse|rate.?limit|secondary/i.test(text)) {
       const waitMs = m429 ? Math.min(parseInt(m429[1], 10) * 1000, 120000) : THROTTLE.backoffBaseMs * 2 ** attempt;
-      console.error(`[THROTTLE-RETRY] gh api 限流 (429/503)，${Math.ceil(waitMs / 1000)}s 后重试 (${attempt + 1}/${THROTTLE.maxRetries})...`);
+      const code = (text.match(/\b(?:429|503)\b/) || [])[0];
+      console.error(`[THROTTLE-RETRY] gh api ${code ? `HTTP ${code}` : '限流（未提供 HTTP 状态码）'}，${Math.ceil(waitMs / 1000)}s 后重试 (${attempt + 1}/${THROTTLE.maxRetries})...`);
       sleepSync(waitMs);
       attempt += 1;
       continue;
