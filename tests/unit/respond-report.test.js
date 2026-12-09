@@ -60,10 +60,11 @@ function makeArtifactDir(overrides = {}) {
 }
 
 function runHelper(args) {
-  // Capture expected fixture warnings; assertions retain full diagnostics on failure.
+  // Fixture note: mock PR SHA/CLIs; temporary cwd may have no Git HEAD.
+  // Do not prefix the captured output — assertions must see the real captured output only.
   const r = spawnSync('node', [HELPER, ...args], { cwd: PROJECT_ROOT, encoding: 'utf8', timeout: 60000 });
   return { code: r.status ?? 1,
-    out: `[TEST FIXTURE: mock PR SHA/CLIs; temporary cwd may have no Git HEAD]\n${r.stdout || ''}${r.stderr || ''}${r.error || ''}` };
+    out: `${r.stdout || ''}${r.stderr || ''}${r.error || ''}` };
 }
 
 test('1. Native five-section response is generated from the review artifact', () => {

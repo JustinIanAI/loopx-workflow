@@ -1,7 +1,7 @@
 # 实现取舍：sync-command
 
 - **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-09 11:51:18)
-- 方案批准：kcolkcolkk 于 TRE-143 评论 `01a2170d-ce07-76b3-a02f-e8124150fe78` 明确回复“同意本方案，范围限于github #6 第4项，继续”。此记录仅表示方案共识；正式 Gate1 仍由 approve contract 写入契约锁和 user_gate。
+- 方案批准：需求方于需求单评论明确回复“同意本方案，范围限于 GitHub #6 第 4 项，继续”。此记录仅表示方案共识；正式 Gate1 仍由 approve contract 写入契约锁和 user_gate。
 - 追溯：REQ-FACADE-1、REQ-FACADE-2、REQ-FAILCLOSED-1；ADR-0003、ADR-0007、ADR-0009。
 
 按 design-grill 收敛并经上述评论确认的选择：
@@ -20,7 +20,7 @@
 
 ## 2026-11-30 本地修订（待 Owner 重新授权）
 
-上述 APPROVED 落款是旧版本历史，未删除或代签新批准。本次按 TRE-144 指令补充 skipped 非成功语义（exit 1，明确未执行、不重试）及 T4/T7/T8，引用 REQ-FAILCLOSED-1、ADR-0024；不修改路径解析链。新行为/契约需新 prepare 和 Owner 确认，旧 gate=1 不覆盖本次修订。
+上述 APPROVED 落款是旧版本历史，未删除或代签新批准。本次按验收指令补充 skipped 非成功语义（exit 1，明确未执行、不重试）及 T4/T7/T8，引用 REQ-FAILCLOSED-1、ADR-0024；不修改路径解析链。新行为/契约需新 prepare 和 Owner 确认，旧 gate=1 不覆盖本次修订。
 
 ## 2026-12-01 结果校验修订（待 Owner）
 

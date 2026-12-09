@@ -1,4 +1,4 @@
-# TRE-143 / sync-command — 修订审阅包
+# sync-command — 修订审阅包
 
 - 当前 PR：[#135](https://github.com/JustinIanAI/loopx-workflow/pull/135)，目标 `main`，源 `feature/sync-command`。
 - 本轮修复基线：PR head `b8f3a0b78004073e035f02ca7f5355bd2a276f42` / main `db659b7`。修复后的确切 HEAD、测试与 CI 以 PR 最新准备评论为准，历史验证不代表新提交通过。

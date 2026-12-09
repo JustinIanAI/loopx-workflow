@@ -240,10 +240,11 @@ function run(sbx, args, envExtra) {
   delete env.REVIEW_MODEL;
   delete env.REVIEW_REASONING_EFFORT;
   if (envExtra) Object.assign(env, envExtra);
-  // Capture expected fixture warnings; assertions retain full diagnostics on failure.
+  // Fixture note: mock PR SHA/CLIs; temporary cwd may have no Git HEAD.
+  // Do not prefix the captured output — assertions must see the real captured output only.
   const r = spawnSync('node', [SCRIPT, ...args], { env, encoding: 'utf8', cwd: PROJECT_ROOT, timeout: 120000 });
   return { code: r.status ?? 1,
-    out: `[TEST FIXTURE: mock PR SHA/CLIs; temporary cwd may have no Git HEAD]\n${r.stdout || ''}${r.stderr || ''}${r.error || ''}` };
+    out: `${r.stdout || ''}${r.stderr || ''}${r.error || ''}` };
 }
 
 const FEATURE = 'native-dispatch-deep-integration';

@@ -649,7 +649,7 @@ function ghApiWithBackoff(apiArgs, { input } = {}) {
       attempt += 1;
       continue;
     }
-    return { ok: false, out: text, status: r.status };
+    return { ok: false, out: text.slice(0, 400), status: r.status };
   }
 }
 // comment upsert（T2）：GET 检索本管线标记 comment；命中 → PATCH，未命中 → POST（gh pr comment）。

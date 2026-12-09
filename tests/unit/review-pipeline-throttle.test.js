@@ -193,10 +193,11 @@ function run(sbx, args, envExtra, cwd, debounceSeconds) {
     REVIEW_DEBOUNCE_SECONDS: String(debounceSeconds == null ? 0 : debounceSeconds), // 默认禁用时间窗口（T3 单独验证）
   };
   if (envExtra) Object.assign(env, envExtra);
-  // Capture expected fixture warnings; assertions retain full diagnostics on failure.
+  // Fixture note: mock PR SHA/CLIs; temporary cwd may have no Git HEAD.
+  // Do not prefix the captured output — assertions must see the real captured output only.
   const r = spawnSync('node', [SCRIPT, ...args], { env, encoding: 'utf8', cwd: cwd || PROJECT_ROOT, timeout: 120000 });
   return { code: r.status ?? 1,
-    out: `[TEST FIXTURE: mock PR SHA/CLIs; temporary cwd may have no Git HEAD]\n${r.stdout || ''}${r.stderr || ''}${r.error || ''}` };
+    out: `${r.stdout || ''}${r.stderr || ''}${r.error || ''}` };
 }
 
 function seedArtifact(repo, pr, headOid) {
