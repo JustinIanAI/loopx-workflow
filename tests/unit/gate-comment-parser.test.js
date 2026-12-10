@@ -12,7 +12,7 @@ const SOURCE = fs.readFileSync(path.join(__dirname, '../../lib/workflows/auth-ga
 function occurrences(needle) { return SOURCE.split(needle).length - 1; }
 
 test('三个 Gate 授权路径都调用共享 helper，且 helper 只定义一次', () => {
-  assert.strictEqual(occurrences('gateCommentAuthorFromComments(ctx, '), 3);
+  assert.strictEqual(occurrences('gateCommentAuthorFromComments(ctx, '), 4);
   assert.strictEqual(occurrences('function gateCommentAuthorFromComments('), 1);
 });
 

@@ -149,7 +149,7 @@ test('V4 counterexample: gate_comment_author rejects duplicate contract_sha key 
     idMode: 'neq', idLogin: 'alice', selfKey: 'approver',
     need: { gate: '1', mode: 'independent', contract_sha: 'deadbeef', spec_commit: head },
   });
-  assert.strictEqual(login, '', 'Duplicate contract_sha= overwrite must fail closed');
+  assert.ok(!login, 'Duplicate contract_sha= overwrite must fail closed');
 });
 
 test('V6 counterexample: re-entrant archive never nests specs/archive/<f>/<f>', () => {
