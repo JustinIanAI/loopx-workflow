@@ -382,7 +382,6 @@ case "$ACTION" in
     archive) load_workflow_modules core; cmd_archive "$@" ;;
     issue) load_workflow_modules issue; cmd_issue "$@" ;;
     integrate) load_workflow_modules status; cmd_integrate "$@" ;;
-    advance) node "$WORKFLOW_ROOT/lib/workflows/advance.js" "$@" ;;
     doctor) load_workflow_modules core; cmd_doctor "$@" ;;
     capabilities) probe_loopx_capabilities "$@" ;;
     gc) load_workflow_modules core; cmd_gc "$@" ;;

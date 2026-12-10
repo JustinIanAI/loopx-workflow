@@ -11,12 +11,19 @@ const INGEST_SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/ingest
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const { scanDiffForDefects } = require('../../lib/workflows/quality-ingest');
 
-test('0. Self-reference: scanner literals in lib/workflows/quality-ingest.js are not blockers', () => {
+test('0. Scanner ignores its own split literals but still flags real injections', () => {
   const selfDiff = [
     '+++ b/lib/workflows/quality-ingest.js',
-    "+        if (line.includes('[BLOCKER_INJECTED]') || line.includes('HARDCODED_FATAL_SECRET_KEY')) {",
+    "+  const blockerToken = '[BLOCKER' + '_INJECTED]';",
+    "+  const secretToken = 'HARDCODED_FATAL' + '_SECRET_KEY';",
   ].join('\n');
   assert.deepStrictEqual(scanDiffForDefects(selfDiff), []);
+
+  const injectedInScanner = [
+    '+++ b/lib/workflows/quality-ingest.js',
+    "+const injected = '[BLOCKER_INJECTED]';",
+  ].join('\n');
+  assert.strictEqual(scanDiffForDefects(injectedInScanner).length, 1);
 
   const realDiff = [
     '+++ b/lib/domain/example.js',

@@ -21,6 +21,7 @@ const INGEST = path.join(PROJECT_ROOT, 'skills/code-review/scripts/ingest-to-loo
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const { isRuntimeArtifact, committedScopeFiles } = require(INGEST);
 const { goalsMissingStateFile } = require('./helpers/registry-audit');
+const h = require('./helpers/m0-sandbox');
 
 function git(args) {
   return execFileSync('git', args, { cwd: PROJECT_ROOT, encoding: 'utf8' }).trim();
@@ -137,6 +138,34 @@ describe('doctor 控制面与 API 预算检查契约（REQ-ENV-1/2）', () => {
   test('缺失 gh / loopx 时降级为 WARN 而非崩溃（INV-ENV-4）', () => {
     assert.match(doctorSrc, /未检测到 gh CLI，跳过 API 预算检查/);
     assert.match(doctorSrc, /无法评估 API 预算/);
+  });
+
+  test('doctor 恢复 preflight / change-quality / 分支保护诊断（REQ-ENV-1/2）', () => {
+    assert.match(doctorSrc, /preflight-check\.sh/, 'doctor 必须执行 preflight 哨兵');
+    assert.match(doctorSrc, /Preflight 前置体检失败/, 'preflight 失败必须 fail-closed');
+    assert.match(doctorSrc, /change-quality 资格/, '必须诊断 change-quality 资格');
+    assert.match(doctorSrc, /setup-branch-protection\.sh/, '必须检查分支保护');
+    assert.match(doctorSrc, /auth-validate/, '授权配置必须校验后才宣称合法');
+  });
+
+  test('doctor 在 preflight 失败时 fail-closed（非 0 + 诊断）', () => {
+    const dir = h.makeSandbox('doctor-preflight-');
+    try {
+      fs.writeFileSync(
+        path.join(dir, 'scripts/preflight-check.sh'),
+        '#!/usr/bin/env bash\necho PREFLIGHT_BROKEN >&2\nexit 3\n',
+        { mode: 0o755 },
+      );
+      const r = spawnSync(process.execPath, [path.join(dir, 'lib/workflows/doctor.js')], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: { ...process.env, HOME: dir, LOOPX_REGISTRY: '' },
+      });
+      assert.notStrictEqual(r.status, 0, 'preflight 失败时 doctor 必须非 0');
+      assert.match(r.stdout + r.stderr, /Preflight 前置体检失败/);
+    } finally {
+      h.cleanup(dir);
+    }
   });
 });
 
