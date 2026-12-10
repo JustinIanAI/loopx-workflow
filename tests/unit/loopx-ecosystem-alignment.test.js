@@ -41,31 +41,15 @@ test('3. Registry Boundary: .loopx/registry.json is untracked by Git and ignored
 });
 
 test('4. Goal State Runtime Binding: cmd_feature binds state-file into .loopx/goals/<goal_id>/ACTIVE_GOAL_STATE.md (ADR-0008)', () => {
-  const flowCode = readFlowSource(LOOPX_FLOW);
-  assert.match(
-    flowCode,
-    /state_file="\.loopx\/goals\/\$\{?goal_id\}?\/ACTIVE_GOAL_STATE\.md"/,
-    'cmd_feature must bind runtime state_file into .loopx/goals/<goal_id>/ACTIVE_GOAL_STATE.md'
-  );
-  assert.match(
-    flowCode,
-    /--state-file\s+"\$state_file"/,
-    'cmd_feature must pass --state-file "$state_file" to loopx bootstrap'
-  );
+  const flowCode = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/core.js'), 'utf8');
+  assert.match(flowCode, /const stateFile = `\.loopx\/goals\/\$\{goalId\}\/ACTIVE_GOAL_STATE\.md`/);
+  assert.match(flowCode, /--state-file', stateFile/, 'cmd_feature must pass --state-file to loopx bootstrap');
 });
 
 test('5. Lifecycle Sync & Retirement: cmd_merge triggers retire-global-goal and sync-global', () => {
-  const flowCode = readFlowSource(LOOPX_FLOW);
-  assert.match(
-    flowCode,
-    /loopx.*retire-global-goal/,
-    'cmd_merge must invoke loopx retire-global-goal upon feature completion'
-  );
-  assert.match(
-    flowCode,
-    /loopx.*sync-global/,
-    'cmd_merge must invoke loopx sync-global'
-  );
+  const flowCode = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/merge.js'), 'utf8');
+  assert.match(flowCode, /retire-global-goal/, 'merge must retire the global goal');
+  assert.match(flowCode, /sync-global/, 'merge must sync the global registry');
 });
 
 test('6. loopx-flow respond subcommand exists and displays help', () => {
@@ -88,13 +72,10 @@ test("7. Key Code Explanations: buildBody explains changes per file rather than 
 });
 
 test("8. Response Safety & Native Format Reuse: cmd_respond delegates to respond-report.js without leaking raw test logs", () => {
-  const flowCode = readFlowSource(LOOPX_FLOW);
-  // 禁止未加引号的 heredoc 命令替换 + 禁止硬编码静态矩阵
-  assert.doesNotMatch(flowCode, /cat\s*<<\s*RESPEOF[\s\S]*?npm\s*test/, "cmd_respond must not embed npm test inside unquoted heredoc");
-  assert.doesNotMatch(flowCode, /All unit suites passed 100% green/, "cmd_respond must not hardcode a static verification matrix");
-  // 必须复用原生评审产物 + 原生五段式报告生成器
-  assert.match(flowCode, /respond-report\.js|lib\/workflows\/respond\.js/, "cmd_respond must reuse respond workflow (LoopX native five-section format)");
-  assert.match(flowCode, /LOOPX_REVIEW_CACHE_DIR|\.loopx\/cache\/reviews/, "cmd_respond must read native review cache from LOOPX_REVIEW_CACHE_DIR (.loopx/cache/reviews)");
+  const flowCode = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/review.js'), 'utf8');
+  assert.doesNotMatch(flowCode, /All unit suites passed 100% green/, "cmdRespond must not hardcode a static verification matrix");
+  assert.match(flowCode, /lib\/workflows\/respond\.js/, "cmdRespond must reuse the native respond workflow");
+  assert.match(flowCode, /resolveReviewCacheDir/, "cmdRespond must read the native review cache");
 });
 
 test("9. Cross-Model CLI Adaptation: runReviewAgent supports claude -p vs codex exec and parseArgs handles --agent-bin", () => {
@@ -104,8 +85,8 @@ test("9. Cross-Model CLI Adaptation: runReviewAgent supports claude -p vs codex 
   assert.match(scriptContent, /--add-dir/, 'claude must receive the sandbox via --add-dir');
   assert.match(scriptContent, /--permission-mode',\s*'dontAsk'/);
   assert.strictEqual(scriptContent.includes("o.agentBin = argv[++i]"), true, "Must parse --agent-bin argument");
-  const flowCode = readFlowSource(LOOPX_FLOW);
-  assert.match(flowCode, /--agent-bin/, "cmd_review must forward --agent-bin flag");
+  const flowCode = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/review.js'), 'utf8');
+  assert.match(flowCode, /--agent-bin/, "cmdReview must forward --agent-bin flag");
 });
 
 test("10. Native Formatting & Verdict Visibility: review report is driven by LoopX native pr-review packet, not hand-written 5-Block", () => {
@@ -126,16 +107,16 @@ test("11. Carryover Isolation: authentic-review filters out review script from c
 test("12. Multi-Severity Native Response: respond-report recognizes P0-P3 severities from native review artifacts", () => {
   const helper = fs.readFileSync(RESPOND_IMPL, "utf8");
   assert.match(helper, /P0|P1|P2|P3/i, "respond-report must map native P0-P3 severities");
-  const flowCode = readFlowSource(LOOPX_FLOW);
-  assert.match(flowCode, /respond-report\.js|lib\/workflows\/respond\.js/, "cmd_respond must delegate to respond workflow");
+  const flowCode = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/review.js'), 'utf8');
+  assert.match(flowCode, /lib\/workflows\/respond\.js/, "cmdRespond must delegate to respond workflow");
 });
 
 test("13. PR Submission Generator: loopx-flow pr exists, displays help and enforces fail-closed branch guard", () => {
   const res = spawnSync(LOOPX_FLOW, ["pr", "--help"], { encoding: "utf8" });
   assert.match(res.stderr + res.stdout, /loopx-flow pr <create\|preview\|update>|按照 LoopX PR #7545 官方标准/, "Must provide pr subcommand with actions");
 
-  const flowCode = readFlowSource(LOOPX_FLOW);
-  assert.match(flowCode, /current_branch.*==.*main/, "cmd_pr must fail closed on main branch");
+  const flowCode = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/pr.js'), 'utf8');
+  assert.match(flowCode, /branch === 'main'/, "cmdPr must fail closed on main branch");
 });
 
 test("14. PR #7545 Body Generation: authentic-review --generate-pr-body outputs complete 4-Part structure", () => {

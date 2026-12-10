@@ -11,8 +11,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
 const AGENTS_BUDGET = 600;
 const COLD_START_BUDGET = 2500;
 const SKILL_DESCRIPTION_BUDGET = 320;
@@ -199,11 +201,11 @@ function adrIds(files) {
 }
 
 function cliCommands() {
-  const text = read('bin/loopx-flow');
-  const block = text.slice(text.lastIndexOf('case "$ACTION"'));
+  const pipeline = require(path.join(ROOT, 'lib/workflows/pipeline.js'));
   const out = new Set();
-  for (const m of block.matchAll(/^\s{4}([a-z][a-z-]*(?:\|[a-z-]+)*)\)/gm)) {
-    for (const name of m[1].split('|')) out.add(name);
+  for (const [name, spec] of Object.entries(pipeline.COMMANDS)) {
+    out.add(name);
+    for (const alias of spec.aliases || []) out.add(alias);
   }
   out.add('status');
   return out;

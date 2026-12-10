@@ -52,11 +52,19 @@ async function main() {
   const jsFiles = [];
   for (const top of ['bin', 'lib', 'scripts', 'skills', 'tests']) {
     walkDir(path.join(ROOT, top), (rel) => {
-      if (rel.endsWith('.sh') || rel.startsWith('bin/') || rel.startsWith('scripts/git-hooks/')) {
+      const isNodeEntry = rel.startsWith('bin/') && (() => {
+        try { return fs.readFileSync(path.join(ROOT, rel), 'utf8').startsWith('#!'); } catch (_) { return false; }
+      })();
+      if (rel.endsWith('.sh') || rel.startsWith('scripts/git-hooks/') || (rel.startsWith('bin/') && !isNodeEntry)) {
         if (top !== 'tests') shellFiles.push(rel);
       }
       if ((rel.endsWith('.js') || rel.endsWith('.mjs')) && top !== 'bin') {
         jsFiles.push(rel);
+      }
+      if (isNodeEntry) {
+        const first = fs.readFileSync(path.join(ROOT, rel), 'utf8').split('\n', 1)[0];
+        if (/node/.test(first)) jsFiles.push(rel);
+        else shellFiles.push(rel);
       }
     });
   }
@@ -145,10 +153,10 @@ async function main() {
       }
       const shellGuardTarget = rel === 'bin/loopx-flow'
         || (rel.startsWith('scripts/') && rel.endsWith('.sh'))
-        || (rel.startsWith('lib/workflows/shell/') && rel.endsWith('.sh'));
+        ;
       if (shellGuardTarget
         && /\bnode\s+-e\b|<<'?NODE'?/.test(line)) {
-        hygieneViolations.push(`${where} 禁止在 Shell 中内联 node -e / <<NODE（须收敛至 lib/cli.js 或 lib/workflows/）`);
+        hygieneViolations.push(`${where} 禁止在 Shell 中内联 node -e / <<NODE（须收敛至 lib/workflows/ 或 lib/domain/）`);
       }
       if (shellGuardTarget
         && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/.test(line)) {

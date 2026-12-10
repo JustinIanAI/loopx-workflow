@@ -130,18 +130,15 @@ test('2. Diff SHA256 Binding: 05-evidence.md must contain exact diff fingerprint
 
 test('3. LoopX-Flow Check Fail-Closed: loopx-flow check must propagate non-zero exit codes', () => {
   // Read bin/loopx-flow to ensure no '|| true' exists on change-quality verify
-  const flowScript = readFlowSource(LOOPX_FLOW);
-  assert.strictEqual(
-    flowScript.includes('loopx change-quality verify --goal-id "${feature}-goal" --repo-path . || true'),
-    false,
-    'loopx-flow check must not use || true on change-quality verify'
-  );
+  const flowScript = fs.readFileSync(path.join(path.dirname(LOOPX_FLOW), '../lib/workflows/check.js'), 'utf8');
+  assert.doesNotMatch(flowScript, /change-quality['"],\s*verify[^\n]*\|\| true/,
+    'loopx-flow check must not use || true on change-quality verify');
 });
 
 test('#70 change-quality verify keeps stderr out of the --format json payload', () => {
-  const flow = readFlowSource(LOOPX_FLOW);
-  const line = flow.split('\n').find(l => l.includes('read_loopx_json change-quality.verify'));
+  const flow = fs.readFileSync(path.join(path.dirname(LOOPX_FLOW), '../lib/workflows/check.js'), 'utf8');
+  const line = flow.split('\n').find(l => l.includes("readLoopxJson('change-quality.verify'"));
   assert.ok(line, 'change-quality verify invocation must go through the unified JSON wrapper');
   assert.ok(!line.includes('2>&1'), 'stderr must not be merged into JSON stdout');
-  assert.ok(line.includes('--format json'), 'verify payload must still be requested as JSON');
+  assert.ok(line.includes('--format') && line.includes('json'), 'verify payload must still be requested as JSON');
 });

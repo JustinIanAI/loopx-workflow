@@ -162,7 +162,7 @@ test('AC3: bare configure refuses to run sync or configure', () => {
 test('AC5: missing loopx fails closed', () => {
   const noLoopx = path.join(sandbox, 'no-loopx-bin');
   fs.mkdirSync(noLoopx);
-  for (const command of ['bash', 'dirname', 'git']) {
+  for (const command of ['bash', 'dirname', 'git', 'node']) {
     const located = spawnSync('/bin/sh', ['-c', `command -v ${command}`], { encoding: 'utf8' });
     assert.equal(located.status, 0);
     fs.symlinkSync(located.stdout.trim(), path.join(noLoopx, command));

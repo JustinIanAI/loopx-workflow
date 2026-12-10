@@ -802,10 +802,10 @@ test('P0-B：gh pr merge 携带 --match-head-commit，single_owner 校验操作�
     assert.strictEqual(fs.readFileSync(path.join(mismatch.dir, 'gh-merge.log'), 'utf8'), '');
   } finally { h.cleanup(mismatch.dir); }
 
-  // P2-1 source invariant: single_owner approve & release-approve enforce explicit read -r prompt
-  const flowSrc = readFlowSource(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'));
-  assert.match(flowSrc, /签署 Gate1 契约授权[\s\S]*read -r confirm_reply/);
-  assert.match(flowSrc, /签发 Gate2 发布授权[\s\S]*read -r confirm_reply/);
+  // P2-1 source invariant: single_owner approve & release-approve enforce an explicit prompt
+  const flowSrc = fs.readFileSync(path.join(h.PROJECT_ROOT, 'lib/workflows/approve.js'), 'utf8');
+  assert.match(flowSrc, /rl\.question[\s\S]*签署 Gate1 契约授权/);
+  assert.match(flowSrc, /rl\.question[\s\S]*签发 Gate2 发布授权/);
 });
 
 test('impact 的 regression[] 必须是测试文件：实现文件或文档不算复现证据 → fail-closed', () => {

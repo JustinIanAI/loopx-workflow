@@ -177,7 +177,7 @@ esac
   }
 
   function run(args, env) {
-    return spawnSync('bash', [BIN, ...args], { cwd: root, encoding: 'utf8', env });
+    return spawnSync(process.execPath, [BIN, ...args], { cwd: root, encoding: 'utf8', env });
   }
 
   function jobPath(pr = 321) {
@@ -188,7 +188,7 @@ esac
     const only = path.join(root, '.loopx/tmp/nodeonly');
     fs.mkdirSync(only, { recursive: true });
     try { fs.symlinkSync(process.execPath, path.join(only, 'node')); } catch (_) { /* ignore */ }
-    const res = spawnSync('/bin/bash', [BIN, 'review', '321', '--async'], {
+    const res = spawnSync(process.execPath, [BIN, 'review', '321', '--async'], {
       cwd: root,
       encoding: 'utf8',
       env: { ...process.env, PATH: only, LOOPX_TMP_DIR: path.join(root, '.loopx/tmp') },
@@ -293,11 +293,12 @@ esac
   });
 
   test('复审 #1：--resume 不追加 --force-recheck（不得重跑阶段 1）', () => {
-    const src = readFlowSource(BIN);
-    const startIdx = src.indexOf('review-job-resume-check');
+    const src = fs.readFileSync(path.join(root, 'lib/workflows/review.js'), 'utf8');
+    const startIdx = src.indexOf('resumable');
     assert.ok(startIdx >= 0, '应能定位 review-job-resume-check');
-    const resumeBlock = src.slice(startIdx, src.indexOf('echo -e "${GREEN}[✓] 续跑已排队', startIdx));
+    const resumeBlock = src.slice(startIdx, src.indexOf('runReviewJob', startIdx));
     assert.doesNotMatch(resumeBlock, /--force-recheck/, '续跑必须复用阶段 1，不得强制重检');
+    assert.match(resumeBlock, /stage1\.state\.json|resume_from/);
     assert.match(resumeBlock, /--job "\$job_path"/);
   });
 
@@ -379,7 +380,7 @@ describe('ADR-0028 review jobs: --status / --help / env 继承', () => {
   }
 
   function status() {
-    return spawnSync('bash', [BIN, 'review', '321', '--status'], {
+    return spawnSync(process.execPath, [BIN, 'review', '321', '--status'], {
       cwd: root, encoding: 'utf8',
       env: { ...process.env, LOOPX_TMP_DIR: path.join(root, '.loopx/tmp') },
     });
@@ -419,7 +420,7 @@ describe('ADR-0028 review jobs: --status / --help / env 继承', () => {
   });
 
   test('AC2.6 --help 披露 POSIX detach 边界（引用 ADR-0028，不引用 0017）', () => {
-    const res = spawnSync('bash', [BIN, 'review', '--help'], { cwd: root, encoding: 'utf8' });
+    const res = spawnSync(process.execPath, [BIN, 'review', '--help'], { cwd: root, encoding: 'utf8' });
     assert.strictEqual(res.status, 0, res.stderr);
     assert.match(res.stdout, /POSIX/);
     assert.match(res.stdout, /CI job/);
@@ -428,9 +429,9 @@ describe('ADR-0028 review jobs: --status / --help / env 继承', () => {
   });
 
   test('复审 #3 P2：降载三件套 export 必须在作业分支之前（worker 需继承）', () => {
-    const src = readFlowSource(BIN);
-    const exportIdx = src.indexOf('export REVIEW_UPSERT_PUBLISH');
-    const jobBranchIdx = src.indexOf('if [[ "$async_mode" == "true" || "$resume_mode" == "true" ]]');
+    const src = fs.readFileSync(path.join(root, 'lib/workflows/review.js'), 'utf8');
+    const exportIdx = src.indexOf("process.env.REVIEW_UPSERT_PUBLISH");
+    const jobBranchIdx = src.indexOf('if (opts.async || opts.resume)');
     assert.ok(exportIdx > 0 && jobBranchIdx > 0);
     assert.ok(exportIdx < jobBranchIdx, 'REVIEW_UPSERT_PUBLISH 必须先于 async 分支导出');
   });
@@ -461,7 +462,7 @@ case "$*" in
   *) echo "{}" ;;
 esac
 `, { mode: 0o755 });
-      const res = spawnSync('bash', [BIN, 'review', '321', '--async'], {
+      const res = spawnSync(process.execPath, [BIN, 'review', '321', '--async'], {
         cwd: root, encoding: 'utf8',
         env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, LOOPX_TMP_DIR: path.join(root, '.loopx/tmp') },
       });
