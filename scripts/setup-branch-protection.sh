@@ -126,17 +126,7 @@ if [[ -n "$MODE" ]]; then
     esac
 else
     [[ -f "$CONFIG_PATH" ]] || fail "缺少授权配置: $CONFIG_PATH (fail closed; 先执行 loopx-flow init)"
-    if PARSED_MODE="$(node -e '
-const fs = require("fs");
-let config;
-try { config = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); }
-catch (_) { process.exit(2); }
-if (!config || typeof config !== "object" || Array.isArray(config)) process.exit(2);
-if (typeof config.schema_version !== "undefined" && config.schema_version !== "loopx_workflow_config_v0") process.exit(3);
-const mode = config.authorization_mode;
-if (mode !== "independent" && mode !== "single_owner") process.exit(4);
-process.stdout.write(mode);
-' "$CONFIG_PATH" 2>/dev/null)"; then
+    if PARSED_MODE="$(node "$SCRIPT_DIR/branch-protection.js" read-mode "$CONFIG_PATH" 2>/dev/null)"; then
         MODE="$PARSED_MODE"
     else
         RC=$?
@@ -183,16 +173,7 @@ resolve_repo() {
 emit_check_json() {
     local ok="$1"
     shift
-    node -e '
-const result = {
-  schema_version: process.argv[2],
-  ok: process.argv[1] === "true",
-  mode: process.argv[3],
-  branch: process.argv[4],
-  reasons: process.argv.slice(5)
-};
-process.stdout.write(JSON.stringify(result) + "\n");
-' "$ok" "$SCHEMA_VERSION" "$MODE" "$BRANCH" "$@"
+    node "$SCRIPT_DIR/branch-protection.js" emit-check "$ok" "$SCHEMA_VERSION" "$MODE" "$BRANCH" "$@"
 }
 
 classify_api_failure() {
@@ -205,148 +186,9 @@ classify_api_failure() {
     esac
 }
 
-# 用 node 解析保护 JSON 并按模式比较; 输出唯一一行 JSON; exit 0/1 表达 ok
-NODE_COMPARE='
-const fs = require("fs");
-const mode = process.argv[1];
-const branch = process.argv[2];
-const rulesRaw = process.argv[3] || "[]";
-const requireProofFreshness = process.argv[4] === "true";
-const reasons = [];
-let protection = null;
-let parseFailed = false;
-try { protection = JSON.parse(fs.readFileSync(0, "utf8")); }
-catch (_) { parseFailed = true; }
-
-let rules = [];
-try {
-  const parsedRules = JSON.parse(rulesRaw);
-  if (Array.isArray(parsedRules)) rules = parsedRules;
-} catch (_) {
-  rules = [];
-}
-
-const enabled = (value) => {
-  if (typeof value === "boolean") return value;
-  if (value && typeof value === "object" && typeof value.enabled === "boolean") return value.enabled;
-  return null;
-};
-
-const hasRuleset = rules.length > 0;
-if ((parseFailed || !protection || typeof protection !== "object" || Array.isArray(protection)) && !hasRuleset) {
-  reasons.push("malformed_protection_json");
-} else {
-  const p = (protection && typeof protection === "object" && !Array.isArray(protection)) ? protection : {};
-  const requiredStatusChecks = p.required_status_checks;
-  const rulesetChecksRule = rules.find((r) => r && r.type === "required_status_checks");
-  const rulesetChecks = rulesetChecksRule && rulesetChecksRule.parameters && Array.isArray(rulesetChecksRule.parameters.required_status_checks)
-    ? rulesetChecksRule.parameters.required_status_checks.map((item) => (item && item.context) || "")
-    : [];
-  const rulesetStrict = Boolean(rulesetChecksRule && rulesetChecksRule.parameters && rulesetChecksRule.parameters.strict_required_status_checks_policy === true);
-
-  let statusOk = false;
-  if (rulesetChecks.includes("Four Gates") && rulesetStrict) {
-    statusOk = true;
-  }
-  let contexts = [];
-  let checks = [];
-  if (!requiredStatusChecks || typeof requiredStatusChecks !== "object") {
-    if (!statusOk) reasons.push("required_status_checks_missing");
-  } else {
-    contexts = Array.isArray(requiredStatusChecks.contexts) ? requiredStatusChecks.contexts : [];
-    checks = Array.isArray(requiredStatusChecks.checks)
-      ? requiredStatusChecks.checks.map((item) => (item && item.context) || "")
-      : [];
-    if (!contexts.includes("Four Gates") && !checks.includes("Four Gates") && !rulesetChecks.includes("Four Gates")) {
-      reasons.push("status_check_four_gates_missing");
-    }
-    if (requiredStatusChecks.strict !== true && !rulesetStrict) reasons.push("status_check_not_strict");
-  }
-
-  // Drift detection (PR #147 复审 P3-0): once the repository carries the workflow that
-  // produces the "Proof Freshness" check run, dropping that context from the
-  // required set is a real regression. Before the workflow exists it is not
-  // required, so a pre-merge main never reports a false failure.
-  if (requireProofFreshness) {
-    const proofFreshnessPresent = contexts.includes("Proof Freshness")
-      || checks.includes("Proof Freshness")
-      || rulesetChecks.includes("Proof Freshness");
-    if (!proofFreshnessPresent) reasons.push("status_check_proof_freshness_missing");
-  }
-
-  const requiredReviews = p.required_pull_request_reviews;
-  const rulesetPrRule = rules.find((r) => r && r.type === "pull_request");
-  const rulesetPrParams = (rulesetPrRule && rulesetPrRule.parameters && typeof rulesetPrRule.parameters === "object")
-    ? rulesetPrRule.parameters
-    : null;
-
-  if (mode === "independent") {
-    const rulesetIndependentOk = Boolean(
-      rulesetPrParams
-      && typeof rulesetPrParams.required_approving_review_count === "number"
-      && rulesetPrParams.required_approving_review_count >= 1
-      && rulesetPrParams.dismiss_stale_reviews_on_push === true
-      && rulesetPrParams.require_last_push_approval === true
-    );
-    if (rulesetIndependentOk) {
-      // satisfied via GitHub Ruleset
-    } else if (!requiredReviews || typeof requiredReviews !== "object") {
-      reasons.push("required_pull_request_reviews_missing");
-    } else {
-      const count = requiredReviews.required_approving_review_count;
-      if (!(typeof count === "number" && count >= 1)) reasons.push("required_approving_review_count_below_1");
-      if (requiredReviews.dismiss_stale_reviews !== true) reasons.push("dismiss_stale_reviews_disabled");
-      if (requiredReviews.require_last_push_approval !== true) reasons.push("require_last_push_approval_disabled");
-    }
-  } else if (mode === "single_owner") {
-    const classicCount = (requiredReviews && typeof requiredReviews === "object")
-      ? requiredReviews.required_approving_review_count
-      : null;
-    const classicCodeOwner = Boolean(requiredReviews && requiredReviews.require_code_owner_reviews === true);
-    const classicZeroPr = Boolean(requiredReviews && typeof requiredReviews === "object" && classicCount === 0 && !classicCodeOwner);
-    const classicDisallowed = Boolean(
-      requiredReviews && typeof requiredReviews === "object"
-      && (typeof classicCount !== "number" || classicCount >= 1 || classicCodeOwner)
-    );
-    const rulesetPrCount = rulesetPrParams ? rulesetPrParams.required_approving_review_count : null;
-    const rulesetZeroPr = Boolean(
-      rulesetPrParams
-      && typeof rulesetPrCount === "number"
-      && rulesetPrCount === 0
-      && rulesetPrParams.require_code_owner_review !== true
-    );
-    const rulesetDisallowed = Boolean(
-      rulesetPrParams
-      && (typeof rulesetPrCount !== "number" || rulesetPrCount >= 1 || rulesetPrParams.require_code_owner_review === true)
-    );
-    if (classicDisallowed || rulesetDisallowed) {
-      reasons.push("unexpected_required_pull_request_reviews");
-    } else if (!classicZeroPr && !rulesetZeroPr) {
-      reasons.push("pull_request_not_required");
-    }
-  }
-
-  const rulesetNoForcePush = rules.some((r) => r && r.type === "non_fast_forward");
-  const rulesetNoDeletion = rules.some((r) => r && r.type === "deletion");
-  if (enabled(p.enforce_admins) !== true && !(hasRuleset && !protection)) reasons.push("enforce_admins_disabled");
-  if (enabled(p.allow_force_pushes) !== false && !rulesetNoForcePush) reasons.push("force_pushes_allowed");
-  if (enabled(p.allow_deletions) !== false && !rulesetNoDeletion) reasons.push("deletions_allowed");
-}
-
-const result = {
-  schema_version: "branch_protection_check_v0",
-  ok: reasons.length === 0,
-  mode: mode,
-  branch: branch,
-  reasons: reasons
-};
-process.stdout.write(JSON.stringify(result) + "\n");
-process.exit(reasons.length === 0 ? 0 : 1);
-'
-
 run_compare() {
     local raw="$1" rules_raw="${2:-[]}" out status
-    if out="$(printf '%s' "$raw" | node -e "$NODE_COMPARE" "$MODE" "$BRANCH" "$rules_raw" "$REQUIRE_PROOF_FRESHNESS")"; then
+    if out="$(printf '%s' "$raw" | node "$SCRIPT_DIR/branch-protection.js" compare "$MODE" "$BRANCH" "$rules_raw" "$REQUIRE_PROOF_FRESHNESS")"; then
         printf '%s\n' "$out"
         return 0
     else
@@ -385,7 +227,7 @@ run_check() {
         fi
     fi
     if rules_out="$(gh api "repos/${REPO}/rules/branches/${BRANCH}" 2>/dev/null)"; then
-        if node -e 'const d = JSON.parse(process.argv[1]); process.exit(Array.isArray(d) && d.length > 0 ? 0 : 1);' "$rules_out" 2>/dev/null; then
+        if node "$SCRIPT_DIR/branch-protection.js" has-rules "$rules_out" 2>/dev/null; then
             rules_ok=1
         fi
     else
@@ -427,32 +269,7 @@ run_apply() {
     # required status checks 由常量数组生成，避免 "Proof Freshness" 被静默漏写。
     contexts_json="$(printf '"%s",' "${REQUIRED_STATUS_CONTEXTS[@]}")"
     contexts_json="[${contexts_json%,}]"
-    if ! payload="$(node -e '
-const mode = process.argv[1];
-const contexts = JSON.parse(process.argv[2]);
-const payload = {
-  required_status_checks: { strict: true, contexts },
-  enforce_admins: true,
-  allow_force_pushes: false,
-  allow_deletions: false,
-  required_pull_request_reviews: {
-    dismiss_stale_reviews: false,
-    require_code_owner_reviews: false,
-    required_approving_review_count: 0,
-    require_last_push_approval: false
-  },
-  restrictions: null
-};
-if (mode === "independent") {
-  payload.required_pull_request_reviews = {
-    dismiss_stale_reviews: true,
-    require_code_owner_reviews: false,
-    required_approving_review_count: 1,
-    require_last_push_approval: true
-  };
-}
-process.stdout.write(JSON.stringify(payload));
-' "$MODE" "$contexts_json")"; then
+    if ! payload="$(node "$SCRIPT_DIR/branch-protection.js" build-payload "$MODE" "$contexts_json")"; then
         echo "[-] [setup-branch-protection] 生成分支保护载荷失败" >&2
         return 1
     fi

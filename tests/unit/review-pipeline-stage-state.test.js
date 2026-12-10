@@ -277,7 +277,8 @@ test('R2 子进程校验：预算非法 Fail-Closed 超限 Fail-Closed，超限�
 });
 
 test('红线守卫：默认预算未被放宽（TIMEOUT_MS 仍 600000）', async () => {
-  const src = fs.readFileSync(SRC, 'utf8');
+  const implSrc = path.join(__dirname, '../../lib/workflows/authentic-review.js');
+  const src = fs.readFileSync(implSrc, 'utf8');
   assert.match(src, /const TIMEOUT_MS = 600000;/);
   assert.strictEqual(MAX_STAGE_ATTEMPTS, 3);
 });

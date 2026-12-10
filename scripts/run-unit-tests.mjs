@@ -4,6 +4,7 @@
 // the scan root; every remaining argument is passed through to node --test.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
@@ -55,16 +56,29 @@ export function discoverUnitTests(rootDir) {
 }
 
 export function parseRunnerArgs(argv, fallbackRoot = defaultUnitRoot()) {
-  const extraArgs = argv.slice();
+  const extraArgs = [];
+  const explicitFiles = [];
   let rootDir = fallbackRoot;
-  if (extraArgs.length > 0 && !extraArgs[0].startsWith('-')) {
-    const candidate = path.resolve(extraArgs[0]);
-    if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
-      rootDir = candidate;
-      extraArgs.shift();
+  let rootSet = false;
+  for (const arg of argv) {
+    if (!arg.startsWith('-')) {
+      const candidate = path.resolve(arg);
+      if (fs.existsSync(candidate)) {
+        const stat = fs.statSync(candidate);
+        if (stat.isFile()) {
+          explicitFiles.push(candidate);
+          continue;
+        }
+        if (stat.isDirectory() && !rootSet && explicitFiles.length === 0) {
+          rootDir = candidate;
+          rootSet = true;
+          continue;
+        }
+      }
     }
+    extraArgs.push(arg);
   }
-  return { rootDir, extraArgs };
+  return { rootDir, extraArgs, explicitFiles };
 }
 
 // `node --test` picks its default reporter by Node major version, and the
@@ -79,8 +93,20 @@ export function resolveTestReporterArgs(extraArgs = []) {
   return explicit ? [] : ['--test-reporter=tap'];
 }
 
+export function loadSerialOnlySet(rootDir) {
+  const listPath = path.join(path.resolve(rootDir), 'serial-only.list');
+  if (!fs.existsSync(listPath)) return new Set();
+  return new Set(
+    fs.readFileSync(listPath, 'utf8')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#')),
+  );
+}
+
 export function runUnitTests(rootDir, extraArgs = [], options = {}) {
-  const files = discoverUnitTests(rootDir);
+  const explicitFiles = Array.isArray(options.explicitFiles) ? options.explicitFiles : [];
+  const files = explicitFiles.length > 0 ? explicitFiles : discoverUnitTests(rootDir);
   const stderr = options.stderr || process.stderr;
   if (files.length === 0) {
     stderr.write(
@@ -95,17 +121,70 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
   // variable starts an independent suite, which discovers those tests again
   // and re-enters `npm test`.
   const realProjectBefore = hermetic.snapshotRealProject();
-  const result = spawnSync(process.execPath, [
-    '--test',
-    '--test-concurrency=1',
-    ...extraArgs,
-    ...resolveTestReporterArgs(extraArgs),
-    ...files,
-  ], {
-    stdio: options.stdio || 'inherit',
-    cwd: options.cwd,
-    env: options.env,
-  });
+  const explicitConcurrency = extraArgs.some(
+    (a) => a === '--test-concurrency' || a.startsWith('--test-concurrency='),
+  );
+  const reporterArgs = resolveTestReporterArgs(extraArgs);
+  const serialOnly = loadSerialOnlySet(rootDir);
+  const rootAbs = path.resolve(rootDir);
+
+  let batches;
+  if (explicitFiles.length > 0 || explicitConcurrency || serialOnly.size === 0) {
+    const concFlag = explicitConcurrency ? [] : ['--test-concurrency=1'];
+    batches = [{ args: [...concFlag, ...extraArgs, ...reporterArgs, ...files] }];
+  } else {
+    const serialFiles = [];
+    const parallelFiles = [];
+    for (const f of files) {
+      const rel = path.relative(rootAbs, f).split(path.sep).join('/');
+      if (serialOnly.has(rel)) serialFiles.push(f);
+      else parallelFiles.push(f);
+    }
+    batches = [];
+    if (serialFiles.length > 0) {
+      batches.push({ args: ['--test-concurrency=1', ...extraArgs, ...reporterArgs, ...serialFiles] });
+    }
+    if (parallelFiles.length > 0) {
+      // Longest-processing-time-first heuristic (by file size descending) so large suites
+      // start at t=0 and do not create tail stragglers under --test-concurrency.
+      parallelFiles.sort((a, b) => fs.statSync(b).size - fs.statSync(a).size);
+      const jobs = process.env.LOOPX_TEST_CONCURRENCY || String(Math.min(6, Math.max(2, os.cpus().length)));
+      batches.push({ args: [`--test-concurrency=${jobs}`, ...extraArgs, ...reporterArgs, ...parallelFiles] });
+    }
+  }
+
+  let finalStatus = 0;
+  const repoRoot = path.resolve(rootDir, '../..');
+  const tmpBase = process.env.LOOPX_TMP_DIR || path.join(repoRoot, '.loopx', 'tmp');
+  const sharedCapCache = path.join(tmpBase, `loopx-unit-cap-cache-${process.pid}.json`);
+  const baseEnv = options.env || process.env;
+  const batchEnv = baseEnv.LOOPX_CAPABILITY_CACHE
+    ? baseEnv
+    : { ...baseEnv, LOOPX_CAPABILITY_CACHE: sharedCapCache, LOOPX_CAPABILITY_CACHE_BY_CONTENT: '1' };
+  try {
+    for (const batch of batches) {
+      const result = spawnSync(process.execPath, ['--test', ...batch.args], {
+        stdio: options.stdio || 'inherit',
+        cwd: options.cwd,
+        env: batchEnv,
+      });
+      if (result.error) {
+        stderr.write(`run-unit-tests: failed to spawn node --test: ${result.error.message}\n`);
+        finalStatus = 1;
+        break;
+      }
+      if (result.status === null) {
+        stderr.write(`run-unit-tests: node --test terminated by signal ${result.signal || 'unknown'}\n`);
+        finalStatus = 1;
+        break;
+      }
+      if (result.status !== 0) {
+        finalStatus = result.status;
+      }
+    }
+  } finally {
+    try { fs.rmSync(sharedCapCache, { force: true }); } catch (_) {}
+  }
 
   let guardError = null;
   try {
@@ -114,19 +193,11 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
     guardError = error;
   }
 
-  if (result.error) {
-    stderr.write(`run-unit-tests: failed to spawn node --test: ${result.error.message}\n`);
-    return 1;
-  }
-  if (result.status === null) {
-    stderr.write(`run-unit-tests: node --test terminated by signal ${result.signal || 'unknown'}\n`);
-    return 1;
-  }
   if (guardError) {
     stderr.write(`run-unit-tests: ${guardError.message}\n`);
-    if (result.status === 0) return 1;
+    if (finalStatus === 0) return 1;
   }
-  return result.status;
+  return finalStatus;
 }
 
 function isDirectExecution() {
@@ -136,7 +207,7 @@ function isDirectExecution() {
 }
 
 if (isDirectExecution()) {
-  const { rootDir, extraArgs } = parseRunnerArgs(process.argv.slice(2));
-  const code = runUnitTests(rootDir, extraArgs);
+  const { rootDir, extraArgs, explicitFiles } = parseRunnerArgs(process.argv.slice(2));
+  const code = runUnitTests(rootDir, extraArgs, { explicitFiles });
   process.exit(code);
 }

@@ -319,7 +319,7 @@ describe('T3 客户端节流', () => {
     seedArtifact(repo, 7, OLD_HEAD); // 上次完整执行（不同 head）刚结束
     const sbx = makeSandbox();       // 当前 head = HEAD（已漂移 → 幂等不命中）
     const started = Date.now();
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], {}, repo, 3);
+    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], {}, repo, 6);
     const elapsed = Date.now() - started;
     assert.strictEqual(r.code, 0, r.out);
     assert.match(r.out, /合并突发|等待 \d+s/i, '应提示节流等待');

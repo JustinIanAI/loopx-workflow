@@ -50,17 +50,13 @@ test('1. Feature Capsule & Directory skeleton integrity check', () => {
 
 test('2. Core AI-Native Prompt & Review skills integrity check', () => {
   const coreSkills = [
-    'code-review',
-    'design-grill',
-    'create-prd',
-    'strategy-red-team',
-    'user-stories',
-    'prioritize-features',
-    'test-driven-development',
-    'open-code-review',
+    'workflow-conductor',
+    'spec-capsule',
+    'tdd-anti-entropy',
     'systematic-debugging',
-    'anti-entropy-governance',
-    'verification-harness'
+    'verification-harness',
+    'code-review',
+    'open-code-review'
   ];
 
   for (const skill of coreSkills) {
@@ -81,7 +77,7 @@ test('3. Pipeline scripts syntax and executable permissions', () => {
     'scripts/preflight-check.sh',
     'scripts/workflow-init.sh',
     'scripts/fast-fix-push.sh',
-    'skills/open-code-review/run-ocr.sh',
+    'skills/open-code-review/tools/run-ocr.sh',
     'bin/loopx-flow'
   ];
 

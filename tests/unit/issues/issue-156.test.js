@@ -44,9 +44,7 @@ function buildRepo(feature, hookMode) {
   fs.mkdirSync(path.join(seed, 'lib'), { recursive: true });
   fs.copyFileSync(LOOPX_FLOW, path.join(seed, 'bin/loopx-flow'));
   fs.chmodSync(path.join(seed, 'bin/loopx-flow'), 0o755);
-  for (const lib of ['paths.sh', 'paths.js', 'capability-probe.js']) {
-    fs.copyFileSync(path.join(PROJECT_ROOT, 'lib', lib), path.join(seed, 'lib', lib));
-  }
+  fs.cpSync(path.join(PROJECT_ROOT, 'lib'), path.join(seed, 'lib'), { recursive: true });
   fs.writeFileSync(path.join(seed, '.gitignore'), '.loopx/\n');
   fs.writeFileSync(path.join(seed, 'README.md'), '# seed\n');
   run('git add -A && git commit -qm init && git push -q -u origin main', seed);

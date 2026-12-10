@@ -265,31 +265,19 @@ function makeSquashMergedProofFixture(prefix) {
   };
 }
 
-test('1. Upstream pstack@0.15.46 R0 files & MIT LICENSE match verbatim SHA-256 with zero git/cache residue', () => {
-  for (const [rel, expectedSha] of Object.entries(UPSTREAM_EXPECTED_SHA256)) {
-    const abs = path.join(HARNESS_DIR, rel);
-    assert.strictEqual(fs.existsSync(abs), true, `Missing upstream file: skills/verification-harness/${rel}`);
-    assert.strictEqual(sha256File(abs), expectedSha, `Upstream R0 file modified from verbatim pstack@0.15.46: ${rel}`);
-  }
-
-  const licenseText = fs.readFileSync(path.join(HARNESS_DIR, 'LICENSE'), 'utf8');
-  assert.match(licenseText, /MIT License/);
-  assert.match(licenseText, /Copyright \(c\) 2026 Lauren Tan/);
-
-  // Ensure no nested .git or sparse-checkout clone residue inside skills/verification-harness
+test('1. Native verification-harness has zero upstream/pstack-r0 or nested .git residue (ADR-0032)', () => {
+  assert.strictEqual(fs.existsSync(path.join(HARNESS_DIR, 'upstream')), false, 'upstream/pstack-r0 must be retired per ADR-0032');
+  assert.strictEqual(fs.existsSync(path.join(HARNESS_DIR, 'LICENSE')), false, 'third-party MIT LICENSE must be removed with upstream/');
   const nestedGit = path.join(HARNESS_DIR, '.git');
-  const upstreamGit = path.join(HARNESS_DIR, 'upstream/.git');
   assert.strictEqual(fs.existsSync(nestedGit), false, 'Nested .git must not exist in skills/verification-harness');
-  assert.strictEqual(fs.existsSync(upstreamGit), false, 'Nested .git must not exist in upstream/');
 });
 
-test('2. SKILL.md, loopx-adaptation.md & Feature Map enforce 5-dim model, 4 H2s, 3-way triage, and ADR-0011 alignment', () => {
+test('2. SKILL.md & Feature Map enforce 5-dim model, 3-way triage, VerifyTree L1, and additive Proof fields', () => {
   const skillMdPath = path.join(HARNESS_DIR, 'SKILL.md');
-  const adaptationPath = path.join(HARNESS_DIR, 'references/loopx-adaptation.md');
   const mapReadmePath = path.join(HARNESS_DIR, 'features/README.md');
   const cliSurfacePath = path.join(HARNESS_DIR, 'features/cli-surface.md');
 
-  for (const p of [skillMdPath, adaptationPath, mapReadmePath, cliSurfacePath, PROVE_SCRIPT]) {
+  for (const p of [skillMdPath, mapReadmePath, cliSurfacePath, PROVE_SCRIPT]) {
     assert.strictEqual(fs.existsSync(p), true, `Required verification-harness asset missing: ${path.relative(PROJECT_ROOT, p)}`);
   }
 
@@ -298,33 +286,9 @@ test('2. SKILL.md, loopx-adaptation.md & Feature Map enforce 5-dim model, 4 H2s,
 
   const skillMd = fs.readFileSync(skillMdPath, 'utf8');
   assert.match(skillMd, /^---\n[\s\S]*?name:\s*verification-harness[\s\S]*?description:/, 'SKILL.md must have valid YAML frontmatter');
-  for (const section of ['## Launch', '## Doctor', '## Drive', '## Evidence', '## Cleanup', '## Helpers']) {
-    assert.strictEqual(skillMd.includes(section), true, `SKILL.md must contain Pstack required section: ${section}`);
-  }
-  assert.match(skillMd, /pstack@0\.15\.46/, 'SKILL.md must attribute upstream pstack@0.15.46');
-  assert.match(skillMd, /MIT/, 'SKILL.md must reference MIT license');
-  assert.match(skillMd, /prove-cli-surface\.js/, 'SKILL.md Helpers section must document prove-cli-surface.js invocation');
-
-  const adaptationMd = fs.readFileSync(adaptationPath, 'utf8');
-  for (const dim of ['Surface', 'Run', 'Drive', 'Observe', 'Isolate']) {
-    assert.strictEqual(adaptationMd.includes(dim), true, `loopx-adaptation.md must cover dimension: ${dim}`);
-  }
-  for (const triage of ['Doc Drift', 'Harness Gap', 'Product Bug']) {
-    assert.strictEqual(adaptationMd.includes(triage), true, `loopx-adaptation.md must define triage class: ${triage}`);
-  }
-  assert.match(adaptationMd, /ADR-0011/, 'loopx-adaptation.md must map to ADR-0011 evidence contract');
-  assert.match(adaptationMd, /04-contract\.md/, 'loopx-adaptation.md must map to 04-contract.md');
-  assert.match(adaptationMd, /05-evidence\.md/, 'loopx-adaptation.md must map to 05-evidence.md');
-
-  // PR #147 复审 P3-3: the additive Proof evidence fields must be documented in the
-  // non-frozen skill artifacts (the frozen 04-contract.md bytes are not re-signed
-  // for a field-list clarification), with a pointer to the governing ADR.
-  for (const [label, text] of [['SKILL.md', skillMd], ['loopx-adaptation.md', adaptationMd]]) {
-    for (const field of ['bound_head', 'bound_tree', 'scope_manifest', 'scope_manifest_schema']) {
-      assert.strictEqual(text.includes(field), true, `${label} must document the Proof field ${field}`);
-    }
-    assert.match(text, /ADR-0029/, `${label} must point at ADR-0029 for the additive-field rule`);
-  }
+  assert.ok(Buffer.byteLength(skillMd, 'utf8') <= 300, 'SKILL.md must stay <= 300 B tool-entry shell per ADR-0032 Wave 4 (Condition B)');
+  assert.match(skillMd, /prove-cli-surface\.js/, 'SKILL.md must document prove-cli-surface.js invocation');
+  assert.match(skillMd, /VerifyTree L1/, 'SKILL.md must reference VerifyTree L1');
 
   const mapReadme = fs.readFileSync(mapReadmePath, 'utf8');
   assert.match(mapReadme, /cli-surface\.md/, 'features/README.md must index cli-surface.md');
@@ -1081,32 +1045,15 @@ test('16. L2: --output-dir --help / =-x / empty all fail closed without creating
   assert.strictEqual(fs.existsSync(path.join(scratchRoot, 'cli-surface-proof.json')), false, 'no Proof may be emitted at the cwd');
 });
 
-// P2-B: top-level agent instructions must not keep claiming the skill is
-// unlanded, and every skill inventory must agree on the same count.
-test('17. P2-B: AGENTS.md, skills/README.md and preflight CORE_SKILLS agree on 11 skills and verification-harness is available', () => {
-  const agentsMd = fs.readFileSync(path.join(PROJECT_ROOT, 'AGENTS.md'), 'utf8');
-  const skillsReadme = fs.readFileSync(path.join(PROJECT_ROOT, 'skills/README.md'), 'utf8');
-  const preflight = fs.readFileSync(path.join(PROJECT_ROOT, 'scripts/preflight-check.sh'), 'utf8');
-
-  const agentsCount = agentsMd.match(/skills\/`\s*下\s*(\d+)\s*项技能/u);
-  assert.ok(agentsCount, 'AGENTS.md must state the skill inventory count');
-  assert.strictEqual(agentsCount[1], '11', 'AGENTS.md must count 11 skills');
-
-  const readmeCount = skillsReadme.match(/核心\s+(\d+)\s+项/u);
-  assert.ok(readmeCount, 'skills/README.md must state the skill inventory count');
-  assert.strictEqual(readmeCount[1], '11', 'skills/README.md must count 11 skills');
-
-  const coreBlock = preflight.match(/CORE_SKILLS=\(([\s\S]*?)\n\)/u);
-  assert.ok(coreBlock, 'scripts/preflight-check.sh must declare CORE_SKILLS');
-  const coreSkills = Array.from(coreBlock[1].matchAll(/"([^"]+)"/gu)).map((m) => m[1]);
-  assert.strictEqual(coreSkills.length, 11, 'CORE_SKILLS must list exactly 11 skills');
-  assert.strictEqual(agentsCount[1], String(coreSkills.length), 'AGENTS.md count must match CORE_SKILLS');
-  assert.strictEqual(readmeCount[1], String(coreSkills.length), 'skills/README.md count must match CORE_SKILLS');
-
-  assert.ok(coreSkills.includes('verification-harness'), 'CORE_SKILLS must include verification-harness');
-  assert.match(skillsReadme, /`verification-harness`/, 'skills/README.md must list verification-harness');
-  assert.doesNotMatch(agentsMd, /verification-harness`（W5 `#43`，未解锁）/u, 'AGENTS.md must not keep describing verification-harness as unlanded');
-  assert.match(agentsMd, /verification-harness/u, 'AGENTS.md must still reference verification-harness');
+// P2-B: inventories are no longer asserted by prose regex. One executable
+// audit derives skills, commands, links and requirement IDs from the tree.
+test('17. P2-B: agent-facing inventories have no drift', () => {
+  const audit = path.join(PROJECT_ROOT, 'scripts/agent-context-audit.mjs');
+  const result = spawnSync(process.execPath, [audit, '--check'], {
+    cwd: PROJECT_ROOT,
+    encoding: 'utf8',
+  });
+  assert.strictEqual(result.status, 0, result.stderr || result.stdout);
 });
 
 // ADR-0019 regression: Gate 1's headless single_owner comment path must be

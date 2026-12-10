@@ -1,3 +1,4 @@
+const { readFlowSource } = require('./helpers/flow-source');
 const { test, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -316,7 +317,7 @@ test('6. Integrate: preview by default, --execute only when explicit, --status p
 });
 
 test('7. Source invariants: todo claim/done never calls the low-level task-lease primitives', () => {
-  const flowCode = fs.readFileSync(LOOPX_FLOW, 'utf8');
+  const flowCode = readFlowSource(LOOPX_FLOW);
   assert.doesNotMatch(flowCode, /loopx[^\n]*task-lease\s+(acquire|release|renew)/);
   assert.doesNotMatch(flowCode, /loopx-flow:claim:/);
   assert.doesNotMatch(flowCode, /loopx-flow:release:/);

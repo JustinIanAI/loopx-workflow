@@ -1,4 +1,5 @@
 'use strict';
+const { readFlowSource } = require('./helpers/flow-source');
 /**
  * ADR-0012 Gate2 正式命令验收（merge / release-approve）。
  * 在临时 git 仓库运行真实 bin/loopx-flow；gh/loopx/分支保护脚本全部替身。
@@ -802,7 +803,7 @@ test('P0-B：gh pr merge 携带 --match-head-commit，single_owner 校验操作�
   } finally { h.cleanup(mismatch.dir); }
 
   // P2-1 source invariant: single_owner approve & release-approve enforce explicit read -r prompt
-  const flowSrc = fs.readFileSync(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'), 'utf8');
+  const flowSrc = readFlowSource(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'));
   assert.match(flowSrc, /签署 Gate1 契约授权[\s\S]*read -r confirm_reply/);
   assert.match(flowSrc, /签发 Gate2 发布授权[\s\S]*read -r confirm_reply/);
 });

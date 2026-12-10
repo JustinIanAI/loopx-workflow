@@ -1,4 +1,5 @@
 'use strict';
+const { readFlowSource } = require('./helpers/flow-source');
 /**
  * status-next-readonly：`status --next` 纯只读多权威聚合投影。
  *
@@ -96,6 +97,29 @@ test('AC-S1-1: JSON 投影恰好七段且 read_only=true', () => {
     assert.strictEqual(json.read_only, true);
     assert.deepStrictEqual(Object.keys(json.segments).sort(), ['authorities', 'blocked', 'completed', 'identity', 'pending', 'recommendation', 'stage']);
     assert.deepStrictEqual(Object.keys(json.segments.authorities).sort(), ['change_quality_verify', 'gate1_contract', 'github_pr', 'loopx_status_task_graph', 'pr_review']);
+  } finally { h.cleanup(dir); }
+});
+
+test('drift_alarms 在 gate 收据 head 与本地 HEAD 不一致时报警（顶层路径）', () => {
+  const { dir } = setup({
+    cq: {
+      schema_version: 'change_quality_receipt_verification_v2',
+      ok: true,
+      status: 'valid',
+      enforcement_applied: true,
+      goal_id: `${FEATURE}-goal`,
+      scope: { head_commit: 'a'.repeat(40) },
+    },
+  });
+  try {
+    const { r, json } = runJson(dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.ok(Array.isArray(json.drift_alarms), 'drift_alarms 必须是顶层数组');
+    assert.ok(
+      json.drift_alarms.some((a) => a.kind === 'gate_results_head_mismatch'),
+      'gate 收据 head 与 HEAD 不一致时必须报警: ' + JSON.stringify(json.drift_alarms),
+    );
+    assert.strictEqual(json.segments.drift_alarms, undefined, 'drift_alarms 契约路径是顶层');
   } finally { h.cleanup(dir); }
 });
 
@@ -546,7 +570,7 @@ test('R-4c4aa49-F1: 运行窗口内其他进程的 .loopx/tmp 沙箱不被删除
 });
 
 test('AC-S2-4: cmd_status_next 不重写 SHA/user_gate 解析，Gate1 复用 cmd_gate', () => {
-  const src = fs.readFileSync(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'), 'utf8');
+  const src = readFlowSource(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'));
   const start = src.indexOf('cmd_status_next() {');
   const end = src.indexOf('\n# Issue 正文的 impact 分级', start);
   assert.ok(start > 0 && end > start, '应能定位 cmd_status_next 函数体');
@@ -596,7 +620,7 @@ test('R-5462e22-F2: PR 字段类型不符（isDraft 非布尔/headRefOid 非法�
 });
 
 test('R-5462e22-F5: cmd_status_next 不重算 SHA256，展示哈希复用 contract_sha_for', () => {
-  const src = fs.readFileSync(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'), 'utf8');
+  const src = readFlowSource(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'));
   const start = src.indexOf('cmd_status_next() {');
   const end = src.indexOf('\n# Issue 正文的 impact 分级', start);
   assert.ok(start > 0 && end > start);

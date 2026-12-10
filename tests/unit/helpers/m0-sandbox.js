@@ -10,31 +10,39 @@ const crypto = require('node:crypto');
 const { spawnSync, execSync, execFileSync } = require('node:child_process');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../..');
+const { copyWorkflowRuntime } = require('./copy-workflow-runtime');
 
-function makeSandbox(prefix = 'm0-sandbox-') {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
-  fs.mkdirSync(path.join(dir, 'lib'), { recursive: true });
+let _templateDir = null;
+function getTemplateSandbox() {
+  if (_templateDir && fs.existsSync(_templateDir)) return _templateDir;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'm0-tpl-'));
   fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'specs/features'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'specs/archive'), { recursive: true });
   fs.mkdirSync(path.join(dir, '.loopx'), { recursive: true });
   fs.mkdirSync(path.join(dir, '.mockbin'), { recursive: true });
-  fs.copyFileSync(path.join(PROJECT_ROOT, 'bin/loopx-flow'), path.join(dir, 'bin/loopx-flow'));
-  fs.chmodSync(path.join(dir, 'bin/loopx-flow'), 0o755);
-  fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/paths.sh'), path.join(dir, 'lib/paths.sh'));
-  fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/paths.js'), path.join(dir, 'lib/paths.js'));
-  fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/capability-probe.js'), path.join(dir, 'lib/capability-probe.js'));
-  fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/review-governance.js'), path.join(dir, 'lib/review-governance.js'));
-  fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/feature-identity.js'), path.join(dir, 'lib/feature-identity.js'));
-  fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/contract-spec.js'), path.join(dir, 'lib/contract-spec.js'));
-  fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/write-scope-guard.js'), path.join(dir, 'lib/write-scope-guard.js'));
-  fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/pr-program.js'), path.join(dir, 'lib/pr-program.js'));
-  fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/feature-closeout.js'), path.join(dir, 'lib/feature-closeout.js'));
+  copyWorkflowRuntime(PROJECT_ROOT, dir);
   fs.writeFileSync(path.join(dir, 'README.md'), '# sandbox\n');
   // 替身 CLI 与 HOME 是测试夹具，不属于被测工作区；check 现在要求工作区干净。
   fs.writeFileSync(path.join(dir, '.gitignore'), '.loopx/\n.mockbin/\n.home/\n');
   fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
+  execSync('git init -q && git config user.email sandbox@example.com && git config user.name sandbox && git add -A && git commit -qm sandbox-init', { cwd: dir, stdio: 'ignore' });
+  _templateDir = dir;
+  process.once('exit', () => {
+    try { if (_templateDir) fs.rmSync(_templateDir, { recursive: true, force: true }); } catch (_) {}
+  });
+  return dir;
+}
+
+function makeSandbox(prefix = 'm0-sandbox-') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  // Copying the template's live `.git` tree is racy under parallel test
+  // processes on Linux (Node 22 `fs.cpSync` can observe a partially vanished
+  // `.git/objects`). Re-create the baseline commit in the copy instead.
+  fs.cpSync(getTemplateSandbox(), dir, {
+    recursive: true,
+    filter: (src) => path.basename(src) !== '.git',
+  });
   execSync('git init -q && git config user.email sandbox@example.com && git config user.name sandbox && git add -A && git commit -qm sandbox-init', { cwd: dir, stdio: 'ignore' });
   return dir;
 }
@@ -134,8 +142,13 @@ function prViewJson(dir, { number = 7, state = 'OPEN', isDraft = true, url = 'ht
   return JSON.stringify({ number, state, isDraft, url, headRefOid: head || headSha(dir) });
 }
 
+const SHARED_CAP_CACHE = path.join(os.tmpdir(), `m0-cap-cache-${process.pid}.json`);
+process.once('exit', () => {
+  try { fs.rmSync(SHARED_CAP_CACHE, { force: true }); } catch (_) {}
+});
+
 function mockLoopx(dir, body) {
-  return mock(dir, 'loopx', 'echo "$*" >> "' + path.join(dir, 'loopx-calls.log') + '"\n' + require('./capability-stub').HELP_PRELUDE + body);
+  return mock(dir, 'loopx', 'echo "$*" >> "${LOOPX_MOCK_LOG:-/dev/null}"\n' + require('./capability-stub').HELP_PRELUDE + body);
 }
 
 function mockGh(dir, body) {
@@ -152,6 +165,9 @@ function run(dir, args, envExtra = {}) {
       PATH: path.join(dir, '.mockbin') + ':' + (process.env.PATH || ''),
       HOME: path.join(dir, '.home'),
       LOOPX_REGISTRY: path.join(dir, '.loopx/registry.json'),
+      LOOPX_MOCK_LOG: path.join(dir, 'loopx-calls.log'),
+      LOOPX_CAPABILITY_CACHE: SHARED_CAP_CACHE,
+      LOOPX_CAPABILITY_CACHE_BY_CONTENT: '1',
       ...envExtra
     }
   });

@@ -1,4 +1,5 @@
 'use strict';
+const { readFlowSource } = require('./helpers/flow-source');
 /**
  * Issue #92：Gate 授权评论解析必须只有一份实现。
  *
@@ -14,7 +15,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const SOURCE = fs.readFileSync(path.join(__dirname, '../../bin/loopx-flow'), 'utf8');
+const SOURCE = readFlowSource(path.join(__dirname, '../../bin/loopx-flow'));
 
 function occurrences(needle) {
   return SOURCE.split(needle).length - 1;

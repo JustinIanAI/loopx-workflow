@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "properties": {
+    "score": { "type": "number", "minimum": 0, "maximum": 10 },
+    "reason": { "type": "string" }
+  },
+  "required": ["score", "reason"],
+  "additionalProperties": false
+}

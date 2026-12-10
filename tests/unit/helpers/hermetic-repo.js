@@ -154,6 +154,7 @@ function createHermeticRepo(options = {}) {
       fs.rmSync(configPath, { force: true });
     }
 
+    /** @type {Record<string, string | undefined>} */
     const env = {
       ...process.env,
       HOME: home,

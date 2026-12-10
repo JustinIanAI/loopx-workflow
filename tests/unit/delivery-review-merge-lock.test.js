@@ -1,3 +1,4 @@
+const { readFlowSource } = require('./helpers/flow-source');
 const { test, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -164,7 +165,7 @@ test('2. Merge Readiness Fail-Closed: loopx-flow merge must fail when check-merg
   setupMockGh({ reviewDecision: 'APPROVED' });
 
   // In this test, we verify that bin/loopx-flow source code does not contain '2>/dev/null || true' on check-merge-readiness
-  const flowCode = fs.readFileSync(LOOPX_FLOW, 'utf8');
+  const flowCode = readFlowSource(LOOPX_FLOW);
   assert.strictEqual(
     flowCode.includes('--check-merge-readiness "${pr_id}@${head_oid}" 2>/dev/null || true'),
     false,
