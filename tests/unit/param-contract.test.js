@@ -23,3 +23,9 @@ test('pr parseFlags forwards unknown option values without stealing positionals'
   assert.deepStrictEqual(parsed.passthrough, ['--label', 'keep', '--assignee=me']);
   assert.strictEqual(parsed['--draft'], true);
 });
+
+test('unknown boolean gh flags do not swallow following positionals', () => {
+  const parsed = parseFlags(['feat', '--web'], { passthrough: [] });
+  assert.deepStrictEqual(parsed.positional, ['feat']);
+  assert.deepStrictEqual(parsed.passthrough, ['--web']);
+});

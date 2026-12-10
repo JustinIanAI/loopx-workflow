@@ -30,6 +30,14 @@ test('help and local validation precede capability probes', async () => {
   assert.doesNotMatch(c2.stderr(), /能力探针|升级契约差异诊断卡/);
 });
 
+test('trailing --help never runs a real command or skips gates silently', async () => {
+  const c = capture();
+  const code = await runL0Pipeline(['review', '189', '--help'], { stdout: c.out, stderr: c.err, env: { ...process.env, PATH: '/usr/bin:/bin' } });
+  assert.strictEqual(code, 0);
+  assert.match(c.stdout(), /LoopX AI-Native Flow Orchestrator/);
+  assert.doesNotMatch(c.stderr(), /能力探针|真实审查/);
+});
+
 test('review --status is a read-only observation surface exempt from capability gate', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'l0-status-'));
   try {

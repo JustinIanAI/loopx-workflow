@@ -39,7 +39,7 @@ const LOOPX_BODY = [
   'fi',
   'if [[ "$args" == *"configure-goal"* ]]; then echo \'{"ok":true}\'; exit 0; fi',
   // --execute 前会核验 Goal 资格（Review 21）：prepare 必须返回可解析的启用态。
-  'if [[ "$args" == *"change-quality prepare"* ]]; then echo \'{"ok":true,"schema_version":"change_quality_prepare_packet_v2","policy":{"enabled":true},"status":"review_required"}\'; exit 0; fi',
+  'if [[ "$args" == *"change-quality prepare"* ]]; then if [[ "${MOCK_CQ_DISABLED:-}" == "1" ]]; then echo \'{"ok":true,"schema_version":"change_quality_prepare_packet_v2","policy":{"enabled":false},"status":"disabled"}\'; exit 0; fi; echo \'{"ok":true,"schema_version":"change_quality_prepare_packet_v2","policy":{"enabled":true},"status":"review_required"}\'; exit 0; fi',
   'echo "[mock loopx] $args"',
   'exit 0'
 ].join('\n');
@@ -247,6 +247,20 @@ test('4. --execute without a Goal fails closed and never creates a branch', () =
     assert.match(res.stderr, /--execute 需要 --goal-id/);
     const log = calls(dir);
     assert.match(log, /issue-fix feasibility/);
+    assert.doesNotMatch(log, /workflow-plan/);
+    assert.doesNotMatch(log, /caller-repo-branch/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('4b. --execute with a registered Goal fails closed before any write when change-quality is disabled', () => {
+  const dir = registerGoal(setup());
+  try {
+    const res = run(dir, ['issue', '123', '--execute', '--goal-id', 'issue-123-goal'], { MOCK_CQ_DISABLED: '1' });
+    assert.strictEqual(res.status, 1, res.stderr);
+    assert.match(res.stderr, /change-quality 资格/);
+    const log = calls(dir);
     assert.doesNotMatch(log, /workflow-plan/);
     assert.doesNotMatch(log, /caller-repo-branch/);
   } finally {
