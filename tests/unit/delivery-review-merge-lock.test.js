@@ -59,6 +59,12 @@ if [[ "$cmd" == "pr" && "$subcmd" == "comment" ]]; then
   exit 0
 fi
 
+if [[ "$cmd" == "api" ]]; then
+  cat > ${JSON.stringify(MOCK_COMMENT_LOG)}
+  echo '{"id": 4242}'
+  exit 0
+fi
+
 if [[ "$cmd" == "pr" && "$subcmd" == "merge" ]]; then
   echo "[Mock GH] Merged"
   exit 0
@@ -140,7 +146,7 @@ test('1. Native Five-Section Review: loopx-flow review must render loopx pr-revi
     });
 
     assert.strictEqual(res.status, 0, `review command must exit 0: ${res.stderr}`);
-    assert.strictEqual(fs.existsSync(MOCK_COMMENT_LOG), true, 'Must post comment via gh');
+    assert.strictEqual(fs.existsSync(MOCK_COMMENT_LOG), true, 'Must publish Formal Review via gh api');
     const comment = fs.readFileSync(MOCK_COMMENT_LOG, 'utf8');
 
     // 原生五段式章节齐备，且必须携带动态元数据/声明/关键代码讲解
