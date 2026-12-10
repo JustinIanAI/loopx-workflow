@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-10T03:32:22.416Z",
-  "scope_fingerprint": "5873087670c2150290b14fa1b04ea608f8c0b49325fdad05905a2e096dfb5c7b",
-  "bound_head": "d9e51e976c128549760361e06e34ab85785761c5",
-  "bound_tree": "69397900fec8afdf231336e021c4f5567efc739f",
+  "generated_at": "2026-12-10T04:12:59.898Z",
+  "scope_fingerprint": "e4f2b3872da58e3d31cfbec23a9e55e5bd06440571e35785a2faee2346899c77",
+  "bound_head": "044371ee2536a86d70de313a4c6ad3942e39b2ec",
+  "bound_tree": "f43fb56a026e21c4e88cf34f83ab99405351c308",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -126,7 +126,7 @@
     {
       "path": "lib/review-governance.js",
       "mode": "100644",
-      "blob": "317b8851c502bc4ec279e56d2808a030919e78c3"
+      "blob": "903ecb8979238b34bcd7a9c37e72d15983814626"
     },
     {
       "path": "lib/workflows/authentic-review.js",
@@ -402,6 +402,11 @@
       "path": "tests/fixtures/goal-acceptance/verify-planned.json",
       "mode": "100644",
       "blob": "100e7de862ac9e971e5c35aebcfd9b2681462692"
+    },
+    {
+      "path": "tests/fixtures/review-round2-marker.txt",
+      "mode": "100644",
+      "blob": "12cdcdd4d23ed3091834222b6d5d45adf6198493"
     },
     {
       "path": "tests/research/adr-0009-reference.js",
@@ -754,6 +759,11 @@
       "blob": "016047c21dcd0769bf20f190106b654e9425b9be"
     },
     {
+      "path": "tests/unit/review-governance-marker.test.js",
+      "mode": "100644",
+      "blob": "7ed0b8e346f455ec01d8588e612990e069fd26f7"
+    },
+    {
       "path": "tests/unit/review-governance.test.js",
       "mode": "100644",
       "blob": "5192574b8f389e5366e2975cafe3da9968edb7bc"
@@ -910,7 +920,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-gPN9pc",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-jTA4re",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
@@ -922,7 +932,7 @@
     "host_global_registry_unchanged": true,
     "caller_repo_git_status_unchanged": true,
     "caller_repo_loopx_manifest_unchanged": true,
-    "caller_repo_loopx_file_count": 5
+    "caller_repo_loopx_file_count": 7
   },
   "triage": {
     "outcome": "clean",
