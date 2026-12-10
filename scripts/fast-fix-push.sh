@@ -17,6 +17,9 @@
 # ==============================================================================
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORKFLOW_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+
 usage() {
     cat >&2 <<'EOF'
 用法: fast-fix-push.sh <ISSUE_ID> [COMMIT_MSG]
@@ -70,8 +73,7 @@ echo "    - 提交信息: ${COMMIT_MSG}"
 resolve_mode() {
     local mode=""
     [[ -f "$CONFIG_PATH" ]] || return 1
-    node "$WORKFLOW_ROOT/lib/cli.js" auth-validate "$CONFIG_PATH" >/dev/null 2>&1 || return 1
-    mode="$(node "$WORKFLOW_ROOT/lib/cli.js" json-get authorization_mode "$CONFIG_PATH" 2>/dev/null || true)"
+    mode="$(node "$WORKFLOW_ROOT/scripts/branch-protection.js" read-auth-mode "$CONFIG_PATH" 2>/dev/null || true)"
     case "$mode" in
         independent|single_owner) printf '%s' "$mode" ;;
         *) return 1 ;;

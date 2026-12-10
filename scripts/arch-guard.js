@@ -57,6 +57,23 @@ function main() {
     }
   }
 
+  // Wave 4 hard guards: workflows must go through adapters, must not exit the
+  // process themselves, and the retired shell workflow directory must not return.
+  const newWorkflowFiles = ['pipeline.js', 'runtime.js', 'auth-gate.js', 'core.js', 'status.js', 'check.js', 'issue.js', 'todo.js', 'approve.js', 'pr.js', 'review.js', 'merge.js'].map((f) => `lib/workflows/${f}`);
+  const workflowFiles = newWorkflowFiles.filter((rel) => fs.existsSync(path.join(ROOT, rel)));
+  for (const rel of workflowFiles) {
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    if (/(?:execFile|execFileSync|spawn|spawnSync)\(\s*['"](?:gh|loopx)['"]/.test(src)) {
+      errors.push(`${rel}: workflows must call lib/adapters/{gh,loopx}.js instead of executing gh/loopx directly`);
+    }
+    if (/process\.exit\(/.test(src)) {
+      errors.push(`${rel}: workflows must return an exit code, not call process.exit()`);
+    }
+  }
+  if (fs.existsSync(path.join(ROOT, 'lib/workflows/shell'))) {
+    errors.push('lib/workflows/shell: retired shell workflow directory must not be recreated');
+  }
+
   if (errors.length) {
     process.stderr.write(errors.map((e) => `[arch-guard] ${e}`).join('\n') + '\n');
     process.exit(1);

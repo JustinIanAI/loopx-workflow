@@ -9,7 +9,7 @@ const {
   assertValidFakePayload,
   createFakeLoopxBin,
   createFakeGhBin,
-  runCliInProcess,
+  runFlowInProcess,
 } = require('./helpers/fake-adapters');
 
 describe('tests/unit/helpers/fake-adapters.js', () => {
@@ -65,13 +65,9 @@ describe('tests/unit/helpers/fake-adapters.js', () => {
     }
   });
 
-  test('runCliInProcess executes lib/cli.js commands without spawning Node', () => {
-    const ok = runCliInProcess(['readiness-json', 'noise {"ready":true}']);
+  test('runFlowInProcess executes the L0 pipeline without spawning Node', async () => {
+    const ok = await runFlowInProcess(['help']);
     assert.equal(ok.status, 0);
-    assert.equal(JSON.parse(ok.stdout).ready, true);
-
-    const bad = runCliInProcess(['readiness-json', 'no-json-here']);
-    assert.equal(bad.status, 1);
-    assert.match(bad.stderr, /readiness JSON 解析失败/);
+    assert.match(ok.stdout, /LoopX AI-Native Flow Orchestrator/);
   });
 });

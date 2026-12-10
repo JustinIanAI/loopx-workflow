@@ -42,7 +42,7 @@ function writeGh(dir, body) {
 }
 
 function run(dir, args, env = {}) {
-  return spawnSync('bash', [path.join(dir, 'bin/loopx-flow'), ...args], {
+  return spawnSync(process.execPath, [path.join(dir, 'bin/loopx-flow'), ...args], {
     cwd: dir,
     encoding: 'utf8',
     env: { ...process.env, PATH: `${path.join(dir, '.mockbin')}:${process.env.PATH}`, ...env },

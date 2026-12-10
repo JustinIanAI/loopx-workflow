@@ -1,4 +1,3 @@
-const { readFlowSource } = require('./helpers/flow-source');
 const { test, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -317,10 +316,9 @@ test('6. Integrate: preview by default, --execute only when explicit, --status p
 });
 
 test('7. Source invariants: todo claim/done never calls the low-level task-lease primitives', () => {
-  const flowCode = readFlowSource(LOOPX_FLOW);
-  assert.doesNotMatch(flowCode, /loopx[^\n]*task-lease\s+(acquire|release|renew)/);
+  const flowCode = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/todo.js'), 'utf8');
+  assert.doesNotMatch(flowCode, /task-lease\s+(acquire|release|renew)/);
   assert.doesNotMatch(flowCode, /loopx-flow:claim:/);
   assert.doesNotMatch(flowCode, /loopx-flow:release:/);
-  const claimDoneSection = flowCode.slice(flowCode.indexOf('cmd_todo_lease()'));
-  assert.doesNotMatch(claimDoneSection, /run_loopx[^\n]*\|\| true/, 'todo claim/done must not swallow native failures');
+  assert.doesNotMatch(flowCode, /loopxRun\([^\n]*\)\s*\|\|\s*true/, 'todo claim/done must not swallow native failures');
 });

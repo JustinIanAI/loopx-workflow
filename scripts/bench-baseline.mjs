@@ -34,6 +34,9 @@ function collectInventory() {
   const heredoc = (loopxFlow.match(/<<'?NODE'?/g) || []).length;
 
   const libFiles = all.filter((f) => f.startsWith('lib/'));
+  const shellWorkflowFiles = all.filter((f) => f.startsWith('lib/workflows/shell/') && f.endsWith('.sh'));
+  const prodCodeFiles = all.filter((f) => (f.startsWith('lib/') || f === 'bin/loopx-flow') && /\.(js|mjs|cjs|sh)$/.test(f));
+  const lineCount = (files) => files.reduce((acc, f) => acc + fs.readFileSync(path.join(ROOT, f), 'utf8').split('\n').length - 1, 0);
   const scriptFiles = all.filter((f) => f.startsWith('scripts/'));
   const skillScripts = all.filter((f) => f.startsWith('skills/') && /\.(js|mjs|cjs|sh)$/.test(f));
   const skillProse = all.filter((f) => f.startsWith('skills/') && !/\.(js|mjs|cjs|sh)$/.test(f));
@@ -49,6 +52,9 @@ function collectInventory() {
     inline_node_spawns: nodeE + heredoc,
     lib_files: libFiles.length,
     lib_bytes: sumBytes(libFiles),
+    lib_cli_lines: fs.existsSync(path.join(ROOT, 'lib/cli.js')) ? fs.readFileSync(path.join(ROOT, 'lib/cli.js'), 'utf8').split('\n').length - 1 : 0,
+    shell_workflow_lines: lineCount(shellWorkflowFiles),
+    total_prod_lines: lineCount(prodCodeFiles),
     scripts_bytes: sumBytes(scriptFiles),
     skills_script_bytes: sumBytes(skillScripts),
     skills_prose_bytes: sumBytes(skillProse),
@@ -150,6 +156,9 @@ if (mode === 'save') {
     'loopx_flow_lines',
     'inline_node_spawns',
     'lib_bytes',
+    'lib_cli_lines',
+    'shell_workflow_lines',
+    'total_prod_lines',
     'skills_prose_bytes',
     'agents_md_bytes',
     'docs_agents_bytes',

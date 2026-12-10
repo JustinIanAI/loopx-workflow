@@ -6,6 +6,8 @@ const path = require('node:path');
 const { spawnSync, execFileSync } = require('node:child_process');
 const { copyWorkflowRuntime } = require('./helpers/copy-workflow-runtime');
 const { countReviewRounds } = require('../../lib/review-governance');
+const { isModeAReviewOk, matchGateCommentAuthor } = require('../../lib/domain/decisions');
+const authGate = require('../../lib/workflows/auth-gate');
 const { evaluate: evaluateProofFreshness } = require('../../scripts/prove-freshness');
 
 const ROOT = path.resolve(__dirname, '../..');
@@ -119,99 +121,63 @@ test('V1 counterexample: merge must fail closed on unclassified orphan branch (f
   }
 });
 
-test('V2 counterexample: countReviewRounds & pr_review_rounds ignore fenced code blocks and fail closed on gh error', () => {
+test('V2 counterexample: countReviewRounds ignores fenced markers and auth-gate fails closed on gh error', () => {
   const fenced = [
-    'Example:',
-    '```markdown',
+    'Example:', '```markdown',
     '<!-- loopx-flow:review:10@1111111 -->',
     '<!-- loopx-flow:review:10@2222222 -->',
-    '```',
-    '<!-- loopx-flow:review:10@3333333 -->',
+    '```', '<!-- loopx-flow:review:10@3333333 -->',
   ].join('\n');
   assert.strictEqual(countReviewRounds([fenced], 10), 1);
-
-  const { dir } = makeCliSandbox({ branch: 'fix/issue-99', comments: [{ body: '<!-- loopx-flow:review:10@aaaaaaa -->' }] });
-  try {
-    const env = {
-      ...process.env,
-      PATH: `${path.join(dir, '.mockbin')}:${process.env.PATH}`,
-      MOCK_GH_COMMENTS_FAIL: '1',
-    };
-    const r = spawnSync('bash', ['-c', `
-      set -euo pipefail
-      pr_comments_bodies_json() { gh pr view "$1" --json comments --jq '.comments[].body'; }
-      eval "$(awk '/^pr_review_rounds\\(\\)/,/^}/' "${path.join(dir, 'lib/workflows/shell/common.sh')}")"
-      pr_review_rounds 10
-    `], { cwd: dir, env, encoding: 'utf8' });
-    assert.strictEqual(r.stdout.trim(), 'ERR', `pr_review_rounds must emit ERR on gh failure, got ${JSON.stringify(r.stdout)}`);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  const result = authGate.prReviewRounds({ gh: { getPrSnapshot: () => ({ ok: false, pr: null }) } }, 10);
+  assert.ok(Number.isNaN(result), 'prReviewRounds must fail closed when gh is unreadable');
 });
 
 test('V3 counterexample: mode_a_review_ok rejects case-variant self-approval (Alice vs alice)', () => {
-  const { dir, headOid } = makeCliSandbox({ branch: 'feature/case-test', prAuthor: 'Alice', reviewAuthor: 'alice' });
-  try {
-    const env = { ...process.env, PATH: `${path.join(dir, '.mockbin')}:${process.env.PATH}` };
-    const r = spawnSync('bash', ['-c', `
-      set -euo pipefail
-      eval "$(awk '/^mode_a_review_ok\\(\\)/,/^}/' "${path.join(dir, 'lib/workflows/shell/common.sh')}")"
-      mode_a_review_ok 10 ${headOid}
-    `], { cwd: dir, env, encoding: 'utf8' });
-    assert.notStrictEqual(r.status, 0, 'Case-variant self-approval (Alice vs alice) must be rejected!');
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  const reviews = [{ author: { login: 'alice' }, commit: { oid: 'a'.repeat(40) }, state: 'APPROVED' }];
+  assert.strictEqual(isModeAReviewOk('Alice', 'APPROVED', 'false', reviews, 'a'.repeat(40)), false);
 });
 
-test('V4 counterexample: gate_comment_author rejects duplicate contract_sha key overwrite and fenced marker', () => {
-  const { dir, headOid } = makeCliSandbox({ branch: 'feature/v4-test' });
-  try {
-    const comments = [
-      {
-        user: { login: 'Bob' },
-        author: { login: 'Bob' },
-        body: [
-          '<!-- loopx-flow:gate1-authorization:v4-test@deadbeef -->',
-          'gate=1; mode=independent; approver=Bob; contract_sha=fake; contract_sha=deadbeef; spec_commit=' + headOid,
-        ].join('\n'),
-      },
-    ];
-    const env = { ...process.env, COMMENTS_JSON: JSON.stringify(comments) };
-    const r = spawnSync('bash', ['-c', `
-      set -euo pipefail
-      eval "$(awk '/^gate_comment_author\\(\\)/,/^}/' "${path.join(dir, 'lib/workflows/shell/common.sh')}")"
-      gate_comment_author "$COMMENTS_JSON" "<!-- loopx-flow:gate1-authorization:v4-test@deadbeef -->" neq "alice" approver gate=1 mode=independent contract_sha=deadbeef spec_commit=${headOid}
-    `], { cwd: dir, env, encoding: 'utf8' });
-    assert.notStrictEqual(r.status, 0, 'Duplicate contract_sha= overwrite must fail closed!');
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+test('V4 counterexample: gate_comment_author rejects duplicate contract_sha key overwrite', () => {
+  const head = 'b'.repeat(40);
+  const rows = [{
+    user: { login: 'Bob' },
+    body: '<!-- loopx-flow:gate1-authorization:v4-test@deadbeef -->\ngate=1; mode=independent; approver=Bob; contract_sha=fake; contract_sha=deadbeef; spec_commit=' + head,
+  }];
+  const login = matchGateCommentAuthor(rows, {
+    marker: '<!-- loopx-flow:gate1-authorization:v4-test@deadbeef -->',
+    idMode: 'neq', idLogin: 'alice', selfKey: 'approver',
+    need: { gate: '1', mode: 'independent', contract_sha: 'deadbeef', spec_commit: head },
+  });
+  assert.ok(!login, 'Duplicate contract_sha= overwrite must fail closed');
 });
 
-test('V6 counterexample: re-entrant archive with LOOPX_FLOW_MERGE_SKIP_GIT_SYNC=1 must not nest specs/archive/<f>/<f>', () => {
-  const { dir } = makeCliSandbox({ branch: 'feature/v6-nest', prAuthor: 'alice', reviewAuthor: 'bob' });
+test('V6 counterexample: re-entrant archive never nests specs/archive/<f>/<f>', () => {
+  const { runGoalCloseoutAndArchive } = require('../../lib/workflows/merge');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v6-archive-'));
+  const feature = 'v6-nest';
   try {
-    const feature = 'v6-nest';
     fs.mkdirSync(path.join(dir, 'specs/features', feature), { recursive: true });
     fs.writeFileSync(path.join(dir, 'specs/features', feature, '00-INDEX.md'), '# src\n');
     fs.mkdirSync(path.join(dir, 'specs/archive', feature), { recursive: true });
     fs.writeFileSync(path.join(dir, 'specs/archive', feature, '00-INDEX.md'), '# archived\n');
-    const env = { ...process.env, LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' };
-    const r = spawnSync('bash', ['-c', `
-      set -euo pipefail
-      PROJECT_ROOT="${dir}"
-      RED="" GREEN="" YELLOW="" NC=""
-      write_archive_state_snapshot() { :; }
-      feature="${feature}"; goal_id="v6-nest-goal"; failed=0
-      step_names=(); step_states=(); step_details=()
-      eval "$(awk 'NR>=5621 && NR<=5638' "${path.join(dir, 'bin/loopx-flow')}")"
-    `], { cwd: dir, env, encoding: 'utf8' });
-    assert.strictEqual(
-      fs.existsSync(path.join(dir, 'specs/archive', feature, feature)),
-      false,
-      `Archive created nested directory specs/archive/${feature}/${feature} (status=${r.status})`,
+    const prev = process.env.LOOPX_FLOW_MERGE_SKIP_GIT_SYNC;
+    process.env.LOOPX_FLOW_MERGE_SKIP_GIT_SYNC = '1';
+    const ctx = {
+      projectRoot: dir,
+      featurePath: (f) => path.join(dir, 'specs/features', f),
+      archivedFeaturePath: (f) => path.join(dir, 'specs/archive', f),
+      out: () => {}, errt: () => {},
+      git: () => ({ status: 0, stdout: '', stderr: '' }),
+      loopx: { available: false },
+    };
+    assert.throws(
+      () => runGoalCloseoutAndArchive(ctx, { feature, goalId: '', baseBranch: 'main', reason: 'x', originalBranch: '', archivePrBody: 'x', retryCmd: 'retry', doneMsg: 'done' }),
+      /archive target already exists|未闭环/,
     );
+    assert.strictEqual(fs.existsSync(path.join(dir, 'specs/archive', feature, feature)), false);
+    if (prev === undefined) delete process.env.LOOPX_FLOW_MERGE_SKIP_GIT_SYNC;
+    else process.env.LOOPX_FLOW_MERGE_SKIP_GIT_SYNC = prev;
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
