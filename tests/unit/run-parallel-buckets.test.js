@@ -32,8 +32,14 @@ function runnerEnv() {
   return env;
 }
 
+// Pin the reporter so the TAP tail assertion is stable across Node majors:
+// the default reporter is TAP on Node 22 but spec on Node 25+, which drops the
+// `# fail 1` summary line the truncation guard checks for.
+const TAP_REPORTER = '--test-reporter=tap';
+
 function runBuckets(buckets) {
-  return spawnSync(process.execPath, [RUNNER, JSON.stringify({ buckets })], {
+  const pinned = buckets.map((args) => [TAP_REPORTER, ...args]);
+  return spawnSync(process.execPath, [RUNNER, JSON.stringify({ buckets: pinned })], {
     encoding: 'buffer',
     maxBuffer: 64 * MiB,
     env: runnerEnv(),

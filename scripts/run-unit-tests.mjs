@@ -87,7 +87,9 @@ export function parseRunnerArgs(argv, fallbackRoot = defaultUnitRoot()) {
 // runner output need one stable contract, so pin TAP unless the caller asked
 // for a specific reporter. The pin is forwarded to every `node --test`
 // invocation the runner plans, including both concurrent buckets created by
-// planParallelBatches, so the merged TAP summary keeps the same shape.
+// planParallelBatches. The buckets are not merged: run-parallel-buckets.mjs
+// writes each bucket's TAP document in turn, so the output carries two
+// independent `# fail` summary lines rather than one combined summary.
 export function resolveTestReporterArgs(extraArgs = []) {
   const explicit = extraArgs.some(
     (arg) => arg === '--test-reporter' || arg.startsWith('--test-reporter='),
