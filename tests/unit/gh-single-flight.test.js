@@ -33,6 +33,15 @@ test('single GraphQL request fetches viewer + PR snapshot and caches it', () => 
   assert.strictEqual(calls.filter((a) => a[0] === 'api' && a[1] === 'graphql').length, 1, 'cached snapshot must not refetch');
 });
 
+test('concurrent getPrSnapshotAsync callers share one in-flight read', async () => {
+  let calls = 0;
+  const gh = createGhClient({ cwd: process.cwd(), repo: 'o/r', execGh: () => { calls += 1; return { status: 0, stdout: graphqlPayload() }; } });
+  const [a, b] = await Promise.all([gh.getPrSnapshotAsync(9), gh.getPrSnapshotAsync(9)]);
+  assert.strictEqual(a.ok, true);
+  assert.strictEqual(b.ok, true);
+  assert.strictEqual(calls, 1);
+});
+
 test('comments pageInfo.hasNextPage triggers forward pagination without losing items', () => {
   const calls = [];
   let n = 0;
