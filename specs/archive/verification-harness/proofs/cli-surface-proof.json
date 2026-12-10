@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-10T11:23:20.976Z",
-  "scope_fingerprint": "8a70292a311f2de755da76eaec32781b55d6c3bcad791128a6d43dc220e8fb86",
-  "bound_head": "b76445326d830397c7ce42da767363db4faaf710",
-  "bound_tree": "f19511bd3ca13538a81776ca0d3ba91b78591ca0",
+  "generated_at": "2026-12-10T11:43:03.862Z",
+  "scope_fingerprint": "19a4e055ce34e15976943125e2ed0e2926f5add3ffb24cdc78c89cb4c30b004f",
+  "bound_head": "2046c0b6b6ac500fc7022fbb0c76c5438cd0865d",
+  "bound_tree": "6a36421eaae3a9ec1cb7d4df465e15e942d15505",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -176,17 +176,17 @@
     {
       "path": "lib/workflows/merge.js",
       "mode": "100644",
-      "blob": "7ea7712e90f7959c2afa3991a411a60cd6fd84c3"
+      "blob": "fbdaa444d1c6433793eb926502eb8432ddc72670"
     },
     {
       "path": "lib/workflows/pipeline.js",
       "mode": "100644",
-      "blob": "70d211e31bdf2167af31f668dce50a92de57d5fa"
+      "blob": "a3573ea0e2ca456808640acce558328792024507"
     },
     {
       "path": "lib/workflows/pr.js",
       "mode": "100644",
-      "blob": "1c7aa4e48be6f10950f36d5441e7dc3f1d2cd6bd"
+      "blob": "a2d4f379f3f27f960d6aacdd68377f7add2bce7c"
     },
     {
       "path": "lib/workflows/prove-surface.js",
@@ -651,7 +651,7 @@
     {
       "path": "tests/unit/issue-pr-body.test.js",
       "mode": "100644",
-      "blob": "27f43adee968cfced6f2dd4b3bbfa9a6dea00fd9"
+      "blob": "57da4cacc56d882d1a8285c2ab2a410506d626b8"
     },
     {
       "path": "tests/unit/issues/.gitkeep",
@@ -722,6 +722,11 @@
       "path": "tests/unit/ocr-step.test.js",
       "mode": "100644",
       "blob": "a2171c98627a198327c98bfe87d7ab80b0ab6478"
+    },
+    {
+      "path": "tests/unit/param-contract.test.js",
+      "mode": "100644",
+      "blob": "28738ad018c65be6a3efd1295a448f849237cc7f"
     },
     {
       "path": "tests/unit/paths.test.js",
@@ -930,7 +935,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-I5rUxl",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-JPJka0",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
