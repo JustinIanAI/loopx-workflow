@@ -945,3 +945,27 @@ test('pr update --issue 在 impact:R0 时不写 loopx-meta（与 create 对齐�
     sandbox.cleanup(dir);
   }
 });
+
+test('pr create --issue forwards unknown gh options with their values through cmdPr', () => {
+  const dir = sandbox.makeSandbox('issue-pr-passthrough-');
+  try {
+    const argsFile = path.join(dir, 'pr-create-args.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "create" ]]; then cat >/dev/null; printf "%s\\n" "$@" > "' + argsFile + '"; exit 1; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'create', '--issue', '49', '--label', 'keep', '--assignee', 'me']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    const args = fs.readFileSync(argsFile, 'utf8').trim().split('\n');
+    assert.deepStrictEqual(args.slice(-4), ['--label', 'keep', '--assignee', 'me']);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
