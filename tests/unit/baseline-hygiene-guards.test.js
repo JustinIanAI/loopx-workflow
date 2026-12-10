@@ -152,10 +152,17 @@ describe('loopx-flow 现码止血', { concurrency: true }, () => {
     assert.deepStrictEqual(calls[0], ['pr', 'create', '--title', 'feat(x): y', '--base', 'main', '--body-file', '-', '--draft', '--label', 'keep']);
   });
 
-  test('register-agent 不再无条件吞错，仅容忍幂等冲突', () => {
-    const script = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/approve.js'), 'utf8');
-    assert.strictEqual(/register-agent[^\n]*--execute[^\n]*\|\| true/.test(script), false, 'register-agent 不得无条件 || true');
-    assert.match(script, /register-agent 失败（非幂等冲突/);
-    assert.match(script, /already\|exist\|duplicate\|idempot/);
+  test('register-agent 非幂等失败告警、幂等冲突静默（可执行实测）', () => {
+    const { registerAgent } = require('../../lib/workflows/approve');
+    let stderr = '';
+    const makeCtx = (status, output) => ({ errt: (s) => { stderr += s; }, loopxRun: () => ({ status, stdout: output, stderr: '' }) });
+    stderr = '';
+    const nonIdem = registerAgent(makeCtx(1, 'network timeout'), 'g', 'a');
+    assert.strictEqual(nonIdem.ok, false);
+    assert.match(stderr, /register-agent 失败（非幂等冲突/);
+    stderr = '';
+    const idem = registerAgent(makeCtx(1, 'agent already registered'), 'g', 'a');
+    assert.strictEqual(idem.idempotent, true);
+    assert.strictEqual(stderr, '');
   });
 });

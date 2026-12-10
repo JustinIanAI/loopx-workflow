@@ -61,6 +61,33 @@ test('comments pageInfo.hasNextPage triggers forward pagination without losing i
   assert.strictEqual(calls.filter((a) => a[0] === 'api' && a[1] === 'graphql').length, 2);
 });
 
+test('per-connection pagination never re-fetches a finished connection page 1', () => {
+  const gh = createGhClient({ cwd: process.cwd(), repo: 'o/r', execGh: (args) => {
+    const query = String(args.find((a) => String(a).startsWith('query=')) || '');
+    if (query.includes('reviews(first') && !query.includes('comments(first')) {
+      return { status: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { reviews: { nodes: [{ state: 'APPROVED', body: 'r1' }], pageInfo: { hasNextPage: false, endCursor: null } } } } } }) };
+    }
+    if (query.includes('comments(first') && !query.includes('reviews(first')) {
+      return { status: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { comments: { nodes: [{ body: 'c1' }], pageInfo: { hasNextPage: false, endCursor: null } } } } } }) };
+    }
+    return { status: 0, stdout: JSON.stringify({ data: {
+      viewer: { login: 'viewer' },
+      repository: { pullRequest: {
+        number: 7, url: 'u', state: 'OPEN', isDraft: false, headRefName: 'feature/x',
+        headRefOid: 'a'.repeat(40), baseRefName: 'main', mergedAt: null,
+        reviewDecision: 'APPROVED', body: 'body', author: { login: 'author' },
+        reviews: { nodes: [{ state: 'APPROVED', body: 'r0' }], pageInfo: { hasNextPage: true, endCursor: 'r1' } },
+        comments: { nodes: [{ body: 'c0' }], pageInfo: { hasNextPage: true, endCursor: 'c1' } },
+        files: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+      } },
+    } }) };
+  } });
+  const snap = gh.getPrSnapshot(7);
+  assert.strictEqual(snap.ok, true);
+  assert.deepStrictEqual(snap.pr.reviews.map((r) => r.body), ['r0', 'r1']);
+  assert.deepStrictEqual(snap.pr.comments.map((c) => c.body), ['c0', 'c1']);
+});
+
 test('writes invalidate the PR snapshot cache', () => {
   const calls = [];
   const gh = createGhClient({ cwd: process.cwd(), repo: 'o/r', execGh: (args) => {
