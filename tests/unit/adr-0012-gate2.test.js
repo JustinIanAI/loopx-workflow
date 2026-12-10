@@ -1,5 +1,4 @@
 'use strict';
-const { readFlowSource } = require('./helpers/flow-source');
 /**
  * ADR-0012 Gate2 正式命令验收（merge / release-approve）。
  * 在临时 git 仓库运行真实 bin/loopx-flow；gh/loopx/分支保护脚本全部替身。

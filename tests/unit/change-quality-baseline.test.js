@@ -1,5 +1,4 @@
 'use strict';
-const { readFlowSource } = require('./helpers/flow-source');
 /**
  * Feature: change-quality-baseline — GitHub Issue #13 回归测试
  *

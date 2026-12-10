@@ -1,5 +1,4 @@
 'use strict';
-const { readFlowSource } = require('../helpers/flow-source');
 
 const test = require('node:test');
 const assert = require('node:assert');

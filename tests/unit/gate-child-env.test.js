@@ -1,5 +1,4 @@
 'use strict';
-const { readFlowSource } = require('./helpers/flow-source');
 /**
  * Issue #83：`loopx-flow check` 的门禁子进程必须拿到确定性环境。
  *
