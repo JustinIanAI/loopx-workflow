@@ -207,15 +207,15 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 
 | 阶段 | 人要留下的文件 | 命令 |
 |---|---|---|
-| 0 体检 | 无 | `doctor`，必要时 `init`（确认 `authorization_mode`） |
-| 1 实现取舍 | `01-decisions.md`，产品级取舍另写 ADR | `gate verify decisions` 检查 APPROVED 标记（否决优先、白名单口径；见第 5 节） |
+| 0 立项与体检 | 无（立项时命令生成胶囊骨架） | 全新克隆/缺工作流骨架或 `loopx-workflow.config.json` 时先 `init`（TTY 确认 `authorization_mode`）再 `doctor`，存量已初始化项目直接 `doctor`；全绿后必经 `feature <feature>` 立项（切/建 `feature/<feature>` 分支、生成 `specs/features/<feature>/` 胶囊骨架，并注册 Goal `<feature>-goal`：`bootstrap --goal-id <feature>-goal ...` + `sync-global`；linked worktree 绑定主 checkout 的 canonical registry，`state_file` 由 LoopX 创建、禁止预创建）。后置：位于 `feature/<feature>` 分支，胶囊文件存在，Goal 已注册且 `sync-global` 完成；任一步失败非 0；重入先读回 Goal/胶囊是否已存在，不重复建 Goal |
+| 1 实现取舍 | `01-decisions.md`，产品级取舍另写 ADR | 先写 `01-decisions.md`（可审阅且未被否决）；`gate verify decisions` 仅在 `approve contract` 落款后作文本复核（否决优先、白名单口径；见第 5 节与 ADR-0025），不得把手工 `APPROVED` 落款当作进入 Gate1 的前置 |
 | 2 需求切片 | `02-prd.md` 列出 `REQ-*` 或 ADR | 若行为超出 PRD，先改 PRD |
 | 3 故事 | `03-stories.md` | 按独立可验证的业务结果与边界拆分（不设 diff 行数上限，禁止为减小行数切碎代码；增量 PR 须声明剩余 gap、下一 owner 与独立可测性） |
-| 4 规格包与断点 1 | `04-contract.md`（签名/不变量 + AC 矩阵/Scope/Verification Plan/依赖顺序 + Story 执行表）；`00-INDEX.md` 规格包视图 | `approve contract`（Specification Authorization） |
-| 5 实现 | 代码与测试 | `todo plan` 只读检查点 → 原生 `todo add` / `todo claim` 后再改；红灯测试先写 |
-| 6 门禁 | `05-evidence.md` | `check` |
-| 7 预集成与 PR | GitHub PR | `integrate`，`pr ready`，`review` |
-| 8 断点 2 | 归档目录与已停机的 Goal | Mode A：GitHub 非作者 Approve；Mode B：`release-approve`；之后 `merge` |
+| 4 规格包与断点 1 | `04-contract.md`（签名/不变量 + AC 矩阵/Scope/Verification Plan/依赖顺序 + Story 执行表）；`00-INDEX.md` 规格包视图 | 提交并推送规格包 → `pr create <feature> --draft` 展示（发布前置：规格包三件套已跟踪、胶囊无未提交/未跟踪文件、`HEAD == origin/<branch>`、存在 `OPEN` 且 `headRefOid == HEAD` 的可读 PR、无 `presentation=pending` 标记；`create --draft` 失败写 `presentation=pending` 并阻断 Gate1，修复后重跑至成功）→ `approve contract`（Specification Authorization） |
+| 5 实现 | 代码与测试 | `todo plan <feature>` 只读规划（前置：Goal `<feature>-goal` 已由阶段 0 注册、契约已 Gate1 冻结且指纹一致，命令内以 `gate verify contract` 核验）→ 原生 `todo add` 建 Todo → `todo claim` 后再改（owner 须为该 Goal 已注册 Agent；未注册/多身份未指定 `LOOPX_AGENT_ID` 时先按修复指令注册/指定后重试）→ `todo done` 原子完成并释放租约（过期/`deferred`/异主持有按 LoopX `recovery` 停机，严禁静默重 `claim`）；红灯测试先写。`todo sync` 已按 ADR-0030 退役（退出码 2），不得使用 |
+| 6 门禁 | `05-evidence.md` | `check`（前置：工作区干净、Goal 已注册且 change-quality 资格已启用；未启用/状态未知按 `configure-goal --change-quality-enabled --execute` 修复指令补齐后重跑，有胶囊时先 `gate verify contract`，不得跳过收据） |
+| 7 预集成与 PR | GitHub PR | `integrate` 预集成（默认仅 preview 不落盘，显式 `--execute` 才同步落盘），`pr ready`，`review` |
+| 8 断点 2 | 归档目录与已停机的 Goal | Mode A：GitHub 非作者 Approve；Mode B：`release-approve`；之后 `merge`。单 PR Feature 默认合入即完成 Goal 停机/退役/同步与归档；多 PR Feature 的 slice/spec_anchor PR 默认仅合入该 PR、不停机不归档，全部计划 PR 合入后以 `close <feature>` 终验并幂等完成停机/退役/同步/归档；任一收尾失败为 `PARTIAL` 非 0，先读回真实状态再前向补偿 |
 
 
 **Gate1（Specification Authorization）**：`approve contract` 读取 `loopx-workflow.config.json` 的 `authorization_mode`；先核验发布前置（规格包三件套被 Git 跟踪、`specs/features/<feature>/**` 无未提交/未跟踪文件、`HEAD == origin/<branch>`、存在 `OPEN` 且 `headRefOid == HEAD` 的可读 PR、无 `presentation=pending` 标记）；`single_owner` 默认由 `accepted_by` 的 GitHub `gate=1` 评论授权（`--prepare` / `--interactive` 见 ADR-0019）并需风险接受，`independent` 需 Draft PR 上另一 GitHub 账号的 `gate=1` 评论；核对 01-decisions 存在、可审阅且未被否决（状态白名单口径见第 5 节；`APPROVED BY HUMAN` 落款由本命令在人工授权通过后写入，不作为前置——把自身输出当输入会让新胶囊永远进不了 Gate1）、04-contract 的 AC/Scope/Verification Plan/依赖顺序、每个 story id 在 AC 矩阵中的一行、至少一条 REQ/ADR；锁 04-contract SHA 并写 `user_gate` 授权记录（固定 evidence 串）；任一失败非 0 且不写批准标记。
@@ -225,6 +225,8 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 断点 1 之前改契约，等于还没锁定。断点 1 之后改契约，下一次 `gate verify contract` 会因 SHA256 不一致失败，直到决策者再次 `approve contract`。
 
 > **目标态演进指针（[ADR-0030](../adr/0030-feature-object-model-and-multi-pr-delivery.md) Proposed，M1–M5 落地）**：多 PR 模式下引入 Spec Anchor PR 承载 `00~04` 与 Gate1 评论入主干，后续并行/堆叠/顺序 Slice PR 共享同一 `goal_id`（含多 linked worktree 共享主 checkout canonical registry）并仅写各自切片证据，终验收敛于 `close <feature>`；单 PR 模式保持向后兼容。
+
+> **现行口径校准（代码实测，非目标态）**：阶段 0 的 `feature` 立项与阶段 5 的 `todo plan`/`todo claim`/`todo done`、阶段 4 的 `pr create --draft` 发布前置、阶段 8 的 `merge` 默认合入即收尾与多 PR 的 `close <feature>` 终验链均已在 `bin/loopx-flow` 落地（ADR-0030 已 Accepted）；上表按现行命令面书写。`todo sync` 已退役（退出码 2）。ADR-0030 正文仍保留 Proposed 措辞，与实现现状的差异按文档漂移另行修订，不在本表改写其状态。
 
 ## 5. 契约双重锁定
 

@@ -8,4 +8,4 @@
 4. 改代码前跑 `loopx-flow doctor`；提交前跑 `npm run verify`。
 5. 优先 `bin/loopx-flow`。
 
-任务路由与技能清单：`skills/README.md`。
+任务路由与技能清单：`skills/README.md`。管线细则见 Design §4–§6，本文不复述。

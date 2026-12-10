@@ -131,3 +131,14 @@ test('4. Resolution mapping is honored per finding index', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('5. AC-S1-2/3: 精确 head 产物缺失或 head 为空时 fail-closed，不得回退旧产物 files[0]', () => {
+  // 夹具只有 7@<HEAD>.json；请求另一个精确 head 时必须失败而不是拿 HEAD 产物回复。
+  const dir = makeArtifactDir();
+  try {
+    const r = runHelper(['--pr', '7', '--head', '2222222222222222222222222222222222222222', '--review-dir', dir, '--gates-json', GATES, '--print']);
+    assert.notStrictEqual(r.code, 0, '精确 head 缺失必须非 0，不得回退 files[0]: ' + r.out);
+    assert.match(r.out, /精确 head/);
+    assert.match(r.out, /loopx-flow review/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

@@ -400,6 +400,9 @@ test('LoopX PR Admission Paradigm: removes 500-line hard limit and enforces Outc
   assert.match(prTemplate, /owner/i, 'PR template must require next owner declaration for incremental PRs');
   assert.match(prTemplate, /独立可测/, 'PR template must require independent testability for incremental PRs');
   assert.match(prTemplate, /<!--\s*loopx-meta:/, 'PR template must preserve loopx-meta machine metadata');
+  // S4/AC-S4-4: 手填 8 项表与勾选已退役，正文范式由生成正文承载（见 pr-six-questions.test.js）。
+  assert.doesNotMatch(prTemplate, /8 项事实核验|8-Point Inspection/);
+  assert.doesNotMatch(prTemplate, /- \[ \] `npm run/);
 
   const normativeDocs = [
     'docs/guides/reviewer-inspection-guide.md',

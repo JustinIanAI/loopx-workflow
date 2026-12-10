@@ -114,7 +114,7 @@ test('2. 真实门禁失败：非 0，05-evidence 记录真实 failed 退出码�
     assert.strictEqual(text.includes('FAILED (Gate Failures Present)'), true);
     const lintRow = gateRow(text, 'lint');
     assert.ok(lintRow, '05-evidence 必须有 lint 门禁行');
-    assert.ok(lintRow.includes(BT + '7' + BT), 'lint 行必须记录真实退出码 7: ' + lintRow);
+    assert.ok(lintRow.includes('exit=7'), 'lint 行必须记录真实退出码 7: ' + lintRow);
     assert.ok(lintRow.includes('failed'), 'lint 行必须记录 failed: ' + lintRow);
     assert.strictEqual(loopxCalls(sandbox).includes('change-quality record'), false, '不得记录收据');
   } finally {
@@ -171,7 +171,7 @@ test('5. 四门禁全绿：退出 0，05-evidence 记录来源与逐门禁真实
     assert.strictEqual(text.includes(gateFile), false, '临时路径会让每次 check 改写证据');
     for (const name of ['typecheck', 'lint', 'build', 'test']) {
       const row = gateRow(text, name);
-      assert.ok(row && row.includes(BT + '0' + BT), name + ' 行必须记录真实退出码 0: ' + row);
+      assert.ok(row && row.includes('exit=0'), name + ' 行必须记录真实退出码 0: ' + row);
       assert.ok(row.includes('passed'), name + ' 行必须写 passed: ' + row);
       assert.strictEqual(row.includes('not_applicable'), false, '四门禁不得标 not_applicable');
     }
@@ -221,4 +221,33 @@ test('6. 已跟踪的 05-evidence 再 ingest 一次不得改字节', () => {
     fs.rmSync(tmpBin, { recursive: true, force: true });
     if (gateFile) fs.rmSync(gateFile, { force: true });
   }
+});
+
+test('7. AC-S3-1: 证据行含 ADR-0011 16 字段列（Evidence Ref..Linked Receipt）', () => {
+  const sandbox = makeSandbox();
+  try {
+    const gateFile = writeGateResults(sandbox, allPassGates());
+    const res = runIngest(sandbox, ['--gate-results', gateFile]);
+    assert.strictEqual(res.status, 0, '全绿必须退出 0: ' + res.stderr);
+    const text = readEvidence(sandbox);
+    for (const col of ['Evidence Ref', 'Type', 'REQ', 'Story', 'AC', 'Test', 'Goal', 'Contract SHA', 'Commit', 'Diff Fingerprint', 'Status', 'Oracle', 'Scope', 'Real-vs-Mock', 'Freshness', 'Linked Receipt']) {
+      assert.ok(text.includes(col), '证据表必须含列: ' + col);
+    }
+    const row = gateRow(text, 'typecheck');
+    assert.ok(row, '必须有 typecheck 行');
+    assert.strictEqual((row.split('|').filter(Boolean).length), 16, '证据行必须恰好 16 字段: ' + row);
+  } finally { cleanup(sandbox); }
+});
+
+test('8. AC-S3-3: Freshness 描述纯 docs 不失效、package blob 使 Test 行失效（INV-E4）', () => {
+  const sandbox = makeSandbox();
+  try {
+    const gateFile = writeGateResults(sandbox, allPassGates());
+    const res = runIngest(sandbox, ['--gate-results', gateFile]);
+    assert.strictEqual(res.status, 0, res.stderr);
+    const text = readEvidence(sandbox);
+    assert.match(text, /docs-only/);
+    assert.match(text, /package\.json/);
+    assert.match(text, /Test row/);
+  } finally { cleanup(sandbox); }
 });

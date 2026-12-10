@@ -64,7 +64,7 @@ function makeSandbox(opts = {}) {
     mockHeadOid = HEAD,
     reviewTemplate = 1,
     commentExisting = null, // 预置 comment 标记 → 第二次发布走 PATCH
-    apiFailFirst = false,   // gh api comments 首次返回 429（验证指数退避重试）
+    apiFailFirst = false,   // gh api reviews 首次返回 429（验证指数退避重试）
   } = opts;
   const apiStateFile = path.join(dir, 'api-fail-once.state');
 
@@ -80,6 +80,14 @@ function makeSandbox(opts = {}) {
     'args="$*"',
     'case "$0" in',
     '  *gh)',
+    '    if [[ "$args" == *"api"* && "$args" == *"reviews"* ]]; then cat >/dev/null 2>&1 || true;',
+    `      if [[ "${apiFailFirst}" == "true" ]]; then`,
+    `        n=$(cat ${JSON.stringify(apiStateFile)} 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > ${JSON.stringify(apiStateFile)};`,
+    '        if [ "$n" -le 1 ]; then echo "gh: API rate limit exceeded for user (HTTP 429) retry-after: 0" >&2; exit 1; fi',
+    '      fi',
+    '      echo \'{"id":903}\'',
+    '      exit 0',
+    '    fi',
     '    if [[ "$args" == *"view"* ]]; then',
     `      echo '{"headRefOid": "${mockHeadOid}", "headRefName": "feature/x", "changedFiles": 2}'`,
     '      exit 0',
@@ -285,30 +293,28 @@ describe('T1 head-oid 幂等短路', () => {
   });
 });
 
-describe('T2 comment upsert', () => {
-  test('REVIEW_UPSERT_PUBLISH=1 时：无既有 comment 标记走 POST 新建；有标记走 PATCH 更新（不新增 comment）', () => {
+describe('T2 Formal Review publish (S2)', () => {
+  test('发布走 pulls/<pr>/reviews（无既有标记也直接 POST Formal Review）', () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'throttle-repo-'));
-    // 阶段 A：空 comments 列表 + upsert 开启 → GET 检索无命中 → 走 POST（gh pr comment 路径）
-    let sbx = makeSandbox({ commentExisting: null });
-    const rA = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE],
-      { REVIEW_UPSERT_PUBLISH: '1' }, repo, 0);
+    const sbx = makeSandbox({ commentExisting: null });
+    const rA = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], {}, repo, 0);
     assert.strictEqual(rA.code, 0, rA.out);
     const callsA = fs.readFileSync(sbx.logs, 'utf8');
-    assert.match(callsA, /gh .*comment.*--body-file/, '首次发布应走 POST');
-    assert.ok(!/gh .*api.*-X PATCH/i.test(callsA), '无命中时不应有 PATCH');
+    assert.match(callsA, /gh api -X POST repos\/o\/r\/pulls\/7\/reviews/, '应走 Formal Review 发布');
+    assert.ok(!/gh pr comment/i.test(callsA), '不得再走 issue-comment 发布');
+    assert.ok(!/api.*-X PATCH/i.test(callsA), 'Formal Review 不做 PATCH upsert');
+  });
 
-    // 阶段 B：预置带标记的既有 comment + 已落盘 artifact（debounce 窗口内）
-    // → 零 API 短路，发布阶段走 upsert PATCH（更新既有 comment，不新增）
-    const marker = `{"id":901,"body":"seeded body<!-- loopx-flow:review:7@${HEAD.toLowerCase()} -->","node_id":"CM-X"}`;
-    sbx = makeSandbox({ commentExisting: [marker] });
+  test('短路复用缓存后仍走 Formal Review 发布（不新增 issue comment）', () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'throttle-repo-'));
+    const sbx = makeSandbox({ commentExisting: null });
     seedArtifact(repo, 7, HEAD);
-    const rB = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE],
-      { REVIEW_UPSERT_PUBLISH: '1' }, repo, 60);
+    const rB = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], {}, repo, 60);
     assert.strictEqual(rB.code, 0, rB.out);
-    assert.match(rB.out, /THROTTLE|短路|复用/i, '有既有 comment 标记时应短路复用');
+    assert.match(rB.out, /THROTTLE|短路|复用/i, '同 head 缓存应短路复用');
     const callsB = fs.readFileSync(sbx.logs, 'utf8');
-    assert.match(callsB, /gh .*api.*-X PATCH/i, '短路发布应走 PATCH 更新既有 comment');
-    assert.ok(!/gh pr comment/i.test(callsB), 'PATCH 命中后不应再 POST 新增 comment');
+    assert.match(callsB, /gh api -X POST repos\/o\/r\/pulls\/7\/reviews/, '短路发布应走 Formal Review');
+    assert.ok(!/gh pr comment/i.test(callsB), '不得新增 issue comment');
   });
 });
 
@@ -347,11 +353,10 @@ describe('T3 客户端节流', () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'throttle-repo-'));
     const sbx = makeSandbox({ apiFailFirst: true, commentExisting: null });
     const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE],
-      { REVIEW_UPSERT_PUBLISH: '1', REVIEW_BACKOFF_BASE_MS: '10' }, repo, 0);
+      { REVIEW_BACKOFF_BASE_MS: '10' }, repo, 0);
     assert.strictEqual(r.code, 0, r.out);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    const apiGetAttempts = (calls.match(/gh api .*comments/g) || []).length;
-    assert.ok(apiGetAttempts >= 2, `429 后应重试检索（实际 ${apiGetAttempts} 次）`);
-    assert.match(calls, /gh .*comment.*--body-file/, '退避重试后仍应完成发布');
+    const reviewAttempts = (calls.match(/pulls\/7\/reviews/g) || []).length;
+    assert.ok(reviewAttempts >= 2 || /THROTTLE-RETRY/.test(r.out), '429 后应重试 Formal Review 发布（实际 ' + reviewAttempts + ' 次）\nOUT_TAIL:' + r.out.slice(-2000));
   });
 });
