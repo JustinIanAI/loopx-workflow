@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-10T13:05:39.893Z",
-  "scope_fingerprint": "3e43bba2e88062503e68d7c2d301256158a48c1605287447303d0626ccfa5bcf",
-  "bound_head": "1887be7ea6c18f1d3cdb06a6cf5ee3a2fae00f0f",
-  "bound_tree": "99d8925b35f87a908a62a2bf75341939b1a01bab",
+  "generated_at": "2026-12-10T15:44:55.269Z",
+  "scope_fingerprint": "d71389bccca8d1eea0a688bf88c9a6adc99382cbcffaf9942650c8c3d5d308ba",
+  "bound_head": "baeb22127d8287f9e1eee5da35397a8d1eb9225f",
+  "bound_tree": "8e6a599bd0b13ee15b80ae98c15f6d72892e9c16",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -336,12 +336,12 @@
     {
       "path": "scripts/run-parallel-buckets.mjs",
       "mode": "100644",
-      "blob": "057ec2e2dd354805f4259978793679014d4382c6"
+      "blob": "c1f7a3b08270a3eb9a032c4b2d650f843ff95241"
     },
     {
       "path": "scripts/run-unit-tests.mjs",
       "mode": "100644",
-      "blob": "2ebdd6cb28bb550ee5feedcfab87db0c7c85571d"
+      "blob": "9d9d6d23cd448561359786c73011943dd949049b"
     },
     {
       "path": "scripts/setup-branch-protection.sh",
@@ -849,6 +849,16 @@
       "blob": "70b3dedc602d5aec940238b1d4a90dd5e5479622"
     },
     {
+      "path": "tests/unit/run-parallel-buckets.test.js",
+      "mode": "100644",
+      "blob": "96d4869cf4fd3f82dcdb36787b7ba09e86487c6e"
+    },
+    {
+      "path": "tests/unit/run-unit-tests-buckets.test.js",
+      "mode": "100644",
+      "blob": "3f8ca0cee11b82d7885a330c4438c9236c12d079"
+    },
+    {
       "path": "tests/unit/run-unit-tests-discovery.test.js",
       "mode": "100644",
       "blob": "2b9f125f8037a8c3733b1d2e2953d62e71f62f84"
@@ -1005,7 +1015,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-XqEpWC",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-7jxC4W",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
