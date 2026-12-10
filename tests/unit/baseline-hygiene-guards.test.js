@@ -170,7 +170,10 @@ describe('loopx-flow 现码止血', { concurrency: true }, () => {
     const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-create-probe-'));
     const stub = path.join(sandbox, 'gh');
     const argvFile = path.join(sandbox, 'argv.txt');
-    fs.writeFileSync(stub, `#!/bin/bash\nprintf '%s\\n' "$@" > "$ARGV_OUT"\necho "https://example.invalid/pull/1"\n`, { mode: 0o755 });
+    // Consume stdin before exiting: the production line pipes the PR body into
+    // `gh pr create`; without a reader, `printf` can take SIGPIPE under
+    // pipefail on a loaded runner and fail the harness for the wrong reason.
+    fs.writeFileSync(stub, `#!/bin/bash\ncat >/dev/null\nprintf '%s\\n' "$@" > "$ARGV_OUT"\necho "https://example.invalid/pull/1"\n`, { mode: 0o755 });
     const harness = path.join(sandbox, 'harness.sh');
     fs.writeFileSync(harness, [
       'set -euo pipefail',
