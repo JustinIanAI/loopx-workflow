@@ -75,8 +75,8 @@ bin/loopx-flow approve contract order-checkout
 # 提交并推送到远端分支
 git push -u origin feature/order-checkout
 
-# 创建 PR
-gh pr create --fill
+# 创建 PR（正文六问由工具从胶囊真实数据源生成）
+bin/loopx-flow pr create --feature order-checkout
 
 # 触发 LoopX 原生五段式交付审查报告顶置（复用 pr-review review_template）
 bin/loopx-flow review <PR_NUMBER>

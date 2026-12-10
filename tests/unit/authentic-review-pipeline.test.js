@@ -108,6 +108,7 @@ case "$0" in
       cat ${JSON.stringify(diffFile)}
       exit 0
     fi
+    if [[ "$args" == *"api"* && "$args" == *"reviews"* ]]; then cat >/dev/null 2>&1 || true; echo '{"id":903}'; exit 0; fi
     if [[ "$args" == *"comment"* ]]; then exit 0; fi
     if [[ "$args" == *"edit"* ]]; then exit 0; fi
     exit 0 ;;
@@ -234,7 +235,6 @@ function run(sbx, args, envExtra) {
   };
   delete env.REVIEW_SHORTCIRCUIT;
   delete env.REVIEW_DEBOUNCE_SECONDS;
-  delete env.REVIEW_UPSERT_PUBLISH;
   delete env.REVIEW_KEEP_PROMPT;
   delete env.REVIEW_TWO_STAGE_ALIGNMENT;
   delete env.REVIEW_STDIN_BYTE_LIMIT;
@@ -733,7 +733,7 @@ describe('P0-A1 gates env isolation', () => {
     const mockNpm = path.join(dir, 'npm');
     fs.writeFileSync(mockNpm, [
       '#!/usr/bin/env bash',
-      'printf "%s:%s:%s:%s\\n" "${REVIEW_SHORTCIRCUIT:-UNSET}" "${REVIEW_DEBOUNCE_SECONDS:-UNSET}" "${REVIEW_UPSERT_PUBLISH:-UNSET}" "$*" >> ' + JSON.stringify(dumpFile),
+      'printf "%s:%s:%s:%s\\n" "${REVIEW_SHORTCIRCUIT:-UNSET}" "${REVIEW_DEBOUNCE_SECONDS:-UNSET}" "${REVIEW_MODEL:-UNSET}" "$*" >> ' + JSON.stringify(dumpFile),
       'exit 0',
     ].join('\n'), { mode: 0o755 });
 
@@ -744,20 +744,20 @@ describe('P0-A1 gates env isolation', () => {
         PATH: process.env.PATH,
         REVIEW_SHORTCIRCUIT: '1',
         REVIEW_DEBOUNCE_SECONDS: '60',
-        REVIEW_UPSERT_PUBLISH: '1',
+        REVIEW_MODEL: 'should-be-cleaned',
         REVIEW_BACKOFF_BASE_MS: '1000',
         REVIEW_MAX_RETRIES: '3',
       });
       assert.strictEqual(clean.REVIEW_SHORTCIRCUIT, undefined);
       assert.strictEqual(clean.REVIEW_DEBOUNCE_SECONDS, undefined);
-      assert.strictEqual(clean.REVIEW_UPSERT_PUBLISH, undefined);
+      assert.strictEqual(clean.REVIEW_MODEL, undefined);
       const res = gates({
         noCache: true,
         env: {
           ...process.env,
           REVIEW_SHORTCIRCUIT: '1',
           REVIEW_DEBOUNCE_SECONDS: '60',
-          REVIEW_UPSERT_PUBLISH: '1',
+          REVIEW_MODEL: 'should-be-cleaned',
         },
       });
       assert.strictEqual(res.test, 'PASSED');
@@ -899,10 +899,11 @@ ${stage2Script}
     assert.doesNotMatch(fs.readFileSync(sbx.logs, 'utf8'), /pr comment/);
   });
 
-  test('ghApiWithBackoff PATCH passes separate -X and PATCH tokens (no leading space method)', async () => {
+  test('Formal Review publish passes -X and POST as separate args to pulls/<pr>/reviews (AC-S2-1/2)', async () => {
     const src = fs.readFileSync(IMPL_SCRIPT, 'utf8');
-    assert.strictEqual(src.includes("'-X', 'PATCH'"), true, 'must pass -X and PATCH as separate args');
-    assert.strictEqual(src.includes('`-X PATCH`'), false, 'must not embed space in -X PATCH single arg');
+    assert.strictEqual(src.includes("'-X', 'POST'"), true, 'must pass -X and POST as separate args');
+    assert.ok(src.includes('/reviews'), 'must publish via pulls/<pr>/reviews formal review endpoint');
+    assert.strictEqual(src.includes('publishReviewCommentUpsert'), false, 'old issue-comment publish path must be retired');
   });
 
   test('architecture_assessment boundary note is inserted before English verdict line', async () => {
@@ -1024,7 +1025,7 @@ describe('host truncation fail-closed guard', { concurrency: 6 }, () => {
     fs.writeFileSync(path.join(sbx.bin, 'codex'), `#!/bin/sh\nout=""; p=""\nfor a in "$@"; do [ "\$p" = "-o" ] && out="\$a"; p="\$a"; done\ncat >/dev/null\ncat ${JSON.stringify(file)} > "\$out"\necho ${JSON.stringify(marker)} >&2\nexit 0\n`, { mode: 0o755 });
     const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
-    assert.match(fs.readFileSync(sbx.logs, 'utf8'), /pr comment/);
+    assert.match(fs.readFileSync(sbx.logs, 'utf8'), /pulls\/7\/reviews/);
     fs.rmSync(pre, { recursive: true, force: true });
   });
 
@@ -1035,7 +1036,7 @@ describe('host truncation fail-closed guard', { concurrency: 6 }, () => {
     const sbx = makeSandbox({ codexStdoutFile: file });
     const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
-    assert.match(fs.readFileSync(sbx.logs, 'utf8'), /pr comment/);
+    assert.match(fs.readFileSync(sbx.logs, 'utf8'), /pulls\/7\/reviews/);
     fs.rmSync(pre, { recursive: true, force: true });
   });
 });
@@ -1159,7 +1160,8 @@ describe('ADR-0028 worker --job', () => {
     assert.match(h.artifact, /\.loopx\/cache\/reviews\/7@[0-9a-f]+\.json$/);
     assert.strictEqual(fs.existsSync(h.artifact), true, 'artifact 必须指向真实完成标记');
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.strictEqual((calls.match(/\/gh pr comment/g) || []).length, 1, '成功路径只能发布一次');
+    assert.strictEqual((calls.match(/pulls\/7\/reviews/g) || []).length, 1, '成功路径只能发布一次 Formal Review');
+    assert.doesNotMatch(calls, /\/gh pr comment/);
   });
 
   test('模型阶段崩溃：句柄 failed + last_error，不发布评论', async () => {
@@ -1171,7 +1173,7 @@ describe('ADR-0028 worker --job', () => {
     assert.strictEqual(h.state, 'failed');
     assert.match(String(h.last_error), /code 1|exit/i);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.doesNotMatch(calls, /\/gh pr comment/, '崩溃路径不得发布评论');
+    assert.doesNotMatch(calls, /pulls\/7\/reviews/, '崩溃路径不得发布评论');
   });
 
   test('退避/短路：同 head 已有 v1 缓存时短路也写 published（不被 exit 兜底误判 failed）', async () => {
