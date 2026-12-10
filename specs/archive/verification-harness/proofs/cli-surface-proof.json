@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-10T02:39:11.740Z",
-  "scope_fingerprint": "1776aee8f33a9d946d20b8a4964d5d8780e5bfd3f10f748b17ba01dfac4522e1",
-  "bound_head": "207e38c59dc833aa725a8d0d31228b285131be11",
-  "bound_tree": "5f5c8e29363fc5b3287b08d14a479ff741b10cf8",
+  "generated_at": "2026-12-10T03:12:25.891Z",
+  "scope_fingerprint": "5873087670c2150290b14fa1b04ea608f8c0b49325fdad05905a2e096dfb5c7b",
+  "bound_head": "7bc62ddec0f6b884107e84a07d7b35df71d7249b",
+  "bound_tree": "5a7a64b5bb1d09ed2a10977166ae1d30cb08db92",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -146,7 +146,7 @@
     {
       "path": "lib/workflows/gate-cache.js",
       "mode": "100644",
-      "blob": "e7c0d537909ad0fde4625ed616923403491872f4"
+      "blob": "31a2233df6cffccf7d266ecba2cbf6777dd1f17b"
     },
     {
       "path": "lib/workflows/prove-surface.js",
@@ -211,7 +211,7 @@
     {
       "path": "lib/workflows/shell/status.sh",
       "mode": "100644",
-      "blob": "3b8ecdcafd7b050fdd13cdc400ebafe4d00e87ff"
+      "blob": "6ea02691ea9c8e3f16a3101c0605227a0db03c91"
     },
     {
       "path": "lib/workflows/shell/todo.sh",
@@ -221,7 +221,7 @@
     {
       "path": "lib/workflows/status-next.js",
       "mode": "100644",
-      "blob": "0309d40f7f34e85bf7b37c49af6f545d69d7faf1"
+      "blob": "c5f4f1d294067752bd36fb3b0aca3ecce7d3a211"
     },
     {
       "path": "lib/workflows/todo-helpers.js",
@@ -336,7 +336,7 @@
     {
       "path": "scripts/verify.sh",
       "mode": "100755",
-      "blob": "c7681a132986de5ebf512cd68bbd6e935e4d6fbd"
+      "blob": "984493dd903cb15f7ee54e2fe5b4c20f9f3cdc42"
     },
     {
       "path": "scripts/workflow-init.sh",
@@ -537,6 +537,11 @@
       "path": "tests/unit/feature-identity.test.js",
       "mode": "100644",
       "blob": "b52f55dd718e6f63343f782ea7b085343a263e01"
+    },
+    {
+      "path": "tests/unit/gate-cache.test.js",
+      "mode": "100644",
+      "blob": "5d7eb242c4760378afb30ebd51673e9fa3974958"
     },
     {
       "path": "tests/unit/gate-child-env.test.js",
@@ -801,7 +806,7 @@
     {
       "path": "tests/unit/status-next-readonly.test.js",
       "mode": "100644",
-      "blob": "eef90a2e67656e104a88442e87bd7c092cd6f91d"
+      "blob": "48a30a963483bb89ac9e47791bb7117fc86b4ee8"
     },
     {
       "path": "tests/unit/todo-managed-execution.test.js",
@@ -905,7 +910,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-bmCm9R",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-0xu6cp",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
