@@ -185,11 +185,12 @@ cmd_check() {
         echo -e "🛠️ 修复指令: 安装 loopx (python3 -m pip install --upgrade loopx) 后重试。" >&2 # loopx-allow: install hint text
         exit 1
     fi
-    local cq_json cq_ok
-    cq_json="$(read_loopx_json change-quality.verify change-quality verify --goal-id "$resolved_goal" --repo-path "$PROJECT_ROOT" --base-ref "$cq_base_ref" --format json || echo '{}')"
+    local cq_json cq_ok cq_rc=0
+    cq_json="$(read_loopx_json change-quality.verify change-quality verify --goal-id "$resolved_goal" --repo-path "$PROJECT_ROOT" --base-ref "$cq_base_ref" --format json)" || cq_rc=$?
     cq_ok="$(node "$WORKFLOW_ROOT/lib/cli.js" json-ok <<< "$cq_json")"
-    if [[ "$cq_ok" != "true" ]]; then
+    if [[ "$cq_rc" -ne 0 || "$cq_ok" != "true" ]]; then
         echo -e "${RED}[-] [FAIL-CLOSED] LoopX change-quality 收据核验未通过 (ok=false)，禁止进入交付阶段。${NC}" >&2
+        echo -e "${RED}    verify 退出码: ${cq_rc}；载荷: ${cq_json:0:300}${NC}" >&2
         echo -e "${RED}    请先运行 prepare/review 并记录与当前 exact-scope 对齐的通过收据。${NC}" >&2
         exit 1
     fi

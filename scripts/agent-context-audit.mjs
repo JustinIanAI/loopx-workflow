@@ -85,9 +85,21 @@ function activeDocs(files) {
     || rel === 'README.md'
     || rel === 'docs/QUICKSTART.md'
     || (rel.startsWith('skills/') && !rel.includes('/upstream/'))
+    || rel.startsWith('evals/agent-context/agents/')
     || rel.startsWith('.github/')
   ));
 }
+
+// Condition A/B snapshots under evals/agent-context/agents/ are frozen inputs of
+// the recorded v3 ablation. They intentionally keep the paths that existed when
+// the runs were captured (docs/agents/**), which the overhaul later retired.
+// Listing them here keeps the dead-link scan on for every other eval path.
+const HISTORICAL_SNAPSHOT_PATHS = new Set([
+  'docs/agents/temp-artifacts.md',
+  'docs/agents/issue-tracker.md',
+  'docs/agents/triage-labels.md',
+  'docs/agents/domain.md',
+]);
 
 function classifyStatement(rel, line) {
   const s = line.trim();
@@ -247,6 +259,7 @@ function check(files) {
       // checkout; docs may still name it as a path operators will see locally.
       const loopxRoot = '.loopx';
       if (clean === loopxRoot || clean.startsWith(`${loopxRoot}/`)) continue;
+      if (rel.startsWith('evals/agent-context/agents/') && HISTORICAL_SNAPSHOT_PATHS.has(clean)) continue;
       if (!clean || clean === '.' || exists(clean)) continue;
       errors.push(`${rel}: dead backticked path: ${target}`);
     }

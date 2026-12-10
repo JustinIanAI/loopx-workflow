@@ -4,6 +4,8 @@ Base: `9cf7f7790c862e2006b5cecddf8ab870ed06f947` | Executor: `group/deepseek-fla
 
 Raw artifacts: `.loopx/tmp/agent-context-eval/65af51b5/runs/<condition>-<task>-<rep>/{grade,judge,duration,events}.json[l]`
 
+The frozen Condition A/B prompt snapshots under `evals/agent-context/agents/` still reference the four `docs/agents/*.md` files that this branch retired. They are historical inputs of the recorded v3 run and are explicitly allow-listed in `scripts/agent-context-audit.mjs`, so the dead-link scan stays on for every other eval path without rewriting the measured baseline.
+
 ## 1. Summary
 
 | Condition | Rep totals (T1+T2) | Median | Auto (of 30) | Judge (of 20) | Median duration | Parent leaks | Disk skills opened |

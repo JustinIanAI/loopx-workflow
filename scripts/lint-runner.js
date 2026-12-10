@@ -143,11 +143,14 @@ async function main() {
       if (/\/Users\/[A-Za-z0-9_.-]+\/|\/home\/[A-Za-z0-9_.-]+\/|C:\\\\[A-Za-z0-9_.-]+/.test(line) && rel !== 'scripts/git-hooks/pre-commit') {
         hygieneViolations.push(`${where} 禁止宿主机绝对路径字面量`);
       }
-      if ((rel === 'bin/loopx-flow' || (rel.startsWith('scripts/') && rel.endsWith('.sh')))
+      const shellGuardTarget = rel === 'bin/loopx-flow'
+        || (rel.startsWith('scripts/') && rel.endsWith('.sh'))
+        || (rel.startsWith('lib/workflows/shell/') && rel.endsWith('.sh'));
+      if (shellGuardTarget
         && /\bnode\s+-e\b|<<'?NODE'?/.test(line)) {
         hygieneViolations.push(`${where} 禁止在 Shell 中内联 node -e / <<NODE（须收敛至 lib/cli.js 或 lib/workflows/）`);
       }
-      if ((rel === 'bin/loopx-flow' || (rel.startsWith('scripts/') && rel.endsWith('.sh')))
+      if (shellGuardTarget
         && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/.test(line)) {
         hygieneViolations.push(`${where} $var 紧邻非 ASCII 字符，请改用 \${var}`);
       }
