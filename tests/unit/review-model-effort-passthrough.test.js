@@ -219,6 +219,8 @@ test('loopx-flow review help, fail-closed, and flag forwarding', () => {
   fs.mkdirSync(binDir, { recursive: true });
   const capture = path.join(dir, 'node-args');
   fs.writeFileSync(path.join(binDir, 'gh'), '#!/bin/sh\ncase "$*" in *repo*view*) echo owner/repo ;; *pr*view*) echo false ;; esac\nexit 0\n', { mode: 0o755 });
+  const { HELP_PRELUDE } = require('./helpers/capability-stub');
+  fs.writeFileSync(path.join(binDir, 'loopx'), `#!/usr/bin/env bash\n${HELP_PRELUDE}\nexit 0\n`, { mode: 0o755 });
   const nodeMock = path.join(dir, 'node-capture');
   fs.writeFileSync(nodeMock, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(capture)}\nexit 0\n`, { mode: 0o755 });
   const forwarded = spawnSync(process.execPath, [
