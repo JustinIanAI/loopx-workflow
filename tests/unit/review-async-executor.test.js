@@ -17,6 +17,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createFakeBin, createFakeNodeBin } = require('./helpers/fake-adapters');
 const {
   runReviewAgent,
   runStageWithState,
@@ -40,7 +41,6 @@ const OK_JSON = JSON.stringify({
 // 用 node 写假执行器：不产生孙进程，SIGTERM 能立即结束，避免管道被孤儿进程牵住。
 function writeAgent(dir, name, { delayMs = 0, body = '', exitCode = 0 } = {}) {
   const script = [
-    '#!/usr/bin/env node',
     'process.stdin.resume();',
     "process.stdin.on('data', () => {});",
     'const finish = () => {',
@@ -50,9 +50,7 @@ function writeAgent(dir, name, { delayMs = 0, body = '', exitCode = 0 } = {}) {
     delayMs > 0 ? `setTimeout(finish, ${delayMs});` : 'finish();',
     '',
   ].join('\n');
-  const p = path.join(dir, name);
-  fs.writeFileSync(p, script, { mode: 0o755 });
-  return p;
+  return createFakeNodeBin(dir, name, script);
 }
 
 function sandbox() {
@@ -145,8 +143,7 @@ describe('ADR-0028 review jobs: CLI', () => {
   function fakeBins({ withLoopx = true } = {}) {
     const dir = path.join(root, '.loopx/tmp/fakebin');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'gh'), `#!/usr/bin/env bash
-echo "$*" >> "${ghLog}"
+    createFakeBin(dir, 'gh', `echo "$*" >> "${ghLog}"
 case "$*" in
   *"repo view"*) echo "acme/demo" ;;
   *"isDraft"*) echo "false" ;;
@@ -154,15 +151,14 @@ case "$*" in
   *"pulls/"*"files"*) echo "src/app.js" ;;
   *) echo "[]" ;;
 esac
-`, { mode: 0o755 });
+`);
     if (withLoopx) {
-      fs.writeFileSync(path.join(dir, 'loopx'), `#!/usr/bin/env bash
-case "$*" in
+      createFakeBin(dir, 'loopx', `case "$*" in
   *--version*) echo "loopx 2.3.0" ;;
   *"pr-review --help"*) echo "--check-merge-readiness --check-result --print-policy-revision" ;;
   *) echo "{}" ;;
 esac
-`, { mode: 0o755 });
+`);
     }
     return dir;
   }
@@ -442,21 +438,19 @@ describe('ADR-0028 review jobs: --status / --help / env 继承', () => {
       fs.writeFileSync(jobPath2, JSON.stringify(h));
       const dir = path.join(root, '.loopx/tmp/fakebin2');
       fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, 'gh'), `#!/usr/bin/env bash
-case "$*" in
+      createFakeBin(dir, 'gh', `case "$*" in
   *"repo view"*) echo "acme/demo" ;;
   *"isDraft"*) echo "false" ;;
   *"headRefOid"*) echo "${HEAD2}" ;;
   *) echo "[]" ;;
 esac
-`, { mode: 0o755 });
-      fs.writeFileSync(path.join(dir, 'loopx'), `#!/usr/bin/env bash
-case "$*" in
+`);
+      createFakeBin(dir, 'loopx', `case "$*" in
   *--version*) echo "loopx 2.3.0" ;;
   *"pr-review --help"*) echo "--check-merge-readiness --check-result --print-policy-revision" ;;
   *) echo "{}" ;;
 esac
-`, { mode: 0o755 });
+`);
       const res = spawnSync(process.execPath, [BIN, 'review', '321', '--async'], {
         cwd: root, encoding: 'utf8',
         env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, LOOPX_TMP_DIR: path.join(root, '.loopx/tmp') },

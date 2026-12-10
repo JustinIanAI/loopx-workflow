@@ -5,6 +5,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execFileSync } = require('node:child_process');
 
+const { createFakeBin } = require('./helpers/fake-adapters');
+
 const ROOT = path.resolve(__dirname, '../..');
 
 function makeSandbox() {
@@ -15,14 +17,12 @@ function makeSandbox() {
   fs.mkdirSync(path.join(dir, '.loopx/tmp'), { recursive: true });
   copyWorkflowRuntime(ROOT, dir, { extraFiles: ['scripts/docs-static-check.js'] });
   // CI 没有 loopx：提供满足 review 能力探针的替身（--version + pr-review --help）。
-  fs.writeFileSync(path.join(dir, '.mockbin/loopx'), `#!/usr/bin/env bash
-if [[ "$1" == "--version" ]]; then echo "loopx 2.3.0"; exit 0; fi
+  createFakeBin(path.join(dir, '.mockbin'), 'loopx', `if [[ "$1" == "--version" ]]; then echo "loopx 2.3.0"; exit 0; fi
 if [[ "$1" == "pr-review" && "$2" == "--help" ]]; then
   echo "usage: loopx pr-review --check-merge-readiness --check-result --format json"
   exit 0
 fi
-exit 0
-`, { mode: 0o755 });
+exit 0`);
   fs.writeFileSync(path.join(dir, 'loopx-workflow.config.json'), JSON.stringify({
     schema_version: 'loopx_workflow_config_v0',
     authorization_mode: 'single_owner',
@@ -36,9 +36,7 @@ exit 0
 }
 
 function writeGh(dir, body) {
-  const p = path.join(dir, '.mockbin/gh');
-  fs.writeFileSync(p, `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
-  return p;
+  return createFakeBin(path.join(dir, '.mockbin'), 'gh', body);
 }
 
 function run(dir, args, env = {}) {

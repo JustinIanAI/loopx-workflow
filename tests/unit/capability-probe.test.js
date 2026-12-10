@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const MODULE = path.join(PROJECT_ROOT, 'lib/capability-probe.js');
@@ -121,8 +122,7 @@ function makeFakeCli({ version = '2.3.0', help = ANCHOR_HELP } = {}) {
     fs.writeFileSync(file, `${text}\n`);
     return `    "${args}") cat "${file}"; exit 0 ;;`;
   }).join('\n');
-  fs.writeFileSync(bin, `#!/usr/bin/env bash
-args="$*"
+  return createFakeBin(dir, 'loopx', `args="$*"
 if [[ "$args" == "--version" ]]; then echo "loopx ${version}"; exit 0; fi
 if [[ "$args" == *"--help" ]]; then
   case "$args" in
@@ -132,8 +132,7 @@ ${cases}
 fi
 echo '{"schema_version":"loopx_test_unknown_v0"}'
 exit 0
-`, { mode: 0o755 });
-  return bin;
+`);
 }
 
 function runModule(args, input) {

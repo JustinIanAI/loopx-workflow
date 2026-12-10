@@ -85,12 +85,29 @@ export function parseRunnerArgs(argv, fallbackRoot = defaultUnitRoot()) {
 // shape differs when stdout is a pipe rather than a TTY (Node 22 emits TAP:
 // `# fail 0`; newer majors emit spec: `ℹ fail 0`). Callers that assert on
 // runner output need one stable contract, so pin TAP unless the caller asked
-// for a specific reporter.
+// for a specific reporter. The pin is forwarded to every `node --test`
+// invocation the runner plans, including both concurrent buckets created by
+// planParallelBatches. The buckets are not merged: run-parallel-buckets.mjs
+// writes each bucket's TAP document in turn, so the output carries two
+// independent `# fail` summary lines rather than one combined summary.
 export function resolveTestReporterArgs(extraArgs = []) {
   const explicit = extraArgs.some(
     (arg) => arg === '--test-reporter' || arg.startsWith('--test-reporter='),
   );
   return explicit ? [] : ['--test-reporter=tap'];
+}
+
+// Isolate the heavy verification-harness-* files into their own bucket when
+// the rest of the parallel suite can run alongside them: the harness fixtures
+// no longer trail the critical path, and they get a smaller concurrency budget
+// of their own. Returns buckets: false when a single bucket is warranted
+// (one class is empty, or there are too few jobs for a split to pay off).
+export function planParallelBatches(files, totalJobs) {
+  const harnessFiles = files.filter((f) => path.basename(f).startsWith('verification-harness'));
+  const otherFiles = files.filter((f) => !path.basename(f).startsWith('verification-harness'));
+  const buckets = harnessFiles.length > 0 && otherFiles.length > 0 && totalJobs >= 4;
+  const harnessJobs = Math.min(harnessFiles.length, Math.max(2, Math.floor(totalJobs / 2)));
+  return { buckets, totalJobs, harnessJobs, harnessFiles, otherFiles, files };
 }
 
 export function loadSerialOnlySet(rootDir) {
@@ -145,11 +162,20 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
       batches.push({ args: ['--test-concurrency=1', ...extraArgs, ...reporterArgs, ...serialFiles] });
     }
     if (parallelFiles.length > 0) {
-      // Longest-processing-time-first heuristic (by file size descending) so large suites
-      // start at t=0 and do not create tail stragglers under --test-concurrency.
-      parallelFiles.sort((a, b) => fs.statSync(b).size - fs.statSync(a).size);
-      const jobs = process.env.LOOPX_TEST_CONCURRENCY || String(Math.min(6, Math.max(2, os.cpus().length)));
-      batches.push({ args: [`--test-concurrency=${jobs}`, ...extraArgs, ...reporterArgs, ...parallelFiles] });
+      const totalJobs = Number(process.env.LOOPX_TEST_CONCURRENCY) || Math.min(8, Math.max(2, os.cpus().length));
+      const plan = planParallelBatches(parallelFiles, totalJobs);
+      if (plan.buckets) {
+        batches.push({
+          buckets: [
+            [`--test-concurrency=${plan.totalJobs}`, ...extraArgs, ...reporterArgs, ...plan.otherFiles],
+            [`--test-concurrency=${plan.harnessJobs}`, ...extraArgs, ...reporterArgs, ...plan.harnessFiles],
+          ],
+        });
+      } else {
+        batches.push({
+          args: [`--test-concurrency=${plan.totalJobs}`, ...extraArgs, ...reporterArgs, ...plan.files],
+        });
+      }
     }
   }
 
@@ -161,13 +187,20 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
   const batchEnv = baseEnv.LOOPX_CAPABILITY_CACHE
     ? baseEnv
     : { ...baseEnv, LOOPX_CAPABILITY_CACHE: sharedCapCache, LOOPX_CAPABILITY_CACHE_BY_CONTENT: '1' };
+  const bucketRunner = fileURLToPath(new URL('./run-parallel-buckets.mjs', import.meta.url));
   try {
     for (const batch of batches) {
-      const result = spawnSync(process.execPath, ['--test', ...batch.args], {
-        stdio: options.stdio || 'inherit',
-        cwd: options.cwd,
-        env: batchEnv,
-      });
+      const result = batch.buckets
+        ? spawnSync(process.execPath, [bucketRunner, JSON.stringify({ buckets: batch.buckets })], {
+            stdio: options.stdio || 'inherit',
+            cwd: options.cwd,
+            env: batchEnv,
+          })
+        : spawnSync(process.execPath, ['--test', ...batch.args], {
+            stdio: options.stdio || 'inherit',
+            cwd: options.cwd,
+            env: batchEnv,
+          });
       if (result.error) {
         stderr.write(`run-unit-tests: failed to spawn node --test: ${result.error.message}\n`);
         finalStatus = 1;

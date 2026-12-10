@@ -19,6 +19,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const contractSpec = require('../../lib/contract-spec.js');
+const { createFakeBin, runFlow } = require('./helpers/fake-adapters');
 
 const flow = path.resolve(__dirname, '../../bin/loopx-flow');
 const repoRoot = path.resolve(__dirname, '../..');
@@ -128,11 +129,7 @@ test('T01–T03（Real Isolated CLI Canary）：创建 Feature、重入幂等、
     fs.mkdirSync(binDir, { recursive: true });
 
     // 包装真实 loopx，强制将 --runtime-root 锚定到隔离沙箱，确保宿主机 ~/.loopx 0 残留
-    fs.writeFileSync(
-      path.join(binDir, 'loopx'),
-      `#!/usr/bin/env bash\nexec "${realLoopx}" --runtime-root "${runtimeRoot}" "$@"\n`,
-      { mode: 0o755 }
-    );
+    createFakeBin(binDir, 'loopx', `exec "${realLoopx}" --runtime-root "${runtimeRoot}" "$@"`);
 
     const env = {
       ...process.env,
@@ -142,7 +139,7 @@ test('T01–T03（Real Isolated CLI Canary）：创建 Feature、重入幂等、
     };
 
     // T01: 首次创建 Feature demo
-    const r1 = spawnSync(flow, ['feature', 'demo'], { cwd: repo, encoding: 'utf8', env });
+    const r1 = runFlow(flow, ['feature', 'demo'], { cwd: repo, env });
     assert.equal(r1.status, 0, `T01 failed:\n${r1.stdout}\n${r1.stderr}`);
 
     const regFile = path.join(repo, '.loopx', 'registry.json');
@@ -158,7 +155,7 @@ test('T01–T03（Real Isolated CLI Canary）：创建 Feature、重入幂等、
     assert.match(storiesText, /0\.\.N/);
 
     // T02: 同一 Feature 再次初始化幂等复用原 Goal
-    const r2 = spawnSync(flow, ['feature', 'demo'], { cwd: repo, encoding: 'utf8', env });
+    const r2 = runFlow(flow, ['feature', 'demo'], { cwd: repo, env });
     assert.equal(r2.status, 0, `T02 failed:\n${r2.stdout}\n${r2.stderr}`);
     const reg2 = JSON.parse(fs.readFileSync(regFile, 'utf8'));
     assert.equal((reg2.goals || []).length, 1, 'T02: idempotent reuse, still 1 goal');
@@ -168,13 +165,13 @@ test('T01–T03（Real Isolated CLI Canary）：创建 Feature、重入幂等、
     assert.equal(spawnSync('git', ['-C', repo, 'commit', '-q', '-m', 'docs(demo): init capsule']).status, 0);
     assert.equal(spawnSync('git', ['-C', repo, 'checkout', '-q', 'main']).status, 0);
 
-    const r3Spec = spawnSync(flow, ['feature', 'multi', '--slice', 'spec'], { cwd: repo, encoding: 'utf8', env });
+    const r3Spec = runFlow(flow, ['feature', 'multi', '--slice', 'spec'], { cwd: repo, env });
     assert.equal(r3Spec.status, 0, `T03 spec failed:\n${r3Spec.stdout}\n${r3Spec.stderr}`);
     assert.equal(spawnSync('git', ['-C', repo, 'add', 'specs/features/multi']).status, 0);
     assert.equal(spawnSync('git', ['-C', repo, 'commit', '-q', '-m', 'docs(multi): init spec']).status, 0);
 
     assert.equal(spawnSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', 'feature/multi/slice-a', wt, 'HEAD']).status, 0);
-    const r3Slice = spawnSync(flow, ['feature', 'multi', '--slice', 'slice-a'], { cwd: wt, encoding: 'utf8', env });
+    const r3Slice = runFlow(flow, ['feature', 'multi', '--slice', 'slice-a'], { cwd: wt, env });
     assert.equal(r3Slice.status, 0, `T03 slice failed:\n${r3Slice.stdout}\n${r3Slice.stderr}`);
     assert.equal(fs.existsSync(path.join(wt, '.loopx', 'registry.json')), false, 'T03: no shadow registry in linked worktree');
     const reg3 = JSON.parse(fs.readFileSync(regFile, 'utf8'));
@@ -258,10 +255,7 @@ test('T04（Fake CLI 契约验证）：cmd_approve 在声明 Allowed Write Scope
     fs.writeFileSync(registry, JSON.stringify({ schema_version: '0.1', goals: [{ id: 'zero-story-goal' }] }));
 
     // 先跑 --prepare 取最终 contract_sha
-    fs.writeFileSync(
-      path.join(binDir, 'loopx'),
-      `#!/usr/bin/env bash
-args=("$@")
+    createFakeBin(binDir, 'loopx', `args=("$@")
 cmd=""; i=0
 while (( i < \${#args[@]} )); do
   case "\${args[i]}" in
@@ -287,10 +281,7 @@ if [[ "$cmd" == "todo" ]]; then
   fi
   exit 0
 fi
-exit 0
-`,
-      { mode: 0o755 }
-    );
+exit 0`);
 
     const envBase = {
       ...process.env,
@@ -298,9 +289,8 @@ exit 0
       LOOPX_TMP_DIR: path.join(sandbox, 'tmp'),
     };
 
-    const prep = spawnSync(flow, ['--registry', registry, 'approve', 'contract', 'zero-story', '--prepare'], {
+    const prep = runFlow(flow, ['--registry', registry, 'approve', 'contract', 'zero-story', '--prepare'], {
       cwd: repo,
-      encoding: 'utf8',
       env: envBase,
     });
     assert.equal(prep.status, 0, `prepare failed:\n${prep.stdout}\n${prep.stderr}`);
@@ -312,10 +302,7 @@ exit 0
     const gate1Comment = `<!-- loopx-flow:gate1-authorization:zero-story@${contractSha} -->\ngate=1;mode=single_owner;contract_sha=${contractSha};spec_commit=${headSha};approver=tester`;
     const commentsFile = path.join(sandbox, 'comments.json');
     fs.writeFileSync(commentsFile, JSON.stringify([{ user: { login: 'tester' }, body: gate1Comment }]));
-    fs.writeFileSync(
-      path.join(binDir, 'gh'),
-      `#!/usr/bin/env bash
-if [[ "$1" == "repo" && "$2" == "view" ]]; then printf 'owner/repo\\n'; exit 0; fi
+    createFakeBin(binDir, 'gh', `if [[ "$1" == "repo" && "$2" == "view" ]]; then printf 'owner/repo\\n'; exit 0; fi
 if [[ "$1" == "pr" && "$2" == "list" ]]; then
   if printf '%s' "$*" | grep -q 'headRefOid'; then
     printf '[{"number":1,"state":"OPEN","headRefOid":"%s"}]\\n' "${headSha}"
@@ -333,14 +320,10 @@ if [[ "$1" == "api" ]]; then
   cat "${commentsFile}"
   exit 0
 fi
-exit 0
-`,
-      { mode: 0o755 }
-    );
+exit 0`);
 
-    const approve = spawnSync(flow, ['--registry', registry, 'approve', 'contract', 'zero-story'], {
+    const approve = runFlow(flow, ['--registry', registry, 'approve', 'contract', 'zero-story'], {
       cwd: repo,
-      encoding: 'utf8',
       env: envBase,
     });
     assert.equal(approve.status, 0, `approve failed:\n${approve.stdout}\n${approve.stderr}`);

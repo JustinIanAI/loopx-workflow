@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execFileSync } = require('node:child_process');
+const { createFakeBin } = require('../helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../..');
 const PREFLIGHT = path.join(PROJECT_ROOT, 'scripts/preflight-check.sh');
@@ -200,9 +201,7 @@ function makeIsolatedPath(loopxDir) {
 }
 
 function writeFakeLoopx(dir) {
-  const file = path.join(dir, 'loopx');
-  fs.writeFileSync(file, `#!/bin/bash
-if [[ "\${1:-}" != "doctor" ]]; then
+  return createFakeBin(dir, 'loopx', `if [[ "\${1:-}" != "doctor" ]]; then
   echo "unexpected loopx args: \$*" >&2
   exit 1
 fi
@@ -212,10 +211,7 @@ fi
 if [[ -n "\${LOOPX_DOCTOR_FIXTURE:-}" ]]; then
   cat "$LOOPX_DOCTOR_FIXTURE"
 fi
-exit "\${LOOPX_DOCTOR_EXIT:-0}"
-`);
-  fs.chmodSync(file, 0o755);
-  return file;
+exit "\${LOOPX_DOCTOR_EXIT:-0}"`);
 }
 
 function runPreflight(env) {

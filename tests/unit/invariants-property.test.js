@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execFileSync } = require('node:child_process');
 const { copyWorkflowRuntime } = require('./helpers/copy-workflow-runtime');
+const { createFakeBin, createFakeNodeBin, runFlow } = require('./helpers/fake-adapters');
 const { countReviewRounds } = require('../../lib/review-governance');
 const { isModeAReviewOk, matchGateCommentAuthor } = require('../../lib/domain/decisions');
 const authGate = require('../../lib/workflows/auth-gate');
@@ -46,10 +47,9 @@ function makeCliSandbox({ branch = 'fast-fix/issue-99-1700000', prAuthor = 'alic
   const headOid = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
 
   fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [] }));
-  fs.writeFileSync(path.join(dir, '.mockbin/loopx'), `#!/usr/bin/env bash
-if [[ "$1" == "--version" ]]; then echo "loopx 2.4.2"; exit 0; fi
+  createFakeBin(path.join(dir, '.mockbin'), 'loopx', `if [[ "$1" == "--version" ]]; then echo "loopx 2.4.2"; exit 0; fi
 if [[ "$1" == "--format" && "$2" == "json" && "$3" == "status" ]]; then
-  echo '{"projection_envelope":{"schema_version":"loopx_projection_envelope_v0"},"registry":"'"${dir}/.loopx/registry.json"'"}'
+  echo '{"projection_envelope":{"schema_version":"loopx_projection_envelope_v0"},"registry":"'"$_d/../.loopx/registry.json"'"}'
   exit 0
 fi
 if [[ "$1" == "pr-review" && "$2" == "--help" ]]; then echo "usage: loopx pr-review --check-merge-readiness --check-result --format json"; exit 0; fi
@@ -59,7 +59,7 @@ if [[ "$1" == "goal-lifecycle" ]]; then echo '{"ok":true}'; exit 0; fi
 if [[ "$1" == "change-quality" && "$2" == "--help" ]]; then echo "usage: loopx change-quality prepare|record|verify --goal-id --base-ref --strict"; exit 0; fi
 if [[ "$1" == "change-quality" && "$3" == "verify" ]]; then echo '{"schema_version":"change_quality_receipt_verification_v2","ok":false}'; exit 1; fi
 exit 0
-`, { mode: 0o755 });
+`);
 
   const prViewPayload = {
     number: 10,
@@ -76,9 +76,9 @@ exit 0
     comments,
   };
   fs.writeFileSync(path.join(dir, '.mockbin/gh-data.json'), JSON.stringify({ prViewPayload, comments }));
-  fs.writeFileSync(path.join(dir, '.mockbin/gh'), `#!/usr/bin/env node
-const fs = require('fs');
-const data = JSON.parse(fs.readFileSync(${JSON.stringify(path.join(dir, '.mockbin/gh-data.json'))}, 'utf8'));
+  createFakeNodeBin(path.join(dir, '.mockbin'), 'gh', `const fs = require('fs');
+const path = require('path');
+const data = JSON.parse(fs.readFileSync(path.join(__dirname, 'gh-data.json'), 'utf8'));
 const args = process.argv.slice(2);
 if (args[0] === 'repo' && args[1] === 'view') { console.log('owner/repo'); process.exit(0); }
 if (args[0] === 'api' && args[1].includes('/rulesets')) { console.log('[]'); process.exit(0); }
@@ -101,7 +101,7 @@ if (args[0] === 'pr' && args[1] === 'view') {
 }
 if (args[0] === 'pr' && args[1] === 'merge') { console.log('MERGED'); process.exit(0); }
 process.exit(0);
-`, { mode: 0o755 });
+`);
 
   return { dir, headOid };
 }
@@ -114,7 +114,7 @@ test('V1 counterexample: merge must fail closed on unclassified orphan branch (f
       PATH: `${path.join(dir, '.mockbin')}:${process.env.PATH}`,
       LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1',
     };
-    const r = spawnSync(path.join(dir, 'bin/loopx-flow'), ['merge', '10'], { cwd: dir, env, encoding: 'utf8' });
+    const r = runFlow(path.join(dir, 'bin/loopx-flow'), ['merge', '10'], { cwd: dir, env, encoding: 'utf8' });
     assert.notStrictEqual(r.status, 0, `Unclassified branch must not bypass Gate1/Receipt and merge! stdout=${r.stdout}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -185,45 +185,47 @@ test('V6 counterexample: re-entrant archive never nests specs/archive/<f>/<f>', 
 
 test('Property test (120 seeded transitions): VerifyTree L1 leaf verdicts fail closed on invalid proof states', () => {
   const rand = makePrng(20261208);
-  for (let i = 0; i < 120; i += 1) {
-    const hasSteps = rand() > 0.25;
-    const statusPool = ['passed', 'failed', 'unavailable', 'verified_unreachable', 'not_applicable', 'bogus'];
-    const overallPool = ['passed', 'failed', 'partial', 'unknown'];
-    const steps = hasSteps
-      ? Array.from({ length: 1 + Math.floor(rand() * 3) }, (_, idx) => {
-          const st = statusPool[Math.floor(rand() * statusPool.length)];
-          const hasReason = rand() > 0.5;
-          return { id: `s${idx}`, status: st, ...(hasReason ? { reason: 'cond' } : {}) };
-        })
-      : undefined;
-    const overall = rand() > 0.2 ? overallPool[Math.floor(rand() * overallPool.length)] : undefined;
-    const proof = {
-      scope_fingerprint: 'fp1',
-      bound_head: 'h1',
-      ...(steps ? { steps } : {}),
-      ...(overall !== undefined ? { overall_status: overall } : {}),
-    };
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vt-prop-'));
+  const proofFile = path.join(tmp, 'specs/archive/verification-harness/proofs/cli-surface-proof.json');
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: tmp });
+    execFileSync('git', ['config', 'user.email', 't@example.com'], { cwd: tmp });
+    execFileSync('git', ['config', 'user.name', 't'], { cwd: tmp });
+    fs.mkdirSync(path.dirname(proofFile), { recursive: true });
+    fs.writeFileSync(proofFile, '{}');
+    execFileSync('git', ['add', '-A'], { cwd: tmp });
+    execFileSync('git', ['commit', '-qm', 'proof'], { cwd: tmp });
+    for (let i = 0; i < 120; i += 1) {
+      const hasSteps = rand() > 0.25;
+      const statusPool = ['passed', 'failed', 'unavailable', 'verified_unreachable', 'not_applicable', 'bogus'];
+      const overallPool = ['passed', 'failed', 'partial', 'unknown'];
+      const steps = hasSteps
+        ? Array.from({ length: 1 + Math.floor(rand() * 3) }, (_, idx) => {
+            const st = statusPool[Math.floor(rand() * statusPool.length)];
+            const hasReason = rand() > 0.5;
+            return { id: `s${idx}`, status: st, ...(hasReason ? { reason: 'cond' } : {}) };
+          })
+        : undefined;
+      const overall = rand() > 0.2 ? overallPool[Math.floor(rand() * overallPool.length)] : undefined;
+      const proof = {
+        scope_fingerprint: 'fp1',
+        bound_head: 'h1',
+        ...(steps ? { steps } : {}),
+        ...(overall !== undefined ? { overall_status: overall } : {}),
+      };
 
-    const allStepsOk = Array.isArray(steps) && steps.length > 0 && steps.every((s) => (
-      s.status === 'passed' || (s.status === 'not_applicable' && Boolean(s.reason))
-    ));
-    const shouldPass = allStepsOk && overall === 'passed';
+      const allStepsOk = Array.isArray(steps) && steps.length > 0 && steps.every((s) => (
+        s.status === 'passed' || (s.status === 'not_applicable' && Boolean(s.reason))
+      ));
+      const shouldPass = allStepsOk && overall === 'passed';
 
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vt-prop-'));
-    try {
-      execFileSync('git', ['init', '-q'], { cwd: tmp });
-      execFileSync('git', ['config', 'user.email', 't@example.com'], { cwd: tmp });
-      execFileSync('git', ['config', 'user.name', 't'], { cwd: tmp });
-      fs.mkdirSync(path.join(tmp, 'specs/archive/verification-harness/proofs'), { recursive: true });
-      fs.writeFileSync(path.join(tmp, 'specs/archive/verification-harness/proofs/cli-surface-proof.json'), JSON.stringify(proof));
-      execFileSync('git', ['add', '-A'], { cwd: tmp });
-      execFileSync('git', ['commit', '-qm', 'proof'], { cwd: tmp });
+      fs.writeFileSync(proofFile, JSON.stringify(proof));
       const res = evaluateProofFreshness(tmp, 'verification-harness');
       if (!shouldPass) {
         assert.notStrictEqual(res.exitCode, 0, `Invalid VerifyTree L1 proof must never pass: ${JSON.stringify(proof)}`);
       }
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
     }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

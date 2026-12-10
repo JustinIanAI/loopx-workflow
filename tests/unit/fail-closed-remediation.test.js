@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const { spawnSync, execSync } = require('node:child_process');
 const h = require('./helpers/m0-sandbox');
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
+const { createFakeBin, runFlow: runFlowScript } = require('./helpers/fake-adapters');
 
 const sandbox = createHermeticRepo({ prefix: 'fc-remediation-', config: 'none' });
 const PROJECT_ROOT = sandbox.root;
@@ -22,13 +23,11 @@ function resetMock() {
 }
 
 function writeScript(name, content) {
-  const p = path.join(MOCK_BIN, name);
-  fs.writeFileSync(p, content, { mode: 0o755 });
-  return p;
+  return createFakeBin(MOCK_BIN, name, content);
 }
 
 function runFlow(args, envExtra = {}, cwd = PROJECT_ROOT) {
-  return spawnSync(LOOPX_FLOW, args, {
+  return runFlowScript(LOOPX_FLOW, args, {
     cwd,
     encoding: 'utf8',
     timeout: 60000,

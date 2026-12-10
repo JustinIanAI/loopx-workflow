@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
+const { createFakeBin, runFlow } = require('./helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const INGEST_SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/ingest-to-loopx-quality.js');
@@ -43,9 +44,7 @@ function makeTrunkRepo(refs, headRef) {
 function withMockLoopx(repoDir, prepareJson, fn) {
   const tmpBin = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-mock-bin-'));
   const logFile = path.join(tmpBin, 'calls.log');
-  const mock = path.join(tmpBin, 'loopx');
-  const script = `#!/usr/bin/env bash
-echo "$*" >> ${JSON.stringify(logFile)}
+  const script = `echo "$*" >> ${JSON.stringify(logFile)}
 if [[ "$*" == *"change-quality prepare"* ]]; then
   printf '%s' ${JSON.stringify(prepareJson)}
   exit 0
@@ -53,7 +52,7 @@ fi
 printf '%s' '{"ok":true}'
 exit 0
 `;
-  fs.writeFileSync(mock, script, { mode: 0o755 });
+  createFakeBin(tmpBin, 'loopx', script);
   const env = { ...process.env, PATH: `${tmpBin}:${process.env.PATH || ''}` };
   try {
     return fn({ env, logFile });
@@ -175,13 +174,13 @@ describe('loopx-flow check 前置诊断（GitHub Issue #13）', () => {
     const repo = makeTrunkRepo(['master']);
     const tmpBin = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-check-bin-'));
     const marker = path.join(tmpBin, 'npm-was-run');
-    fs.writeFileSync(path.join(tmpBin, 'loopx'),
-      `#!/usr/bin/env bash\n${require('./helpers/capability-stub').HELP_PRELUDE}\nprintf '%s' ${JSON.stringify(QUALIFICATION_DISABLED)}\nexit 0\n`, { mode: 0o755 });
-    fs.writeFileSync(path.join(tmpBin, 'npm'),
-      `#!/usr/bin/env bash\ntouch ${JSON.stringify(marker)}\nexit 0\n`, { mode: 0o755 });
+    createFakeBin(tmpBin, 'loopx',
+      `${require('./helpers/capability-stub').HELP_PRELUDE}\nprintf '%s' ${JSON.stringify(QUALIFICATION_DISABLED)}\nexit 0\n`);
+    createFakeBin(tmpBin, 'npm',
+      `touch ${JSON.stringify(marker)}\nexit 0\n`);
     try {
       const env = { ...process.env, PATH: `${tmpBin}:${process.env.PATH || ''}` };
-      const res = spawnSync(LOOPX_FLOW, ['check', '--goal-id', 'issue-13-goal'], {
+      const res = runFlow(LOOPX_FLOW, ['check', '--goal-id', 'issue-13-goal'], {
         cwd: repo, env, encoding: 'utf8', timeout: 60000,
       });
       assert.strictEqual(res.status, 1, '资格未启用必须阻断 check');
@@ -202,8 +201,7 @@ describe('loopx-flow check 前置诊断（GitHub Issue #13）', () => {
     const tmpBin = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-check-unknown-bin-'));
     const marker = path.join(tmpBin, 'npm-was-run');
     const logFile = path.join(tmpBin, 'loopx-calls.log');
-    fs.writeFileSync(path.join(tmpBin, 'loopx'), `#!/usr/bin/env bash
-${require('./helpers/capability-stub').HELP_PRELUDE}
+    createFakeBin(tmpBin, 'loopx', `${require('./helpers/capability-stub').HELP_PRELUDE}
 echo "$*" >> ${JSON.stringify(logFile)}
 if [[ "$*" == *"change-quality prepare"* ]]; then
   printf '%s' '{"ok":false,"schema_version":"change_quality_error_v0","error":"goal not found in registry"}'
@@ -211,12 +209,12 @@ if [[ "$*" == *"change-quality prepare"* ]]; then
 fi
 printf '%s' '{"ok":true}'
 exit 0
-`, { mode: 0o755 });
-    fs.writeFileSync(path.join(tmpBin, 'npm'),
-      `#!/usr/bin/env bash\ntouch ${JSON.stringify(marker)}\nexit 0\n`, { mode: 0o755 });
+`);
+    createFakeBin(tmpBin, 'npm',
+      `touch ${JSON.stringify(marker)}\nexit 0\n`);
     try {
       const env = { ...process.env, PATH: `${tmpBin}:${process.env.PATH || ''}` };
-      const res = spawnSync(LOOPX_FLOW, ['check', '--goal-id', 'issue-13-goal'], {
+      const res = runFlow(LOOPX_FLOW, ['check', '--goal-id', 'issue-13-goal'], {
         cwd: repo, env, encoding: 'utf8', timeout: 60000,
       });
       assert.strictEqual(res.status, 1, 'prepare 失败必须阻断 check');

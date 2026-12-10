@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const INGEST_SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/ingest-to-loopx-quality.js');
@@ -86,8 +87,7 @@ test('2. Diff SHA256 Binding: 05-evidence.md must contain exact diff fingerprint
   // Isolate from host loopx daemon / network using mock binary in temporary PATH
   const tmpBin = fs.mkdtempSync(path.join(os.tmpdir(), 'mock-loopx-bin-'));
   const tmpSandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-ingest-tmp-'));
-  const mockLoopx = path.join(tmpBin, 'loopx');
-  fs.writeFileSync(mockLoopx, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  createFakeBin(tmpBin, 'loopx', 'exit 0');
 
   const env = {
     ...process.env,
