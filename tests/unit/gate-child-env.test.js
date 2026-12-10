@@ -52,11 +52,8 @@ test('gate_child_env 透传子进程退出码与参数', () => {
 });
 
 test('check 与 respond 的四门禁都经过 gate_child_env', () => {
-  const source = readFlowSource(FLOW);
-  assert.match(source, /gate_child_env npm run "\$gate_name"/, 'check 门禁循环必须使用 gate_child_env');
-  for (const gate of ['typecheck', 'lint', 'build']) {
-    assert.match(source, new RegExp(`gate_child_env npm run ${gate} `), `respond 通道的 ${gate} 必须使用 gate_child_env`);
-  }
-  assert.match(source, /gate_child_env npm test /, 'respond 通道的 test 必须使用 gate_child_env');
-  assert.doesNotMatch(source, /^\s+if ! npm (run|test) /m, '不得残留继承编排器环境的门禁调用');
+  const checkSource = fs.readFileSync(path.join(path.dirname(FLOW), '../lib/workflows/check.js'), 'utf8');
+  assert.match(checkSource, /isolatedGateEnv\(ctx\.env\)/, 'check 门禁循环必须使用 isolatedGateEnv');
+  const reviewSource = fs.readFileSync(path.join(path.dirname(FLOW), '../lib/workflows/review.js'), 'utf8');
+  assert.match(reviewSource, /isolatedGateEnv\(ctx\.env\)/, 'respond 通道的门禁必须使用 isolatedGateEnv');
 });

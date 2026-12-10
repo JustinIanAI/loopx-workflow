@@ -294,12 +294,12 @@ esac
 
   test('复审 #1：--resume 不追加 --force-recheck（不得重跑阶段 1）', () => {
     const src = fs.readFileSync(path.join(root, 'lib/workflows/review.js'), 'utf8');
-    const startIdx = src.indexOf('resumable');
+    const startIdx = src.indexOf('if (h.resumable !== true)');
     assert.ok(startIdx >= 0, '应能定位 review-job-resume-check');
     const resumeBlock = src.slice(startIdx, src.indexOf('runReviewJob', startIdx));
     assert.doesNotMatch(resumeBlock, /--force-recheck/, '续跑必须复用阶段 1，不得强制重检');
     assert.match(resumeBlock, /stage1\.state\.json|resume_from/);
-    assert.match(resumeBlock, /--job "\$job_path"/);
+    assert.match(resumeBlock, /'--job',\s*jobPath/);
   });
 
   test('复审 #3：同 head 已有活跃 worker 时第二次 --async 复用句柄，不再 fork', () => {

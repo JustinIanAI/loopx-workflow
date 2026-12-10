@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { assertSchemaVersion, SCHEMA_WHITELIST, PAYLOAD_CONTRACTS } = require('../../../lib/capability-probe');
 const { HELP_PRELUDE } = require('./capability-stub');
-const { main: cliMain } = require('../../../lib/cli');
+const { runL0Pipeline } = require('../../../lib/workflows/pipeline');
 
 /**
  * Validate a fake LoopX JSON payload against SCHEMA_WHITELIST / PAYLOAD_CONTRACTS.
@@ -162,33 +162,24 @@ exit 0
 }
 
 /**
- * Run `lib/cli.js` in-process without spawning a child Node process.
- * Captures stdout/stderr and returns `{ status, stdout, stderr }`.
- *
+ * Run the real L0 pipeline in-process while capturing stdout/stderr.
  * @param {string[]} argv
- * @returns {{ status: number, stdout: string, stderr: string }}
+ * @param {Record<string, any>} [deps]
  */
-function runCliInProcess(argv) {
+async function runFlowInProcess(argv, deps = {}) {
   let stdout = '';
   let stderr = '';
-  const origOut = process.stdout.write.bind(process.stdout);
-  const origErr = process.stderr.write.bind(process.stderr);
-  // @ts-ignore - capturing writes in-process for test harness
-  process.stdout.write = (chunk) => { stdout += String(chunk); return true; };
-  // @ts-ignore
-  process.stderr.write = (chunk) => { stderr += String(chunk); return true; };
-  try {
-    const status = cliMain(argv);
-    return { status, stdout, stderr };
-  } finally {
-    process.stdout.write = origOut;
-    process.stderr.write = origErr;
-  }
+  const code = await runL0Pipeline(argv, {
+    ...deps,
+    stdout: (s) => { stdout += String(s); },
+    stderr: (s) => { stderr += String(s); },
+  });
+  return { status: code, stdout, stderr };
 }
 
 module.exports = {
   assertValidFakePayload,
   createFakeLoopxBin,
   createFakeGhBin,
-  runCliInProcess,
+  runFlowInProcess,
 };

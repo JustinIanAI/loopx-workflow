@@ -170,21 +170,18 @@ test('3. 生产 temp 分配器并行生成唯一路径且互不覆写', async ()
 });
 
 test('4. loopx-flow init 创建项目本地沙箱，PR 正文不再回退系统 /tmp', () => {
-  const script = readFlowSource(LOOPX_FLOW);
+  const initSection = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/core.js'), 'utf8');
   const pathsSh = fs.readFileSync(PATHS_SH, 'utf8');
-
-  const initStart = script.indexOf('cmd_init()');
-  const initEnd = script.indexOf('\n}', initStart);
-  assert.ok(initStart >= 0 && initEnd > initStart, '应能在 bin/loopx-flow 中定位 cmd_init()');
-  const initSection = script.slice(initStart, initEnd);
+  const flowModules = fs.readdirSync(path.join(PROJECT_ROOT, 'lib/workflows')).filter((f) => f.endsWith('.js'))
+    .map((f) => fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows', f), 'utf8')).join('\n');
   assert.match(initSection, /\.loopx\/tmp/, 'loopx-flow init 必须创建 .loopx/tmp/');
   assert.match(pathsSh, /LOOPX_TMP_DIR="\$\{LOOPX_TMP_DIR:-\$EFFECTIVE_ROOT\/\.loopx\/tmp\}"/, 'lib/paths.sh 应支持 LOOPX_TMP_DIR 覆盖沙箱目录');
-  assert.strictEqual(script.includes('${TMPDIR:-/tmp}'), false, 'PR 正文临时文件不得回退到系统 /tmp');
-  assert.match(script, /--body-file -/, 'PR 正文发布应优先走 stdin 流式传递而非临时文件');
+  assert.strictEqual(flowModules.includes('${TMPDIR:-/tmp}'), false, 'PR 正文临时文件不得回退到系统 /tmp');
+  assert.match(fs.readFileSync(path.join(PROJECT_ROOT, 'lib/adapters/gh.js'), 'utf8'), /'--body-file',\s*'-'/, 'PR 正文发布应优先走 stdin 流式传递而非临时文件');
 
   // BSD mktemp (macOS) 要求模板末尾必须以 X 结尾，不能带 .log / .md 后缀。
   const fastPush = fs.readFileSync(path.join(PROJECT_ROOT, 'scripts/fast-fix-push.sh'), 'utf8');
-  for (const [label, src] of [['bin/loopx-flow', script], ['lib/paths.sh', pathsSh], ['scripts/fast-fix-push.sh', fastPush]]) {
+  for (const [label, src] of [['lib/paths.sh', pathsSh], ['scripts/fast-fix-push.sh', fastPush]]) {
     const badTemplates = [...src.matchAll(/mktemp\s+(?:-d\s+)?["']([^"']*XXXXXX[^"']+)["']/g)]
       .map((m) => m[1])
       .filter((tpl) => !tpl.endsWith('X'));

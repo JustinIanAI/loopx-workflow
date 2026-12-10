@@ -89,10 +89,11 @@ test('3. Pipeline scripts syntax and executable permissions', () => {
     const stats = fs.statSync(fullPath);
     assert.strictEqual(Boolean(stats.mode & 0o111), true, `Script must be executable: ${script}`);
     
-    // Check bash syntax
+    // Check syntax with the language the entry point actually uses.
     assert.doesNotThrow(() => {
-      execSync(`bash -n "${fullPath}"`);
-    }, `Bash script syntax must be valid: ${script}`);
+      if (script === 'bin/loopx-flow') execSync(`node --check "${fullPath}"`);
+      else execSync(`bash -n "${fullPath}"`);
+    }, `Script syntax must be valid: ${script}`);
   }
 
   // Check code review quality ingestion script

@@ -196,7 +196,7 @@ test('authentic-review --help and illegal CLI values fail closed before any revi
 });
 
 test('loopx-flow review help, fail-closed, and flag forwarding', () => {
-  const help = spawnSync('bash', [FLOW, 'review', '--help'], { encoding: 'utf8' });
+  const help = spawnSync(process.execPath, [FLOW, 'review', '--help'], { encoding: 'utf8' });
   assert.strictEqual(help.status, 0, help.stderr);
   for (const needle of ['--model <id>', '--reasoning-effort <level>', 'model_reasoning_effort', 'default-off']) {
     assert.match(help.stdout, new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
@@ -210,7 +210,7 @@ test('loopx-flow review help, fail-closed, and flag forwarding', () => {
     [['review', '12', '--agent-bin='], /FAIL-CLOSED/],
   ];
   for (const [argv, pattern] of cases) {
-    const result = spawnSync('bash', [FLOW, ...argv], { encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [FLOW, ...argv], { encoding: 'utf8' });
     assert.notStrictEqual(result.status, 0);
     assert.match(result.stderr, pattern);
   }
@@ -252,7 +252,7 @@ test('本地参数非法必须先于能力探针失败（CI 无 loopx 也返回�
     [['review', '12', '--agent-bin', 'codex\n--yolo'], /--agent-bin 含换行/],
   ];
   for (const [argv, pattern] of cases) {
-    const result = spawnSync('bash', [FLOW, ...argv], {
+    const result = spawnSync(process.execPath, [FLOW, ...argv], {
       encoding: 'utf8',
       env: { ...process.env, PATH: noLoopxPath },
     });

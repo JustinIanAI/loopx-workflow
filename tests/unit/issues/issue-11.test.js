@@ -312,9 +312,9 @@ test('workflow-init 与 loopx-flow init 传播 preflight 的非零退出', () =>
   assert.match(init, /preflight-check\.sh" --fix/);
   assert.doesNotMatch(init, /preflight-check\.sh[^\n]*\|\| true/);
 
-  const flow = readFlowSource(LOOPX_FLOW);
-  assert.match(flow, /scripts\/workflow-init\.sh"/);
-  assert.doesNotMatch(flow, /workflow-init\.sh"[^\n]*\|\| true/);
+  const flow = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/core.js'), 'utf8');
+  assert.match(flow, /workflow-init\.sh/);
+  assert.doesNotMatch(flow, /workflow-init\.sh[^\n]*\|\| true/);
 });
 
 test('CLI：无法解析的 doctor stdout 非零退出并给出修复指令', () => {

@@ -116,11 +116,11 @@ describe('运行时工件隔离（INV-ENV-3）', () => {
 });
 
 describe('doctor 控制面与 API 预算检查契约（REQ-ENV-1/2）', () => {
-  const script = readFlowSource(LOOPX_FLOW);
+  const script = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/core.js'), 'utf8');
   const doctorSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/doctor.js'), 'utf8');
 
-  test('doctor 调用 cmd_doctor_control_plane 且包含四类控制面检查', () => {
-    assert.match(script, /cmd_doctor_control_plane\(\)/, '应定义 cmd_doctor_control_plane');
+  test('doctor 调用 cmdDoctor 且包含四类控制面检查', () => {
+    assert.match(script, /async function cmdDoctor/, '应定义 cmdDoctor');
     assert.match(script, /lib\/workflows\/doctor\.js/, 'doctor 主流程应委托给 lib/workflows/doctor.js');
     assert.match(doctorSrc, /runtime root 不一致/, '应检查 route 一致性');
     assert.match(doctorSrc, /半迁移残留/, '应检查 ~/.loopx 半迁移残留');

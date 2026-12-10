@@ -165,15 +165,7 @@ test('2. Merge Readiness Fail-Closed: loopx-flow merge must fail when check-merg
   setupMockGh({ reviewDecision: 'APPROVED' });
 
   // In this test, we verify that bin/loopx-flow source code does not contain '2>/dev/null || true' on check-merge-readiness
-  const flowCode = readFlowSource(LOOPX_FLOW);
-  assert.strictEqual(
-    flowCode.includes('--check-merge-readiness "${pr_id}@${head_oid}" 2>/dev/null || true'),
-    false,
-    'loopx-flow merge must not ignore check-merge-readiness failures with 2>/dev/null || true'
-  );
-  assert.strictEqual(
-    flowCode.includes('LoopX 合入就绪度核验失败'),
-    true,
-    'loopx-flow merge must include explicit fail-closed message on readiness failure'
-  );
+  const flowCode = fs.readFileSync(path.join(path.dirname(LOOPX_FLOW), '../lib/workflows/merge.js'), 'utf8');
+  assert.doesNotMatch(flowCode, /check-merge-readiness[^\n]*2>\/dev\/null\s*\|\| true/, 'merge must not ignore readiness failures');
+  assert.match(flowCode, /LoopX 合入就绪度核验失败/, 'merge must include explicit fail-closed message on readiness failure');
 });
