@@ -215,12 +215,15 @@ test('loopx-flow review help, fail-closed, and flag forwarding', () => {
     assert.match(result.stderr, pattern);
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-flow-'));
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
   const capture = path.join(dir, 'node-args');
-  fs.writeFileSync(path.join(dir, 'gh'), '#!/bin/sh\ncase "$*" in *repo*view*) echo owner/repo ;; *pr*view*) echo false ;; esac\nexit 0\n', { mode: 0o755 });
-  fs.writeFileSync(path.join(dir, 'node'), `#!/bin/sh\nprintf '%s\\n' "$*" > ${JSON.stringify(capture)}\nexit 0\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(binDir, 'gh'), '#!/bin/sh\ncase "$*" in *repo*view*) echo owner/repo ;; *pr*view*) echo false ;; esac\nexit 0\n', { mode: 0o755 });
+  const nodeMock = path.join(dir, 'node-capture');
+  fs.writeFileSync(nodeMock, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(capture)}\nexit 0\n`, { mode: 0o755 });
   const forwarded = spawnSync(process.execPath, [
     FLOW, 'review', '12', '--model=agy-cli/gemini-3.8-flash', '--reasoning-effort=high', '--agent-bin=claude',
-  ], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, LOOPX_TMP_DIR: dir, REVIEW_MODEL: 'env-model' } });
+  ], { encoding: 'utf8', env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, LOOPX_TMP_DIR: dir, REVIEW_MODEL: 'env-model', LOOPX_FLOW_NODE_BIN: nodeMock } });
   try {
     assert.strictEqual(forwarded.status, 0, forwarded.stderr || forwarded.stdout);
     const args = fs.readFileSync(capture, 'utf8');
