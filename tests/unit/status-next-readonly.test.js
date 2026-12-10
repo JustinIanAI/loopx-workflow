@@ -100,6 +100,29 @@ test('AC-S1-1: JSON 投影恰好七段且 read_only=true', () => {
   } finally { h.cleanup(dir); }
 });
 
+test('drift_alarms 在 gate 收据 head 与本地 HEAD 不一致时报警（顶层路径）', () => {
+  const { dir } = setup({
+    cq: {
+      schema_version: 'change_quality_receipt_verification_v2',
+      ok: true,
+      status: 'valid',
+      enforcement_applied: true,
+      goal_id: `${FEATURE}-goal`,
+      scope: { head_commit: 'a'.repeat(40) },
+    },
+  });
+  try {
+    const { r, json } = runJson(dir);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.ok(Array.isArray(json.drift_alarms), 'drift_alarms 必须是顶层数组');
+    assert.ok(
+      json.drift_alarms.some((a) => a.kind === 'gate_results_head_mismatch'),
+      'gate 收据 head 与 HEAD 不一致时必须报警: ' + JSON.stringify(json.drift_alarms),
+    );
+    assert.strictEqual(json.segments.drift_alarms, undefined, 'drift_alarms 契约路径是顶层');
+  } finally { h.cleanup(dir); }
+});
+
 test('AC-S1-2: 默认文本含稳定标签', () => {
   const { dir } = setup();
   try {

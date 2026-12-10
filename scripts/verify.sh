@@ -10,4 +10,3 @@ npm run lint
 npm run build
 npm run test
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-node "$SCRIPT_DIR/../lib/workflows/gate-cache.js" write-passed "$SCRIPT_DIR/.." || true

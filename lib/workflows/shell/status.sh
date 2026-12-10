@@ -126,6 +126,7 @@ cmd_status_next() {
     STATUS_NEXT_CONTRACT_PRESENT="$contract_present" STATUS_NEXT_CONTRACT_FROZEN="$contract_frozen" \
     STATUS_NEXT_CONTRACT_SHA="$contract_sha" \
     STATUS_NEXT_GATE_RC="$gate_rc" STATUS_NEXT_GATE_OUT="$gate_out" \
+    STATUS_NEXT_HEAD="$(git -C "$PROJECT_ROOT" rev-parse HEAD 2>/dev/null || true)" \
     STATUS_NEXT_LOOPX_RC="$loopx_rc" STATUS_NEXT_LOOPX_OUT="$loopx_out" \
     STATUS_NEXT_CQ_RC="$cq_rc" STATUS_NEXT_CQ_OUT="$cq_out" \
     STATUS_NEXT_GH_RC="$gh_rc" STATUS_NEXT_GH_OUT="$gh_out" \
