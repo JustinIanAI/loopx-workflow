@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-10T12:25:52.173Z",
-  "scope_fingerprint": "824d9f4a794580e956e9e24feaa2a9a239f571b862a1a58b8f215ad9beef68de",
-  "bound_head": "06101437ff1060fe5032c36b3882e6837858fad5",
-  "bound_tree": "bba68c999be3ae42a1693aaae0a85bd4df5b5185",
+  "generated_at": "2026-12-10T13:05:39.893Z",
+  "scope_fingerprint": "3e43bba2e88062503e68d7c2d301256158a48c1605287447303d0626ccfa5bcf",
+  "bound_head": "1887be7ea6c18f1d3cdb06a6cf5ee3a2fae00f0f",
+  "bound_tree": "99d8925b35f87a908a62a2bf75341939b1a01bab",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -51,7 +51,7 @@
     {
       "path": "lib/capability-probe.js",
       "mode": "100644",
-      "blob": "f6817eff5469ca9eff9f34d320601f00d57c6992"
+      "blob": "15dd8ac4b2aa126f7253026249391ca89f25a392"
     },
     {
       "path": "lib/contract-spec.js",
@@ -334,9 +334,14 @@
       "blob": "5790778d27105bbfac10a78fdf502a31c0b7fafa"
     },
     {
+      "path": "scripts/run-parallel-buckets.mjs",
+      "mode": "100644",
+      "blob": "057ec2e2dd354805f4259978793679014d4382c6"
+    },
+    {
       "path": "scripts/run-unit-tests.mjs",
       "mode": "100644",
-      "blob": "fee3f21e829bd7978d53e9f10449f35982a9cad2"
+      "blob": "2ebdd6cb28bb550ee5feedcfab87db0c7c85571d"
     },
     {
       "path": "scripts/setup-branch-protection.sh",
@@ -429,14 +434,29 @@
       "blob": "8a13255b3dd9a52a01d0c9aa4ab251b95407146a"
     },
     {
+      "path": "tests/unit/adr-0012-gate2-acceptance.test.js",
+      "mode": "100644",
+      "blob": "076b6b1326056ff2dff1b7f5afc383e23da648be"
+    },
+    {
+      "path": "tests/unit/adr-0012-gate2-adr.test.js",
+      "mode": "100644",
+      "blob": "89e4970a7f29345c2b562cefd12245742639bacb"
+    },
+    {
+      "path": "tests/unit/adr-0012-gate2-impact.test.js",
+      "mode": "100644",
+      "blob": "76999aab13f147f80ccad1bd3330c7458680455a"
+    },
+    {
       "path": "tests/unit/adr-0012-gate2.test.js",
       "mode": "100644",
-      "blob": "e9d022c820f13ac019881b2a0bce714495e884b0"
+      "blob": "077501489e3735f18306a42d398427c564e4acb9"
     },
     {
       "path": "tests/unit/adr-0030-m1-contract-gate1.test.js",
       "mode": "100644",
-      "blob": "d6bf62c53deb2d5200ac9f0e11502959703c4bf9"
+      "blob": "b8b9381b2653cbb8c54913b75dce25c5347445a8"
     },
     {
       "path": "tests/unit/adr-0030-m3-multi-pr-topic.test.js",
@@ -456,7 +476,7 @@
     {
       "path": "tests/unit/authentic-review-pipeline.test.js",
       "mode": "100644",
-      "blob": "0b026b8db09d9d5256b3324992ca6c958418098f"
+      "blob": "cf4d4d03d22b331278d27449317de6b5470abefc"
     },
     {
       "path": "tests/unit/baseline-hygiene-guards.test.js",
@@ -466,22 +486,22 @@
     {
       "path": "tests/unit/capability-gate-dispatch.test.js",
       "mode": "100644",
-      "blob": "712ecf636e82cb1b0cfc2284ff3dd251887838f4"
+      "blob": "703027ec61d290b89b59486aa13b8579c2635346"
     },
     {
       "path": "tests/unit/capability-probe.test.js",
       "mode": "100644",
-      "blob": "9f0eec4313cbceb0597c16e30cc32fe333bc8d26"
+      "blob": "ef9b73539e4f8cce5d19987e79c90dce19b86261"
     },
     {
       "path": "tests/unit/change-quality-baseline.test.js",
       "mode": "100644",
-      "blob": "191b57e10c8a0ce6b9e37b5c3ce13757acc0069c"
+      "blob": "23ec53a664c9210b011346f7d4a5b54dc031bd0b"
     },
     {
       "path": "tests/unit/change-quality-failclosed.test.js",
       "mode": "100644",
-      "blob": "0118bc12851c7fa5c1dcec1d0767f8caefe6c7d3"
+      "blob": "a0eedac013f027f890bf7a599b50c1643bc7f769"
     },
     {
       "path": "tests/unit/ci-workflow.test.js",
@@ -501,7 +521,7 @@
     {
       "path": "tests/unit/delivery-review-merge-lock.test.js",
       "mode": "100644",
-      "blob": "d8401a0d41ba86487eebd2f8c1bbb6e846239a30"
+      "blob": "099738696c876bfbbab494dd7e61819013e9ff65"
     },
     {
       "path": "tests/unit/diagnostic-multibyte-var.test.js",
@@ -526,12 +546,12 @@
     {
       "path": "tests/unit/fail-closed-hardening.test.js",
       "mode": "100644",
-      "blob": "5994e025834418a9d4b033874769f0ba85bbadaa"
+      "blob": "975360785cceb9485e9acb11653a0fe6ec037535"
     },
     {
       "path": "tests/unit/fail-closed-remediation.test.js",
       "mode": "100644",
-      "blob": "08d878db58332effdc41b3e44989d104805ddf00"
+      "blob": "b10e88e0db36402729c65bd1c5d72a7b0e82714a"
     },
     {
       "path": "tests/unit/fake-adapters.test.js",
@@ -541,7 +561,7 @@
     {
       "path": "tests/unit/fastpath-protection.test.js",
       "mode": "100644",
-      "blob": "22a5597db4a038d079e042d8885cd237d6f56db9"
+      "blob": "a13c078aabb9b7be0d41592ee9682ab4dd7cd4e3"
     },
     {
       "path": "tests/unit/feature-identity.test.js",
@@ -591,7 +611,12 @@
     {
       "path": "tests/unit/guard.test.js",
       "mode": "100644",
-      "blob": "3029cf462614d9465fda9f5ffeeb6426e6c398c7"
+      "blob": "18a1a6e5a57276203d275ae4f8c3a7c6608e0938"
+    },
+    {
+      "path": "tests/unit/helpers/adr-0012-gate2-helper.js",
+      "mode": "100644",
+      "blob": "cd50801a5f62088c99419a4f738cca7b56283d45"
     },
     {
       "path": "tests/unit/helpers/capability-stub.js",
@@ -606,17 +631,27 @@
     {
       "path": "tests/unit/helpers/fake-adapters.js",
       "mode": "100644",
-      "blob": "1ebc0af34d1ba206c5c8d23faf5bea535a8bc195"
+      "blob": "c14d1b0685381c9374a9d8753cc1e219b0945886"
+    },
+    {
+      "path": "tests/unit/helpers/fake-bin-dispatch.sh",
+      "mode": "100755",
+      "blob": "6259be849d10b8fb2e5d9ee26374f575bb19bed8"
+    },
+    {
+      "path": "tests/unit/helpers/fake-node-dispatch.sh",
+      "mode": "100755",
+      "blob": "e10106fd7225678825b386fa00698f5092c51394"
     },
     {
       "path": "tests/unit/helpers/hermetic-repo.js",
       "mode": "100644",
-      "blob": "410e4f5550e93cbe185394126dd6f05d40386569"
+      "blob": "2c70af6b3c882696bdf9d40fb9acdd68d0fd62f1"
     },
     {
       "path": "tests/unit/helpers/m0-sandbox.js",
       "mode": "100644",
-      "blob": "44b63c8d1f0054a51ce9ac9b3b1d607532192808"
+      "blob": "1f975f7fd7af95c815ecace9c9cbe4fbac909375"
     },
     {
       "path": "tests/unit/helpers/registry-audit.js",
@@ -624,19 +659,24 @@
       "blob": "b409a09e7c0bd3934c57637a2bb803f80755cde6"
     },
     {
+      "path": "tests/unit/helpers/verification-harness-helper.js",
+      "mode": "100644",
+      "blob": "52beb92218805a8228f0d241aac667e5de06643e"
+    },
+    {
       "path": "tests/unit/ingest-gate-results.test.js",
       "mode": "100644",
-      "blob": "f5c9e3659751fa5be397d7e109ebb26693734da6"
+      "blob": "2d7e0557a8f60d2c39f01960c4d40c9fec9ab553"
     },
     {
       "path": "tests/unit/integrate-configure.test.js",
       "mode": "100644",
-      "blob": "1910b22d9f479f7d0e788d9a448c0cbaefe3af2a"
+      "blob": "9e7eadba5d0c05d911e36725a5bac1c3e6aa9db6"
     },
     {
       "path": "tests/unit/invariants-property.test.js",
       "mode": "100644",
-      "blob": "0a8eb9249217be9d12069606a7b068b589996042"
+      "blob": "1555a0e4ad06eaf640024a09e982461f3fa38639"
     },
     {
       "path": "tests/unit/issue-check-inference.test.js",
@@ -661,12 +701,12 @@
     {
       "path": "tests/unit/issues/issue-11.test.js",
       "mode": "100644",
-      "blob": "3d133231613f510c0f766f4c4f481d93cf3fc00e"
+      "blob": "12b7bd73d065225a9b38e406d14616cad59245eb"
     },
     {
       "path": "tests/unit/issues/issue-12.test.js",
       "mode": "100644",
-      "blob": "b12cc7e787f8deb3232cf2d962e3e7c600e4a3b8"
+      "blob": "00bf645656173fc9cf35d1b8b0f6acb89d026b71"
     },
     {
       "path": "tests/unit/issues/issue-139.test.js",
@@ -676,7 +716,7 @@
     {
       "path": "tests/unit/issues/issue-156.test.js",
       "mode": "100644",
-      "blob": "096f0c3f97a461b11b404187535d4be118770323"
+      "blob": "331498d88fd1dfb7c4407be9ea46d03e5aca781d"
     },
     {
       "path": "tests/unit/issues/issue-161.test.js",
@@ -696,7 +736,7 @@
     {
       "path": "tests/unit/issues/issue-8.test.js",
       "mode": "100644",
-      "blob": "75444bdaafb1e48b12dfb516b55f36f26c69c9b3"
+      "blob": "5e635a23cac295745db50ede58f93d17f0b833f0"
     },
     {
       "path": "tests/unit/l0-pipeline.test.js",
@@ -711,12 +751,12 @@
     {
       "path": "tests/unit/merge-compensation.test.js",
       "mode": "100644",
-      "blob": "8019fbb9c1092ed2ed2c1805545007935422b198"
+      "blob": "4d31aa2df08b671e69ec8070d1123d854894426c"
     },
     {
       "path": "tests/unit/native-dispatch.test.js",
       "mode": "100644",
-      "blob": "63517d15baa38cd1957bdf9fbdb49baa70cee389"
+      "blob": "6334d97643a940025a894ca8d5478457f2705ad6"
     },
     {
       "path": "tests/unit/ocr-step.test.js",
@@ -736,7 +776,7 @@
     {
       "path": "tests/unit/pipeline-pr.test.js",
       "mode": "100644",
-      "blob": "b58e186f2d96bbfd93f223b2c014faa1901b0ab7"
+      "blob": "d42c8e54cd0c18cbf13aa2fe925131f8afc1402f"
     },
     {
       "path": "tests/unit/pr-body-generator.test.js",
@@ -751,7 +791,7 @@
     {
       "path": "tests/unit/registry-default-resolution.test.js",
       "mode": "100644",
-      "blob": "d10fcb80fbc98cd60eeaa44d754517045f3c3fe3"
+      "blob": "5d8df041f35ab5b32d46453ed86c407d2e9a580c"
     },
     {
       "path": "tests/unit/respond-report.test.js",
@@ -766,7 +806,7 @@
     {
       "path": "tests/unit/review-async-executor.test.js",
       "mode": "100644",
-      "blob": "1f869f47318ea94e114ed9ae41d18af2dd68cfb3"
+      "blob": "fcd16d076720216249aa65213348936b38224ab3"
     },
     {
       "path": "tests/unit/review-entry-guard.test.js",
@@ -776,7 +816,7 @@
     {
       "path": "tests/unit/review-governance-cli.test.js",
       "mode": "100644",
-      "blob": "9116947de650cbd7a1eed00a9ec7237fcd27577a"
+      "blob": "e26421669d6988c90a1903257a8ff922631de87d"
     },
     {
       "path": "tests/unit/review-governance.test.js",
@@ -786,17 +826,17 @@
     {
       "path": "tests/unit/review-model-effort-passthrough.test.js",
       "mode": "100644",
-      "blob": "4d0c854adff27ccda3c0afcc00dce4a4ab4e17a4"
+      "blob": "d368e1b0f365ed03f194cd7a1f44b6030f384a6d"
     },
     {
       "path": "tests/unit/review-pipeline-stage-state.test.js",
       "mode": "100644",
-      "blob": "c1ab240ca927df41b01b0d7adcc4b7ed597a1046"
+      "blob": "ce85be0bbc6e5f970c11a5f7ae0c182e3e70951a"
     },
     {
       "path": "tests/unit/review-pipeline-throttle.test.js",
       "mode": "100644",
-      "blob": "3b8e379b8fd308ee38c1ef4bf71f3e5c22caf456"
+      "blob": "ca0a9a82cf5ee5103b6773ee1b3af960b8b14489"
     },
     {
       "path": "tests/unit/review-retry-budget.test.js",
@@ -806,7 +846,7 @@
     {
       "path": "tests/unit/review-sandbox-file-input.test.js",
       "mode": "100644",
-      "blob": "c49d42d6d3390fa518b2a6da9362a1303154475e"
+      "blob": "70b3dedc602d5aec940238b1d4a90dd5e5479622"
     },
     {
       "path": "tests/unit/run-unit-tests-discovery.test.js",
@@ -821,7 +861,7 @@
     {
       "path": "tests/unit/serial-only.list",
       "mode": "100644",
-      "blob": "d87705b7e0c861bea88df293cba22b4bde1ec38b"
+      "blob": "256dabbba908d30b7f801777c04ec334cba61661"
     },
     {
       "path": "tests/unit/status-next-archive.test.js",
@@ -844,9 +884,39 @@
       "blob": "c8ec98b8f8528893c5fbd9d7ef863edc8f08bd15"
     },
     {
+      "path": "tests/unit/verification-harness-adhoc.test.js",
+      "mode": "100644",
+      "blob": "587d54f54b5611bc27c1cc2b41ad8ad7d2693ad8"
+    },
+    {
+      "path": "tests/unit/verification-harness-canary.test.js",
+      "mode": "100644",
+      "blob": "1dd75c05819f4706a6c91ba8f95fe40add7bf990"
+    },
+    {
+      "path": "tests/unit/verification-harness-feature.test.js",
+      "mode": "100644",
+      "blob": "5fff26e32b170d97b61f0a6e311325bcebe74a6a"
+    },
+    {
+      "path": "tests/unit/verification-harness-freshness.test.js",
+      "mode": "100644",
+      "blob": "393f225a20a2c7cfa2797bbaa8edd20ea0daee47"
+    },
+    {
+      "path": "tests/unit/verification-harness-lifecycle.test.js",
+      "mode": "100644",
+      "blob": "3729bd108dd345ab493e34e8e1e8c7c3b3692498"
+    },
+    {
+      "path": "tests/unit/verification-harness-reprove.test.js",
+      "mode": "100644",
+      "blob": "a6dd0c2a23da728a66540c3e37103a03863f6ac8"
+    },
+    {
       "path": "tests/unit/verification-harness.test.js",
       "mode": "100644",
-      "blob": "094aab57e0c16ef461830965ff0125d750ea15d8"
+      "blob": "2fa1923facc4daefc3886e77315b94150a1a6b5c"
     },
     {
       "path": "tests/unit/workflow.test.js",
@@ -856,12 +926,12 @@
     {
       "path": "tests/unit/worktree-registry-isolation.test.js",
       "mode": "100644",
-      "blob": "f6f73b2763aa38c70468d5ebaa7b37482c3d5cc7"
+      "blob": "ef5c19d2003f48b001dd17de3557b1a7c4cbad50"
     },
     {
       "path": "tests/unit/write-scope-guard.test.js",
       "mode": "100644",
-      "blob": "ca17ebda703f5997feb1ccafc351ae3e3f03c8c7"
+      "blob": "58b2e77496f364aa69bb547cf25d6e7bb0d988c8"
     },
     {
       "path": "tsconfig.json",
@@ -935,19 +1005,19 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-g2EqU1",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-XqEpWC",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
   },
   "isolation": {
-    "main_repo_registry_present": true,
+    "main_repo_registry_present": false,
     "host_global_registry_present": true,
     "main_repo_registry_unchanged": true,
     "host_global_registry_unchanged": true,
     "caller_repo_git_status_unchanged": true,
     "caller_repo_loopx_manifest_unchanged": true,
-    "caller_repo_loopx_file_count": 5
+    "caller_repo_loopx_file_count": 0
   },
   "triage": {
     "outcome": "clean",
