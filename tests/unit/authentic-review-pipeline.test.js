@@ -21,6 +21,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile, execFileSync, spawnSync } = require('node:child_process');
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 const sandbox = createHermeticRepo({ prefix: 'auth-review-project-' });
 const PROJECT_ROOT = sandbox.root;
@@ -95,8 +96,7 @@ function makeSandbox(opts = {}) {
   }
 
   for (const name of Object.keys(legits)) {
-    fs.writeFileSync(path.join(bin, name), `#!/usr/bin/env bash
-echo "$0 $*" >> ${JSON.stringify(logs)}/calls.log
+    createFakeBin(bin, name, `echo "$0 $*" >> ${JSON.stringify(logs)}/calls.log
 args="$*"
 case "$0" in
   *gh)
@@ -198,11 +198,6 @@ esac
 exit 0
 `);
   }
-  fs.chmodSync(path.join(bin, 'gh'), 0o755);
-  if (fs.existsSync(path.join(bin, 'codex'))) fs.chmodSync(path.join(bin, 'codex'), 0o755);
-  fs.chmodSync(path.join(bin, 'loopx'), 0o755);
-  fs.chmodSync(path.join(bin, 'npm'), 0o755);
-  fs.chmodSync(path.join(bin, 'claude'), 0o755);
   const tmpDir = path.join(dir, 'tmp');
   fs.mkdirSync(tmpDir, { recursive: true });
   return { dir, bin, logs: path.join(logs, 'calls.log'), tmpDir };
@@ -527,6 +522,7 @@ describe('issue #19 dynamic loopx and policy_revision', { concurrency: 6 }, () =
     fs.mkdirSync(pathDir);
     for (const name of ['gh', 'codex', 'claude', 'npm']) {
       fs.symlinkSync(path.join(sbx.bin, name), path.join(pathDir, name));
+      fs.symlinkSync(path.join(sbx.bin, `.${name}.body.sh`), path.join(pathDir, `.${name}.body.sh`));
     }
     fs.symlinkSync(process.execPath, path.join(pathDir, 'node'));
     const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], {
@@ -730,12 +726,10 @@ describe('P0-A1 gates env isolation', () => {
     const { isolatedGateEnv, gates } = require(SCRIPT);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-gates-env-'));
     const dumpFile = path.join(dir, 'env.log');
-    const mockNpm = path.join(dir, 'npm');
-    fs.writeFileSync(mockNpm, [
-      '#!/usr/bin/env bash',
+    const mockNpm = createFakeBin(dir, 'npm', [
       'printf "%s:%s:%s:%s\\n" "${REVIEW_SHORTCIRCUIT:-UNSET}" "${REVIEW_DEBOUNCE_SECONDS:-UNSET}" "${REVIEW_UPSERT_PUBLISH:-UNSET}" "$*" >> ' + JSON.stringify(dumpFile),
       'exit 0',
-    ].join('\n'), { mode: 0o755 });
+    ].join('\n'));
 
     const prevBin = process.env.AUTHENTIC_REVIEW_GATES_BIN;
     process.env.AUTHENTIC_REVIEW_GATES_BIN = mockNpm;
@@ -832,8 +826,7 @@ describe('ADR-0013 stdin streaming, sandbox prompt artifact, two-stage alignment
     fs.writeFileSync(stage2File, '```json\n{"evidence":{"e1":{"status":"verified","summary":"aligned in stage 2"}}}\n```');
     // Override mock codex to emit stage1 on first call and stage2 on second call
     const counterFile = path.join(sbx.dir, 'codex-count');
-    fs.writeFileSync(path.join(sbx.bin, 'codex'), `#!/usr/bin/env bash
-echo "$0 $*" >> ${JSON.stringify(sbx.logs)}
+    createFakeBin(sbx.bin, 'codex', `echo "$0 $*" >> ${JSON.stringify(sbx.logs)}
 if [[ ! -t 0 ]]; then cat >> ${JSON.stringify(sbx.logs)}; printf '\\n' >> ${JSON.stringify(sbx.logs)}; fi
 n=0
 if [[ -f ${JSON.stringify(counterFile)} ]]; then n=$(cat ${JSON.stringify(counterFile)}); fi
@@ -841,7 +834,7 @@ n=$((n+1))
 echo "$n" > ${JSON.stringify(counterFile)}
 if [[ "$n" == "1" ]]; then cat ${JSON.stringify(stage1File)}; else cat ${JSON.stringify(stage2File)}; fi
 exit 0
-`, { mode: 0o755 });
+`);
     const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], { REVIEW_KEEP_PROMPT: '1' });
     assert.strictEqual(r.code, 0, r.out);
     assert.match(r.out, /阶段 2 证据对齐/);
@@ -869,8 +862,7 @@ exit 0
     const stage1File = path.join(sbx.dir, 'stage1.json');
     fs.writeFileSync(stage1File, nativeModelOut({ verdict: 'approve', findings: [] }));
     const counterFile = path.join(sbx.dir, 'codex-count');
-    fs.writeFileSync(path.join(sbx.bin, 'codex'), `#!/usr/bin/env bash
-echo "$0 $*" >> ${JSON.stringify(sbx.logs)}
+    createFakeBin(sbx.bin, 'codex', `echo "$0 $*" >> ${JSON.stringify(sbx.logs)}
 if [[ ! -t 0 ]]; then cat >> ${JSON.stringify(sbx.logs)}; printf '\\n' >> ${JSON.stringify(sbx.logs)}; fi
 n=0
 if [[ -f ${JSON.stringify(counterFile)} ]]; then n=$(cat ${JSON.stringify(counterFile)}); fi
@@ -878,7 +870,7 @@ n=$((n+1))
 echo "$n" > ${JSON.stringify(counterFile)}
 if [[ "$n" == "1" ]]; then cat ${JSON.stringify(stage1File)}; exit 0; fi
 ${stage2Script}
-`, { mode: 0o755 });
+`);
   }
 
   test('stage2 非 0 退出 → [NOT_VERIFIED] + 退出码 1，且不发布', async () => {
@@ -973,15 +965,14 @@ ${stage2Script}
       },
     }) + '\n```');
     const counterFile = path.join(sbx.dir, 'codex-count-arch');
-    fs.writeFileSync(path.join(sbx.bin, 'codex'), `#!/usr/bin/env bash
-if [[ ! -t 0 ]]; then cat >/dev/null; fi
+    createFakeBin(sbx.bin, 'codex', `if [[ ! -t 0 ]]; then cat >/dev/null; fi
 n=0
 if [[ -f ${JSON.stringify(counterFile)} ]]; then n=$(cat ${JSON.stringify(counterFile)}); fi
 n=$((n+1))
 echo "$n" > ${JSON.stringify(counterFile)}
 if [[ "$n" == "1" ]]; then cat ${JSON.stringify(stage1File)}; else cat ${JSON.stringify(stage2File)}; fi
 exit 0
-`, { mode: 0o755 });
+`);
     const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--packet-file', packetFile]);
     assert.strictEqual(r.code, 0, r.out);
     const cacheFile = path.join(PROJECT_ROOT, '.loopx', 'cache', 'reviews', `7@${HEAD}.json`);
@@ -1021,7 +1012,7 @@ describe('host truncation fail-closed guard', { concurrency: 6 }, () => {
     const file = path.join(pre, 'out.json');
     fs.writeFileSync(file, nativeModelOut({ extra: `fixture quotes ${marker}` }));
     const sbx = makeSandbox({ codexStdoutFile: file, diffText: `+const fixture = "${marker}";\n` });
-    fs.writeFileSync(path.join(sbx.bin, 'codex'), `#!/bin/sh\nout=""; p=""\nfor a in "$@"; do [ "\$p" = "-o" ] && out="\$a"; p="\$a"; done\ncat >/dev/null\ncat ${JSON.stringify(file)} > "\$out"\necho ${JSON.stringify(marker)} >&2\nexit 0\n`, { mode: 0o755 });
+    createFakeBin(sbx.bin, 'codex', `out=""; p=""\nfor a in "$@"; do [ "\$p" = "-o" ] && out="\$a"; p="\$a"; done\ncat >/dev/null\ncat ${JSON.stringify(file)} > "\$out"\necho ${JSON.stringify(marker)} >&2\nexit 0\n`);
     const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
     assert.match(fs.readFileSync(sbx.logs, 'utf8'), /pr comment/);
@@ -1048,8 +1039,7 @@ describe('阶段 2 证据对齐沿用同一 head 锚定（#109 复审 P1 回归�
 
   function scriptedCodex(sbx, files) {
     const counter = path.join(sbx.dir, 'codex-seq');
-    fs.writeFileSync(path.join(sbx.bin, 'codex'), `#!/usr/bin/env bash
-echo "$0 $*" >> ${JSON.stringify(sbx.logs)}/calls.log
+    createFakeBin(sbx.bin, 'codex', `echo "$0 $*" >> ${JSON.stringify(sbx.logs)}/calls.log
 n=0
 [[ -f ${JSON.stringify(counter)} ]] && n=$(cat ${JSON.stringify(counter)})
 n=$((n+1)); echo "$n" > ${JSON.stringify(counter)}
@@ -1058,7 +1048,7 @@ case "$n" in
   *) cat ${JSON.stringify(files[1] || files[0])} ;;
 esac
 exit 0
-`, { mode: 0o755 });
+`);
   }
 
   test('本地不在被审 head + 阶段 2 给出 test_path → 该行仍为 unverified，不在本地实测', async () => {

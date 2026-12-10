@@ -4,3 +4,4 @@ run-unit-tests-discovery.test.js
 run-unit-tests-file-filter.test.js
 workflow.test.js
 review-pipeline-throttle.test.js
+verification-harness-adhoc.test.js

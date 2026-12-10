@@ -7,6 +7,7 @@ const { spawnSync, execSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const h = require('./helpers/m0-sandbox');
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
+const { createFakeBin } = require('./helpers/fake-adapters');
 const {
   diffStats,
   buildEvidenceGraph,
@@ -109,8 +110,7 @@ echo "Mock GH unhandled: $*"
 exit 0
 `;
 
-  fs.writeFileSync(mockGhPath, mockGhScript, { mode: 0o755 });
-  return mockGhPath;
+  return createFakeBin(MOCK_BIN_DIR, 'gh', mockGhScript);
 }
 
 // Set up mock loopx binary to simulate LoopX control-plane readiness lock
@@ -168,24 +168,19 @@ echo "[Mock LoopX] $args"
 exit 0
 `;
 
-  fs.writeFileSync(mockLoopxPath, mockLoopxScript, { mode: 0o755 });
+  createFakeBin(MOCK_BIN_DIR, 'loopx', mockLoopxScript);
 
   // Feature 5: authentic review pipeline stubs (codex default-model agent + npm gates)
-  const codexStub = `#!/usr/bin/env bash
-headSha="$(git rev-parse HEAD 2>/dev/null || echo localhead)"
+  const codexStub = `headSha="$(git rev-parse HEAD 2>/dev/null || echo localhead)"
 cat <<JSON
 \\\`\\\`\\\`json
 {"review_body":"Reviewer: model_agent\\n## 动机\\n动机内容足够长以通过字数下限约束，说明本次改造的必要性与用户价值，并覆盖问题背景与目标。\\n## 改动思路\\n改动思路段落说明架构与实现路径，足以通过字数下限并解释方案取舍与边界。\\n## 具体改动\\n### 关键代码讲解\\n- bin/loopx-flow — 命令编排调整\\n## 对主干的风险\\n风险段落说明触发条件、影响面与最小修复方向，满足字数下限要求并给出复现路径。\\n## 我的整体评价\\n评价段落给出交付、长程与体验判断，并说明残余风险。\\nEnglish verdict: APPROVE","verdict":"APPROVE","findings":[],"reviewer":{"actor_kind":"model_agent","declaration_source":"self_reported","declared_model":"codex","declared_provider":"openai"},"headOid":"\${headSha}"}
 JSON
 exit 0
 `;
-  fs.writeFileSync(path.join(MOCK_BIN_DIR, 'codex'), codexStub, { mode: 0o755 });
+  createFakeBin(MOCK_BIN_DIR, 'codex', codexStub);
 
-  const npmStub = `#!/usr/bin/env bash
-echo "mock gate OK"
-exit 0
-`;
-  fs.writeFileSync(path.join(MOCK_BIN_DIR, 'npm'), npmStub, { mode: 0o755 });
+  createFakeBin(MOCK_BIN_DIR, 'npm', 'echo "mock gate OK"\nexit 0\n');
 
   return mockLoopxPath;
 }

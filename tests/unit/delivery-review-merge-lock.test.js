@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execSync } = require('node:child_process');
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 const sandbox = createHermeticRepo({ prefix: 'review-lock-' });
 const PROJECT_ROOT = sandbox.root;
@@ -66,21 +67,19 @@ fi
 exit 0
 `;
 
-  fs.writeFileSync(mockGhPath, mockGhScript, { mode: 0o755 });
+  createFakeBin(MOCK_BIN_DIR, 'gh', mockGhScript);
 
   // Feature 5: authentic review pipeline requires codex (default model), loopx check-result, npm gates stubs
-  const codexStub = `#!/usr/bin/env bash
-cat <<'JSON'
+  const codexStub = `cat <<'JSON'
 \`\`\`json
 {"review_body":"Reviewer: model_agent\\n## 动机\\nPR #123 · 分支 feature/delivery-review-merge-lock · 3 files changed。动机段落说明本次交付审查的必要性与动态元数据来源。\\n## 改动思路\\n按 LoopX 原生 review_template 五段式组织审查证据，说明实现路径与取舍，并覆盖动态证据来源。\\n## 具体改动\\n### 关键代码讲解\\n- bin/loopx-flow — dynamic review verified by mock agent\\n## 对主干的风险\\n风险段落说明触发条件与最小修复方向，并要求精确 head 复核。\\n## 我的整体评价\\n评价段落给出交付、长程与体验判断，并说明复审所需证据。\\nEnglish verdict: APPROVE","verdict":"APPROVE","findings":[{"file":"bin/loopx-flow","line":3,"severity":"minor","summary":"dynamic review verified by mock agent"}],"reviewer":{"actor_kind":"model_agent","declaration_source":"self_reported","declared_model":"codex","declared_provider":"openai"},"headOid":"abcd1234ef567890"}
 \`\`\`
 JSON
 exit 0
 `;
-  fs.writeFileSync(path.join(MOCK_BIN_DIR, 'codex'), codexStub, { mode: 0o755 });
+  createFakeBin(MOCK_BIN_DIR, 'codex', codexStub);
 
-  const loopxStub = `#!/usr/bin/env bash
-${require('./helpers/capability-stub').HELP_PRELUDE}
+  const loopxStub = `${require('./helpers/capability-stub').HELP_PRELUDE}
 args="$*"
 if [[ "$args" == *"--check-result"* ]]; then
   echo '{"ok": true, "review_body_check": {"valid": true}, "errors": [], "approval_consistent": true}'
@@ -98,13 +97,9 @@ if [[ "$args" == *"--check-merge-readiness"* ]]; then
 fi
 exit 0
 `;
-  fs.writeFileSync(path.join(MOCK_BIN_DIR, 'loopx'), loopxStub, { mode: 0o755 });
+  createFakeBin(MOCK_BIN_DIR, 'loopx', loopxStub);
 
-  const npmStub = `#!/usr/bin/env bash
-echo "mock gate OK"
-exit 0
-`;
-  fs.writeFileSync(path.join(MOCK_BIN_DIR, 'npm'), npmStub, { mode: 0o755 });
+  createFakeBin(MOCK_BIN_DIR, 'npm', 'echo "mock gate OK"\nexit 0\n');
 
   return mockGhPath;
 }

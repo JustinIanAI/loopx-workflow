@@ -6,6 +6,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
+const { createFakeBin, runFlow } = require('./helpers/fake-adapters');
 
 const sandbox = createHermeticRepo({ prefix: 'fc-hardening-' });
 const PROJECT_ROOT = sandbox.root;
@@ -51,8 +52,7 @@ function flowEnv(extra = {}) {
 }
 
 test('1. ADR-003: gate verify pr is retired and must be rejected', () => {
-  const res = spawnSync(LOOPX_FLOW, ['gate', 'verify', 'pr', 'fail-closed-hardening'], {
-    encoding: 'utf8',
+  const res = runFlow(LOOPX_FLOW, ['gate', 'verify', 'pr', 'fail-closed-hardening'], {
     cwd: PROJECT_ROOT,
     env: flowEnv(),
   });
@@ -82,10 +82,9 @@ test('2. ADR-002: Double-anchored Contract Gate: passes on matching SHA256', () 
       evidence
     }]
   }));
-  fs.writeFileSync(path.join(tmpDir, 'loopx'), `#!/usr/bin/env bash\nif [[ "$*" == *"todo list"* ]]; then cat "${todosFile}"; exit 0; fi\nexit 0\n`, { mode: 0o755 });
+  createFakeBin(tmpDir, 'loopx', `if [[ "$*" == *"todo list"* ]]; then cat "${todosFile}"; exit 0; fi\nexit 0`);
   try {
-    const res = spawnSync(LOOPX_FLOW, ['gate', 'verify', 'contract', 'fail-closed-hardening'], {
-      encoding: 'utf8',
+    const res = runFlow(LOOPX_FLOW, ['gate', 'verify', 'contract', 'fail-closed-hardening'], {
       cwd: PROJECT_ROOT,
       env: flowEnv({ PATH: `${tmpDir}:${process.env.PATH}` }),
     });
@@ -105,8 +104,7 @@ test('3. ADR-002: Double-anchored Contract Gate: fails closed on tampered contra
   try {
     fs.writeFileSync(contractFile, originalContent + "\n<!-- Tampered modification -->");
 
-    const res = spawnSync(LOOPX_FLOW, ['gate', 'verify', 'contract', 'fail-closed-hardening'], {
-      encoding: 'utf8',
+    const res = runFlow(LOOPX_FLOW, ['gate', 'verify', 'contract', 'fail-closed-hardening'], {
       cwd: PROJECT_ROOT,
       env: flowEnv(),
     });
@@ -135,8 +133,7 @@ test("5. ADR-002: Double-anchored Contract Gate: fails closed when contract_revi
     }
     fs.writeFileSync(REG_PATH, JSON.stringify(reg, null, 2));
 
-    const res = spawnSync(LOOPX_FLOW, ["gate", "verify", "contract", "fail-closed-hardening"], {
-      encoding: "utf8",
+    const res = runFlow(LOOPX_FLOW, ["gate", "verify", "contract", "fail-closed-hardening"], {
       cwd: PROJECT_ROOT,
       env: flowEnv(),
     });

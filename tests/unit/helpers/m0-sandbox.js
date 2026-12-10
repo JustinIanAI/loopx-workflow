@@ -11,6 +11,7 @@ const { spawnSync, execSync, execFileSync } = require('node:child_process');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../..');
 const { copyWorkflowRuntime } = require('./copy-workflow-runtime');
+const { createFakeBin, runFlow, fastCopyDir } = require('./fake-adapters');
 
 let _templateDir = null;
 function getTemplateSandbox() {
@@ -36,14 +37,18 @@ function getTemplateSandbox() {
 
 function makeSandbox(prefix = 'm0-sandbox-') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  // Copying the template's live `.git` tree is racy under parallel test
-  // processes on Linux (Node 22 `fs.cpSync` can observe a partially vanished
-  // `.git/objects`). Re-create the baseline commit in the copy instead.
-  fs.cpSync(getTemplateSandbox(), dir, {
-    recursive: true,
-    filter: (src) => path.basename(src) !== '.git',
-  });
-  execSync('git init -q && git config user.email sandbox@example.com && git config user.name sandbox && git add -A && git commit -qm sandbox-init', { cwd: dir, stdio: 'ignore' });
+  if (process.platform === 'darwin') {
+    fastCopyDir(getTemplateSandbox(), dir);
+  } else {
+    // Copying the template's live `.git` tree is racy under parallel test
+    // processes on Linux (Node 22 `fs.cpSync` can observe a partially vanished
+    // `.git/objects`). Re-create the baseline commit in the copy instead.
+    fs.cpSync(getTemplateSandbox(), dir, {
+      recursive: true,
+      filter: (src) => path.basename(src) !== '.git',
+    });
+    execSync('git init -q && git config user.email sandbox@example.com && git config user.name sandbox && git add -A && git commit -qm sandbox-init', { cwd: dir, stdio: 'ignore' });
+  }
   return dir;
 }
 
@@ -98,9 +103,7 @@ function writeCapsule(dir, feature, opts = {}) {
 }
 
 function mock(dir, name, body) {
-  const p = path.join(dir, '.mockbin', name);
-  fs.writeFileSync(p, '#!/usr/bin/env bash\nset -u\n' + body + '\n', { mode: 0o755 });
-  return p;
+  return createFakeBin(path.join(dir, '.mockbin'), name, body);
 }
 
 // Gate1 发布前置（REQ-PR-LIFECYCLE-1）：把规格包提交并推送到临时裸远端，
@@ -156,7 +159,7 @@ function mockGh(dir, body) {
 }
 
 function run(dir, args, envExtra = {}) {
-  return spawnSync(path.join(dir, 'bin/loopx-flow'), args, {
+  return runFlow(path.join(dir, 'bin/loopx-flow'), args, {
     cwd: dir,
     encoding: 'utf8',
     timeout: 60000,
@@ -166,7 +169,7 @@ function run(dir, args, envExtra = {}) {
       HOME: path.join(dir, '.home'),
       LOOPX_REGISTRY: path.join(dir, '.loopx/registry.json'),
       LOOPX_MOCK_LOG: path.join(dir, 'loopx-calls.log'),
-      LOOPX_CAPABILITY_CACHE: SHARED_CAP_CACHE,
+      LOOPX_CAPABILITY_CACHE: process.env.LOOPX_CAPABILITY_CACHE || SHARED_CAP_CACHE,
       LOOPX_CAPABILITY_CACHE_BY_CONTENT: '1',
       ...envExtra
     }

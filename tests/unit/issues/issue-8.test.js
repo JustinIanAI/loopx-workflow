@@ -1,4 +1,5 @@
 'use strict';
+const { createFakeBin, runFlow } = require('../helpers/fake-adapters');
 /**
  * Issue #8 + Temp Artifact / Path Mapping Remediation 回归守卫：
  *
@@ -249,16 +250,15 @@ test('6. 动态哨兵 + 异构环境冒烟：含空格路径/子目录/master �
         if (!fs.existsSync(dst)) fs.symlinkSync(p, dst);
       }
     }
-    fs.writeFileSync(path.join(mockBin, 'gh'), '#!/usr/bin/env bash\nif [[ "$1" == "api" && "$2" == "rate_limit" ]]; then echo \'{"resources":{"core":{"limit":5000,"remaining":5000},"graphql":{"limit":5000,"remaining":5000}}}\'; exit 0; fi\nexit 0\n', { mode: 0o755 });
-    fs.writeFileSync(path.join(mockBin, 'npm'), '#!/usr/bin/env bash\necho ok\nexit 0\n', { mode: 0o755 });
-    fs.writeFileSync(path.join(mockBin, 'loopx'), `#!/usr/bin/env bash
-if [[ "$1" == "doctor" ]]; then
+    createFakeBin(mockBin, 'gh', 'if [[ "$1" == "api" && "$2" == "rate_limit" ]]; then echo \'{"resources":{"core":{"limit":5000,"remaining":5000},"graphql":{"limit":5000,"remaining":5000}}}\'; exit 0; fi\nexit 0\n');
+    createFakeBin(mockBin, 'npm', 'echo ok\nexit 0\n');
+    createFakeBin(mockBin, 'loopx', `if [[ "$1" == "doctor" ]]; then
   printf '%s' '{"ok":true,"checks":[{"id":"installed_required_skills","ok":true,"applicable":true},{"id":"installed_required_skill_routes","ok":true,"applicable":true}],"skills":{"loopx-project":{"exists":true,"required_phrases":true,"route_conflict":false}},"install_freshness":{"status":"fresh","requires_upgrade":false},"skill_delivery":{"status":"ready"}}'
   exit 0
 fi
 printf '{"ok":true,"goals":[]}'
 exit 0
-`, { mode: 0o755 });
+`);
 
     const env = {
       ...process.env,
@@ -268,13 +268,13 @@ exit 0
       HOME: fakeHome,
       CODEX_HOME: path.join(fakeHome, '.codex'),
     };
-    const docRes = spawnSync(LOOPX_FLOW, ['doctor'], { cwd: subDir, env, encoding: 'utf8' });
+    const docRes = runFlow(LOOPX_FLOW, ['doctor'], { cwd: subDir, env, encoding: 'utf8' });
     assert.strictEqual(docRes.status, 0, `含空格子目录 doctor 必须成功: ${docRes.stdout}\n${docRes.stderr}`);
     assert.deepStrictEqual(fs.readdirSync(sentinelTmp), [], 'TMPDIR 哨兵目录必须保持完全为空');
     assert.deepStrictEqual(fs.readdirSync(flowTmp), [], '成功路径下 LOOPX_TMP_DIR 必须自动清理为空');
 
     const initScript = path.join(PROJECT_ROOT, 'scripts/workflow-init.sh');
-    const initRes = spawnSync(initScript, [], { cwd: subDir, env, encoding: 'utf8' });
+    const initRes = runFlow(initScript, [], { cwd: subDir, env, encoding: 'utf8' });
     assert.strictEqual(initRes.status, 0, `含空格子目录 workflow-init 必须成功: ${initRes.stdout}\n${initRes.stderr}`);
     const skillsDir = path.join(fakeHome, '.codex', 'skills');
     assert.strictEqual(fs.existsSync(skillsDir), false, '未传 --link-global-skills 时不得默认写入 $HOME/.codex/skills');
@@ -307,14 +307,13 @@ test('7. linked worktree 默认使用主 checkout 项目 registry；主 registry
     execFileSync('git', ['worktree', 'add', '-q', '-b', 'wt-branch', wtRepo], { cwd: mainRepo });
 
     const regLog = path.join(root, 'loopx-args.log');
-    fs.writeFileSync(path.join(mockBin, 'loopx'), `#!/usr/bin/env bash
-printf '%s\n' "$@" > ${JSON.stringify(regLog)}
+    createFakeBin(mockBin, 'loopx', `printf '%s\n' "$@" > ${JSON.stringify(regLog)}
 echo '{"goals":[]}'
 exit 0
-`, { mode: 0o755 });
+`);
     const env = { ...process.env, PATH: `${mockBin}:${process.env.PATH || ''}` };
 
-    const autoRes = spawnSync(LOOPX_FLOW, ['todo', 'list'], { cwd: wtRepo, env, encoding: 'utf8' });
+    const autoRes = runFlow(LOOPX_FLOW, ['todo', 'list'], { cwd: wtRepo, env, encoding: 'utf8' });
     assert.strictEqual(autoRes.status, 0, `linked worktree 必须默认使用主 registry: ${autoRes.stdout}\n${autoRes.stderr}`);
     const autoArgs = fs.readFileSync(regLog, 'utf8').trim().split('\n');
     assert.strictEqual(autoArgs[0], '--registry');

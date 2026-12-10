@@ -15,6 +15,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execSync } = require('node:child_process');
 const h = require('./helpers/m0-sandbox');
+const { createFakeBin, runFlow } = require('./helpers/fake-adapters');
 const { HELP_SIGNATURE, HELP_PRELUDE } = require('./helpers/capability-stub');
 
 function writeLoopxMock(dir, { help = HELP_SIGNATURE, body = 'exit 0', version = '2.3.0' } = {}) {
@@ -29,7 +30,7 @@ exit 0
 fi
 ${body}
 `;
-  fs.writeFileSync(path.join(dir, '.mockbin', 'loopx'), script, { mode: 0o755 });
+  createFakeBin(path.join(dir, '.mockbin'), 'loopx', script);
 }
 
 // 覆盖全部 BLOCK 能力的帮助签名，仅移除 goal-lifecycle 的 choices 取值。
@@ -40,7 +41,7 @@ const HELP_WITHOUT_STOP = HELP_SIGNATURE.replace(
 
 function makeGitSandbox(prefix) {
   const dir = h.makeSandbox(prefix);
-  fs.writeFileSync(path.join(dir, '.mockbin', 'gh'), '#!/usr/bin/env bash\necho "gh $*" >> "' + path.join(dir, 'gh-calls.log') + '"\nexit 0\n', { mode: 0o755 });
+  createFakeBin(path.join(dir, '.mockbin'), 'gh', 'echo "gh $*" >> "$_d/../gh-calls.log"\nexit 0\n');
   fs.writeFileSync(path.join(dir, 'gh-calls.log'), '');
   return dir;
 }
@@ -72,7 +73,7 @@ test('P0: 探针不可用（无 --version / 无 help）时 feature/check/review/
       h.writeConfig(dir, 'independent');
       writeLoopxMock(dir, { body: 'exit 0' });
       // 让 --version 与 --help 都失败：探针只能得 UNKNOWN。
-      fs.writeFileSync(path.join(dir, '.mockbin', 'loopx'), '#!/usr/bin/env bash\nexit 2\n', { mode: 0o755 });
+      createFakeBin(path.join(dir, '.mockbin'), 'loopx', 'exit 2\n');
       const r = h.run(dir, args);
       assert.notStrictEqual(r.status, 0, `${command} 必须非 0: ${r.stdout}${r.stderr}`);
       assert.match(r.stderr, /LoopX 升级契约差异诊断卡/, `${command} 必须输出诊断卡`);
@@ -93,8 +94,7 @@ test('P1: check 遇到未知 change-quality prepare schema_version 时阻断且�
     execSync('git update-ref refs/remotes/origin/main HEAD', { cwd: repo });
     fs.mkdirSync(path.join(repo, '.loopx'), { recursive: true });
     fs.writeFileSync(path.join(repo, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [] }));
-    fs.writeFileSync(path.join(bin, 'loopx'), `#!/usr/bin/env bash
-args="$*"
+    createFakeBin(bin, 'loopx', `args="$*"
 if [[ "$args" == "--version" ]]; then echo "loopx 2.3.0"; exit 0; fi
 if [[ "$args" == *"--help" ]]; then
 cat <<'LOOPX_HELP'
@@ -108,9 +108,9 @@ if [[ "$args" == *"change-quality prepare"* ]]; then
 fi
 printf '%s' '{"ok":true}'
 exit 0
-`, { mode: 0o755 });
-    fs.writeFileSync(path.join(bin, 'npm'), `#!/usr/bin/env bash\ntouch ${JSON.stringify(marker)}\nexit 0\n`, { mode: 0o755 });
-    const r = spawnSync(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'), ['check', '--goal-id', 'gate-check-goal'], {
+`);
+    createFakeBin(bin, 'npm', `touch ${JSON.stringify(marker)}\nexit 0\n`);
+    const r = runFlow(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'), ['check', '--goal-id', 'gate-check-goal'], {
       cwd: repo,
       encoding: 'utf8',
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
@@ -130,7 +130,7 @@ test('P0: --help/-h 不触发能力门（只打印用法，无副作用）', () 
   const dir = makeGitSandbox('cap-gate-help-');
   try {
     // 探针完全不可用，但 --help 必须在能力门之前就返回用法。
-    fs.writeFileSync(path.join(dir, '.mockbin', 'loopx'), '#!/usr/bin/env bash\nexit 2\n', { mode: 0o755 });
+    createFakeBin(path.join(dir, '.mockbin'), 'loopx', 'exit 2\n');
     for (const command of ['feature', 'check', 'pr', 'review', 'merge', 'release-approve']) {
       const r = h.run(dir, [command, '--help']);
       assert.doesNotMatch(r.stderr, /能力探针未通过/, `${command} --help 不得触发能力门`);

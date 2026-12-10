@@ -18,6 +18,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-review.js');
@@ -173,12 +174,12 @@ function makeSandbox(opts = {}) {
     'exit 0',
   ].join('\n');
 
-  fs.writeFileSync(path.join(bin, 'gh'), ghShim);
-  fs.writeFileSync(path.join(bin, 'loopx'), loopxShim);
-  fs.writeFileSync(path.join(bin, 'codex'), codexShim);
-  fs.writeFileSync(path.join(bin, 'claude'), claudeShim);
-  fs.writeFileSync(path.join(bin, 'npm'), npmShim);
-  for (const f of fs.readdirSync(bin)) fs.chmodSync(path.join(bin, f), 0o755);
+  const stripShebang = (s) => s.replace(/^#!\/usr\/bin\/env bash\n/, '');
+  createFakeBin(bin, 'gh', stripShebang(ghShim));
+  createFakeBin(bin, 'loopx', stripShebang(loopxShim));
+  createFakeBin(bin, 'codex', stripShebang(codexShim));
+  createFakeBin(bin, 'claude', stripShebang(claudeShim));
+  createFakeBin(bin, 'npm', stripShebang(npmShim));
   return { dir, bin, logs: path.join(logs, 'calls.log') };
 }
 

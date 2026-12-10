@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createFakeBin, runFlow: runFlowScript } = require('../helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../..');
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
@@ -18,8 +19,7 @@ function setupMocks() {
   fs.mkdirSync(MOCK_BIN_DIR, { recursive: true });
   fs.mkdirSync(LOOPX_TMP, { recursive: true });
   fs.writeFileSync(REGISTRY_FILE, JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
-  fs.writeFileSync(path.join(MOCK_BIN_DIR, 'loopx'), `#!/usr/bin/env bash
-args="$*"
+  createFakeBin(MOCK_BIN_DIR, 'loopx', `args="$*"
 # 能力探针的第 1 层会真实调用 --version / --help：按 loopx 2.3.0 锚点帮助签名应答，再记录业务调用。
 if [[ "$args" == "--version" ]]; then echo "loopx 2.3.0"; exit 0; fi
 if [[ "$args" == *"--help"* ]]; then
@@ -130,11 +130,11 @@ fi
 
 echo "[Mock LoopX] $args"
 exit 0
-`, { mode: 0o755 });
+`);
 }
 
 function runFlow(args, extraEnv = {}) {
-  return spawnSync(LOOPX_FLOW, args, {
+  return runFlowScript(LOOPX_FLOW, args, {
     cwd: PROJECT_ROOT,
     encoding: 'utf8',
     env: {
