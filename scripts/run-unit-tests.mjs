@@ -85,12 +85,27 @@ export function parseRunnerArgs(argv, fallbackRoot = defaultUnitRoot()) {
 // shape differs when stdout is a pipe rather than a TTY (Node 22 emits TAP:
 // `# fail 0`; newer majors emit spec: `ℹ fail 0`). Callers that assert on
 // runner output need one stable contract, so pin TAP unless the caller asked
-// for a specific reporter.
+// for a specific reporter. The pin is forwarded to every `node --test`
+// invocation the runner plans, including both concurrent buckets created by
+// planParallelBatches, so the merged TAP summary keeps the same shape.
 export function resolveTestReporterArgs(extraArgs = []) {
   const explicit = extraArgs.some(
     (arg) => arg === '--test-reporter' || arg.startsWith('--test-reporter='),
   );
   return explicit ? [] : ['--test-reporter=tap'];
+}
+
+// Isolate the heavy verification-harness-* files into their own bucket when
+// the rest of the parallel suite can run alongside them: the harness fixtures
+// no longer trail the critical path, and they get a smaller concurrency budget
+// of their own. Returns buckets: false when a single bucket is warranted
+// (one class is empty, or there are too few jobs for a split to pay off).
+export function planParallelBatches(files, totalJobs) {
+  const harnessFiles = files.filter((f) => path.basename(f).startsWith('verification-harness'));
+  const otherFiles = files.filter((f) => !path.basename(f).startsWith('verification-harness'));
+  const buckets = harnessFiles.length > 0 && otherFiles.length > 0 && totalJobs >= 4;
+  const harnessJobs = Math.min(harnessFiles.length, Math.max(2, Math.floor(totalJobs / 2)));
+  return { buckets, totalJobs, harnessJobs, harnessFiles, otherFiles, files };
 }
 
 export function loadSerialOnlySet(rootDir) {
@@ -146,18 +161,18 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
     }
     if (parallelFiles.length > 0) {
       const totalJobs = Number(process.env.LOOPX_TEST_CONCURRENCY) || Math.min(8, Math.max(2, os.cpus().length));
-      const harnessFiles = parallelFiles.filter((f) => path.basename(f).startsWith('verification-harness'));
-      const otherFiles = parallelFiles.filter((f) => !path.basename(f).startsWith('verification-harness'));
-      if (harnessFiles.length > 0 && otherFiles.length > 0 && totalJobs >= 4) {
-        const harnessJobs = Math.min(harnessFiles.length, Math.max(2, Math.floor(totalJobs / 2)));
+      const plan = planParallelBatches(parallelFiles, totalJobs);
+      if (plan.buckets) {
         batches.push({
           buckets: [
-            [`--test-concurrency=${totalJobs}`, ...extraArgs, ...reporterArgs, ...otherFiles],
-            [`--test-concurrency=${harnessJobs}`, ...extraArgs, ...reporterArgs, ...harnessFiles],
+            [`--test-concurrency=${plan.totalJobs}`, ...extraArgs, ...reporterArgs, ...plan.otherFiles],
+            [`--test-concurrency=${plan.harnessJobs}`, ...extraArgs, ...reporterArgs, ...plan.harnessFiles],
           ],
         });
       } else {
-        batches.push({ args: [`--test-concurrency=${totalJobs}`, ...extraArgs, ...reporterArgs, ...parallelFiles] });
+        batches.push({
+          args: [`--test-concurrency=${plan.totalJobs}`, ...extraArgs, ...reporterArgs, ...plan.files],
+        });
       }
     }
   }

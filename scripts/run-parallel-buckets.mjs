@@ -4,13 +4,25 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 
-const raw = process.argv[2];
-if (!raw) {
-  process.stderr.write('run-parallel-buckets: missing JSON payload\n');
-  process.exit(2);
+// Resolve only once the chunk has actually been handed to the OS pipe. A
+// buffered chunk can be far larger than the 64 KiB pipe buffer, so callers
+// must await this before exiting: `process.exit()` would discard everything
+// still queued in the stream and truncate the bucket's TAP tail (including
+// the `# fail` summary).
+/**
+ * @param {import('node:stream').Writable} stream
+ * @param {Buffer | string} chunk
+ * @returns {Promise<void>}
+ */
+function writeFully(stream, chunk) {
+  return new Promise((resolve, reject) => {
+    if (!chunk || chunk.length === 0) {
+      resolve();
+      return;
+    }
+    stream.write(chunk, (error) => (error ? reject(error) : resolve()));
+  });
 }
-
-const { buckets } = JSON.parse(raw);
 
 function runBucket(args, streamLive) {
   return new Promise((resolve) => {
@@ -34,23 +46,44 @@ function runBucket(args, streamLive) {
   });
 }
 
-const results = await Promise.all(
-  buckets.map((args, idx) => runBucket(args, idx === 0)),
-);
+async function main(raw) {
+  const { buckets } = JSON.parse(raw);
 
-let finalCode = 0;
-for (let i = 0; i < results.length; i += 1) {
-  const r = results[i];
-  if (i > 0) {
-    if (r.out.length > 0) process.stdout.write(r.out);
-    if (r.err.length > 0) process.stderr.write(r.err);
+  const results = await Promise.all(
+    buckets.map((args, idx) => runBucket(args, idx === 0)),
+  );
+
+  let finalCode = 0;
+  for (let i = 0; i < results.length; i += 1) {
+    const r = results[i];
+    if (i > 0) {
+      await writeFully(process.stdout, r.out);
+      await writeFully(process.stderr, r.err);
+    }
+    if (r.error) {
+      await writeFully(process.stderr, `run-parallel-buckets: ${path.basename(process.argv[1])}: ${r.error.message}\n`);
+      finalCode = 1;
+    } else if (r.status !== 0) {
+      finalCode = r.status;
+    }
   }
-  if (r.error) {
-    process.stderr.write(`run-parallel-buckets: ${path.basename(process.argv[1])}: ${r.error.message}\n`);
-    finalCode = 1;
-  } else if (r.status !== 0) {
-    finalCode = r.status;
-  }
+
+  // Never call process.exit() here: it would exit before Node drains the
+  // stdout/stderr pipes, truncating anything beyond the 64 KiB pipe buffer.
+  // Setting exitCode lets the event loop flush the pending writes first and
+  // then exit naturally with the bucket's status.
+  process.exitCode = finalCode;
 }
 
-process.exit(finalCode);
+const raw = process.argv[2];
+if (!raw) {
+  process.exitCode = 2;
+  await writeFully(process.stderr, 'run-parallel-buckets: missing JSON payload\n');
+} else {
+  try {
+    await main(raw);
+  } catch (error) {
+    process.exitCode = 1;
+    await writeFully(process.stderr, `run-parallel-buckets: ${error.message}\n`).catch(() => {});
+  }
+}
