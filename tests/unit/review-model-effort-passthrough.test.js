@@ -218,7 +218,7 @@ test('loopx-flow review help, fail-closed, and flag forwarding', () => {
   const capture = path.join(dir, 'node-args');
   fs.writeFileSync(path.join(dir, 'gh'), '#!/bin/sh\ncase "$*" in *repo*view*) echo owner/repo ;; *pr*view*) echo false ;; esac\nexit 0\n', { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'node'), `#!/bin/sh\nprintf '%s\\n' "$*" > ${JSON.stringify(capture)}\nexit 0\n`, { mode: 0o755 });
-  const forwarded = spawnSync('bash', [
+  const forwarded = spawnSync(process.execPath, [
     FLOW, 'review', '12', '--model=agy-cli/gemini-3.8-flash', '--reasoning-effort=high', '--agent-bin=claude',
   ], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, LOOPX_TMP_DIR: dir, REVIEW_MODEL: 'env-model' } });
   try {
