@@ -1,6 +1,6 @@
 # Contract: thin-review-adapter
 
-- **Contract-Status**: DRAFT（Gate1 待人工授权）
+- **Contract-Status**: FROZEN & APPROVED
 - **Feature Branch**: feature/thin-review-adapter
 - **LoopX Goal**: thin-review-adapter-goal
 - **References**: `REQ-REVIEW-1`, `REQ-REVIEW-2`, `REQ-FAILCLOSED-1`, ADR-0034, ADR-0026, ADR-0027, ADR-0028, ADR-0033
