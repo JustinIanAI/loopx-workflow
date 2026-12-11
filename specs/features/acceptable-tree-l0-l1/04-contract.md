@@ -36,6 +36,7 @@
 - `lib/capability-probe.js`
 - `lib/workflows/doctor.js`
 - `lib/workflows/pre-review-check.js`
+- `lib/workflows/prove-surface.js`
 - `lib/infra/acceptance-rules.js`
 - `lib/workflows/gate-cache.js`
 - `lib/workflows/check.js`

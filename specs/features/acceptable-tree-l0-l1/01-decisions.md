@@ -10,3 +10,4 @@
 3. **Proof 退役而非改名**：`git rm` 受跟踪的 `cli-surface-proof.{json,md}`，CI `Proof Freshness` Job 名保持不变，改为隔离 venv 安装 `loopx==2.4.2` 后 `--verify-live` 实时校验。
 4. **缓存键升级为源摘要**：`gate-cache` 增加 `acceptable_tree_source_digest`，纯文档变更命中 `0ms`；未命中时 `typecheck/lint/build` 并行，`test` 仅在并行三门全绿后执行。
 5. **测试使用 hermetic 沙箱**：调用 `prove-cli-surface.js` 的单测一律 `cwd` 到各自 `createHermeticRepo()` 根，切断并发桶对真实工作树的交叉读写。
+6. **并发 Prove 不互指污染**：`prove-surface.js` 的调用方仓库前后快照（`callerRepoUnchanged`）只过滤**未跟踪**的 `cli-surface-proof.{json,md}`——它们可能是另一轮 Prove 通过显式 in-repo `--output-dir` 写出的声明产物，而非本次运行对调用方仓库的修改；受 Git 跟踪的 Proof 编辑与任何其他未跟踪/已跟踪改动仍然 fail-closed。这是 `callerRepoUnchanged=false` 并发 Flake 的根因修复，而不是在测试侧规避。
