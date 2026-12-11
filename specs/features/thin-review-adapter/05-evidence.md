@@ -13,7 +13,7 @@
 - [x] `tests/unit/review-anchor-head.test.js` — 16 pass（收据投影 API 更新为 `{projected, source_file}`）
 - [x] `tests/unit/review-retry-budget.test.js` — 4 pass（总预算按剩余额度裁剪）
 
-定向合计：67 pass / 0 fail（5 个新移植套件）；新增与既有评审套件全部通过。
+定向合计：新增/修改套件全部通过（result-normalizer 16、host-delegation 15、bundled-runner 11、wiring 4）。全量：**1024 tests / 1023 pass / 0 fail / 1 skipped**（cold-start Prove 在脏树跳过，CI 上执行）。
 
 ## 全量门禁
 
@@ -24,7 +24,7 @@ npm run typecheck && npm run lint && npm run build && npm run test
 - `typecheck` → exit 0（`tsc --noEmit` 无输出）
 - `lint` → exit 0（9/9 PASS，含 Agent 指令零漂移与分层架构边界）
 - `build` → exit 0（构建产物与 CLI 入口完整性 100%）
-- `test` → exit 0；`not ok` 计数 0（全量单测 0 fail）
+- `test` → exit 0；全量 1024 tests / 0 fail（1 skipped: 脏树干跑的 cold-start Prove）
 
 ## 实时 Proof 与零残留
 
