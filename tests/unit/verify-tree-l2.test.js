@@ -515,6 +515,8 @@ test('F3 主机剪枝：结构化/枚举/数组字段不得接收自由文本', 
       {
         evidence_id: 'typed_state_rule',
         fields: ['state_classification_rule', 'matching_mechanism', 'typed_contract_or_enum'],
+        // P2-B / ADR-0033 D10：顶层契约必须显式声明 not_applicable 才允许主机写成 N/A。
+        verdict_values: ['preserved', 'not_applicable'],
       },
     ],
   };
@@ -596,6 +598,60 @@ test('F3 主机剪枝：顶层契约无 not_applicable 枚举时输出 unverifie
   assert.strictEqual(evidence.observable_semantics.status, 'unverified');
   assert.strictEqual(typeof evidence.observable_semantics.scope_coverage, 'undefined', '不得伪造 scope_coverage');
   assert.strictEqual(typeof evidence.observable_semantics.decision_text_assessment, 'undefined', '不得伪造 decision_text_assessment');
+});
+
+test('P2-B 回归：契约条目省略 verdict_values 时主机剪枝必须 fail-closed 为 unverified', () => {
+  // Codex Round 3 探针：typed_state_rule 只声明 fields，不声明 verdict_values。
+  // 旧实现让 hostPrunableRequirement 返回 true，输出 { status:'verified', verdict:'not_applicable' }，
+  // 违反 ADR-0033 D10（顶层契约未声明 not_applicable 时不得宣称 not_applicable）。
+  const contract = {
+    evidence_requirements: [
+      { evidence_id: 'typed_state_rule', fields: ['state_classification_rule', 'verdict'] },
+    ],
+  };
+  const evidence = buildEvidenceGraph({
+    contract,
+    plan: { required_evidence_ids: ['typed_state_rule'] },
+    diff: '',
+    headOid: 'f'.repeat(40),
+    pr: 1,
+    motivation: '',
+    validation: [],
+    modelEvidence: {},
+    repoRoot: '/nonexistent',
+    notApplicable: [
+      { evidence_id: 'typed_state_rule', reason: 'unchanged_subtree', tree_sha: 'abc123', subtree_id: 'tests' },
+    ],
+  });
+  assert.strictEqual(evidence.typed_state_rule.status, 'unverified');
+  assert.notStrictEqual(evidence.typed_state_rule.verdict, 'not_applicable', '不得伪造契约未声明的裁决值');
+  assert.strictEqual(evidence.typed_state_rule.pruned, true, '仍须留下剪枝证明');
+  assert.strictEqual(evidence.typed_state_rule.tree_sha, 'abc123');
+  assert.match(evidence.typed_state_rule.reason, /unchanged_subtree/);
+});
+
+test('P2-B 回归：verdict_values 显式不含 not_applicable 时同样 fail-closed', () => {
+  const contract = {
+    evidence_requirements: [
+      { evidence_id: 'typed_state_rule', fields: ['state_classification_rule', 'verdict'], verdict_values: ['preserved', 'drifted'] },
+    ],
+  };
+  const evidence = buildEvidenceGraph({
+    contract,
+    plan: { required_evidence_ids: ['typed_state_rule'] },
+    diff: '',
+    headOid: 'f'.repeat(40),
+    pr: 1,
+    motivation: '',
+    validation: [],
+    modelEvidence: {},
+    repoRoot: '/nonexistent',
+    notApplicable: [
+      { evidence_id: 'typed_state_rule', reason: 'unchanged_subtree', tree_sha: 'abc123' },
+    ],
+  });
+  assert.strictEqual(evidence.typed_state_rule.status, 'unverified');
+  assert.notStrictEqual(evidence.typed_state_rule.verdict, 'not_applicable');
 });
 
 test('Stage 1 提示词：主机已剪枝维度从必填清单移除并显式说明', () => {

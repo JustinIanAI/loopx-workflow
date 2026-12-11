@@ -553,40 +553,82 @@ test('#110 owner.lock 原子认领：活进程锁不接管，陈旧锁可原子�
   }
 });
 
-test('F2 陈旧锁替换竞态：回读 pid+claim_id 不一致必须放弃共享目录', () => {
+test('P2-A 新鲜空 owner.lock 不得被当作陈旧锁接管（消除空文件窗口）', () => {
   const ar = require(SRC);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-lock-race-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-lock-empty-'));
+  const lockPath = path.join(dir, 'owner.lock');
+  try {
+    // 模拟竞争者刚 openSync('wx') 创建、尚未写完内容：空文件、mtime 为当前时刻。
+    fs.writeFileSync(lockPath, '', 'utf8');
+    const blocked = ar.claimOwnerLock(dir, process.pid);
+    assert.strictEqual(blocked.ok, false, '宽限期内的空锁是活进程写入中，严禁接管');
+    assert.strictEqual(blocked.reason, 'live_owner');
+    assert.strictEqual(fs.readFileSync(lockPath, 'utf8'), '', '空锁必须保持原样');
+
+    // 超过宽限期后仍为空/损坏：确认陈旧，可被单胜者协议回收。
+    const past = Date.now() - 60_000;
+    fs.utimesSync(lockPath, past / 1000, past / 1000);
+    const claimed = ar.claimOwnerLock(dir, process.pid);
+    assert.strictEqual(claimed.ok, true);
+    assert.strictEqual(ar.readOwnerLock(dir).pid, process.pid);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('P2-A 回收互斥：另一竞争者持有 owner.lock.reclaim.lock 时严格退回独立目录', () => {
+  const ar = require(SRC);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-lock-reclaim-'));
   const lockPath = path.join(dir, 'owner.lock');
   try {
     fs.writeFileSync(lockPath, JSON.stringify({ pid: 2147483647, claim_id: 'dead-owner' }), 'utf8');
-    const realRename = fs.renameSync;
-    let rivalClaimId = null;
-    fs.renameSync = (from, to) => {
-      realRename(from, to);
-      if (rivalClaimId) return;
-      // 模拟竞争者 B 在 A 的 rename 之后、回读校验之前覆盖 owner.lock。
-      const installed = JSON.parse(fs.readFileSync(to, 'utf8'));
-      rivalClaimId = `${installed.pid}-rival-claim`;
-      fs.writeFileSync(to, JSON.stringify({ ...installed, claim_id: rivalClaimId }), 'utf8');
+    // 竞争者 B 已抢到回收权（正在无锁替换陈旧锁）。
+    fs.writeFileSync(`${lockPath}.reclaim.lock`, JSON.stringify({ pid: 2147483647 }), 'utf8');
+    const a = ar.claimOwnerLock(dir, process.pid);
+    assert.strictEqual(a.ok, false, '回收权被占用时不得成为第二个 owner');
+    assert.strictEqual(a.reason, 'reclaim_race');
+    assert.strictEqual(ar.readOwnerLock(dir).claim_id, 'dead-owner', '不得篡改正在被回收的锁');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('P2-A 并发交错回收：判定陈旧后被活进程接管，必须放弃共享目录（严格单胜者）', () => {
+  const { spawn } = require('node:child_process');
+  const ar = require(SRC);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-lock-interleave-'));
+  const lockPath = path.join(dir, 'owner.lock');
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
+  try {
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: 2147483647, claim_id: 'dead-owner' }), 'utf8');
+    const realLink = fs.linkSync;
+    let injected = false;
+    fs.linkSync = (from, to) => {
+      // A 已判定陈旧锁、正要抢回收权：此刻竞争者 B 完成接管（不同 pid）并释放回收权。
+      if (to === `${lockPath}.reclaim.lock` && !injected) {
+        injected = true;
+        fs.unlinkSync(lockPath);
+        const rivalTmp = `${lockPath}.rival.tmp`;
+        fs.writeFileSync(rivalTmp, JSON.stringify({ pid: child.pid, claim_id: 'rival-claim' }), 'utf8');
+        realLink(rivalTmp, lockPath);
+        fs.unlinkSync(rivalTmp);
+      }
+      return realLink(from, to);
     };
     let a;
     try {
       a = ar.claimOwnerLock(dir, process.pid);
     } finally {
-      fs.renameSync = realRename;
+      fs.linkSync = realLink;
     }
-    // A 回读发现 claim_id 已被 B 覆盖 -> 必须放弃，不能与 B 共享同一目录。
-    assert.strictEqual(a.ok, false, '回读 claim_id 不符时不得声称认领成功');
-    assert.strictEqual(a.lost_race, true);
-    assert.strictEqual(ar.readOwnerLock(dir).claim_id, rivalClaimId, '竞态胜者的锁必须保留');
-
-    // B 的认领结果：只有真正持有者返回 ok，两个竞争者不可能同时 ok:true。
-    const b = ar.claimOwnerLock(dir, process.pid);
-    assert.strictEqual(b.ok, true);
-    assert.strictEqual(b.claim_id, ar.readOwnerLock(dir).claim_id);
-    assert.notStrictEqual(b.claim_id, rivalClaimId);
-    assert.strictEqual([a.ok, b.ok].filter(Boolean).length, 1, '同一目录同一时刻只能有一个认领者');
+    assert.strictEqual(injected, true, '测试必须真实走到回收路径');
+    // A 抢到回收权后回读发现 owner 已被活进程 B 接管 -> 必须放弃，杜绝双主。
+    assert.strictEqual(a.ok, false, '同一状态目录同一时刻只能有一个 owner');
+    assert.strictEqual(a.reason, 'live_owner');
+    assert.strictEqual(a.owner, child.pid);
+    assert.strictEqual(ar.readOwnerLock(dir).claim_id, 'rival-claim', '竞态胜者 B 的锁必须保留');
   } finally {
+    try { child.kill('SIGKILL'); } catch (_) { /* ignore */ }
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -798,6 +840,49 @@ test('P2-5：本地 scoped 收据优先于无关 worktree 的残缺收据；越�
     git(['worktree', 'remove', '--force', wt2], root);
     fs.rmSync(wt, { recursive: true, force: true });
     fs.rmSync(wt2, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('P3 自动发现收据：本地与跨 worktree 均拒绝 git 跟踪的伪造文件', () => {
+  const { spawnSync } = require('node:child_process');
+  const ar = require(SRC);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'receipt-tracked-auto-'));
+  const wt = `${root}-wt`;
+  const git = (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  try {
+    assert.strictEqual(git(['init', '-q', '-b', 'main'], root).status, 0);
+    git(['config', 'user.email', 't@example.com'], root);
+    git(['config', 'user.name', 't'], root);
+    fs.writeFileSync(path.join(root, 'a.txt'), 'a\n', 'utf8');
+    git(['add', '.'], root);
+    assert.strictEqual(git(['commit', '-qm', 'init'], root).status, 0);
+    const head = git(['rev-parse', 'HEAD'], root).stdout.trim();
+    const gates = [
+      { name: 'typecheck', status: 'passed', exit_code: 0 },
+      { name: 'lint', status: 'passed', exit_code: 0 },
+      { name: 'build', status: 'passed', exit_code: 0 },
+      { name: 'test', status: 'passed', exit_code: 0 },
+    ];
+    const stateDir = path.join(root, '.loopx', 'state');
+    fs.mkdirSync(stateDir, { recursive: true });
+    const receiptPath = path.join(stateDir, 'gate-results.json');
+    fs.writeFileSync(receiptPath, JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head,
+      ok: true,
+      gates,
+    }), 'utf8');
+    assert.strictEqual(git(['add', '-f', '--', path.relative(root, receiptPath)], root).status, 0);
+    assert.strictEqual(git(['worktree', 'add', '-q', wt, '-b', 'review-wt'], root).status, 0);
+
+    // 本地自动发现（审查 worktree 自己的 .loopx/state）不得采信被跟踪的伪造收据。
+    assert.strictEqual(ar.readReviewGateReceipt(root, head, null), null, '本地自动发现必须拒绝 git 跟踪收据');
+    // 跨 worktree 自动发现（从 linked worktree 视角扫描主仓）同样必须拒绝。
+    assert.strictEqual(ar.readReviewGateReceipt(wt, head, null), null, '跨 worktree 自动发现必须拒绝 git 跟踪收据');
+  } finally {
+    git(['worktree', 'remove', '--force', wt], root);
+    fs.rmSync(wt, { recursive: true, force: true });
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
