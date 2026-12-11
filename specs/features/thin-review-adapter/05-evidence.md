@@ -5,7 +5,8 @@
 ## TDD / 单测
 
 - [x] `tests/unit/review-result-normalizer.test.js` — 16 pass（含 P2-5 五条边界）
-- [x] `tests/unit/review-host-delegation.test.js` — 15 pass（含 P2-3 / P2-4 / P2-7 / P3-9）
+- [x] `tests/unit/review-host-delegation.test.js` — 24 pass（含 P2-3 / P2-4 / P2-7 / P3-9 与 Round 2 P1/P3）
+- [x] `tests/unit/review-goal-id-precedence.test.js` — 3 pass（Round 2 P2：显式 `--goal-id` > `loopx-meta` > 分支推导）
 - [x] `tests/unit/review-bundled-runner.test.js` — 11 pass
 - [x] `tests/unit/review-thin-adapter-wiring.test.js` — 4 pass（生产入口接线 + `<=600` 行 + 向后兼容）
 - [x] `tests/unit/review-salvage-disclosure.test.js` — 6 pass（移植 #193@ef2316b）
@@ -13,7 +14,7 @@
 - [x] `tests/unit/review-anchor-head.test.js` — 16 pass（收据投影 API 更新为 `{projected, source_file}`）
 - [x] `tests/unit/review-retry-budget.test.js` — 4 pass（总预算按剩余额度裁剪）
 
-定向合计：新增/修改套件全部通过（result-normalizer 16、host-delegation 15、bundled-runner 11、wiring 4）。全量：**1024 tests / 1023 pass / 0 fail / 1 skipped**（skipped 为“真实项目 registry 只读审计”：project registry 未 bootstrap 时按设计跳过）。
+定向合计：新增/修改套件全部通过（result-normalizer 16、host-delegation 24、goal-id precedence 3、bundled-runner 11、wiring 4）。全量：**1033 tests / 1032 pass / 0 fail / 1 skipped**（skipped 为“真实项目 registry 只读审计”：project registry 未 bootstrap 时按设计跳过）。
 
 ## 全量门禁
 
@@ -24,7 +25,7 @@ npm run typecheck && npm run lint && npm run build && npm run test
 - `typecheck` → exit 0（`tsc --noEmit` 无输出）
 - `lint` → exit 0（9/9 PASS，含 Agent 指令零漂移与分层架构边界）
 - `build` → exit 0（构建产物与 CLI 入口完整性 100%）
-- `test` → exit 0；全量 1024 tests / 0 fail（1 skipped: “真实项目 registry 只读审计”，project registry 未 bootstrap 时按设计跳过）
+- `test` → exit 0；全量 1033 tests / 0 fail（1 skipped: “真实项目 registry 只读审计”，project registry 未 bootstrap 时按设计跳过）
 
 ## 实时 Proof 与零残留
 
@@ -34,7 +35,8 @@ git ls-files 'specs/**/cli-surface-proof.*'
 git status --short
 ```
 
-- `[FRESH-LIVE] live cli-surface Proof passed: feature=verification-harness head=e1824c5061ef steps=5`，exit 0
+- `[FRESH-LIVE] live cli-surface Proof passed: feature=verification-harness head=20dffd7038d6 steps=5`，exit 0
+  （实测于代码提交 `20dffd7`；其后仅 docs(evidence) 文档提交，不触碰 CLI 表面）
 - `git ls-files 'specs/**/cli-surface-proof.*'` → 0 行
 - `git status --short` → 0 行（提交后）
 
@@ -66,9 +68,28 @@ git status --short
 - **P3-11**：ADR `isGitTrackedPath` 措辞改为 `git ls-files --error-unmatch`（Git 索引成员资格）；
   `skills/code-review/SKILL.md` 明确禁止在 Agent 会话内嵌套 `codex`/`claude` 子进程。
 
+## Round 2 复审修复（Codex `#issuecomment-7622767769`：1×P1 + 1×P2 + 1×P3）
+
+- **P1（create 路径解析 `commentId`）**：首次创建改走
+  `gh api -X POST repos/<owner>/<repo>/issues/<pr>/comments -F body=@-`（原生 JSON `{id, html_url}`），
+  并兼容 `gh pr comment` 纯 URL 的 `#issuecomment-(\d+)`；两者都拿不到 id 时按 marker
+  `gh api --paginate --slurp` 回查，**绝不再发一次 POST**。首次 `--submit` 单趟完成
+  `create → Readback ok=true → cache written`。
+  回归 4 条（`review-host-delegation.test.js`）：`gh api` JSON、`gh pr comment` URL 兼容、
+  marker 兜底回查、真实 create/readback 底座下的单趟提交。
+- **P2（显式 `--goal-id` 优先）**：`review.js` 抽出 `resolveGoalId`，两条审查路径统一为
+  **显式 CLI `--goal-id` > PR 正文 `loopx-meta.goal_id` > 分支推导**；显式值不再被正文覆盖。
+  回归 3 条（`review-goal-id-precedence.test.js`；其中“显式覆盖 meta”对旧逻辑先红后绿）。
+- **P3（`--prepare` 去重 `gh pr diff`）**：`partitionPrDiffEvidence` 只复用指向**同一 PR** 的纯
+  `gh pr diff`（裸命令 / `--patch`）；`--name-only`、`--stat`、其他 PR 或其他 repo 一律保留原命令。
+  复用证据写入 `evidence-output.md` 并在 `--prepare` 结果中披露 `reused_evidence_commands`。
+  回归 2 条：命令归类 + prepare 只拉取一次 diff 且 `runEvidence` 不再收到重复命令。
+- 测试替身同步覆盖新 create 调用面：`review-pipeline-throttle`、`authentic-review-pipeline`、
+  `delivery-review-merge-lock`（mock `gh api -X POST .../comments` 读取 stdin 正文）。
+
 ## 规模与边界（如实记录）
 
-- 新增/下沉：`lib/review/` 下 18 个模块（`result-normalizer.js` 517、`host-delegation.js` 676、
+- 新增/下沉：`lib/review/` 下 18 个模块（`result-normalizer.js` 517、`host-delegation.js` 782、
   `bundled-runner.js` 235、`state-kernel.js` 879、`packet.js` 377、`prompt-builder.js` 379、
   `receipt-store.js` 342、`model-runner.js` 289、`body-format.js` 283、`pipeline-steps.js` 575、
   `cache-store.js` 208、`pr-body.js` 111、`job-handle.js` 96、`budget.js` 72、`shell.js` 32、
