@@ -1,6 +1,6 @@
 # Contract: acceptable-tree-l0-l1
 
-- **Contract-Status**: DRAFT (Pending Approval)
+- **Contract-Status**: FROZEN & APPROVED
 - **Feature Branch**: feature/acceptable-tree-l0-l1
 - **LoopX Goal**: acceptable-tree-l0-l1-goal
 - **References**: `REQ-EVIDENCE-FRESH-1`, `REQ-REVIEW-1`, `REQ-REVIEW-2`, `REQ-FAILCLOSED-1`, ADR-0034, ADR-0011, ADR-0031
