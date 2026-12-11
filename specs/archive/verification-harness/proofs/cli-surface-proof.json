@@ -2,10 +2,10 @@
   "schema_version": "loopx_verification_harness_proof_v1",
   "feature_map": "skills/verification-harness/features/cli-surface.md",
   "upstream_baseline": "cursor/plugins@fbb86c09bbb4a25e490aaed136899ced1e9140e4 (pstack@0.15.46, MIT)",
-  "generated_at": "2026-12-11T00:53:02.143Z",
-  "scope_fingerprint": "e183695f396126b49aac286212f13c391b6ebeb6adb335417891f251cbdf5482",
-  "bound_head": "340fd237045c3ca2c6a504aca05c71e7588a96bd",
-  "bound_tree": "f32bde1e02ed8fabc8c491f66a17ca78815c8d70",
+  "generated_at": "2026-12-11T01:35:08.325Z",
+  "scope_fingerprint": "a6bbe8553d504d2d79de25318c698ae8d368a32d346c58512912ef93afd2e05d",
+  "bound_head": "39c5c36a50c84e9f12e8b3714f00d911b2d5bb50",
+  "bound_tree": "d24d26348514b7bfbee05bd877895ca6d9bb53fe",
   "scope_manifest_schema": "loopx_scope_manifest_v1",
   "scope_manifest": [
     {
@@ -141,7 +141,7 @@
     {
       "path": "lib/workflows/authentic-review.js",
       "mode": "100644",
-      "blob": "5527fc7c86844e75e74d167d44762c008dd3f89d"
+      "blob": "313d8088707723b99b82639cd0cde8cf1c9db1c0"
     },
     {
       "path": "lib/workflows/check.js",
@@ -161,7 +161,7 @@
     {
       "path": "lib/workflows/evidence-builder.js",
       "mode": "100644",
-      "blob": "3c6e7f45cae0af46cb270d5b5055e1b4a3a301a8"
+      "blob": "cc8068a5aadd5c4bf427fcf8f34fb2d1d9cb55d2"
     },
     {
       "path": "lib/workflows/gate-cache.js",
@@ -241,7 +241,7 @@
     {
       "path": "lib/workflows/verify-tree.js",
       "mode": "100644",
-      "blob": "be11d75a4a52deafce4c9cb9c0ac7dc37c0e6f4a"
+      "blob": "18779aa7133e6d1e79ce2a60608a6dc4ab916bc2"
     },
     {
       "path": "lib/write-scope-guard.js",
@@ -806,7 +806,7 @@
     {
       "path": "tests/unit/review-anchor-head.test.js",
       "mode": "100644",
-      "blob": "7e9a043ba4916fe36bbd5114265f4e84332e1b5f"
+      "blob": "1ae7f66abd4d6171528c83c34ec5672db8ec6f88"
     },
     {
       "path": "tests/unit/review-async-executor.test.js",
@@ -836,7 +836,7 @@
     {
       "path": "tests/unit/review-pipeline-stage-state.test.js",
       "mode": "100644",
-      "blob": "8f8325684339663cec6ceed136346410dc97a077"
+      "blob": "aee90dd68228577177009d6bf86056927c45d5ad"
     },
     {
       "path": "tests/unit/review-pipeline-throttle.test.js",
@@ -846,12 +846,12 @@
     {
       "path": "tests/unit/review-retry-budget.test.js",
       "mode": "100644",
-      "blob": "a0036a0ef4ed2895edafebe1621ec5819704794d"
+      "blob": "4cb9d115e0539b924091d83b3c87500c905d2a47"
     },
     {
       "path": "tests/unit/review-salvage-disclosure.test.js",
       "mode": "100644",
-      "blob": "996ee7435617eb91e5a4cdcd33b6e564755d7051"
+      "blob": "19d57cb6dba61b889dff0cf5f298064047bf0d0c"
     },
     {
       "path": "tests/unit/review-sandbox-file-input.test.js",
@@ -941,7 +941,7 @@
     {
       "path": "tests/unit/verify-tree-l2.test.js",
       "mode": "100644",
-      "blob": "ffd6d65bffbddc2d9b9a5ab15e100c0c51180d8a"
+      "blob": "6cba9c9baaf7332f7988f905355838ef27be6c77"
     },
     {
       "path": "tests/unit/workflow.test.js",
@@ -1030,7 +1030,7 @@
     }
   ],
   "cleanup": {
-    "sandbox_dir": ".loopx/tmp/prove-cli-surface-ToEVc1",
+    "sandbox_dir": ".loopx/tmp/prove-cli-surface-BZtEtN",
     "sandbox_dir_kind": "relative_to_caller_repo",
     "sandbox_removed": true,
     "proof_survived_cleanup": true
