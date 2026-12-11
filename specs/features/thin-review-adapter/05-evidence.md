@@ -87,6 +87,29 @@ git status --short
 - 测试替身同步覆盖新 create 调用面：`review-pipeline-throttle`、`authentic-review-pipeline`、
   `delivery-review-merge-lock`（mock `gh api -X POST .../comments` 读取 stdin 正文）。
 
+## Round 3 复审修复（Codex `#issuecomment-7624407707`：1×P1 + 1×P2 + 1×P3）
+
+- **P1-2（宿主委派绕过 3 轮上限）**：`review.js` 在 `--prepare`/`--submit` 分流**之前**执行
+  `assertReviewRoundBudget`，复用 `prReviewRounds`/`reviewMaxRounds` 同一口径：
+  当前精确 head 已有 `loopx-flow:review:<pr>@<head>` marker 时允许同 head 幂等准备/提交；
+  新 head 且历史不同 head 轮次已达 `review.max_rounds` 时 fail-closed（退出码 2），
+  引导 `review <pr> --summary`。回归 3 条（`review-host-delegation-gates.test.js`）：
+  3 个不同 head 时 `--prepare`/`--submit` 均拒批且不拉 diff，同 head 幂等放行。
+- **P2-2（findings 标记发射与 carryover 恢复）**：`submitReview` 在发布前复用
+  `review-governance.buildFindingsMarker` 追加 `<!-- loopx-review-findings: ... -->`
+  （P0–P2 → `findings`，P3 → `p3`），草稿已带合法标记时不重复追加，`loopx-flow:review`
+  仍由 `publishReviewComment` 末尾追加（顺序 findings → review，与 standalone 一致）；
+  `readPriorFindings` 改为优先解析 PR 评论历史 `loopx-review-findings`（最新一轮、排除当前
+  head、仅未闭环 P0–P2），再兼容合并 `review-carryover.json` 并保持 `index` 连续。
+  回归 4 条：发布体双标记与顺序、已有标记不重复、评论恢复 + 文件合并、`--prepare`
+  写出真实 `prior-findings.json`。
+- **P3-2（宿主 fetchDiff 超时与 `--name-only` 复用）**：宿主 `fetchDiff` 显式
+  `timeout: 120000`（与 standalone 一致，消除 30s `GhClient` 偶发 ETIMEDOUT）；
+  `partitionPrDiffEvidence` 新增 `--name-only` 推导通道：同一 PR 的
+  `gh pr diff <pr> --name-only` 直接由已拉取 diff 头部提取文件清单，不再发第二次远端请求
+  （`--patch`/`--stat`/其他 PR/其他 repo 仍保留原命令）。回归 4 条：超时参数、
+  `--name-only` prepare 复用与文件清单、命令归类（含 `--stat`/`--patch` 保持原样）。
+
 ## 规模与边界（如实记录）
 
 - 新增/下沉：`lib/review/` 下 18 个模块（`result-normalizer.js` 517、`host-delegation.js` 782、
