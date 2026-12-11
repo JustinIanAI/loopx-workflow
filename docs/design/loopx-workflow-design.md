@@ -389,7 +389,7 @@ INV2/INV4/INV5 不变量分别挂靠 `REQ-RESPOND-1`/`REQ-EVIDENCE-1`/`REQ-REVIE
 | `unavailable` | `checker`/必填 `input_refs` 不可读 | 立即阻断 |
 | `unverified` | 无回执 | 进入最低必跑层 |
 
-`pre-review-check.js` 是 L0/L1 聚合快退器（`<2s`），只校验 100% 确定性结构化字段：PR Draft/复审轮次、`loopx-meta`/`loopx-impact`/`pr-program` 标记闭合与无重复键、结构化文件表与 `git diff --name-only <base>...<head>` 一致、`Accepted` ADR 的 `adr-accepted` 授权边界，以及双源门禁凭据（同机跨 worktree 精确 HEAD `gate-results` 收据 **OR** 远端精确 HEAD CI `Four Gates` + `Proof Freshness` 全绿）。任一项失败一次性聚合全报并非 0 快退；`--allow-unverified-gates` 仅供显式离线诊断。
+`pre-review-check.js` 是 L0/L1 聚合快退器（`<2s`），只校验 100% 确定性的机器事实：AcceptableTree 三角色（`checker`/`input_refs`/`output_refs`）两两无交集、`docs/adr` 与 `docs/adr/README.md` 双向索引一致（仓库确有该索引时）、`tests/**` 不写真实工作树，以及受影响 L1 节点的双源凭据（运行时节点回执 **OR** 同 HEAD 四门禁收据）与六态新鲜度；`stale`/`failed` 永远阻断，`--allow-unverified-gates` 只豁免缺失/不可用回执。无任何 L1 状态（无 `.loopx/state/acceptable-tree/` 且无 `gate-results` 收据）时 L1 段保持惰性，仅执行 L0。任一项失败一次性聚合全报并非 0 快退。PR 正文标记闭合性、`adr-accepted` 授权边界与远端 CI 状态核验属于 Wave 1B 薄宿主适配器的准入范围。
 
 
 ### 8.3 原生 pr-review 能力消费矩阵（ADR-0017）
