@@ -23,7 +23,7 @@
 
 | 发现 | 修复 | 回归证据 |
 |---|---|---|
-| P1-1 review 入口自锁 | L0 五节点全部实时执行；L1 双源（本地同 HEAD/同源摘要收据 OR 远端 `Four Gates`+`Proof Freshness` 精确 HEAD 双绿）；删除「无 `.loopx/state` 即 inert」；`check` 缓存命中刷新绑定当前 HEAD 的收据 | `pre-review-check.test.js`「L0 未执行即阻断」「无任何状态 → fail-closed」「源 A/源 B」「摘要漂移」「check 刷新」 |
+| P1-1 review 入口自锁 | L0 五节点全部实时执行；L1 双源（本地同 HEAD/同源摘要收据 OR 远端 `Four Gates`+`Proof Freshness` 精确 HEAD 双绿）；删除「无 `.loopx/state` 即 inert」；`check` 缓存命中刷新绑定当前 HEAD 的收据 | `pre-review-check.test.js`「L0 未执行即阻断」「无任何状态 → fail-closed」「源 A/源 B」「摘要漂移」；`check-gate-receipt-refresh.test.js`「缓存命中刷新为绑定当前 HEAD 的新收据」 |
 | P1-2 变更集 fail-open | `collectChangedFiles`/`resolveBaseRef` 失败即抛错，不再硬编码 `main`；默认分支缺失时以 root commit 为最保守基线 | `pre-review-check.test.js`「不存在的 baseRef → 抛错」「空 baseRef 直接拒绝」 |
 | P2-3 checker 身份未入摘要 | `checker.id` + 归一化 `args` 折入 `computeNodeInputDigest` | `acceptable-tree.test.js` 摘要随 args/id 变化 |
 | P2-4 `--syntax-only` 空转 | 真正执行 `node --check` / `bash -n` + tests cwd 卫生 | `lint-runner-syntax-only.test.js`（4 用例） |
@@ -32,6 +32,16 @@
 | P2-7 Proof 未绑定 HEAD | live 校验要求 `bound_head === 当前 HEAD` | `prove-freshness` live 运行 + harness 用例 7 |
 | P2-8/P2-9/P2-10 | 摘要/收据/quick/cli-surface 回归；step-4 真实 hermetic 执行；仅豁免显式 `--output-dir` | `check-cli-surface-receipt.test.js`（3）、`verification-harness.test.js` 用例 18、`verification-harness-isolation.test.js` |
 | P3-12/13/15/17 | 注册 `pre-review` 命令；`REVIEW_HELP` 记录 `--allow-unverified-gates`；HEAD 不可解析判 false；`--summary` 先于 L1 闸门 | `review-model-effort-passthrough.test.js`、`pre-review-check.test.js` |
+
+## Round-2 复审发现项收敛（Codex `#issuecomment-7614308492`）
+
+| 发现 | 修复 | 回归证据（先红后绿） |
+|---|---|---|
+| F1（P1）PR 模板反引号示例被当成第二个 `loopx-meta` | `runPrStructuredCheck` 扫描前先剥离围栏代码块与行内反引号片段（`stripMarkdownCode`），模板第 6 条示例不再误判，顶层真实重复/非法 JSON 仍阻断 | `pre-review-check.test.js`「模板检查表第 6 条的反引号示例 + 顶层真实 loopx-meta → 放行」「围栏代码块内的示例标记不误判」「顶层真正的重复标记仍阻断」「顶层非法 JSON 仍阻断」 |
+| F2（P1）`gh pr checks --json ...,headSha` 字段不存在，`sourceB` 恒 null | 改用 `gh api repos/<owner>/<repo>/commits/<headOid>/check-runs`，仅当该精确 HEAD 上 `Four Gates`（含 Node 25 变体）与 `Proof Freshness` 全部 completed/success 才放行；漂移/红灯/in_progress/缺失/gh 失败一律不放行 | `review-remote-gate-evidence.test.js`（9 用例：双绿、HEAD 漂移、红灯、in_progress、缺失、gh 失败、repo 缺失、空 head、非法 JSON） |
+| F3（P1）`digest=null`、缺 `source_digest`、未知 `status` 仍 `ok` | `digest === null → unavailable`；缺 `source_digest` 或未知枚举 `status → unverified`；默认阻断（`--allow-unverified-gates` 仍只豁免 unverified/unavailable） | `pre-review-check.test.js`「digest === null + 旧 passed 回执 → ok=false」「回执缺少 source_digest → ok=false」「未知 receipt.status → ok=false」 |
+| F4（P2）`sourceA` 只绑本地 HEAD，可为另一 head 的 PR 放行 | `readFourGateReceipt(root, expectedHead)` 与被审目标对齐；`evaluatePreReview` 的 `sourceA` 要求 `gate.head === currentHead` 或 `source === 'source-digest'` | `pre-review-check.test.js`「本地 head 收据不能为另一个远端 head 的 PR 放行」「同源摘要…仍放行」「gate.head 与 currentHead 一致 → 放行」「传入被审目标 head 不同 → sameHead 不放行」 |
+| F5（P3）check 缓存命中刷新无单测 | 新增真实 `cmdCheck` 驱动的回归：预置「旧 HEAD + 同源摘要」收据命中 digest 快速路径，断言写回收据 `head === 当前 HEAD`、`cache_hit: true`、`cached_from`、当前 `acceptable_tree_source_digest` | `check-gate-receipt-refresh.test.js`「缓存命中刷新为绑定当前 HEAD 的新收据（cache_hit/cached_from/源摘要）」 |
 
 
 ## `loopx-flow check` 阻断记录（Gate1 前置，未伪造收据）

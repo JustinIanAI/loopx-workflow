@@ -246,6 +246,16 @@ describe('readFourGateReceipt：聚合收据读取', () => {
     } finally { cleanup(dir); }
   });
 
+  test('传入被审目标 head 与收据 head 不同 → sameHead 不放行（F4）', () => {
+    const dir = tempRepo();
+    try {
+      writeGateReceipt(dir);
+      const r = pre.readFourGateReceipt(dir, 'e'.repeat(40));
+      assert.strictEqual(r.present, true);
+      assert.strictEqual(r.passed, false, '收据 head 必须与被审目标 head 对齐');
+    } finally { cleanup(dir); }
+  });
+
   test('任一硬门禁非 passed → 不构成凭据', () => {
     const dir = tempRepo();
     try {
@@ -408,5 +418,146 @@ describe('runPreReviewCheck：仓库级集成', () => {
       assert.strictEqual(r.ok, false);
       assert.ok(r.violations.some((v) => /变更文件收集失败/.test(v)));
     } finally { cleanup(dir); }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Round 2 回归（Codex #issuecomment-7614308492）
+// ---------------------------------------------------------------------------
+
+describe('runPrStructuredCheck：跳过围栏代码块与行内反引号示例（F1）', () => {
+  function structuredRepo() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-structured-'));
+    fs.mkdirSync(path.join(dir, 'lib/workflows'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'lib/workflows/pr.js'),
+      'const a = "loopx-meta"; const b = "loopx-impact";\n');
+    fs.writeFileSync(path.join(dir, 'lib/review-governance.js'),
+      'function parseTopicMarker() {}\n');
+    return dir;
+  }
+
+  test('模板检查表第 6 条的反引号示例 + 顶层真实 loopx-meta → 放行', () => {
+    const dir = structuredRepo();
+    try {
+      const prBody = [
+        '## 概述',
+        '',
+        '<!-- loopx-meta: {"goal_id": "acceptable-tree-l0-l1-goal"} -->',
+        '',
+        '## 人类审批员 8 项事实核验检查表',
+        '6. [ ] **元数据完整**：上方 `<!-- loopx-meta: ... -->` 已正确填入目标 Goal ID。',
+      ].join('\n');
+      const r = pre.runPrStructuredCheck(dir, { prBody });
+      assert.strictEqual(r.ok, true, r.violations.join('; '));
+    } finally { cleanup(dir); }
+  });
+
+  test('围栏代码块内的示例标记不误判', () => {
+    const dir = structuredRepo();
+    try {
+      const prBody = [
+        '<!-- loopx-meta: {"goal_id": "g"} -->',
+        '```html',
+        '<!-- loopx-meta: ... -->',
+        '```',
+      ].join('\n');
+      const r = pre.runPrStructuredCheck(dir, { prBody });
+      assert.strictEqual(r.ok, true, r.violations.join('; '));
+    } finally { cleanup(dir); }
+  });
+
+  test('顶层真正的重复标记仍阻断', () => {
+    const dir = structuredRepo();
+    try {
+      const prBody = '<!-- loopx-meta: {"goal_id": "g"} -->\n<!-- loopx-meta: {"goal_id": "g2"} -->\n';
+      const r = pre.runPrStructuredCheck(dir, { prBody });
+      assert.strictEqual(r.ok, false);
+      assert.ok(r.violations.some((v) => /重复/.test(v)), r.violations.join('; '));
+    } finally { cleanup(dir); }
+  });
+
+  test('顶层非法 JSON 仍阻断', () => {
+    const dir = structuredRepo();
+    try {
+      const prBody = '<!-- loopx-meta: {not json} -->\n';
+      const r = pre.runPrStructuredCheck(dir, { prBody });
+      assert.strictEqual(r.ok, false);
+      assert.ok(r.violations.some((v) => /合法 JSON/.test(v)), r.violations.join('; '));
+    } finally { cleanup(dir); }
+  });
+});
+
+describe('evaluatePreReview：不可读/缺失/未知回执一律阻断（F3）', () => {
+  const base = {
+    root: '/tmp/does-not-matter',
+    changedFiles: [AFFECTED_FILE],
+    gate: { present: false, passed: false, head: '' },
+    currentHead: 'h-current',
+    l0: l0Ok(),
+  };
+
+  test('digest === null（必填输入不可读）+ 旧 passed 回执 → ok=false', () => {
+    const r = pre.evaluatePreReview({
+      ...base,
+      readDigest: () => null,
+      receipts: currentReceipts(),
+    });
+    assert.strictEqual(r.ok, false);
+    assert.ok(r.violations.some((v) => /unavailable/.test(v)), r.violations.join('; '));
+  });
+
+  test('回执缺少 source_digest → ok=false', () => {
+    const r = pre.evaluatePreReview({
+      ...base,
+      readDigest: READ_DIGEST,
+      receipts: currentReceipts({ 'acceptable-tree-core': { status: 'passed' } }),
+    });
+    assert.strictEqual(r.ok, false);
+  });
+
+  test('未知 receipt.status → ok=false', () => {
+    const r = pre.evaluatePreReview({
+      ...base,
+      readDigest: READ_DIGEST,
+      receipts: currentReceipts({ 'acceptable-tree-core': { source_digest: LIVE_DIGEST, status: 'mystery' } }),
+    });
+    assert.strictEqual(r.ok, false);
+  });
+});
+
+describe('evaluatePreReview：sourceA 与被审目标 currentHead 绑定（F4）', () => {
+  const base = {
+    root: '/tmp/does-not-matter',
+    changedFiles: [AFFECTED_FILE],
+    receipts: {},
+    readDigest: READ_DIGEST,
+    l0: l0Ok(),
+  };
+
+  test('本地 head 收据不能为另一个远端 head 的 PR 放行', () => {
+    const r = pre.evaluatePreReview({
+      ...base,
+      currentHead: 'remote-pr-head-B',
+      gate: { present: true, passed: true, head: 'local-head-A', source: 'head' },
+    });
+    assert.strictEqual(r.ok, false);
+  });
+
+  test('同源摘要收据不受 head 漂移影响（digest 快速路径仍放行）', () => {
+    const r = pre.evaluatePreReview({
+      ...base,
+      currentHead: 'remote-pr-head-B',
+      gate: { present: true, passed: true, head: 'local-head-A', source: 'source-digest' },
+    });
+    assert.strictEqual(r.ok, true, r.violations.join('; '));
+  });
+
+  test('gate.head 与 currentHead 一致 → 放行', () => {
+    const r = pre.evaluatePreReview({
+      ...base,
+      currentHead: 'same-head',
+      gate: { present: true, passed: true, head: 'same-head', source: 'head' },
+    });
+    assert.strictEqual(r.ok, true, r.violations.join('; '));
   });
 });
