@@ -25,12 +25,18 @@ test('10. Ad-hoc in-repo --output-dir re-run is idempotent (untracked Proof neve
   }
 
   const scratchRoot = makeScratch('vh-prove-adhoc-');
+  // P2-10: an untracked proof anywhere other than the *declared* output dir is a
+  // real caller-repo mutation and must stay visible to the isolation snapshot.
+  // That makes concurrent tests writing into the shared checkout unsafe, so this
+  // in-repo premise runs against a disposable source copy instead.
+  const sourceRoot = prepareSourceCopy(scratchRoot);
+  const sourceScript = path.join(sourceRoot, 'skills/verification-harness/scripts/prove-cli-surface.js');
   // D7 (TRE-174): the old hard-coded `specs/features/verification-harness/.adhoc-proof-*`
   // location pointed at a capsule directory that no longer exists on `main` (the
   // capsule is archived). Keep the in-repo premise under test (that is the
   // PR #75 risk-4 behavior), but allocate a unique disposable directory with
   // mkdtempSync and always remove it in the `finally` below.
-  const adHocOutDir = fs.mkdtempSync(path.join(PROJECT_ROOT, '.adhoc-proof-'));
+  const adHocOutDir = fs.mkdtempSync(path.join(sourceRoot, '.adhoc-proof-'));
   tempDirs.push(adHocOutDir);
   const env = {
     ...process.env,
@@ -39,8 +45,8 @@ test('10. Ad-hoc in-repo --output-dir re-run is idempotent (untracked Proof neve
   };
   try {
     for (const run of [1, 2]) {
-      const res = spawnSync(process.execPath, [PROVE_SCRIPT, '--output-dir', adHocOutDir], {
-        cwd: PROJECT_ROOT,
+      const res = spawnSync(process.execPath, [sourceScript, '--output-dir', adHocOutDir], {
+        cwd: sourceRoot,
         encoding: 'utf8',
         timeout: 60000,
         env,
