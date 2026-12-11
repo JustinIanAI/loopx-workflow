@@ -852,7 +852,7 @@ exit 0
     assert.doesNotMatch(stage1Prompt, /const token = "placeholder"/);
     const resultJson = JSON.parse(fs.readFileSync(path.join(runPath, 'result.json'), 'utf8'));
     assert.strictEqual(resultJson.evidence.e1.status, 'verified');
-    fs.rmSync(path.join(PROJECT_ROOT, '.loopx', 'cache', 'reviews', `7@${HEAD}.json`), { force: true });
+    fs.rmSync(path.join(PROJECT_ROOT, '.loopx', 'cache', 'reviews', `7@${HEAD}.json`), { force: true }); // loopx-allow: legacy-real-root-cleanup
   });
 
   // ADR-0013 增补决策 2：阶段 2 的任何失败都必须 fail-closed。

@@ -130,9 +130,21 @@ function getHermeticTemplate() {
     execFileSync('git', ['-C', root, 'config', 'user.name', 'hermetic'], { stdio: 'ignore' });
 
     // Keep local uncommitted production changes visible without touching the real tree.
-    const diff = execFileSync('git', ['-C', REAL_PROJECT_ROOT, 'diff', '--binary', 'HEAD'], { encoding: 'utf8' });
-    if (diff.trim()) {
-      execFileSync('git', ['-C', root, 'apply', '--binary', '-'], { input: diff, stdio: ['pipe', 'ignore', 'pipe'] });
+    // ADR-0034: write the diff to a temp patch file and pass the PATH to `git apply`
+    // instead of piping it through stdin. A >256KB binary+text diff over a synchronous
+    // stdin pipe can deadlock (observed 601s) because the child fills its stdout pipe
+    // while the parent is still writing stdin. A file argument has no such coupling.
+    const patchPath = path.join(root, '.git', `hermetic-wt-${process.pid}.patch`);
+    try {
+      const diffBuf = execFileSync('git', ['-C', REAL_PROJECT_ROOT, 'diff', '--binary', 'HEAD'], {
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      if (diffBuf.length > 0) {
+        fs.writeFileSync(patchPath, diffBuf);
+        execFileSync('git', ['-C', root, 'apply', '--binary', patchPath], { stdio: ['ignore', 'ignore', 'pipe'] });
+      }
+    } finally {
+      try { fs.rmSync(patchPath, { force: true }); } catch (_) {}
     }
     copyUntrackedProductionFiles(root);
 

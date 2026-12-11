@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { execFile, execFileSync } = require('node:child_process');
+const { checkAdrIndex, checkTestsCwdHygiene, runSyntaxAndHygiene } = require('../lib/infra/acceptance-rules');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -79,7 +80,7 @@ async function main() {
     errors += badShell.length;
     for (const b of badShell) process.stdout.write(`      [!] 语法错误在: ${b.rel}\n`);
   } else {
-    process.stdout.write(`    [1/7] Shell 语法 PASS (${shellFiles.length} 个脚本)\n`);
+    process.stdout.write(`    [1/9] Shell 语法 PASS (${shellFiles.length} 个脚本)\n`);
   }
 
   // 2. JS AST syntax (in-process vm.Script for .js; node --check only for .mjs)
@@ -108,7 +109,7 @@ async function main() {
     }
   }
   if (jsErrors > 0) errors += jsErrors;
-  else process.stdout.write(`    [2/7] JS AST 语法 PASS (${jsFiles.length} 个文件)\n`);
+  else process.stdout.write(`    [2/9] JS AST 语法 PASS (${jsFiles.length} 个文件)\n`);
 
   // 3. Executable bits
   const execTargets = ['bin/loopx-flow', 'scripts/preflight-check.sh', 'scripts/fast-fix-push.sh', 'scripts/verify.sh'];
@@ -123,7 +124,7 @@ async function main() {
     }
   }
   if (permErrors > 0) errors += permErrors;
-  else process.stdout.write('    [3/7] 可执行入口权限 PASS\n');
+  else process.stdout.write('    [3/9] 可执行入口权限 PASS\n');
 
   // 4. Temp artifact & cross-platform static hygiene (bin, lib, scripts, skills)
   /** @type {string[]} */
@@ -168,7 +169,7 @@ async function main() {
     errors += 1;
     process.stdout.write(hygieneViolations.map((v) => `      [!] ${v}`).join('\n') + '\n');
   } else {
-    process.stdout.write('    [4/7] 临时工件与跨平台静态卫生守卫 PASS\n');
+    process.stdout.write('    [4/9] 临时工件与跨平台静态卫生守卫 PASS\n');
   }
 
   // 5. Git tracked boundary & secret leak guard
@@ -205,7 +206,7 @@ async function main() {
     errors += 1;
     process.stdout.write(boundaryIssues.map((v) => `      [!] ${v}`).join('\n') + '\n');
   } else {
-    process.stdout.write('    [5/7] Git 跟踪面边界与敏感凭据防泄露 PASS\n');
+    process.stdout.write('    [5/9] Git 跟踪面边界与敏感凭据防泄露 PASS\n');
   }
 
   // 6 & 7. Run agent-context-audit.mjs --check and arch-guard.js in parallel (when present)
@@ -223,13 +224,31 @@ async function main() {
     errors += 1;
     process.stdout.write(auditRes.stderr || auditRes.stdout);
   } else {
-    process.stdout.write('    [6/7] Agent 指令、技能与命令面零漂移 PASS\n');
+    process.stdout.write('    [6/9] Agent 指令、技能与命令面零漂移 PASS\n');
   }
   if (archRes.status !== 0) {
     errors += 1;
     process.stdout.write(archRes.stderr || archRes.stdout);
   } else {
-    process.stdout.write('    [7/7] 分层架构边界（zero-I/O & 单向依赖） PASS\n');
+    process.stdout.write('    [7/9] 分层架构边界（zero-I/O & 单向依赖） PASS\n');
+  }
+
+  // 8. ADR files ↔ docs/adr/README.md bidirectional index (ADR-0034 D1)
+  const adr = checkAdrIndex(ROOT);
+  if (!adr.ok) {
+    errors += 1;
+    process.stdout.write(adr.violations.map((v) => `      [!] ${v}`).join('\n') + '\n');
+  } else {
+    process.stdout.write('    [8/9] ADR 索引双向一致 PASS\n');
+  }
+
+  // 9. tests/** cwd hygiene: never mutate the real checkout (ADR-0034 D1)
+  const cwdHygiene = checkTestsCwdHygiene(ROOT);
+  if (!cwdHygiene.ok) {
+    errors += 1;
+    process.stdout.write(cwdHygiene.violations.map((v) => `      [!] ${v}`).join('\n') + '\n');
+  } else {
+    process.stdout.write('    [9/9] tests cwd 隔离卫生 PASS\n');
   }
 
   if (errors > 0) {
@@ -239,7 +258,38 @@ async function main() {
   process.stdout.write(`[✓] Lint verification passed (${Date.now() - t0} ms)\n`);
 }
 
-main().catch((err) => {
-  process.stderr.write(`${err && err.stack ? err.stack : err}\n`);
-  process.exit(1);
-});
+/** @param {'adr-index-only'|'syntax-only'} mode */
+function runSingleRule(mode) {
+  if (mode === 'adr-index-only') {
+    const adr = checkAdrIndex(ROOT);
+    if (!adr.ok) {
+      process.stdout.write(adr.violations.map((v) => `      [!] ${v}`).join('\n') + '\n');
+      process.exit(1);
+    }
+    process.stdout.write('[✓] ADR 索引双向一致\n');
+    process.exit(0);
+  }
+  // syntax-only: real JS/Shell syntax (`node --check` / `bash -n`) plus the
+  // tests/** cwd-isolation hygiene rule.
+  const syntax = runSyntaxAndHygiene(ROOT);
+  if (!syntax.ok) {
+    process.stdout.write(syntax.violations.map((v) => `      [!] ${v}`).join('\n') + '\n');
+    process.exit(1);
+  }
+  process.stdout.write('[✓] JS/Shell 语法与 tests 隔离卫生 PASS\n');
+  process.exit(0);
+}
+
+const CLI_MODE = process.argv.slice(2).find((a) => a === '--adr-index-only' || a === '--syntax-only');
+if (require.main === module) {
+  if (CLI_MODE) {
+    runSingleRule(CLI_MODE === '--adr-index-only' ? 'adr-index-only' : 'syntax-only');
+  } else {
+    main().catch((err) => {
+      process.stderr.write(`${err && err.stack ? err.stack : err}\n`);
+      process.exit(1);
+    });
+  }
+}
+
+module.exports = { checkAdrIndex, checkTestsCwdHygiene, runSyntaxAndHygiene };

@@ -71,6 +71,7 @@
  * sweep on `main`.
  */
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -88,17 +89,20 @@ const {
 } = require('../lib/workflows/prove-surface');
 
 const HELP_TEXT = [
-  'Usage: node scripts/prove-freshness.js [--feature <name>] [-h|--help]',
+  'Usage: node scripts/prove-freshness.js [--feature <name>] [--verify-live --output-dir <dir>] [-h|--help]',
   '',
-  'Reads the Proof committed in HEAD of <name> (default verification-harness) and the',
-  '04-contract.md committed in HEAD, rebuilds the scope tree recorded in its',
-  '`scope_manifest`, recomputes the source-scope fingerprint of that tree and of the',
-  'current HEAD tree, and compares them. The working tree is never used as evidence.',
+  'Legacy mode reads the Proof committed in HEAD of <name> (default verification-harness)',
+  'and compares its scope_manifest projection with the current HEAD tree.',
+  '',
+  'ADR-0034: machine-generated Proofs are no longer committed. `--verify-live` runs the',
+  'cli-surface oracle against the current HEAD into a runtime/CI temp directory, validates',
+  'that every leaf verdict is certifiable and overall_status=passed, and asserts that no',
+  'cli-surface-proof artifact is tracked by Git.',
   '',
   'Exit codes:',
-  '  0  fresh          the committed Proof still describes HEAD and the working tree is clean',
-  '  1  stale/dirty    the source scope drifted, or source/Proof/contract files have uncommitted edits; commit and regenerate/commit the Proof',
-  '  2  indeterminate  missing/malformed committed Proof binding, or a leaf verdict that is not certifiable (failed/unavailable/partial, ungrounded not_applicable, missing steps[]/overall_status) — fail-closed',
+  '  0  fresh / live-verified',
+  '  1  stale/dirty    the source scope drifted, or uncommitted edits exist',
+  '  2  indeterminate  missing/malformed committed Proof, non-certifiable leaf verdict, or a tracked Proof artifact',
 ].join('\n');
 
 const EXIT_FRESH = 0;
@@ -114,10 +118,20 @@ const DIRTY_PATH_LIMIT = 10;
 function parseArgs(argv) {
   let feature = DEFAULT_FEATURE;
   let help = false;
+  let verifyLive = false;
+  let outputDir = '';
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '-h' || arg === '--help') {
       help = true;
+    } else if (arg === '--verify-live') {
+      verifyLive = true;
+    } else if (arg === '--output-dir' || arg.startsWith('--output-dir=')) {
+      const value = arg === '--output-dir' ? argv[++i] : arg.slice('--output-dir='.length);
+      if (value === undefined || value.trim() === '' || value.startsWith('-')) {
+        throw new Error(`[FAIL-CLOSED] --output-dir requires a directory path (got ${value === undefined ? 'nothing' : JSON.stringify(value)})`);
+      }
+      outputDir = value.trim();
     } else if (arg === '--feature') {
       const value = argv[i + 1];
       if (value === undefined || value.trim() === '' || value.startsWith('-')) {
@@ -138,7 +152,7 @@ function parseArgs(argv) {
   if (!FEATURE_NAME_RE.test(feature)) {
     throw new Error(`[FAIL-CLOSED] --feature must be a single capsule directory name (got ${JSON.stringify(feature)})`);
   }
-  return { feature, help };
+  return { feature, help, verifyLive, outputDir };
 }
 
 function gitText(root, args) {
@@ -502,6 +516,91 @@ function validateProofLeafVerdict(proof) {
   return { ok: true };
 }
 
+/**
+ * Machine-generated Proof artifacts must never be tracked by Git (ADR-0034 D2).
+ * @param {string} root
+ * @returns {{ ok: boolean, tracked: string[] }}
+ */
+function trackedProofArtifacts(root) {
+  const res = gitText(root, ['ls-files', '--', '*cli-surface-proof.json', '*cli-surface-proof.md']);
+  if (res.status !== 0) return { ok: false, tracked: [] };
+  const tracked = res.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+  return { ok: tracked.length === 0, tracked };
+}
+
+/**
+ * ADR-0034 D2 `--verify-live`: run the cli-surface oracle against the current HEAD
+ * into a runtime/CI temp directory, then certify the *emitted* Proof. Nothing is
+ * committed; the artifact lives only for the duration of the gate.
+ *
+ * @param {string} root
+ * @param {string} feature
+ * @param {string} [outputDir]
+ * @returns {number} exit code
+ */
+function verifyLive(root, feature, outputDir) {
+  const pre = trackedProofArtifacts(root);
+  if (!pre.ok) {
+    return fail(
+      `Proof artifacts must not be tracked by Git (ADR-0034 D2): ${pre.tracked.join(', ')}. `
+      + 'Remove them with `git rm --cached` and keep the runtime receipt under .loopx/state/acceptable-tree/.',
+    );
+  }
+  // Runtime/CI scratch lives outside the repository AND outside LOOPX_TMP_DIR
+  // (the Prove sandbox root). $RUNNER_TEMP in CI, ~/.cache locally.
+  const scratchBase = process.env.RUNNER_TEMP || path.join(os.homedir(), '.cache', 'loopx-workflow');
+  const outDir = path.resolve(outputDir || path.join(scratchBase, 'cli-surface-proof'));
+  const script = process.env.LOOPX_PROVE_CLI_SURFACE
+    || path.join(root, 'skills', 'verification-harness', 'scripts', 'prove-cli-surface.js');
+  if (!fs.existsSync(script)) {
+    return fail(`cli-surface oracle not found at ${script}; cannot verify live.`);
+  }
+  const run = spawnSync(process.execPath, [script, '--feature', feature, '--output-dir', outDir], {
+    cwd: root,
+    stdio: 'inherit',
+    timeout: 30 * 60 * 1000,
+    env: { ...process.env, LOOPX_USAGE_PING: '0' },
+  });
+  if (run.error) return fail(`cli-surface oracle failed to spawn: ${run.error.message}`);
+  if (run.status !== 0) {
+    return fail(`cli-surface oracle exited ${run.status === null ? `by signal ${run.signal}` : run.status}; live Proof is not certifiable.`);
+  }
+  const proofPath = path.join(outDir, PROOF_JSON_NAME);
+  let proof;
+  try {
+    proof = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
+  } catch (err) {
+    return fail(`live Proof is not readable JSON at ${proofPath}: ${err.message}`);
+  }
+  const leafVerdict = validateProofLeafVerdict(proof);
+  if (!leafVerdict.ok) return fail(leafVerdict.error);
+  // P2-7: the Proof must certify *this* HEAD. A live Proof for an older commit
+  // (or a hand-written `bound_head`) must never pass the freshness gate.
+  const headRes = gitText(root, ['rev-parse', 'HEAD']);
+  const currentHead = headRes.status === 0 ? headRes.stdout.trim() : '';
+  if (!currentHead) {
+    return fail('cannot resolve the current git HEAD; live Proof freshness is unverifiable.');
+  }
+  const proofHead = String(proof.bound_head || '').trim().toLowerCase();
+  if (proofHead !== currentHead.toLowerCase()) {
+    return fail(
+      `live Proof bound_head=${JSON.stringify(String(proof.bound_head || ''))} does not match current HEAD ${currentHead}.`,
+    );
+  }
+  if (proof.overall_status !== 'passed') {
+    return fail(`live Proof overall_status=${JSON.stringify(proof.overall_status)} (expected "passed").`);
+  }
+  const post = trackedProofArtifacts(root);
+  if (!post.ok) {
+    return fail(`live Prove wrote a tracked artifact: ${post.tracked.join(', ')}.`);
+  }
+  process.stdout.write(
+    `[FRESH-LIVE] live cli-surface Proof passed: feature=${feature} head=${String(proof.bound_head || '').slice(0, 12)} `
+    + `steps=${proof.steps.length} output=${path.relative(root, proofPath).split(path.sep).join('/')}\n`,
+  );
+  return EXIT_FRESH;
+}
+
 function main() {
   let parsed;
   try {
@@ -523,6 +622,10 @@ function main() {
     process.exit(EXIT_INDETERMINATE);
   }
 
+  if (parsed.verifyLive) {
+    process.exit(verifyLive(root, parsed.feature, parsed.outputDir));
+  }
+
   const result = evaluate(root, parsed.feature);
   process.exit(result.exitCode);
 }
@@ -537,6 +640,9 @@ module.exports = {
   contractRelCandidates,
   resolveProofDir,
   evaluate,
+  verifyLive,
+  trackedProofArtifacts,
+  validateProofLeafVerdict,
   EXIT_FRESH,
   EXIT_STALE,
   EXIT_INDETERMINATE,

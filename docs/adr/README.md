@@ -41,14 +41,37 @@ Feature 胶囊的 `01-decisions.md` 只记录该胶囊怎么实现，并链接�
 
 Accepted 之前，不要把对应行为写进契约并开始实现。模板中的状态与日期为填空示例，落笔时替换为实际值。
 
-## 已落库 ADR 索引（节选，按需增量追加）
+## 已落库 ADR 索引（全量，`scripts/lint-runner.js` 机械校验双向一致）
 
 | 编号 | 文件 | 标题 | 状态 |
 |------|------|------|------|
-| 0001 | [0001-product-source-of-truth.md](0001-product-source-of-truth.md) | 产品正文唯一与 Feature 胶囊边界 | Accepted |
+| 0001 | [0001-product-source-of-truth.md](0001-product-source-of-truth.md) | 产品正文与增量决策 | Accepted |
+| 0002 | [0002-merge-compensation.md](0002-merge-compensation.md) | 合入后的补偿与全局退役 | Accepted |
+| 0003 | [0003-approve-doctor-sync.md](0003-approve-doctor-sync.md) | 审批、体检与全局同步的失败边界 | Accepted |
+| 0004 | [0004-check-goal-identity.md](0004-check-goal-identity.md) | check 的 Goal 身份与契约门禁 | Accepted |
+| 0005 | [0005-quality-scan-pr-body.md](0005-quality-scan-pr-body.md) | 质量扫描范围与 PR 正文真实性 | Accepted |
+| 0006 | [0006-document-code-change-governance.md](0006-document-code-change-governance.md) | 文档分级与代码生命周期双轨治理 | Accepted |
+| 0007 | [0007-environment-governance.md](0007-environment-governance.md) | 控制面路由统一、运行时工件隔离与 GitHub API 预算基线 | Accepted |
+| 0008 | [0008-application-orchestration-layer.md](0008-application-orchestration-layer.md) | 应用编排层定位与权威边界 | Accepted |
+| 0009 | [0009-specification-authorization.md](0009-specification-authorization.md) | Gate 1 规格授权 | Accepted |
+| 0010 | [0010-command-contracts-and-execution-protocol.md](0010-command-contracts-and-execution-protocol.md) | 命令体系与场景操作契约 | Accepted |
+| 0011 | [0011-evidence-traceability-and-quality.md](0011-evidence-traceability-and-quality.md) | 证据契约、追溯与质量裁决 | Accepted |
+| 0012 | [0012-delivery-authorization-and-recovery.md](0012-delivery-authorization-and-recovery.md) | 交付授权、决策面与跨系统恢复 | Accepted |
+| 0013 | [0013-align-review-architecture-with-loopx-philosophy.md](0013-align-review-architecture-with-loopx-philosophy.md) | 审查管线回归 LoopX 原生文件契约与两阶段解耦 | Accepted |
+| 0014 | [0014-temp-artifact-path-remediation-and-history-sanitization.md](0014-temp-artifact-path-remediation-and-history-sanitization.md) | 临时工件与路径映射治理及历史凭据净化 | Accepted |
+| 0015 | [0015-todo-managed-execution-and-capability-probe.md](0015-todo-managed-execution-and-capability-probe.md) | 受管 Todo 执行委托与三层能力探针 | Accepted |
 | 0016 | [0016-todo-sync-and-write-scope-boundary.md](0016-todo-sync-and-write-scope-boundary.md) | 独立 todo sync 与双层写范围边界 | Accepted |
 | 0017 | [0017-review-pipeline-reliability.md](0017-review-pipeline-reliability.md) | 审查管线可靠性、复用边界与原生能力消费 | Proposed |
+| 0018 | [0018-gate1-github-signed-authorization.md](0018-gate1-github-signed-authorization.md) | Gate1 授权通道与 GitHub 评论签名（被 ADR-0019 取代） | Superseded by ADR-0019 |
+| 0019 | [0019-gate-signature-via-github.md](0019-gate-signature-via-github.md) | Gate 授权签名面迁移到 GitHub | Accepted |
+| 0023 | [0023-issue-impact-levels-and-fix-delivery.md](0023-issue-impact-levels-and-fix-delivery.md) | Issue 修复的影响分级与交付检查 | Accepted |
+| 0024 | [0024-resolve-runtime-registry-from-loopx.md](0024-resolve-runtime-registry-from-loopx.md) | 本地 registry 缺失时向 LoopX 解析运行时 registry | Proposed |
+| 0025 | [0025-gate1-decisions-checkpoint-not-a-precondition.md](0025-gate1-decisions-checkpoint-not-a-precondition.md) | Gate1 决策落款不再作为 `approve` 的前置 | Proposed |
+| 0026 | [0026-review-governance.md](0026-review-governance.md) | 审查治理：文档静态分流、上轮继承、单在途主题与三轮上限 | Proposed |
+| 0027 | [0027-canonical-project-registry-for-linked-worktrees.md](0027-canonical-project-registry-for-linked-worktrees.md) | linked worktree 绑定 canonical 项目 registry | Proposed |
 | 0028 | [0028-async-review-execution.md](0028-async-review-execution.md) | 审查管线异步执行（后台作业、状态机、完成标记） | Accepted |
 | 0029 | [0029-proof-field-list-additive.md](0029-proof-field-list-additive.md) | Proof 字段清单为增量开放——新增证据字段不触发契约重签 | Accepted |
+| 0030 | [0030-feature-object-model-and-multi-pr-delivery.md](0030-feature-object-model-and-multi-pr-delivery.md) | Feature 对象模型与多 PR 交付生命周期 | Accepted |
 | 0031 | [0031-review-evidence-projection.md](0031-review-evidence-projection.md) | 审查四门禁改为投影同一 head 的收据 | Accepted |
 | 0032 | [0032-empirical-context-governance-and-skill-topology.md](0032-empirical-context-governance-and-skill-topology.md) | 实证上下文治理、机械门禁下沉与原生技能拓扑收敛 | Accepted |
+| 0034 | [0034-acceptable-tree-and-thin-review-adapter.md](0034-acceptable-tree-and-thin-review-adapter.md) | AcceptableTree 分层验证与薄宿主 Review 适配器 | Accepted |

@@ -5,10 +5,13 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawnSync, execFileSync } = require('node:child_process');
 const { createFakeBin } = require('./helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
+// P2 Round 3: `review` requires the local HEAD to equal the PR `headRefOid`,
+// so this mock reports the real repo HEAD.
+const PROJECT_HEAD = execFileSync('git', ['-C', PROJECT_ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 const SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-review.js');
 const FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const {
@@ -219,12 +222,26 @@ test('loopx-flow review help, fail-closed, and flag forwarding', () => {
   const binDir = path.join(dir, 'bin');
   fs.mkdirSync(binDir, { recursive: true });
   const capture = path.join(dir, 'node-args');
-  createFakeBin(binDir, 'gh', 'case "$*" in *repo*view*) echo owner/repo ;; *pr*view*) echo false ;; esac\nexit 0');
+  createFakeBin(binDir, 'gh', `case "$*" in
+  *"repo view"*) echo "owner/repo" ;;
+  *"pr view"*)
+    if [[ "$*" == *"state,mergedAt"* ]]; then echo "OPEN%%%${PROJECT_HEAD}%feature/x%main" ;
+    elif [[ "$*" == *"reviews,author"* ]]; then echo '["author","","false",[]]' ;
+    elif [[ "$*" == *"headRefOid"* ]]; then echo "${PROJECT_HEAD}" ;
+    elif [[ "$*" == *"headRefName"* ]]; then echo "feature/x" ;
+    elif [[ "$*" == *"isDraft"* ]]; then echo "false" ;
+    else echo "" ;
+    fi ;;
+  *) echo "" ;;
+esac
+exit 0`);
   const { HELP_PRELUDE } = require('./helpers/capability-stub');
   createFakeBin(binDir, 'loopx', `${HELP_PRELUDE}\nexit 0`);
   const nodeMock = createFakeBin(dir, 'node-capture', `printf '%s\\n' "$*" >> ${JSON.stringify(capture)}\nexit 0`);
   const forwarded = spawnSync(process.execPath, [
     FLOW, 'review', '12', '--model=agy-cli/gemini-3.8-flash', '--reasoning-effort=high', '--agent-bin=claude',
+    // L1 admission is fail-closed now; this test only exercises flag forwarding.
+    '--allow-unverified-gates',
   ], { encoding: 'utf8', env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, LOOPX_TMP_DIR: dir, REVIEW_MODEL: 'env-model', LOOPX_FLOW_NODE_BIN: nodeMock } });
   try {
     assert.strictEqual(forwarded.status, 0, forwarded.stderr || forwarded.stdout);

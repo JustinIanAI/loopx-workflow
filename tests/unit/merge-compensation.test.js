@@ -55,8 +55,8 @@ exit 0
 }
 
 function cleanup(feature) {
-  fs.rmSync(path.join(PROJECT_ROOT, 'specs/features', feature), { recursive: true, force: true });
-  fs.rmSync(path.join(PROJECT_ROOT, 'specs/archive', feature), { recursive: true, force: true });
+  fs.rmSync(path.join(PROJECT_ROOT, 'specs/features', feature), { recursive: true, force: true }); // loopx-allow: legacy-real-root-cleanup
+  fs.rmSync(path.join(PROJECT_ROOT, 'specs/archive', feature), { recursive: true, force: true }); // loopx-allow: legacy-real-root-cleanup
   fs.rmSync(MOCK_BIN, { recursive: true, force: true });
 }
 

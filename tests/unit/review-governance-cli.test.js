@@ -58,13 +58,16 @@ test('第 4 轮 review 直接拒绝并提示 --summary', () => {
     '<!-- loopx-flow:review:12@ccccccc -->',
   ]);
   fs.writeFileSync(path.join(dir, 'comments.json'), comments);
+  // P2 Round 3: PR headRefOid must equal the local HEAD for `review` to reach
+  // the round-limit check instead of failing the HEAD-binding guard.
+  const head = git(['rev-parse', 'HEAD']);
   writeGh(dir, `
 if [[ "$1" == "--version" ]]; then echo "gh version 2.0.0"; exit 0; fi
 if [[ "$1" == "repo" ]]; then echo owner/repo; exit 0; fi
 if [[ "$1" == "pr" && "$2" == "view" ]]; then
   case "$*" in
     *"--json isDraft"*) echo false ;;
-    *"--json headRefOid"*) echo ccccccc ;;
+    *"--json headRefOid"*) echo ${head} ;;
     *"--json comments"*) cat "${path.join(dir, 'comments.json')}" ;;
   esac
   exit 0
@@ -83,13 +86,16 @@ test('--docs 用于含代码的 PR 时非 0', () => {
   fs.writeFileSync(path.join(dir, 'bin/code.js'), 'x\n');
   git(['add', '-A']);
   git(['commit', '-qm', 'code']);
+  // P2 Round 3: keep the mock PR head equal to the local HEAD so `review`
+  // reaches the `--docs` applicability check (not the HEAD-binding guard).
+  const head = git(['rev-parse', 'HEAD']);
   writeGh(dir, `
 if [[ "$1" == "--version" ]]; then echo "gh version 2.0.0"; exit 0; fi
 if [[ "$1" == "repo" ]]; then echo owner/repo; exit 0; fi
 if [[ "$1" == "pr" && "$2" == "view" ]]; then
   case "$*" in
     *"--json isDraft"*) echo false ;;
-    *"--json headRefOid"*) echo aaaaaaa ;;
+    *"--json headRefOid"*) echo ${head} ;;
     *"--json files"*) echo "bin/code.js" ;;
   esac
   exit 0

@@ -40,28 +40,32 @@ test('14. H1: Contract-Status change stales the Proof (red) and a same-round re-
     return JSON.parse(fs.readFileSync(proofPath, 'utf8'));
   };
 
-  // Baseline: pre-approval contract, Proof bound to it, committed.
+  // ADR-0034 D2: the Proof is a runtime artifact, never committed. The red/green
+  // contract-revision binding is still exercised on the emitted Proof itself.
   setStatus('DRAFT (Pending Approval)');
   commitAll(sourceRoot, 'docs(verification-harness): pre-approval contract');
   const beforeApproval = prove('pre-approval');
   assert.strictEqual(beforeApproval.contract_revision, sha(contractPath), 'Proof must bind the pre-approval contract');
-  commitAll(sourceRoot, 'chore(verification-harness): commit pre-approval Proof');
 
   // Gate 1 approval rewrites the contract line in place (same as `approve contract`).
   setStatus('FROZEN & APPROVED');
   commitAll(sourceRoot, 'docs(verification-harness): Gate 1 freeze (approve contract)');
-  const committed = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
   assert.notStrictEqual(
-    committed.contract_revision,
+    beforeApproval.contract_revision,
     sha(contractPath),
-    'after approve contract the committed Proof must be stale (this is the H1 red state)'
+    'the pre-approval Proof must be stale after approve contract (this is the H1 red state)'
   );
 
-  // Same-round re-prove + commit of the new Proof turns the guard green again.
+  // Same-round re-prove turns the binding green again.
   const afterReProve = prove('post-approval');
   assert.strictEqual(afterReProve.contract_revision, sha(contractPath), 're-proved Proof must bind the approved contract');
   assert.strictEqual(afterReProve.scope_fingerprint, independentScopeFingerprint(sourceRoot), 're-proved fingerprint must match the independent Oracle');
-  commitAll(sourceRoot, 'chore(verification-harness): re-prove after Gate 1 approval');
-  const finalProof = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
-  assert.strictEqual(finalProof.contract_revision, sha(contractPath), 'committed re-proved Proof must be fresh at the new head');
+
+  // The Proof remains a runtime artifact: never tracked by Git.
+  const tracked = spawnSync('git', ['-C', sourceRoot, 'ls-files', '--', '*cli-surface-proof.json', '*cli-surface-proof.md'], { encoding: 'utf8' });
+  assert.deepStrictEqual(
+    tracked.stdout.split('\n').map((s) => s.trim()).filter(Boolean),
+    [],
+    'the emitted Proof must stay untracked (ADR-0034 D2)'
+  );
 });

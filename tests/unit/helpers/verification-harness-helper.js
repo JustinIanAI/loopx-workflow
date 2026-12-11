@@ -20,10 +20,15 @@ const PROOF_ARTIFACTS_DIRS = CAPSULE_RELS.map((rel) => `${rel}/proofs`);
 function firstExistingRel(root, rels) {
   return rels.find((rel) => fs.existsSync(path.join(root, rel))) || rels[0];
 }
+// ADR-0034 retires the committed proofs/ directory, so resolve the capsule by
+// its contract rather than by the presence of a Proof artifact.
 function capsuleDirFor(root) {
-  return path.join(root, path.dirname(firstExistingRel(root, PROOF_ARTIFACTS_DIRS)));
+  const rel = CAPSULE_RELS.find((candidate) => fs.existsSync(path.join(root, candidate, '04-contract.md')))
+    || CAPSULE_RELS.find((candidate) => fs.existsSync(path.join(root, candidate)))
+    || CAPSULE_RELS[0];
+  return path.join(root, rel);
 }
-const PROOF_ARTIFACTS_DIR = firstExistingRel(PROJECT_ROOT, PROOF_ARTIFACTS_DIRS);
+const PROOF_ARTIFACTS_DIR = `${path.relative(PROJECT_ROOT, capsuleDirFor(PROJECT_ROOT)).split(path.sep).join('/')}/proofs`;
 
 const tempDirs = [];
 function cleanupTempDirs() {
