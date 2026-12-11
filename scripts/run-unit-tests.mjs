@@ -2,7 +2,7 @@
 // Discover tests/unit/**/*.test.js in stable UTF-8 order and run them with
 // node --test. A directory argument, when present and not a flag, overrides
 // the scan root; every remaining argument is passed through to node --test.
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +11,15 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const hermetic = require('../tests/unit/helpers/hermetic-repo.js');
+const { testsForChangedFiles, ACCEPTABLE_TREE_NODES } = require('../lib/domain/acceptable-tree.js');
+
+export const TIERS = Object.freeze(['quick', 'premerge', 'full']);
+// ADR-0034 D1: per-runner and global parallel budgets. A single runner may use
+// at most 6 workers (2 for the heavy verification-harness bucket); the machine
+// as a whole admits at most 10 concurrent runners via `.loopx/tmp/test-slots/`.
+export const MAX_RUNNER_JOBS = 6;
+export const MAX_HARNESS_JOBS = 2;
+export const MAX_GLOBAL_SLOTS = 10;
 
 export function defaultUnitRoot() {
   return fileURLToPath(new URL('../tests/unit/', import.meta.url));
@@ -60,7 +69,18 @@ export function parseRunnerArgs(argv, fallbackRoot = defaultUnitRoot()) {
   const explicitFiles = [];
   let rootDir = fallbackRoot;
   let rootSet = false;
-  for (const arg of argv) {
+  let tier = '';
+  let fromGitDiff = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--tier' || arg.startsWith('--tier=')) {
+      tier = arg === '--tier' ? String(argv[++i] || '') : arg.slice('--tier='.length);
+      if (!TIERS.includes(tier)) {
+        throw new Error(`run-unit-tests: --tier must be one of ${TIERS.join('|')} (got "${tier}")`);
+      }
+      continue;
+    }
+    if (arg === '--from-git-diff') { fromGitDiff = true; continue; }
     if (!arg.startsWith('-')) {
       const candidate = path.resolve(arg);
       if (fs.existsSync(candidate)) {
@@ -78,8 +98,111 @@ export function parseRunnerArgs(argv, fallbackRoot = defaultUnitRoot()) {
     }
     extraArgs.push(arg);
   }
-  return { rootDir, extraArgs, explicitFiles };
+  return { rootDir, extraArgs, explicitFiles, tier, fromGitDiff };
 }
+
+/**
+ * Changed files for `--from-git-diff`: committed diff against the remote default
+ * base plus staged and unstaged worktree edits, deduplicated and repo-relative.
+ *
+ * @param {string} repoRoot
+ * @returns {string[]}
+ */
+export function changedFilesFromGit(repoRoot) {
+  /** @type {string[]} */
+  const out = [];
+  const run = (args) => {
+    try {
+      return execFileSync('git', ['-C', repoRoot, ...args], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+      }).split('\n').map((s) => s.trim()).filter(Boolean);
+    } catch { return []; }
+  };
+  let base = '';
+  try {
+    base = execFileSync('git', ['-C', repoRoot, 'rev-parse', '--verify', '--quiet', 'origin/HEAD'], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch { base = ''; }
+  if (!base) {
+    try {
+      base = execFileSync('git', ['-C', repoRoot, 'rev-parse', '--verify', '--quiet', 'origin/main'], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+    } catch { base = ''; }
+  }
+  if (base) out.push(...run(['diff', '--name-only', `${base}...HEAD`]));
+  out.push(...run(['diff', '--name-only', '--cached']));
+  out.push(...run(['diff', '--name-only']));
+  out.push(...run(['ls-files', '--others', '--exclude-standard']));
+  return [...new Set(out)].sort();
+}
+
+/**
+ * Map a changed-file set to the unit tests owned by the affected AcceptableTree
+ * surfaces, restricted to files that actually exist on disk.
+ *
+ * @param {string[]} changedFiles
+ * @param {string} repoRoot
+ * @returns {{ files: string[], surfaces: string[] }}
+ */
+export function selectTestsForChanges(changedFiles, repoRoot) {
+  const mapped = testsForChangedFiles(changedFiles, ACCEPTABLE_TREE_NODES);
+  const files = mapped.tests
+    .map((rel) => path.join(repoRoot, ...rel.split('/')))
+    .filter((abs) => fs.existsSync(abs));
+  return { files, surfaces: mapped.surfaces };
+}
+
+/**
+ * @param {string} slotsDir
+ * @param {number} [maxGlobal]
+ * @param {number} [timeoutMs]
+ * @returns {string | null} the acquired slot file, or null when proceeding unslotted
+ */
+export function acquireGlobalSlot(slotsDir, maxGlobal = MAX_GLOBAL_SLOTS, timeoutMs = 60000) {
+  try { fs.mkdirSync(slotsDir, { recursive: true }); } catch { return null; }
+  const started = Date.now();
+  const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    reapStaleSlots(slotsDir);
+    let used = 0;
+    try { used = fs.readdirSync(slotsDir).filter((n) => n.endsWith('.slot')).length; } catch { used = 0; }
+    if (used < maxGlobal) {
+      const file = path.join(slotsDir, `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.slot`);
+      try {
+        fs.writeFileSync(file, String(process.pid), { flag: 'wx' });
+        return file;
+      } catch { /* race: retry */ }
+    }
+    if (Date.now() - started > timeoutMs) return null;
+    Atomics.wait(sleepBuf, 0, 0, 100);
+  }
+}
+
+/** @param {string} slotsDir */
+function reapStaleSlots(slotsDir) {
+  let names = [];
+  try { names = fs.readdirSync(slotsDir); } catch { return; }
+  for (const name of names) {
+    if (!name.endsWith('.slot')) continue;
+    const full = path.join(slotsDir, name);
+    const pid = Number(name.split('-')[0]);
+    let alive = true;
+    if (!Number.isInteger(pid) || pid <= 0) alive = false;
+    else {
+      try { process.kill(pid, 0); } catch (err) { alive = Boolean(err && err.code === 'EPERM'); }
+    }
+    if (!alive) { try { fs.rmSync(full, { force: true }); } catch { /* ignore */ } }
+  }
+}
+
+/** @param {string | null} file */
+export function releaseGlobalSlot(file) {
+  if (!file) return;
+  try { fs.rmSync(file, { force: true }); } catch { /* ignore */ }
+}
+
 
 // `node --test` picks its default reporter by Node major version, and the
 // shape differs when stdout is a pipe rather than a TTY (Node 22 emits TAP:
@@ -106,7 +229,11 @@ export function planParallelBatches(files, totalJobs) {
   const harnessFiles = files.filter((f) => path.basename(f).startsWith('verification-harness'));
   const otherFiles = files.filter((f) => !path.basename(f).startsWith('verification-harness'));
   const buckets = harnessFiles.length > 0 && otherFiles.length > 0 && totalJobs >= 4;
-  const harnessJobs = Math.min(harnessFiles.length, Math.max(2, Math.floor(totalJobs / 2)));
+  const harnessJobs = Math.min(
+    harnessFiles.length,
+    Math.max(2, Math.floor(totalJobs / 2)),
+    MAX_HARNESS_JOBS,
+  );
   return { buckets, totalJobs, harnessJobs, harnessFiles, otherFiles, files };
 }
 
@@ -123,8 +250,30 @@ export function loadSerialOnlySet(rootDir) {
 
 export function runUnitTests(rootDir, extraArgs = [], options = {}) {
   const explicitFiles = Array.isArray(options.explicitFiles) ? options.explicitFiles : [];
-  const files = explicitFiles.length > 0 ? explicitFiles : discoverUnitTests(rootDir);
   const stderr = options.stderr || process.stderr;
+  const repoRoot = path.resolve(rootDir, '../..');
+  let files = explicitFiles.length > 0 ? explicitFiles : discoverUnitTests(rootDir);
+
+  // ADR-0034 D1: `--tier quick --from-git-diff` runs only the tests owned by
+  // surfaces whose inputs changed. An empty selection is a legitimate no-op
+  // (nothing this change can break), never a false pass: the exit code stays 0
+  // because the gate that selected it already proved there is no work to do.
+  if (explicitFiles.length === 0 && options.tier === 'quick') {
+    if (!options.fromGitDiff) {
+      stderr.write('run-unit-tests: --tier quick requires --from-git-diff\n');
+      return 2;
+    }
+    const changed = changedFilesFromGit(repoRoot);
+    const selected = selectTestsForChanges(changed, repoRoot);
+    files = selected.files;
+    if (files.length === 0) {
+      stderr.write(
+        `[i] test:quick: ${changed.length} 个变更文件未映射到任何单测（受影响 surface: ${selected.surfaces.join(', ') || 'none'}），跳过执行。\n`,
+      );
+      return 0;
+    }
+  }
+
   if (files.length === 0) {
     stderr.write(
       `run-unit-tests: no *.test.js files found under ${path.resolve(rootDir)} `
@@ -162,7 +311,10 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
       batches.push({ args: ['--test-concurrency=1', ...extraArgs, ...reporterArgs, ...serialFiles] });
     }
     if (parallelFiles.length > 0) {
-      const totalJobs = Number(process.env.LOOPX_TEST_CONCURRENCY) || Math.min(8, Math.max(2, os.cpus().length));
+      const totalJobs = Math.min(
+        MAX_RUNNER_JOBS,
+        Number(process.env.LOOPX_TEST_CONCURRENCY) || Math.min(8, Math.max(2, os.cpus().length)),
+      );
       const plan = planParallelBatches(parallelFiles, totalJobs);
       if (plan.buckets) {
         batches.push({
@@ -180,7 +332,6 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
   }
 
   let finalStatus = 0;
-  const repoRoot = path.resolve(rootDir, '../..');
   const tmpBase = process.env.LOOPX_TMP_DIR || path.join(repoRoot, '.loopx', 'tmp');
   const sharedCapCache = path.join(tmpBase, `loopx-unit-cap-cache-${process.pid}.json`);
   const baseEnv = options.env || process.env;
@@ -188,6 +339,9 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
     ? baseEnv
     : { ...baseEnv, LOOPX_CAPABILITY_CACHE: sharedCapCache, LOOPX_CAPABILITY_CACHE_BY_CONTENT: '1' };
   const bucketRunner = fileURLToPath(new URL('./run-parallel-buckets.mjs', import.meta.url));
+  // ADR-0034 D1: machine-wide admission. Wait up to 60s for one of 10 global
+  // slots; if none frees up we proceed unslotted rather than hang forever.
+  const slot = acquireGlobalSlot(path.join(tmpBase, 'test-slots'));
   try {
     for (const batch of batches) {
       const result = batch.buckets
@@ -217,6 +371,7 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
     }
   } finally {
     try { fs.rmSync(sharedCapCache, { force: true }); } catch (_) {}
+    releaseGlobalSlot(slot);
   }
 
   let guardError = null;
@@ -240,7 +395,7 @@ function isDirectExecution() {
 }
 
 if (isDirectExecution()) {
-  const { rootDir, extraArgs, explicitFiles } = parseRunnerArgs(process.argv.slice(2));
-  const code = runUnitTests(rootDir, extraArgs, { explicitFiles });
+  const { rootDir, extraArgs, explicitFiles, tier, fromGitDiff } = parseRunnerArgs(process.argv.slice(2));
+  const code = runUnitTests(rootDir, extraArgs, { explicitFiles, tier, fromGitDiff });
   process.exit(code);
 }

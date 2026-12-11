@@ -47,7 +47,7 @@ function makeCapsule(feature) {
 }
 
 function cleanupCapsule(feature) {
-  fs.rmSync(path.join(PROJECT_ROOT, 'specs/features', feature), { recursive: true, force: true });
+  fs.rmSync(path.join(PROJECT_ROOT, 'specs/features', feature), { recursive: true, force: true }); // loopx-allow: legacy-real-root-cleanup
   fs.rmSync(MOCK_BIN, { recursive: true, force: true });
 }
 
@@ -83,7 +83,7 @@ exit 0
   } finally {
     try { execSync(`git checkout ${originalBranch}`, { cwd: PROJECT_ROOT, stdio: 'ignore' }); } catch (_) {}
     try { execSync(`git branch -D feature/${feature}`, { cwd: PROJECT_ROOT, stdio: 'ignore' }); } catch (_) {}
-    fs.rmSync(path.join(PROJECT_ROOT, '.loopx/goals', `${feature}-goal`), { recursive: true, force: true });
+    fs.rmSync(path.join(PROJECT_ROOT, '.loopx/goals', `${feature}-goal`), { recursive: true, force: true }); // loopx-allow: legacy-real-root-cleanup
     cleanupCapsule(feature);
   }
 });

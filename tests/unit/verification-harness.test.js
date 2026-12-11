@@ -247,99 +247,56 @@ test('4. Negative fail-closed: missing --output-dir, unknown flags, and sandbox-
   assert.deepStrictEqual(fs.readdirSync(scratchRoot), [], 'Failed argument check must leave zero temp directories');
 });
 
-test('7. Freshness guard: committed Proof is self-consistent with its scope_manifest (independent Oracle) and contract-bound (hard red)', (t) => {
-  const proofPath = path.join(PROJECT_ROOT, PROOF_ARTIFACTS_DIR, 'cli-surface-proof.json');
-  assert.strictEqual(fs.existsSync(proofPath), true, 'Committed Proof JSON must exist');
+test('7. Proof freshness is proven live, never by a committed artifact (ADR-0034 D2)', () => {
+  // A machine-generated Proof in Git could never stay honest across docs-only
+  // commits, so it is retired: the gate regenerates it at run time and certifies
+  // the emitted leaves. This test pins that retirement plus the live oracle.
+  const tracked = spawnSync('git', ['-C', PROJECT_ROOT, 'ls-files', '--', '*cli-surface-proof.json', '*cli-surface-proof.md'], { encoding: 'utf8' });
+  assert.strictEqual(tracked.status, 0, 'git ls-files must succeed');
+  assert.deepStrictEqual(
+    tracked.stdout.split('\n').map((s) => s.trim()).filter(Boolean),
+    [],
+    'cli-surface-proof.* must never be tracked by Git (ADR-0034 D2)',
+  );
 
-  // P5 workspace decoupling: dirty files OUTSIDE the proof dir make this guard
-  // meaningless for local drafts (skip with an explicit hint); dirty files
-  // INSIDE the proof dir mean the committed Proof was tampered with and MUST
-  // still be evaluated — never skipped.
-  const outsideStatus = spawnSync('git', ['-C', PROJECT_ROOT, 'status', '--porcelain', '--untracked-files=all', '--', '.', ...PROOF_ARTIFACTS_DIRS.map((rel) => `:(exclude)${rel}`)], { encoding: 'utf8' });
-  assert.strictEqual(outsideStatus.status, 0, 'git status must succeed');
-  const outsideDirty = outsideStatus.stdout.split('\n').map((l) => l.trimEnd()).filter(Boolean);
-  const proofStatus = spawnSync('git', ['-C', PROJECT_ROOT, 'status', '--porcelain', '--untracked-files=all', '--', PROOF_ARTIFACTS_DIR], { encoding: 'utf8' });
-  const proofDirty = proofStatus.stdout.split('\n').map((l) => l.trimEnd()).filter(Boolean);
-  if (proofDirty.length === 0 && outsideDirty.length > 0) {
-    t.skip(`freshness guard skipped: ${outsideDirty.length} dirty file(s) OUTSIDE the proof dir (local drafts); the guard binds committed source only — run on a clean tree (CI)`);
-    return;
-  }
+  const ignore = fs.readFileSync(path.join(PROJECT_ROOT, '.gitignore'), 'utf8');
+  assert.match(ignore, /^specs\/\*\*\/proofs\/cli-surface-proof\.\*$/m, '.gitignore must guard against re-adding the Proof');
 
-  const committed = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
+  const workflow = fs.readFileSync(path.join(PROJECT_ROOT, '.github/workflows/proof-freshness.yml'), 'utf8');
+  assert.match(workflow, /--verify-live/, 'CI must verify the Proof live');
+  assert.match(workflow, /name: Proof Freshness/, 'the required status context must stay "Proof Freshness"');
+  assert.match(workflow, /loopx==2\.4\.2/, 'CI must pin the LoopX CLI version');
 
-  // D1/D2 (TRE-174) + TRE-185: the recorded side of freshness is the Proof's own
-  // `scope_manifest` — a content-addressed list of every source-scope path. It is
-  // the ONLY authority here: `bound_head`/`bound_tree` are dropped from `main` by
-  // the squash merge that lands the Proof (the Proof file itself is committed one
-  // commit AFTER the tree it fingerprints), so a guard that resolves them reddens
-  // `main` forever. A missing/malformed manifest stays fail-closed.
-  assert.strictEqual(committed.scope_manifest_schema, PROVE_MODULE.SCOPE_MANIFEST_SCHEMA, 'committed Proof must declare the scope_manifest schema');
-  assert.ok(Array.isArray(committed.scope_manifest) && committed.scope_manifest.length > 0, 'committed Proof must record a non-empty scope_manifest; rerun prove-cli-surface and commit the new artifact');
-  let previousPath = null;
-  for (const entry of committed.scope_manifest) {
-    assert.deepStrictEqual(Object.keys(entry).sort(), ['blob', 'mode', 'path'], 'each scope_manifest entry must be exactly { path, mode, blob }');
-    assert.match(entry.mode, /^(100644|100755|120000|160000)$/, `scope_manifest mode must be a git file mode (got ${entry.mode})`);
-    assert.match(entry.blob, /^[0-9a-f]{40,64}$/, `scope_manifest blob must be a full object id (got ${entry.blob})`);
-    assert.ok(!entry.path.startsWith('/') && !entry.path.includes('\\') && !entry.path.split('/').includes('..'), `scope_manifest path must be repository-relative (got ${entry.path})`);
-    assert.ok(previousPath === null || previousPath < entry.path, `scope_manifest must be sorted by path (${previousPath} then ${entry.path})`);
-    previousPath = entry.path;
-  }
+  const freshness = require(FRESHNESS_SCRIPT);
+  const scratch = makeScratch('vh-live-');
+  const writeStub = (overall, steps) => {
+    const stub = path.join(scratch, `stub-prove-${overall}.js`);
+    const outDirExpr = "process.argv[process.argv.indexOf('--output-dir') + 1]";
+    const body = [
+      "'use strict';",
+      "const fs = require('node:fs');",
+      "const path = require('node:path');",
+      `const outDir = ${outDirExpr};`,
+      'fs.mkdirSync(outDir, { recursive: true });',
+      `fs.writeFileSync(path.join(outDir, 'cli-surface-proof.json'), JSON.stringify(${JSON.stringify({ schema_version: 'loopx_verification_harness_proof_v1', bound_head: 'a'.repeat(40), overall_status: overall, steps })}));`,
+    ].join('\n');
+    fs.writeFileSync(stub, `${body}\n`);
+    return stub;
+  };
 
-  // F4 cross-check: whenever the recorded commit still exists locally, the
-  // manifest must describe EXACTLY that commit's scope tree, and the audit-only
-  // `bound_tree` must be that commit's root tree. An internally inconsistent
-  // binding is never accepted. After a squash merge `bound_head` is absent, which
-  // is the whole reason the manifest exists — the manifest alone then carries the
-  // recording side.
-  const boundHead = committed.bound_head;
-  const boundHeadResolvable = typeof boundHead === 'string' && /^[0-9a-f]{40,64}$/.test(boundHead)
-    && spawnSync('git', ['-C', PROJECT_ROOT, 'rev-parse', '--verify', '--quiet', `${boundHead}^{commit}`], { encoding: 'utf8' }).status === 0;
-  if (boundHeadResolvable) {
-    assert.deepStrictEqual(
-      committed.scope_manifest,
-      independentScopeManifest(PROJECT_ROOT, boundHead),
-      'scope_manifest must equal the source scope of its bound_head commit'
-    );
-    assert.strictEqual(
-      committed.bound_tree,
-      git(PROJECT_ROOT, ['rev-parse', `${boundHead}^{tree}`]),
-      'recorded bound_tree must be the root tree of bound_head (audit field; not a freshness authority)'
-    );
-  }
-
-  // Independent Oracle (P4): rebuild the recorded scope tree from the manifest
-  // with the shared production helper, then recompute the content-addressed
-  // scope_fingerprint with raw `git` + `crypto` (empty-tree baseline). This is a
-  // real recomputation of the RECORDED scope, not a field comparison: an edited
-  // `scope_fingerprint` (mutation A), a manifest blob pointing at other content
-  // (mutation C), or a wrong pathspec/baseline in the production definition all
-  // disagree here.
-  const rebuilt = PROVE_MODULE.buildScopeTreeFromManifest(PROJECT_ROOT, committed.scope_manifest);
-  assert.ok(rebuilt.ok, `scope_manifest must rebuild into a scope-only tree: ${rebuilt.error || ''}`);
-  let fingerprint;
+  const previous = process.env.LOOPX_PROVE_CLI_SURFACE;
   try {
-    fingerprint = independentScopeFingerprint(PROJECT_ROOT, rebuilt.tree, rebuilt.env);
+    process.env.LOOPX_PROVE_CLI_SURFACE = writeStub('failed', [{ id: 'fixture', status: 'failed' }]);
+    const red = freshness.verifyLive(PROJECT_ROOT, FEATURE_NAME, path.join(scratch, 'out-red'));
+    assert.strictEqual(red, freshness.EXIT_INDETERMINATE, 'a live Proof with a failed leaf must fail closed');
+
+    process.env.LOOPX_PROVE_CLI_SURFACE = writeStub('passed', [{ id: 'fixture', status: 'passed' }]);
+    const green = freshness.verifyLive(PROJECT_ROOT, FEATURE_NAME, path.join(scratch, 'out-green'));
+    assert.strictEqual(green, freshness.EXIT_FRESH, 'a certifiable live Proof must pass');
   } finally {
-    rebuilt.cleanup();
+    if (previous === undefined) delete process.env.LOOPX_PROVE_CLI_SURFACE;
+    else process.env.LOOPX_PROVE_CLI_SURFACE = previous;
   }
-
-  const contractPath = path.join(capsuleDirFor(PROJECT_ROOT), '04-contract.md');
-  const contractRevision = crypto.createHash('sha256').update(fs.readFileSync(contractPath)).digest('hex');
-
-  assert.strictEqual(
-    committed.scope_fingerprint,
-    fingerprint,
-    'committed Proof scope_fingerprint does not match its own scope_manifest (tampered, or projected from a different tree); rerun prove-cli-surface and commit the new artifact'
-  );
-  // HARD RED (never softened by manifest self-consistency): the Proof must bind
-  // the CURRENT contract bytes. The contract lives in the repository, so this
-  // comparison is deterministic and independent of unrelated source drift. Archive
-  // dual resolution is already applied by capsuleDirFor().
-  assert.strictEqual(
-    committed.contract_revision,
-    contractRevision,
-    'committed Proof contract_revision is stale (independent Oracle mismatch); rerun prove-cli-surface and commit the new artifact'
-  );
 });
 
 test('16. L2: --output-dir --help / =-x / empty all fail closed without creating a directory or a Proof', () => {
@@ -367,15 +324,12 @@ test('17. P2-B: agent-facing inventories have no drift', () => {
 });
 
 test('18. Step 4 covers ADR-0019 headless single_owner gate=1 authorization (no TTY)', () => {
-  const proofPath = path.join(PROJECT_ROOT, PROOF_ARTIFACTS_DIR, 'cli-surface-proof.json');
-  assert.strictEqual(fs.existsSync(proofPath), true, 'Committed Proof JSON must exist');
-  const proof = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
-  const step = (proof.steps || []).find((s) => s.id === 'cli-gate1-approve-and-tamper-detect');
-  assert.ok(step, 'Proof must contain cli-gate1-approve-and-tamper-detect');
-  assert.strictEqual(step.status, 'passed', 'Gate 1 step must be passed');
-  const text = (step.observations || []).join(' ');
-  assert.match(text, /single_owner/u, 'step 4 must record the single_owner comment path');
-  assert.match(text, /accepted_by/u, 'step 4 must record the accepted_by author condition');
-  assert.match(text, /no TTY/u, 'step 4 must record that the pass needs no TTY');
-  assert.match(text, /independent/u, 'step 4 must keep the independent second-principal path');
+  // The Proof is no longer committed, so the coverage contract is asserted at its
+  // source: the cli-surface oracle must still drive the headless single_owner path.
+  const source = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/prove-surface.js'), 'utf8');
+  assert.match(source, /cli-gate1-approve-and-tamper-detect/, 'oracle must keep the Gate 1 step');
+  assert.match(source, /single_owner/, 'step 4 must record the single_owner comment path');
+  assert.match(source, /accepted_by/, 'step 4 must record the accepted_by author condition');
+  assert.match(source, /no TTY/, 'step 4 must record that the pass needs no TTY');
+  assert.match(source, /authorization_mode: 'independent'/, 'step 4 must keep the independent second-principal path');
 });

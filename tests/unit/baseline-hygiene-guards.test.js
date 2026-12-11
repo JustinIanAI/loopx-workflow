@@ -29,6 +29,12 @@ function makeSandbox({ git = true } = {}) {
     const src = path.join(PROJECT_ROOT, 'scripts', helper);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(root, 'scripts', helper));
   }
+  // lint-runner delegates the L0 acceptance rules to lib/infra (ADR-0034 D1).
+  const rulesSrc = path.join(PROJECT_ROOT, 'lib/infra/acceptance-rules.js');
+  if (fs.existsSync(rulesSrc)) {
+    fs.mkdirSync(path.join(root, 'lib/infra'), { recursive: true });
+    fs.copyFileSync(rulesSrc, path.join(root, 'lib/infra/acceptance-rules.js'));
+  }
   if (git) execFileSync('git', ['init', '-q'], { cwd: root });
   return root;
 }

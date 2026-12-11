@@ -57,3 +57,6 @@ orbital/
 # Test artifacts prevention (Issue #21)
 test-results/
 playwright-report/
+
+# ADR-0034：机器生成的 CLI Surface Proof 只允许落运行时/CI 临时目录（REQ-EVIDENCE-FRESH-1）
+specs/**/proofs/cli-surface-proof.*

@@ -1,10 +1,13 @@
 name: Proof Freshness
 
-# SCOPE-WIDE layered freshness gate (ADR-0011 decision 5 / TRE-174).
+# SCOPE-WIDE layered freshness gate (ADR-0011 decision 5 / TRE-174, ADR-0034 D2).
 #
 # `Four Gates` (ci.yml) proves the repository is healthy; this workflow answers a
-# different question: does the committed verification Proof still describe the
-# CURRENT HEAD source tree?
+# different question: does the verification Proof describe the CURRENT HEAD source
+# tree? Since ADR-0034 the Proof is machine-generated at gate time and never
+# committed: this job runs the cold-start cli-surface oracle against HEAD and
+# certifies the Proof it emits into `$RUNNER_TEMP`, then asserts that no
+# `cli-surface-proof.*` artifact is tracked by Git.
 #
 #   - pull_request : the delivery-time gate. It produces a check run named
 #                    "Proof Freshness" on every PR head, which is the physical
@@ -55,8 +58,23 @@ jobs:
           node-version: '22'
           cache: npm
 
+      - name: Setup Python (LoopX CLI)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Install dependencies
         run: npm ci
 
-      - name: Check Proof freshness against HEAD
-        run: npm run prove:freshness
+      # ADR-0034 D2: the Proof is no longer committed. This job runs the cold-start
+      # cli-surface oracle against the current HEAD and certifies the Proof it emits
+      # into a runtime temp directory, so freshness is proven live rather than by a
+      # tracked artifact that a docs-only commit could never keep honest.
+      - name: Install LoopX CLI (pinned)
+        run: |
+          python -m venv "$RUNNER_TEMP/loopx-venv"
+          "$RUNNER_TEMP/loopx-venv/bin/pip" install --quiet --disable-pip-version-check 'loopx==2.4.2'
+          echo "$RUNNER_TEMP/loopx-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Verify live cli-surface Proof against HEAD
+        run: npm run prove:freshness -- --verify-live --output-dir "$RUNNER_TEMP/cli-surface-proof"

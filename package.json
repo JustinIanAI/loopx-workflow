@@ -13,7 +13,10 @@
     "test": "npm run test:unit",
     "test:unit": "node scripts/run-unit-tests.mjs",
     "verify": "./scripts/verify.sh",
-    "prove:freshness": "node scripts/prove-freshness.js"
+    "prove:freshness": "node scripts/prove-freshness.js",
+    "test:quick": "node scripts/run-unit-tests.mjs --tier quick --from-git-diff",
+    "test:premerge": "node scripts/run-unit-tests.mjs --tier premerge",
+    "test:full": "node scripts/run-unit-tests.mjs --tier full"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
