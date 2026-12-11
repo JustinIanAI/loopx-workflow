@@ -49,7 +49,7 @@
 - `skills/verification-harness/scripts/prove-cli-surface.js`
 - `.github/workflows/proof-freshness.yml`
 - `package.json`
-- `tests/unit`
+- `tests/unit/**`
 
 ## Verification Plan
 
