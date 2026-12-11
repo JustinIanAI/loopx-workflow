@@ -183,8 +183,7 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
   const sandbox = hermetic.createHermeticRepo({ prefix: 'loopx-unit-runner-' });
   const sharedCapCache = path.join(sandbox.tmp, `loopx-unit-cap-cache-${process.pid}.json`);
   const baseEnv = {
-    ...sandbox.env,
-    ...options.env,
+    ...(options.env || sandbox.env),
     HOME: sandbox.home,
     LOOPX_RUNTIME_ROOT: sandbox.runtime,
     LOOPX_REGISTRY: sandbox.registry,
