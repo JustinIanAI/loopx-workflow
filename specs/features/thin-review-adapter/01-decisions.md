@@ -1,6 +1,6 @@
 # Decisions: thin-review-adapter
 
-- **Contract-Status**: DRAFT（Gate1 待人工授权）
+- **Status**: DRAFT (Pending Human Approval)
 - **关联 ADR**: `docs/adr/0034-acceptable-tree-and-thin-review-adapter.md`（Accepted，Wave 1A 已入库）
 
 ## 决策 1：`delete-first` 拆分 `authentic-review.js`
