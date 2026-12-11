@@ -11,13 +11,13 @@
 | 类型检查 | `npm run typecheck` | exit 0 |
 | Lint（含 ADR 索引双向、tests cwd 卫生） | `npm run lint` | 9/9 PASS，exit 0 |
 | 构建 | `npm run build` | exit 0 |
-| 全量单测 | `npm run test` | 917 用例（853 + 40 + 24 分片），916 pass / 1 skip，0 fail |
+| 全量单测 | `npm run test` | 939 用例（875 + 40 + 24 分片），938 pass / 1 skip，0 fail |
 | 并发 harness 5 轮 | `node --test --test-concurrency=4 tests/unit/verification-harness*.test.js` | 5/5 轮各 25/25，0 fail / 0 skip |
 | 实时 cli-surface Proof | `node scripts/prove-freshness.js --verify-live` | exit 0，`[FRESH-LIVE] ... steps=5`，`bound_head === 当前 HEAD`，工作区保持干净 |
 | Doctor 冷启动 | `/usr/bin/time -p ./bin/loopx-flow doctor` | `real 11.42s` |
 | Doctor 热命中 | `/usr/bin/time -p ./bin/loopx-flow doctor` | `real 0.78s`（< 1.5s） |
 | 增量单测 | `/usr/bin/time -p npm run test:quick` | `real 9.62s`，136 用例 0 fail |
-| 预审准入 | `tests/unit/pre-review-check.test.js`（29 用例） | L0 五项实时执行、L1 双源、无 inert 后门、fail-closed 基线解析、逐条违规明细全部通过 |
+| 预审准入 | `tests/unit/pre-review-check.test.js`（40 用例） | L0 五项实时执行、L1 双源、无 inert 后门、fail-closed 基线解析、逐条违规明细全部通过 |
 
 ## Round-1 复审发现项收敛（PR #194）
 
@@ -73,7 +73,7 @@
 | AC-6 | `tests/unit/run-unit-tests-*.test.js` + `npm run test:quick` 基准（9.62s） |
 | AC-7 | doctor 冷/热基准（热命中 0.78s < 1.5s） |
 | AC-8 | `tests/unit/acceptable-tree.test.js`（26 用例，含 checker id/args 摘要） |
-| AC-9 | `tests/unit/pre-review-check.test.js`（29 用例：L0 实时、L1 双源、fail-closed、逐条违规明细） |
+| AC-9 | `tests/unit/pre-review-check.test.js`（40 用例：L0 实时、L1 双源、fail-closed、逐条违规明细、F1/F3/F4 Round-2 反例） |
 | AC-10 | `tests/unit/gate-cache.test.js`（5 用例）+ 全量四门禁 exit 0 |
 
 ## Real-vs-Mock
