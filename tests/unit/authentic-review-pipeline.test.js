@@ -809,7 +809,7 @@ describe('P0-A1 gates env isolation', () => {
   });
 
   test('stage2 manifest includes priorEntries with the sandbox and stage2 files', async () => {
-    const src = fs.readFileSync(IMPL_SCRIPT, 'utf8');
+    const src = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/review/pipeline-steps.js'), 'utf8');
     assert.match(
       src,
       /const stage2Manifest = formatArtifactManifest\(\[\.\.\.sandboxEntries, \.\.\.priorEntries, \.\.\.stage2Entries\]\);/,
@@ -892,7 +892,8 @@ ${stage2Script}
   });
 
   test('ghApiWithBackoff PATCH passes separate -X and PATCH tokens (no leading space method)', async () => {
-    const src = fs.readFileSync(IMPL_SCRIPT, 'utf8');
+    // PATCH 现在由 host-delegation 的共享 upsert 底座发出（cache-store 只做退避适配）。
+    const src = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/review/host-delegation.js'), 'utf8');
     assert.strictEqual(src.includes("'-X', 'PATCH'"), true, 'must pass -X and PATCH as separate args');
     assert.strictEqual(src.includes('`-X PATCH`'), false, 'must not embed space in -X PATCH single arg');
   });

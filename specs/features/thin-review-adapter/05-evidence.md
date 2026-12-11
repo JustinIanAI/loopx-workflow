@@ -4,9 +4,10 @@
 
 ## TDD / 单测
 
-- [x] `tests/unit/review-result-normalizer.test.js` — 11 pass
-- [x] `tests/unit/review-host-delegation.test.js` — 10 pass
+- [x] `tests/unit/review-result-normalizer.test.js` — 16 pass（含 P2-5 五条边界）
+- [x] `tests/unit/review-host-delegation.test.js` — 15 pass（含 P2-3 / P2-4 / P2-7 / P3-9）
 - [x] `tests/unit/review-bundled-runner.test.js` — 11 pass
+- [x] `tests/unit/review-thin-adapter-wiring.test.js` — 4 pass（生产入口接线 + `<=600` 行 + 向后兼容）
 - [x] `tests/unit/review-salvage-disclosure.test.js` — 6 pass（移植 #193@ef2316b）
 - [x] `tests/unit/review-pipeline-stage-state.test.js` — 29 pass（owner.lock / 跨进程预算 / 收据）
 - [x] `tests/unit/review-anchor-head.test.js` — 16 pass（收据投影 API 更新为 `{projected, source_file}`）
@@ -46,11 +47,36 @@ git status --short
 
 （结果见交付报告；仅打印模板，不触发 Gate1/Gate2，不自批。）
 
+## Round 1 复审修复（Codex P1/P2/P3）
+
+- **P1-1/P1-2（薄编排器 + 真实调用）**：`authentic-review.js` 542 行；`main()` require 并调用
+  `bundled-runner`（`planBundles`/`runBundledScan`/`microRepairLoop`）、`result-normalizer`
+  （`normalizeResult`/`precheckResult`）、`host-delegation`（`publishReviewComment`）与 `native-check`。
+  集成守卫：`tests/unit/review-thin-adapter-wiring.test.js`。
+- **P2-3**：`--submit` Readback 缺 dep / 空体 / 缺 marker → `ok:false`，不写缓存（回归用例 2 条）。
+- **P2-4**：`--submit` 远端 HEAD 失败/空 → `head_drift` fail-closed，不发布（回归用例 1 条）。
+- **P2-5**：归一化/预检对齐 loopx 2.4.2 五条边界（见 `review-result-normalizer.test.js`）。
+- **P2-6**：ADR-0034 / design / contract / 01-decisions 的端到端 `<2s` 承诺改为
+  “本地确定性装配 `<2s`，端到端通常 5–30s，零 LLM 子进程”。
+- **P2-7**：surface 归类改为**最长前缀**；`review.js` 只用 `L1-Quick` 表面；
+  `lib/review/*` → `review-adapter`（回归用例 1 条）。
+- **P3-8**：`owner.lock.reclaim.lock` 崩溃自愈（死 PID / >10s 宽限）；活进程持有回收权仍严格退回（回归用例 2 条）。
+- **P3-9**：Upsert 检索统一 `gh api --paginate --slurp`（回归用例 1 条）。
+- **P3-10**：`--prepare` + `--dry-run` 组合 fail-closed；packet 错误摘要保留 4000 字符根因。
+- **P3-11**：ADR `isGitTrackedPath` 措辞改为 `git ls-files --error-unmatch`（Git 索引成员资格）；
+  `skills/code-review/SKILL.md` 明确禁止在 Agent 会话内嵌套 `codex`/`claude` 子进程。
+
 ## 规模与边界（如实记录）
 
-- 新增：`lib/review/result-normalizer.js`（462 行）、`lib/review/host-delegation.js`（552 行）、
-  `lib/review/bundled-runner.js`（235 行）。
-- `lib/workflows/authentic-review.js` 目前 **3600 行**：四项可靠性内核已按 `#193@ef2316b`
-  精确移植并保留完整同步/异步兜底路径；**未**达到“~450 行薄编排器”的目标，
-  后续如需继续瘦身，应把阶段执行器与证据装配拆到 `lib/review/*` 并保持现有导出兼容。
+- 新增/下沉：`lib/review/` 下 18 个模块（`result-normalizer.js` 517、`host-delegation.js` 676、
+  `bundled-runner.js` 235、`state-kernel.js` 879、`packet.js` 377、`prompt-builder.js` 379、
+  `receipt-store.js` 342、`model-runner.js` 289、`body-format.js` 283、`pipeline-steps.js` 575、
+  `cache-store.js` 208、`pr-body.js` 111、`job-handle.js` 96、`budget.js` 72、`shell.js` 32、
+  `native-check.js` 17、`cli.js` 72）。
+- `lib/workflows/authentic-review.js` 已从 **3600 行** 收敛为 **542 行** 薄编排器
+  （`<=600` 目标达成）：`main()` 真实 require 并调用 `planBundles` / `runBundledScan` /
+  `normalizeResult` / `precheckResult` / `microRepairLoop` / `hostDelegation.publishReviewComment`；
+  `module.exports` 59 个符号与改造前逐一对齐（由 `review-thin-adapter-wiring.test.js` 锁定）。
+- 零重复实现：发布/读回底座、surface 归类（最长前缀）、原生 check-result 调用均只有一份实现；
+  `bundled-runner` 已复用 `host-delegation.surfaceForFile`。
 - 未修改 LoopX 上游协议；未自批 Gate1/Gate2；未合并；未推送 `origin/main`。

@@ -263,3 +263,52 @@ test('reviewSectionSizes：按可见文本统计字母数字，忽略链接与�
   assert.strictEqual(sizes['动机'], 10);
   assert.strictEqual(sizes['我的整体评价'], 2);
 });
+
+// ---------------------------------------------------------------------------
+// P2-5：loopx 2.4.2 result_check.py 边界对齐（5 条）
+// ---------------------------------------------------------------------------
+test('P2-5 边界 1：detail 只排除 status/verdict，仅含 reason 的 verified 行不得降级', () => {
+  const input = result();
+  input.evidence.change_proportionality = { status: 'verified', reason: 'host reason is legal detail' };
+  const { result: out, repairs } = normalizeResult(input);
+  assert.strictEqual(out.evidence.change_proportionality.status, 'verified');
+  assert.strictEqual(repairs.some((r) => r.path === 'evidence.change_proportionality.status'), false);
+});
+
+test('P2-5 边界 2：必填证据行未 verified → approval_blockers.not_verified（不污染 ok）', () => {
+  const input = result();
+  input.evidence.problem_context = { status: 'unverified' };
+  const pre = precheckResult({ result: input, packet: packet() });
+  assert.strictEqual(pre.ok, true, 'blockers 不影响结构 ok');
+  assert.ok(pre.approval_blockers.some(
+    (b) => b.path === 'evidence.problem_context.status' && b.reason === 'not_verified',
+  ));
+});
+
+test('P2-5 边界 3：重复的中文二级标题 → duplicate_section', () => {
+  const input = result({ review_body: `${body()}\n## 动机\n重复章节\n` });
+  const pre = precheckResult({ result: input, packet: packet() });
+  assert.ok(pre.missing_or_invalid_keys.some(
+    (k) => k.path === 'review_body.动机' && k.reason === 'duplicate_section',
+  ));
+});
+
+test('P2-5 边界 4：Reviewed head 必须等于精确 target head', () => {
+  const input = result({ review_body: body({ head: 'b'.repeat(40) }) });
+  const pre = precheckResult({ result: input, packet: packet() });
+  assert.ok(pre.missing_or_invalid_keys.some(
+    (k) => k.path === 'review_body.reviewed_head' && k.reason === 'mismatched_head' && k.expected === HEAD,
+  ));
+});
+
+test('P2-5 边界 5：标量数组含对象元素时拒绝归一化，绝不产出 "[object Object]"', () => {
+  assert.deepStrictEqual(normalizeTextScalar([{ a: 1 }, 'x']), [{ a: 1 }, 'x']);
+  const input = result();
+  input.evidence.problem_context.non_goals = [{ nested: true }];
+  const { result: out, repairs } = normalizeResult(input);
+  assert.ok(Array.isArray(out.evidence.problem_context.non_goals), '拒绝改写，保持原数组');
+  assert.strictEqual(JSON.stringify(out.evidence.problem_context.non_goals).includes('[object Object]'), false);
+  assert.ok(repairs.some(
+    (r) => r.path === 'evidence.problem_context.non_goals' && r.action === 'rejected_non_string_items',
+  ));
+});

@@ -31,14 +31,14 @@
 
 ### D3 — `loopx-flow review` 回归薄宿主适配器 + 双模执行（Wave 1B 已落地）
 
-引入 `--prepare` / `--submit` 一等宿主委派协议（`lib/review/host-delegation.js`）：`--prepare` 在 `<2s` 内完成预审准入、原生 packet 与只读工作包物化；`--submit` 在 `<3s` 内完成无损归一化、本地预检、原生 `check-result`、HEAD 零漂移、幂等 Upsert 发布与 Readback 二次校验，两者均零 LLM。大 diff 由 `lib/review/bundled-runner.js` 按 AcceptableTree 表面拆 2–4 包并发（`Promise.all`），内置 `REVIEW_IDLE_TIMEOUT_MS=180000` 空闲看门狗与覆盖 `APPROVE` / `REQUEST_CHANGES` 的 `CHECK_RESULT_REJECTED` 低推理档（`low`）单轮微修回环。`lib/review/result-normalizer.js` 承担 `result_check` 无损类型归一化（数组→字符串、空容器清理、`verified` 缺 detail 降级），并在调用原生校验前给出精确的本地预检 key。`authentic-review.js` 收敛为约 450 行编排器，保留为无人值守/同步兜底执行路径。
+引入 `--prepare` / `--submit` 一等宿主委派协议（`lib/review/host-delegation.js`）：两者均**零 LLM 子进程**。本地确定性装配（去噪、diff 索引、工作包物化、归一化、预检）目标 `<2s`；但**端到端**耗时取决于外部依赖，`--prepare` 需拉取 GitHub diff 与 LoopX 原生 packet，`--submit` 还需发布并 Readback，实测通常在 **5–30s** 区间，不承诺端到端 `<2s`。`--submit` 完成无损归一化、本地预检、原生 `check-result`、HEAD 零漂移、幂等 Upsert 发布与 Readback 二次校验。大 diff 由 `lib/review/bundled-runner.js` 按 AcceptableTree 表面拆 2–4 包并发（`Promise.all`），内置 `REVIEW_IDLE_TIMEOUT_MS=180000` 空闲看门狗与覆盖 `APPROVE` / `REQUEST_CHANGES` 的 `CHECK_RESULT_REJECTED` 低推理档（`low`）单轮微修回环。`lib/review/result-normalizer.js` 承担 `result_check` 无损类型归一化（数组→字符串、空容器清理、`verified` 缺 detail 降级），并在调用原生校验前给出精确的本地预检 key。`authentic-review.js` 收敛为 `<=600` 行薄编排器（当前 542 行），保留为无人值守/同步兜底执行路径；状态机/锁/收据/提示词/正文/缓存/模型子进程/分包并发/归一化全部下沉 `lib/review/*`，禁止第二套实现。
 
 ### D4 — 可靠性不变量继承（`#193@ef2316b`）
 
 固化并保留 `#193@ef2316b` 已验证有效的可靠性内核：
 
 - POSIX 单胜者防竞态：`tmp` 文件 + `linkSync` 原子发布 + `owner.lock.reclaim.lock` 独占回收，单一赢家取得阶段目录所有权（不使用 R2 的 `claim_id` 抢占版本）；
-- 双轨防伪造：`isGitTrackedPath` 同时校验“路径在 Git 索引内”与“内容属于允许的受跟踪文件”，防止伪造回执绕过证据核验；
+- 双轨防伪造：`isGitTrackedPath` 用 `git ls-files --error-unmatch` 校验**路径在 Git 索引内（只证明被跟踪，不校验内容语义）**，配合收据格式/HEAD/门禁一致性校验，防止伪造回执绕过证据核验；
 - 跨进程总尝试/总时间上限（`REVIEW_MAX_TOTAL_ATTEMPTS` / `REVIEW_MAX_TOTAL_MS`）与剩余预算裁剪、按阶段完整可核验件 Salvage 及正文披露、跨 worktree 收据发现优先级（本地 scoped 优先）。
 
 ## 否决

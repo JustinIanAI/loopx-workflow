@@ -283,7 +283,7 @@ AGENTS 管线 B 的规程必须在 `REQ-ISSUE-PIPELINE-1` 内执行，不能把 
 
 ## 8. 审查
 
-**薄宿主协议（ADR-0034 D3 / REQ-REVIEW-6，Wave 1B）**：`loopx-flow review <pr> --prepare` 在 `<2s` 内完成确定性预审、原生 packet 获取与只读工作包物化（`.loopx/tmp/review-pr<pr>-<head10>/`，`review_action_kind === null` 时零模型秒退）；当前宿主会话据此直接撰写 `draft-result.json`；`review <pr> --submit <draft.json>` 在 `<3s` 内完成无损归一化（`lib/review/result-normalizer.js`）、本地预检、原生 `check-result`、HEAD 零漂移、按 `<!-- loopx-flow:review:<pr>@<head> -->` 幂等 Upsert 发布、Readback 二次校验并写 `.loopx/cache/reviews/<pr>@<head>.json`。失败保留工作包并返回精确 key；`--dry-run` 只校验不发布；`--prepare`/`--submit` 与 `--async`/`--status`/`--resume`/`--summary` 互斥，且均不启动模型。大 diff 由 `lib/review/bundled-runner.js` 按 AcceptableTree 表面拆 2–4 包并发，`REVIEW_IDLE_TIMEOUT_MS`（默认 180000ms）空闲看门狗兜底，`CHECK_RESULT_REJECTED` 允许最多 1 轮 `low` effort 微修。`authentic-review.js` 仍保留为同步/异步兜底执行器。
+**薄宿主协议（ADR-0034 D3 / REQ-REVIEW-6，Wave 1B）**：`loopx-flow review <pr> --prepare` 完成确定性预审、原生 packet 获取与只读工作包物化（`.loopx/tmp/review-pr<pr>-<head10>/`，`review_action_kind === null` 时零模型秒退）；当前宿主会话据此直接撰写 `draft-result.json`；`review <pr> --submit <draft.json>` 完成无损归一化（`lib/review/result-normalizer.js`）、本地预检、原生 `check-result`、HEAD 零漂移、按 `<!-- loopx-flow:review:<pr>@<head> -->` 幂等 Upsert 发布、Readback 二次校验并写 `.loopx/cache/reviews/<pr>@<head>.json`。两者均零 LLM 子进程；本地确定性装配目标 `<2s`，但端到端包含 GitHub/LoopX packet 拉取与发布，实测通常 5–30s（不承诺端到端 `<2s`）。失败保留工作包并返回精确 key；`--dry-run` 只校验不发布；`--prepare`/`--submit` 与 `--async`/`--status`/`--resume`/`--summary` 互斥，且均不启动模型。大 diff 由 `lib/review/bundled-runner.js` 按 AcceptableTree 表面拆 2–4 包并发，`REVIEW_IDLE_TIMEOUT_MS`（默认 180000ms）空闲看门狗兜底，`CHECK_RESULT_REJECTED` 允许最多 1 轮 `low` effort 微修。`authentic-review.js` 仍保留为同步/异步兜底执行器。
 
 `skills/code-review/scripts/authentic-review.js` 的发布条件：
 

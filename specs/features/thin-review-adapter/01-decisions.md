@@ -8,9 +8,10 @@
 `lib/workflows/authentic-review.js` 从单文件巨石拆为职责单一的 `lib/review/*`：
 
 - `result-normalizer.js`：确定性无损归一化 + 本地预检（零 LLM，`<20ms`）；
-- `host-delegation.js`：`--prepare` / `--submit` 一等宿主委派协议（零 LLM，`<2s`/`<3s`）；
+- `host-delegation.js`：`--prepare` / `--submit` 一等宿主委派协议（零 LLM 子进程；本地确定性装配目标 `<2s`，端到端含 packet 拉取/发布通常 5–30s）；
 - `bundled-runner.js`：Standalone 分包并发扫描 + 空闲看门狗 + `CHECK_RESULT_REJECTED` 微修回环；
-- `stage-runner.js` / `receipts.js`：从巨石下沉的阶段状态、owner.lock 与门禁收据发现。
+- `state-kernel.js` / `receipt-store.js`：从巨石下沉的阶段状态、owner.lock（含 `reclaim.lock` 崩溃自愈）与门禁收据发现；
+- `pipeline-steps.js` / `packet.js` / `prompt-builder.js` / `body-format.js` / `model-runner.js` / `cache-store.js` / `job-handle.js` / `pr-body.js` / `cli.js` / `budget.js` / `shell.js` / `native-check.js`：提示词、正文、模型子进程、缓存/发布、作业句柄、CLI 与预算。
 
 保留 `lib/workflows/authentic-review.js` 作为编排器，并继续导出既有单测依赖的内部函数（行为零回退）。
 不维护第二套证据拼装或发布代码：`--prepare` / `--submit` 与 Standalone 管线共用同一模块。

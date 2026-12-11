@@ -10,6 +10,15 @@ const AUTHENTIC_REVIEW_SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scri
 const AUTHENTIC_REVIEW_IMPL = path.join(PROJECT_ROOT, 'lib/workflows/authentic-review.js');
 const RESPOND_IMPL = path.join(PROJECT_ROOT, 'lib/workflows/respond.js');
 
+// ADR-0034 / KR4-Wave 1B：实现面下沉到 lib/review/*；断言扫描"编排器 + 全部下沉模块"，
+// 防止把实现搬家误判成能力丢失。
+function reviewImplSource() {
+  const dir = path.join(PROJECT_ROOT, 'lib/review');
+  const files = [AUTHENTIC_REVIEW_IMPL];
+  for (const f of fs.readdirSync(dir)) if (f.endsWith('.js')) files.push(path.join(dir, f));
+  return files.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+}
+
 test('1. PR #7545 Alignment: buildBody generates bilingual 4-Part structure and verification matrix', () => {
   const { renderPrBody } = require(path.join(PROJECT_ROOT, 'lib/pr/body-generator.js'));
   const out = renderPrBody({
@@ -24,7 +33,7 @@ test('1. PR #7545 Alignment: buildBody generates bilingual 4-Part structure and 
 });
 
 test('2. 3D Model Review: Block 4 renders delivery, long_horizon, user_experience and Verdict', () => {
-  const scriptContent = fs.readFileSync(AUTHENTIC_REVIEW_IMPL, 'utf8');
+  const scriptContent = reviewImplSource();
   assert.strictEqual(scriptContent.includes('delivery'), true, 'Review prompt/body must evaluate delivery');
   assert.strictEqual(scriptContent.includes('long_horizon'), true, 'Review prompt/body must evaluate long_horizon');
   assert.strictEqual(scriptContent.includes('user_experience'), true, 'Review prompt/body must evaluate user_experience');
@@ -78,7 +87,7 @@ test("8. Response Safety & Native Format Reuse: cmd_respond delegates to respond
 });
 
 test("9. Cross-Model CLI Adaptation: runReviewAgent supports claude -p vs codex exec and parseArgs handles --agent-bin", () => {
-  const scriptContent = fs.readFileSync(AUTHENTIC_REVIEW_IMPL, "utf8");
+  const scriptContent = reviewImplSource();
   assert.match(scriptContent, /--sandbox',\s*'read-only'/, 'codex must use the documented read-only sandbox');
   assert.match(scriptContent, /--tools',\s*'Read'/, 'claude must be limited to the Read tool');
   assert.match(scriptContent, /--add-dir/, 'claude must receive the sandbox via --add-dir');
@@ -89,7 +98,7 @@ test("9. Cross-Model CLI Adaptation: runReviewAgent supports claude -p vs codex 
 });
 
 test("10. Native Formatting & Verdict Visibility: review report is driven by LoopX native pr-review packet, not hand-written 5-Block", () => {
-  const scriptContent = fs.readFileSync(AUTHENTIC_REVIEW_IMPL, "utf8");
+  const scriptContent = reviewImplSource();
   assert.strictEqual(scriptContent.includes("loopx pr-review"), true, "Must drive review via LoopX native pr-review capability");
   assert.strictEqual(scriptContent.includes("target-exact-head"), true, "Must fetch native packet by exact-head");
   assert.strictEqual(scriptContent.includes("required_final_sections"), true, "Must honor native required_final_sections (动机/改动思路/具体改动/对主干的风险/我的整体评价)");
@@ -99,7 +108,7 @@ test("10. Native Formatting & Verdict Visibility: review report is driven by Loo
 });
 
 test("11. Carryover Isolation: authentic-review filters out review script from code carryover", () => {
-  const scriptContent = fs.readFileSync(AUTHENTIC_REVIEW_IMPL, "utf8");
+  const scriptContent = reviewImplSource();
   assert.strictEqual(scriptContent.includes("!String(f.file || '').includes('authentic-review.js')"), true, "Must isolate authentic-review.js toolchain checks from code carryover");
 });
 

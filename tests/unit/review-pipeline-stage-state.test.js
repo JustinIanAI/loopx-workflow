@@ -281,7 +281,8 @@ test('R2 子进程校验：预算非法 Fail-Closed 超限 Fail-Closed，超限�
 });
 
 test('红线守卫：默认预算未被放宽（TIMEOUT_MS 仍 600000）', async () => {
-  const implSrc = path.join(__dirname, '../../lib/workflows/authentic-review.js');
+  // ADR-0034 / KR4-Wave 1B：预算常量下沉 lib/review/budget.js（红线守卫扫描下沉模块）。
+  const implSrc = path.join(__dirname, '../../lib/review/budget.js');
   const src = fs.readFileSync(implSrc, 'utf8');
   assert.match(src, /const TIMEOUT_MS = 600000;/);
   assert.strictEqual(MAX_STAGE_ATTEMPTS, 3);
@@ -576,18 +577,50 @@ test('P2-A 新鲜空 owner.lock 不得被当作陈旧锁接管（消除空文件
   }
 });
 
-test('P2-A 回收互斥：另一竞争者持有 owner.lock.reclaim.lock 时严格退回独立目录', () => {
+test('P2-A 回收互斥：另一活进程持有 owner.lock.reclaim.lock 时严格退回独立目录', () => {
+  const { spawn } = require('node:child_process');
   const ar = require(SRC);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-lock-reclaim-'));
   const lockPath = path.join(dir, 'owner.lock');
+  // 用一个真实存活的外部 PID 作为回收权持有者（process.pid 会被判定为"自己的残留"，可自动回收）。
+  const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { stdio: 'ignore' });
   try {
     fs.writeFileSync(lockPath, JSON.stringify({ pid: 2147483647, claim_id: 'dead-owner' }), 'utf8');
     // 竞争者 B 已抢到回收权（正在无锁替换陈旧锁）。
-    fs.writeFileSync(`${lockPath}.reclaim.lock`, JSON.stringify({ pid: 2147483647 }), 'utf8');
+    fs.writeFileSync(`${lockPath}.reclaim.lock`, JSON.stringify({ pid: holder.pid, started_at: new Date().toISOString() }), 'utf8');
     const a = ar.claimOwnerLock(dir, process.pid);
     assert.strictEqual(a.ok, false, '回收权被占用时不得成为第二个 owner');
     assert.strictEqual(a.reason, 'reclaim_race');
     assert.strictEqual(ar.readOwnerLock(dir).claim_id, 'dead-owner', '不得篡改正在被回收的锁');
+  } finally {
+    holder.kill('SIGKILL');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('P3-8 崩溃残留 reclaim.lock 自动恢复：死 PID 或超过 10s 宽限才可回收', () => {
+  const ar = require(SRC);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-lock-reclaim-heal-'));
+  const lockPath = path.join(dir, 'owner.lock');
+  try {
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: 2147483647, claim_id: 'dead-owner' }), 'utf8');
+    // 崩溃残留：回收者 PID 已死。
+    fs.writeFileSync(`${lockPath}.reclaim.lock`, JSON.stringify({ pid: 2147483647, started_at: new Date().toISOString() }), 'utf8');
+    const healed = ar.claimOwnerLock(dir, process.pid);
+    assert.strictEqual(healed.ok, true, '死 PID 的 reclaim.lock 必须可自动恢复');
+    assert.strictEqual(ar.readOwnerLock(dir).pid, process.pid);
+    assert.strictEqual(fs.existsSync(`${lockPath}.reclaim.lock`), false, '回收完成后必须清掉 reclaim.lock');
+
+    // 无法解析的新鲜 reclaim.lock：宽限期内不可回收，超过 10s 才可回收。
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: 2147483647, claim_id: 'dead-owner-2' }), 'utf8');
+    fs.writeFileSync(`${lockPath}.reclaim.lock`, 'not-json', 'utf8');
+    const blocked = ar.claimOwnerLock(dir, process.pid);
+    assert.strictEqual(blocked.ok, false, '新鲜损坏 reclaim.lock 在宽限期内不可回收');
+    assert.strictEqual(blocked.reason, 'reclaim_race');
+    const past = Date.now() - 60000;
+    fs.utimesSync(`${lockPath}.reclaim.lock`, past / 1000, past / 1000);
+    const afterGrace = ar.claimOwnerLock(dir, process.pid);
+    assert.strictEqual(afterGrace.ok, true, '超过 10s 宽限的损坏 reclaim.lock 必须可回收');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

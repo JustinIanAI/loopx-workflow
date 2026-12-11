@@ -16,6 +16,8 @@ const {
   buildDiffIndex,
   stripGeneratedFiles,
   isNoActionPacket,
+  surfaceForFile,
+  listIssueComments,
 } = require('../../lib/review/host-delegation');
 
 const HEAD = 'b'.repeat(40);
@@ -240,7 +242,7 @@ function preparedFixture(s) {
   return reviewWorkDir(s.dir, 193, HEAD);
 }
 
-function submitDeps(s, { check, remoteHead = HEAD } = {}) {
+function submitDeps(s, { check, remoteHead = HEAD, readback } = {}) {
   const calls = { check: [], publish: [], cache: [] };
   return {
     calls,
@@ -256,7 +258,7 @@ function submitDeps(s, { check, remoteHead = HEAD } = {}) {
         calls.publish.push({ body, meta });
         return { ok: true, commentId: 4242, mode: 'updated' };
       },
-      readback: () => body(),
+      readback: readback || (() => `${body()}\n\n<!-- loopx-flow:review:193@${HEAD} -->`),
       writeCache: (cachePath, payload) => {
         calls.cache.push({ cachePath, payload });
         fs.mkdirSync(path.dirname(cachePath), { recursive: true });
@@ -402,4 +404,103 @@ test('--submit --dry-run：完成校验但不发布', async () => {
   } finally {
     s.cleanup();
   }
+});
+
+// ---------------------------------------------------------------------------
+// P2-3 / P2-4 / P2-7 / P3-9（Codex Round 1 复审）
+// ---------------------------------------------------------------------------
+test('P2-3：Readback 为空 → 拒绝成功，不写缓存、非零结构错误', async () => {
+  const s = sandbox();
+  try {
+    const workDir = preparedFixture(s);
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.writeFileSync(path.join(workDir, 'packet.json'), JSON.stringify(packet(), null, 2));
+    const draftPath = path.join(s.dir, 'draft.json');
+    fs.writeFileSync(draftPath, JSON.stringify(draft()), 'utf8');
+    const { deps, calls } = submitDeps(s, { readback: () => '' });
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+    });
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.status, 'rejected');
+    assert.strictEqual(out.stage, 'readback');
+    assert.strictEqual(calls.cache.length, 0, 'readback 失败绝不写缓存');
+    assert.ok(out.errors.some((e) => /empty body/i.test(e)));
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('P2-3：Readback 缺少本 head marker → fail-closed，不写缓存', async () => {
+  const s = sandbox();
+  try {
+    const workDir = preparedFixture(s);
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.writeFileSync(path.join(workDir, 'packet.json'), JSON.stringify(packet(), null, 2));
+    const draftPath = path.join(s.dir, 'draft.json');
+    fs.writeFileSync(draftPath, JSON.stringify(draft()), 'utf8');
+    const { deps, calls } = submitDeps(s, { readback: () => body() });
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+    });
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.stage, 'readback');
+    assert.strictEqual(calls.cache.length, 0);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('P2-4：远端 HEAD 读取失败/空值 → fail-closed，绝不跳过零漂移检查', async () => {
+  const s = sandbox();
+  try {
+    const workDir = preparedFixture(s);
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.writeFileSync(path.join(workDir, 'packet.json'), JSON.stringify(packet(), null, 2));
+    const draftPath = path.join(s.dir, 'draft.json');
+    fs.writeFileSync(draftPath, JSON.stringify(draft()), 'utf8');
+    const { deps, calls } = submitDeps(s, { remoteHead: '' });
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+    });
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.stage, 'head_drift');
+    assert.strictEqual(calls.publish.length, 0, 'HEAD 不可知时绝不发布');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('P2-7：lib/review 归入 review-adapter（最长前缀），不被 L0 的宽泛 lib 吞掉', () => {
+  const surfaces = [
+    { id: 'syntax-and-hygiene', prefixes: ['bin', 'lib', 'skills', 'tests'] },
+    { id: 'review-adapter', prefixes: ['lib/workflows/review.js', 'lib/workflows/review-job.js', 'lib/review'] },
+  ];
+  assert.strictEqual(surfaceForFile('lib/review/host-delegation.js', surfaces), 'review-adapter');
+  assert.strictEqual(surfaceForFile('lib/review', surfaces), 'review-adapter');
+  assert.strictEqual(surfaceForFile('lib/workflows/authentic-review.js', surfaces), 'syntax-and-hygiene');
+  assert.strictEqual(surfaceForFile('lib/foo.js', surfaces), 'syntax-and-hygiene');
+  const index = buildDiffIndex({
+    diff: 'diff --git a/lib/review/a.js b/lib/review/a.js\n--- a/lib/review/a.js\n+++ b/lib/review/a.js\n+x\n',
+    surfaces,
+  });
+  assert.match(index, /## review-adapter/);
+  assert.doesNotMatch(index, /## syntax-and-hygiene/);
+});
+
+test('P3-9：Upsert 检索使用 gh api --paginate --slurp（分页遍历全部评论）', () => {
+  const calls = [];
+  const pages = JSON.stringify([[{ id: 1, body: 'x' }], [{ id: 2, body: 'y' }]]);
+  const comments = listIssueComments({
+    repo: 'o/r',
+    pr: 193,
+    exec: (args) => {
+      calls.push(args);
+      return { status: 0, stdout: pages, stderr: '' };
+    },
+  });
+  assert.deepStrictEqual(comments.map((c) => c.id), [1, 2]);
+  assert.ok(calls[0].includes('--paginate'));
+  assert.ok(calls[0].includes('--slurp'));
+  assert.strictEqual(calls[0][1], '--paginate');
 });
