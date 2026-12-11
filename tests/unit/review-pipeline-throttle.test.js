@@ -18,6 +18,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-review.js');
@@ -173,12 +174,12 @@ function makeSandbox(opts = {}) {
     'exit 0',
   ].join('\n');
 
-  fs.writeFileSync(path.join(bin, 'gh'), ghShim);
-  fs.writeFileSync(path.join(bin, 'loopx'), loopxShim);
-  fs.writeFileSync(path.join(bin, 'codex'), codexShim);
-  fs.writeFileSync(path.join(bin, 'claude'), claudeShim);
-  fs.writeFileSync(path.join(bin, 'npm'), npmShim);
-  for (const f of fs.readdirSync(bin)) fs.chmodSync(path.join(bin, f), 0o755);
+  const stripShebang = (s) => s.replace(/^#!\/usr\/bin\/env bash\n/, '');
+  createFakeBin(bin, 'gh', stripShebang(ghShim));
+  createFakeBin(bin, 'loopx', stripShebang(loopxShim));
+  createFakeBin(bin, 'codex', stripShebang(codexShim));
+  createFakeBin(bin, 'claude', stripShebang(claudeShim));
+  createFakeBin(bin, 'npm', stripShebang(npmShim));
   return { dir, bin, logs: path.join(logs, 'calls.log') };
 }
 
@@ -319,7 +320,7 @@ describe('T3 客户端节流', () => {
     seedArtifact(repo, 7, OLD_HEAD); // 上次完整执行（不同 head）刚结束
     const sbx = makeSandbox();       // 当前 head = HEAD（已漂移 → 幂等不命中）
     const started = Date.now();
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], {}, repo, 3);
+    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], {}, repo, 6);
     const elapsed = Date.now() - started;
     assert.strictEqual(r.code, 0, r.out);
     assert.match(r.out, /合并突发|等待 \d+s/i, '应提示节流等待');

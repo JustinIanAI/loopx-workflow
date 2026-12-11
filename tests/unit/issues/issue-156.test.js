@@ -14,6 +14,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execSync } = require('node:child_process');
+const { createFakeBin, runFlow } = require('../helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../..');
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
@@ -44,9 +45,7 @@ function buildRepo(feature, hookMode) {
   fs.mkdirSync(path.join(seed, 'lib'), { recursive: true });
   fs.copyFileSync(LOOPX_FLOW, path.join(seed, 'bin/loopx-flow'));
   fs.chmodSync(path.join(seed, 'bin/loopx-flow'), 0o755);
-  for (const lib of ['paths.sh', 'paths.js', 'capability-probe.js']) {
-    fs.copyFileSync(path.join(PROJECT_ROOT, 'lib', lib), path.join(seed, 'lib', lib));
-  }
+  fs.cpSync(path.join(PROJECT_ROOT, 'lib'), path.join(seed, 'lib'), { recursive: true });
   fs.writeFileSync(path.join(seed, '.gitignore'), '.loopx/\n');
   fs.writeFileSync(path.join(seed, 'README.md'), '# seed\n');
   run('git add -A && git commit -qm init && git push -q -u origin main', seed);
@@ -68,7 +67,7 @@ if [[ "$branch" == "main" || "$branch" == "master" ]]; then
   exit 1
 fi
 exit 0\n`;
-    fs.writeFileSync(path.join(hooks, 'pre-commit'), `#!/usr/bin/env bash\n${hookBody}`, { mode: 0o755 });
+    createFakeBin(hooks, 'pre-commit', hookBody);
     run(`git config core.hooksPath "${hooks}"`, work);
   }
 
@@ -78,8 +77,7 @@ exit 0\n`;
   run('git add -A && git commit -qm "squash feature onto main" && git push -q origin main', seed);
 
   fs.mkdirSync(mockBin, { recursive: true });
-  fs.writeFileSync(path.join(mockBin, 'gh'), `#!/usr/bin/env bash
-if [[ "$1" == "pr" && "$2" == "view" ]]; then
+  createFakeBin(mockBin, 'gh', `if [[ "$1" == "pr" && "$2" == "view" ]]; then
   if [[ "$*" == *"state,mergedAt,reviewDecision"* ]]; then
     printf '%s\\n' "MERGED%2026-11-18T00:00:00Z%APPROVED%${HEAD_SHA}%feature/${feature}%main"
     exit 0
@@ -97,17 +95,16 @@ if [[ "$1" == "pr" && "$2" == "create" ]]; then
   exit 0
 fi
 exit 0
-`, { mode: 0o755 });
-  fs.writeFileSync(path.join(mockBin, 'loopx'), `#!/usr/bin/env bash
-${HELP_PRELUDE}
+`);
+  createFakeBin(mockBin, 'loopx', `${HELP_PRELUDE}
 exit 0
-`, { mode: 0o755 });
+`);
 
   return { root, remote, work, mockBin, prLog, prState };
 }
 
 function runMerge(ctx, feature, envExtra = {}) {
-  return spawnSync(path.join(ctx.work, 'bin/loopx-flow'), ['merge', '88', feature], {
+  return runFlow(path.join(ctx.work, 'bin/loopx-flow'), ['merge', '88', feature], {
     cwd: ctx.work,
     encoding: 'utf8',
     env: {

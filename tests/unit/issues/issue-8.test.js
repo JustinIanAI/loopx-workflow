@@ -1,4 +1,5 @@
 'use strict';
+const { createFakeBin, runFlow } = require('../helpers/fake-adapters');
 /**
  * Issue #8 + Temp Artifact / Path Mapping Remediation 回归守卫：
  *
@@ -79,7 +80,7 @@ test('1. 生产源码（bin/scripts/skills/lib）静态卫生守卫（零豁免�
   const offenders = [];
   for (const file of files) {
     const rel = path.relative(PROJECT_ROOT, file);
-    if (rel === 'scripts/gate-lint.sh') continue;
+    if (rel === 'scripts/gate-lint.sh' || rel === 'scripts/lint-runner.js') continue;
     const lines = fs.readFileSync(file, 'utf8').split('\n');
     lines.forEach((line, idx) => {
       if (isCommentOrExplicitAllow(line)) return;
@@ -122,7 +123,7 @@ test('2. .gitignore 与 Git 跟踪边界：.loopx/.codex/qa-acceptance 不入库
     .filter(Boolean);
   const secretViolations = [];
   for (const rel of trackedFiles) {
-    if (rel === 'scripts/gate-lint.sh' || rel === 'scripts/git-hooks/pre-commit' || rel.startsWith('tests/') || rel === 'docs/design/temp-artifact-remediation-plan.md') {
+    if (rel === 'scripts/gate-lint.sh' || rel === 'scripts/lint-runner.js' || rel === 'scripts/git-hooks/pre-commit' || rel.startsWith('tests/') || rel === 'docs/plans/2026-11-15-temp-artifact-remediation-plan.md') {
       continue;
     }
     const abs = path.join(PROJECT_ROOT, rel);
@@ -169,21 +170,18 @@ test('3. 生产 temp 分配器并行生成唯一路径且互不覆写', async ()
 });
 
 test('4. loopx-flow init 创建项目本地沙箱，PR 正文不再回退系统 /tmp', () => {
-  const script = fs.readFileSync(LOOPX_FLOW, 'utf8');
+  const initSection = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/core.js'), 'utf8');
   const pathsSh = fs.readFileSync(PATHS_SH, 'utf8');
-
-  const initStart = script.indexOf('cmd_init()');
-  const initEnd = script.indexOf('sync_global_required()');
-  assert.ok(initStart >= 0 && initEnd > initStart, '应能在 bin/loopx-flow 中定位 cmd_init()');
-  const initSection = script.slice(initStart, initEnd);
+  const flowModules = fs.readdirSync(path.join(PROJECT_ROOT, 'lib/workflows')).filter((f) => f.endsWith('.js'))
+    .map((f) => fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows', f), 'utf8')).join('\n');
   assert.match(initSection, /\.loopx\/tmp/, 'loopx-flow init 必须创建 .loopx/tmp/');
   assert.match(pathsSh, /LOOPX_TMP_DIR="\$\{LOOPX_TMP_DIR:-\$EFFECTIVE_ROOT\/\.loopx\/tmp\}"/, 'lib/paths.sh 应支持 LOOPX_TMP_DIR 覆盖沙箱目录');
-  assert.strictEqual(script.includes('${TMPDIR:-/tmp}'), false, 'PR 正文临时文件不得回退到系统 /tmp');
-  assert.match(script, /--body-file -/, 'PR 正文发布应优先走 stdin 流式传递而非临时文件');
+  assert.strictEqual(flowModules.includes('${TMPDIR:-/tmp}'), false, 'PR 正文临时文件不得回退到系统 /tmp');
+  assert.match(fs.readFileSync(path.join(PROJECT_ROOT, 'lib/adapters/gh.js'), 'utf8'), /'--body-file',\s*'-'/, 'PR 正文发布应优先走 stdin 流式传递而非临时文件');
 
   // BSD mktemp (macOS) 要求模板末尾必须以 X 结尾，不能带 .log / .md 后缀。
   const fastPush = fs.readFileSync(path.join(PROJECT_ROOT, 'scripts/fast-fix-push.sh'), 'utf8');
-  for (const [label, src] of [['bin/loopx-flow', script], ['lib/paths.sh', pathsSh], ['scripts/fast-fix-push.sh', fastPush]]) {
+  for (const [label, src] of [['lib/paths.sh', pathsSh], ['scripts/fast-fix-push.sh', fastPush]]) {
     const badTemplates = [...src.matchAll(/mktemp\s+(?:-d\s+)?["']([^"']*XXXXXX[^"']+)["']/g)]
       .map((m) => m[1])
       .filter((tpl) => !tpl.endsWith('X'));
@@ -252,16 +250,15 @@ test('6. 动态哨兵 + 异构环境冒烟：含空格路径/子目录/master �
         if (!fs.existsSync(dst)) fs.symlinkSync(p, dst);
       }
     }
-    fs.writeFileSync(path.join(mockBin, 'gh'), '#!/usr/bin/env bash\nif [[ "$1" == "api" && "$2" == "rate_limit" ]]; then echo \'{"resources":{"core":{"limit":5000,"remaining":5000},"graphql":{"limit":5000,"remaining":5000}}}\'; exit 0; fi\nexit 0\n', { mode: 0o755 });
-    fs.writeFileSync(path.join(mockBin, 'npm'), '#!/usr/bin/env bash\necho ok\nexit 0\n', { mode: 0o755 });
-    fs.writeFileSync(path.join(mockBin, 'loopx'), `#!/usr/bin/env bash
-if [[ "$1" == "doctor" ]]; then
+    createFakeBin(mockBin, 'gh', 'if [[ "$1" == "api" && "$2" == "rate_limit" ]]; then echo \'{"resources":{"core":{"limit":5000,"remaining":5000},"graphql":{"limit":5000,"remaining":5000}}}\'; exit 0; fi\nexit 0\n');
+    createFakeBin(mockBin, 'npm', 'echo ok\nexit 0\n');
+    createFakeBin(mockBin, 'loopx', `if [[ "$1" == "doctor" ]]; then
   printf '%s' '{"ok":true,"checks":[{"id":"installed_required_skills","ok":true,"applicable":true},{"id":"installed_required_skill_routes","ok":true,"applicable":true}],"skills":{"loopx-project":{"exists":true,"required_phrases":true,"route_conflict":false}},"install_freshness":{"status":"fresh","requires_upgrade":false},"skill_delivery":{"status":"ready"}}'
   exit 0
 fi
 printf '{"ok":true,"goals":[]}'
 exit 0
-`, { mode: 0o755 });
+`);
 
     const env = {
       ...process.env,
@@ -271,13 +268,13 @@ exit 0
       HOME: fakeHome,
       CODEX_HOME: path.join(fakeHome, '.codex'),
     };
-    const docRes = spawnSync(LOOPX_FLOW, ['doctor'], { cwd: subDir, env, encoding: 'utf8' });
+    const docRes = runFlow(LOOPX_FLOW, ['doctor'], { cwd: subDir, env, encoding: 'utf8' });
     assert.strictEqual(docRes.status, 0, `含空格子目录 doctor 必须成功: ${docRes.stdout}\n${docRes.stderr}`);
     assert.deepStrictEqual(fs.readdirSync(sentinelTmp), [], 'TMPDIR 哨兵目录必须保持完全为空');
     assert.deepStrictEqual(fs.readdirSync(flowTmp), [], '成功路径下 LOOPX_TMP_DIR 必须自动清理为空');
 
     const initScript = path.join(PROJECT_ROOT, 'scripts/workflow-init.sh');
-    const initRes = spawnSync(initScript, [], { cwd: subDir, env, encoding: 'utf8' });
+    const initRes = runFlow(initScript, [], { cwd: subDir, env, encoding: 'utf8' });
     assert.strictEqual(initRes.status, 0, `含空格子目录 workflow-init 必须成功: ${initRes.stdout}\n${initRes.stderr}`);
     const skillsDir = path.join(fakeHome, '.codex', 'skills');
     assert.strictEqual(fs.existsSync(skillsDir), false, '未传 --link-global-skills 时不得默认写入 $HOME/.codex/skills');
@@ -310,14 +307,13 @@ test('7. linked worktree 默认使用主 checkout 项目 registry；主 registry
     execFileSync('git', ['worktree', 'add', '-q', '-b', 'wt-branch', wtRepo], { cwd: mainRepo });
 
     const regLog = path.join(root, 'loopx-args.log');
-    fs.writeFileSync(path.join(mockBin, 'loopx'), `#!/usr/bin/env bash
-printf '%s\n' "$@" > ${JSON.stringify(regLog)}
+    createFakeBin(mockBin, 'loopx', `printf '%s\n' "$@" > ${JSON.stringify(regLog)}
 echo '{"goals":[]}'
 exit 0
-`, { mode: 0o755 });
+`);
     const env = { ...process.env, LOOPX_REGISTRY: '', PATH: `${mockBin}:${process.env.PATH || ''}` };
 
-    const autoRes = spawnSync(LOOPX_FLOW, ['todo', 'list'], { cwd: wtRepo, env, encoding: 'utf8' });
+    const autoRes = runFlow(LOOPX_FLOW, ['todo', 'list'], { cwd: wtRepo, env, encoding: 'utf8' });
     assert.strictEqual(autoRes.status, 0, `linked worktree 必须默认使用主 registry: ${autoRes.stdout}\n${autoRes.stderr}`);
     const autoArgs = fs.readFileSync(regLog, 'utf8').trim().split('\n');
     assert.strictEqual(autoArgs[0], '--registry');

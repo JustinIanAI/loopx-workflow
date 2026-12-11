@@ -1,0 +1,245 @@
+#!/usr/bin/env node
+// @ts-check
+'use strict';
+
+/**
+ * Single-process lint runner (replaces 107x `node -c` child spawns with in-process vm.Script).
+ * Preserves all 7 gate-lint.sh checks + tests/** isolation hygiene.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { execFile, execFileSync } = require('node:child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+
+/** @param {string} bin @param {string[]} args */
+function execAsync(bin, args) {
+  return new Promise((resolve) => {
+    execFile(bin, args, { cwd: ROOT, encoding: 'utf8' }, (err, stdout, stderr) => {
+      resolve({
+        status: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
+        stdout: stdout || '',
+        stderr: stderr || '',
+      });
+    });
+  });
+}
+
+/** @param {string} dir @param {(rel: string) => void} visitor */
+function walkDir(dir, visitor) {
+  if (!fs.existsSync(dir)) return;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) walkDir(full, visitor);
+    else if (ent.isFile()) visitor(path.relative(ROOT, full).replace(/\\/g, '/'));
+  }
+}
+
+/** @param {string} src @param {string} filename */
+function checkJsSyntax(src, filename) {
+  const clean = src.startsWith('#!') ? src.replace(/^#![^\n]*\n/, '\n') : src;
+  new vm.Script(clean, { filename });
+}
+
+async function main() {
+  const t0 = Date.now();
+  let errors = 0;
+
+  /** @type {string[]} */
+  const shellFiles = [];
+  /** @type {string[]} */
+  const jsFiles = [];
+  for (const top of ['bin', 'lib', 'scripts', 'skills', 'tests']) {
+    walkDir(path.join(ROOT, top), (rel) => {
+      const isNodeEntry = rel.startsWith('bin/') && (() => {
+        try { return fs.readFileSync(path.join(ROOT, rel), 'utf8').startsWith('#!'); } catch (_) { return false; }
+      })();
+      if (rel.endsWith('.sh') || rel.startsWith('scripts/git-hooks/') || (rel.startsWith('bin/') && !isNodeEntry)) {
+        if (top !== 'tests') shellFiles.push(rel);
+      }
+      if ((rel.endsWith('.js') || rel.endsWith('.mjs')) && top !== 'bin') {
+        jsFiles.push(rel);
+      }
+      if (isNodeEntry) {
+        const first = fs.readFileSync(path.join(ROOT, rel), 'utf8').split('\n', 1)[0];
+        if (/node/.test(first)) jsFiles.push(rel);
+        else shellFiles.push(rel);
+      }
+    });
+  }
+
+  // 1. Shell syntax (parallel bash -n)
+  const bashResults = await Promise.all(shellFiles.map(async (rel) => {
+    const r = await execAsync('bash', ['-n', path.join(ROOT, rel)]);
+    return { rel, ok: r.status === 0, err: r.stderr };
+  }));
+  const badShell = bashResults.filter((r) => !r.ok);
+  if (badShell.length) {
+    errors += badShell.length;
+    for (const b of badShell) process.stdout.write(`      [!] 语法错误在: ${b.rel}\n`);
+  } else {
+    process.stdout.write(`    [1/7] Shell 语法 PASS (${shellFiles.length} 个脚本)\n`);
+  }
+
+  // 2. JS AST syntax (in-process vm.Script for .js; node --check only for .mjs)
+  let jsErrors = 0;
+  const mjsFiles = [];
+  for (const rel of jsFiles) {
+    if (rel.endsWith('.mjs')) {
+      mjsFiles.push(rel);
+      continue;
+    }
+    try {
+      checkJsSyntax(fs.readFileSync(path.join(ROOT, rel), 'utf8'), rel);
+    } catch (err) {
+      jsErrors += 1;
+      process.stdout.write(`      [!] JS 语法错误在: ${rel}: ${err instanceof Error ? err.message : String(err)}\n`);
+    }
+  }
+  const mjsResults = await Promise.all(mjsFiles.map(async (rel) => {
+    const r = await execAsync(process.execPath, ['--check', path.join(ROOT, rel)]);
+    return { rel, ok: r.status === 0, err: r.stderr };
+  }));
+  for (const r of mjsResults) {
+    if (!r.ok) {
+      jsErrors += 1;
+      process.stdout.write(`      [!] MJS 语法错误在: ${r.rel}: ${r.err}\n`);
+    }
+  }
+  if (jsErrors > 0) errors += jsErrors;
+  else process.stdout.write(`    [2/7] JS AST 语法 PASS (${jsFiles.length} 个文件)\n`);
+
+  // 3. Executable bits
+  const execTargets = ['bin/loopx-flow', 'scripts/preflight-check.sh', 'scripts/fast-fix-push.sh', 'scripts/verify.sh'];
+  let permErrors = 0;
+  for (const rel of execTargets) {
+    const abs = path.join(ROOT, rel);
+    if (fs.existsSync(abs)) {
+      try { fs.accessSync(abs, fs.constants.X_OK); } catch (_) {
+        permErrors += 1;
+        process.stdout.write(`      [!] 缺失可执行权限: ${rel}\n`);
+      }
+    }
+  }
+  if (permErrors > 0) errors += permErrors;
+  else process.stdout.write('    [3/7] 可执行入口权限 PASS\n');
+
+  // 4. Temp artifact & cross-platform static hygiene (bin, lib, scripts, skills)
+  /** @type {string[]} */
+  const hygieneViolations = [];
+  for (const rel of [...shellFiles, ...jsFiles.filter((f) => !f.startsWith('tests/'))]) {
+    if (rel === 'scripts/gate-lint.sh' || rel === 'scripts/lint-runner.js') continue;
+    const isJs = /\.(js|cjs|mjs)$/.test(rel);
+    const lines = fs.readFileSync(path.join(ROOT, rel), 'utf8').split('\n');
+    lines.forEach((line, idx) => {
+      const trimmed = line.trim();
+      if (!trimmed || /loopx-allow:\s*\S+/.test(line)) return;
+      if (isJs && (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*'))) return;
+      if (!isJs && trimmed.startsWith('#')) return;
+      const where = `${rel}:${idx + 1}`;
+      if (/\bos\.tmpdir\s*\(|\btmpdir\s*\(/.test(line)) hygieneViolations.push(`${where} 禁止直接调用 os.tmpdir()/tmpdir()`);
+      if (!isJs && /\bmktemp\b/.test(line) && !/mktemp\s+(-d\s+)?"?\$\{?LOOPX_TMP_DIR\}?\//.test(line)) {
+        hygieneViolations.push(`${where} 禁止裸 mktemp`);
+      }
+      if (/(?:^|[\s;|&\x60(])which\s+[A-Za-z0-9_$-]|spawnSync\(\s*['"]which['"]|execFileSync\(\s*['"]which['"]|sh\(\s*['"]which['"]/.test(line)) {
+        hygieneViolations.push(`${where} 禁止外部 which`);
+      }
+      if (/\bpython3\b/.test(line)) hygieneViolations.push(`${where} 禁止隐式 python3 依赖`);
+      if (/spawnSync\(\s*['"]sleep['"]/.test(line)) hygieneViolations.push(`${where} 禁止外部 spawnSync('sleep')`);
+      if (isJs && /['"]\.loopx\/(?!tmp|cache)/.test(line)) hygieneViolations.push(`${where} 禁止 CWD 相对 .loopx/ 路径`);
+      if (/\/Users\/[A-Za-z0-9_.-]+\/|\/home\/[A-Za-z0-9_.-]+\/|C:\\\\[A-Za-z0-9_.-]+/.test(line) && rel !== 'scripts/git-hooks/pre-commit') {
+        hygieneViolations.push(`${where} 禁止宿主机绝对路径字面量`);
+      }
+      const shellGuardTarget = rel === 'bin/loopx-flow'
+        || (rel.startsWith('scripts/') && rel.endsWith('.sh'))
+        ;
+      if (shellGuardTarget
+        && /\bnode\s+-e\b|<<'?NODE'?/.test(line)) {
+        hygieneViolations.push(`${where} 禁止在 Shell 中内联 node -e / <<NODE（须收敛至 lib/workflows/ 或 lib/domain/）`);
+      }
+      if (shellGuardTarget
+        && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/.test(line)) {
+        hygieneViolations.push(`${where} $var 紧邻非 ASCII 字符，请改用 \${var}`);
+      }
+    });
+  }
+  if (hygieneViolations.length) {
+    errors += 1;
+    process.stdout.write(hygieneViolations.map((v) => `      [!] ${v}`).join('\n') + '\n');
+  } else {
+    process.stdout.write('    [4/7] 临时工件与跨平台静态卫生守卫 PASS\n');
+  }
+
+  // 5. Git tracked boundary & secret leak guard
+  let tracked = [];
+  try {
+    tracked = execFileSync('git', ['-C', ROOT, 'ls-files'], { encoding: 'utf8' })
+      .split('\n').map((s) => s.trim()).filter(Boolean);
+  } catch (err) {
+    process.stderr.write(`git ls-files 失败: ${err instanceof Error ? err.message : String(err)}\n`);
+    process.exit(1);
+  }
+  const boundaryIssues = [];
+  for (const rel of tracked) {
+    if (/^(\.loopx\/|\.codex\/|qa-acceptance\/)/.test(rel)) {
+      boundaryIssues.push(`禁止跟踪运行时/私有目录文件: ${rel}`);
+      continue;
+    }
+    if (rel === 'scripts/git-hooks/pre-commit' || rel === 'scripts/gate-lint.sh' || rel === 'scripts/lint-runner.js') continue;
+    if (/\.(png|jpg|jpeg|gif|pdf|ico|woff|woff2|zip|tar|gz)$/i.test(rel)) continue;
+    const abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
+    const lines = fs.readFileSync(abs, 'utf8').split('\n');
+    lines.forEach((line, idx) => {
+      if (/loopx-allow:\s*\S+/.test(line)) return;
+      const where = `${rel}:${idx + 1}`;
+      if (/\b(?:oc|ou)_[0-9a-f]{32}\b|\bcli_[0-9a-f]{16}\b/.test(line)) boundaryIssues.push(`${where} 疑似飞书真实标识`);
+      if (/"(?:base_token|app_secret)"\s*:\s*"(?![*<])[A-Za-z0-9_-]{12,}"/.test(line)) boundaryIssues.push(`${where} 疑似真实凭据`);
+      if (!rel.startsWith('tests/') && !rel.startsWith('skills/systematic-debugging/') && /\/(?:Users|home)\/[A-Za-z0-9_.-]+\//.test(line)) {
+        boundaryIssues.push(`${where} 宿主机本机绝对路径`);
+      }
+    });
+  }
+  if (boundaryIssues.length) {
+    errors += 1;
+    process.stdout.write(boundaryIssues.map((v) => `      [!] ${v}`).join('\n') + '\n');
+  } else {
+    process.stdout.write('    [5/7] Git 跟踪面边界与敏感凭据防泄露 PASS\n');
+  }
+
+  // 6 & 7. Run agent-context-audit.mjs --check and arch-guard.js in parallel (when present)
+  const auditScript = path.join(ROOT, 'scripts/agent-context-audit.mjs');
+  const archScript = path.join(ROOT, 'scripts/arch-guard.js');
+  const [auditRes, archRes] = await Promise.all([
+    fs.existsSync(auditScript)
+      ? execAsync(process.execPath, [auditScript, '--check'])
+      : Promise.resolve({ status: 0, stdout: '', stderr: '' }),
+    fs.existsSync(archScript)
+      ? execAsync(process.execPath, [archScript])
+      : Promise.resolve({ status: 0, stdout: '', stderr: '' }),
+  ]);
+  if (auditRes.status !== 0) {
+    errors += 1;
+    process.stdout.write(auditRes.stderr || auditRes.stdout);
+  } else {
+    process.stdout.write('    [6/7] Agent 指令、技能与命令面零漂移 PASS\n');
+  }
+  if (archRes.status !== 0) {
+    errors += 1;
+    process.stdout.write(archRes.stderr || archRes.stdout);
+  } else {
+    process.stdout.write('    [7/7] 分层架构边界（zero-I/O & 单向依赖） PASS\n');
+  }
+
+  if (errors > 0) {
+    process.stdout.write(`[✗] Lint 门禁未通过，发现 ${errors} 项阻断问题 (${Date.now() - t0} ms)\n`);
+    process.exit(1);
+  }
+  process.stdout.write(`[✓] Lint verification passed (${Date.now() - t0} ms)\n`);
+}
+
+main().catch((err) => {
+  process.stderr.write(`${err && err.stack ? err.stack : err}\n`);
+  process.exit(1);
+});

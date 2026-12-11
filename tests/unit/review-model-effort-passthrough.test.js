@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-review.js');
@@ -196,7 +197,7 @@ test('authentic-review --help and illegal CLI values fail closed before any revi
 });
 
 test('loopx-flow review help, fail-closed, and flag forwarding', () => {
-  const help = spawnSync('bash', [FLOW, 'review', '--help'], { encoding: 'utf8' });
+  const help = spawnSync(process.execPath, [FLOW, 'review', '--help'], { encoding: 'utf8' });
   assert.strictEqual(help.status, 0, help.stderr);
   for (const needle of ['--model <id>', '--reasoning-effort <level>', 'model_reasoning_effort', 'default-off']) {
     assert.match(help.stdout, new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
@@ -210,17 +211,21 @@ test('loopx-flow review help, fail-closed, and flag forwarding', () => {
     [['review', '12', '--agent-bin='], /FAIL-CLOSED/],
   ];
   for (const [argv, pattern] of cases) {
-    const result = spawnSync('bash', [FLOW, ...argv], { encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [FLOW, ...argv], { encoding: 'utf8' });
     assert.notStrictEqual(result.status, 0);
     assert.match(result.stderr, pattern);
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-flow-'));
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
   const capture = path.join(dir, 'node-args');
-  fs.writeFileSync(path.join(dir, 'gh'), '#!/bin/sh\ncase "$*" in *repo*view*) echo owner/repo ;; *pr*view*) echo false ;; esac\nexit 0\n', { mode: 0o755 });
-  fs.writeFileSync(path.join(dir, 'node'), `#!/bin/sh\nprintf '%s\\n' "$*" > ${JSON.stringify(capture)}\nexit 0\n`, { mode: 0o755 });
-  const forwarded = spawnSync('bash', [
+  createFakeBin(binDir, 'gh', 'case "$*" in *repo*view*) echo owner/repo ;; *pr*view*) echo false ;; esac\nexit 0');
+  const { HELP_PRELUDE } = require('./helpers/capability-stub');
+  createFakeBin(binDir, 'loopx', `${HELP_PRELUDE}\nexit 0`);
+  const nodeMock = createFakeBin(dir, 'node-capture', `printf '%s\\n' "$*" >> ${JSON.stringify(capture)}\nexit 0`);
+  const forwarded = spawnSync(process.execPath, [
     FLOW, 'review', '12', '--model=agy-cli/gemini-3.8-flash', '--reasoning-effort=high', '--agent-bin=claude',
-  ], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, LOOPX_TMP_DIR: dir, REVIEW_MODEL: 'env-model' } });
+  ], { encoding: 'utf8', env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, LOOPX_TMP_DIR: dir, REVIEW_MODEL: 'env-model', LOOPX_FLOW_NODE_BIN: nodeMock } });
   try {
     assert.strictEqual(forwarded.status, 0, forwarded.stderr || forwarded.stdout);
     const args = fs.readFileSync(capture, 'utf8');
@@ -252,7 +257,7 @@ test('本地参数非法必须先于能力探针失败（CI 无 loopx 也返回�
     [['review', '12', '--agent-bin', 'codex\n--yolo'], /--agent-bin 含换行/],
   ];
   for (const [argv, pattern] of cases) {
-    const result = spawnSync('bash', [FLOW, ...argv], {
+    const result = spawnSync(process.execPath, [FLOW, ...argv], {
       encoding: 'utf8',
       env: { ...process.env, PATH: noLoopxPath },
     });

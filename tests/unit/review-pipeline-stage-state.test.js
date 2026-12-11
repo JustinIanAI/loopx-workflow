@@ -12,6 +12,7 @@ const {
   formatStageError,
   MAX_STAGE_ATTEMPTS,
 } = require('../../skills/code-review/scripts/authentic-review.js');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 const HEAD = 'a'.repeat(40);
 const OK_JSON = JSON.stringify({
@@ -228,7 +229,7 @@ test('真实 fake 二进制：spawnSync 超时被归类为 ETIMEDOUT 并给出�
   const bin = path.join(s.dir, 'bin');
   fs.mkdirSync(bin, { recursive: true });
   // exec 让 sleep 顶替 shell，避免被 SIGTERM 杀掉后留下继承管道的孤儿子进程
-  fs.writeFileSync(path.join(bin, 'codex'), '#!/bin/sh\nexec sleep 2\n', { mode: 0o755 });
+  createFakeBin(bin, 'codex', 'exec sleep 2');
   const prevPath = process.env.PATH;
   process.env.PATH = `${bin}${path.delimiter}${prevPath}`;
   try {
@@ -277,7 +278,8 @@ test('R2 子进程校验：预算非法 Fail-Closed 超限 Fail-Closed，超限�
 });
 
 test('红线守卫：默认预算未被放宽（TIMEOUT_MS 仍 600000）', async () => {
-  const src = fs.readFileSync(SRC, 'utf8');
+  const implSrc = path.join(__dirname, '../../lib/workflows/authentic-review.js');
+  const src = fs.readFileSync(implSrc, 'utf8');
   assert.match(src, /const TIMEOUT_MS = 600000;/);
   assert.strictEqual(MAX_STAGE_ATTEMPTS, 3);
 });

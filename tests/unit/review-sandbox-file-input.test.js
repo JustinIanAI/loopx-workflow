@@ -13,6 +13,7 @@ const {
   reviewAgentArgs,
   stdinByteLimit,
 } = require('../../skills/code-review/scripts/authentic-review.js');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 function makeRunDir(dir) {
   return { dir, file: (name) => path.join(dir, name) };
@@ -62,7 +63,7 @@ test('host truncation marker matches only the bracketed byte form', () => {
 test('oversized stdin is rejected before the agent process starts', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-bin-'));
   const log = path.join(dir, 'spawned');
-  fs.writeFileSync(path.join(dir, 'codex'), `#!/bin/sh\necho spawned > ${JSON.stringify(log)}\nexit 0\n`, { mode: 0o755 });
+  createFakeBin(dir, 'codex', `echo spawned > ${JSON.stringify(log)}\nexit 0`);
   const prev = process.env.REVIEW_STDIN_BYTE_LIMIT;
   const prevPath = process.env.PATH;
   process.env.REVIEW_STDIN_BYTE_LIMIT = '1024';
@@ -94,11 +95,9 @@ test('codex stays read-only and claude is limited to Read on the sandbox', () =>
 
 test('runReviewAgent spawns both backends with the read-only argv and flags truncation', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-args-'));
-  const writeBin = (name, body) => {
-    fs.writeFileSync(path.join(dir, name), body, { mode: 0o755 });
-  };
-  writeBin('codex', `#!/bin/sh\nprintf '%s\\n' "$*" > ${JSON.stringify(path.join(dir, 'codex.args'))}\nprintf 'ok'\nexit 0\n`);
-  writeBin('claude', `#!/bin/sh\nprintf '%s\\n' "$*" > ${JSON.stringify(path.join(dir, 'claude.args'))}\nprintf '[... 8 bytes omitted ...]'\nexit 0\n`);
+  const writeBin = (name, body) => createFakeBin(dir, name, body);
+  writeBin('codex', `printf '%s\\n' "$*" > ${JSON.stringify(path.join(dir, 'codex.args'))}\nprintf 'ok'\nexit 0`);
+  writeBin('claude', `printf '%s\\n' "$*" > ${JSON.stringify(path.join(dir, 'claude.args'))}\nprintf '[... 8 bytes omitted ...]'\nexit 0`);
   const prevPath = process.env.PATH;
   process.env.PATH = `${dir}:${prevPath}`;
   const runDir = makeRunDir(path.join(dir, 'run'));
@@ -130,7 +129,7 @@ test('codex -o keeps stdout diagnostics and does not treat diff literals as trun
   const marker = '[... 44229 bytes omitted ...]';
   const novel = '[... 99999 bytes omitted ...]';
   const diff = `+const s = "${marker}";`;
-  const write = (body) => fs.writeFileSync(path.join(dir, 'codex'), `#!/bin/sh\nout=""; p=""\nfor a in "$@"; do [ "$p" = "-o" ] && out="$a"; p="$a"; done\ncat >/dev/null\n${body}\n`, { mode: 0o755 });
+  const write = (body) => createFakeBin(dir, 'codex', `out=""; p=""\nfor a in "$@"; do [ "$p" = "-o" ] && out="$a"; p="$a"; done\ncat >/dev/null\n${body}`);
   try {
     write(`printf '%s' '{"ok":1}' > "$out"; echo '${marker}' >&2; exit 0`);
     const echo = await runReviewAgent('codex', 'p', 5000, runDir, diff);

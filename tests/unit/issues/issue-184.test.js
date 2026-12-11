@@ -6,8 +6,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { pathToFileURL } = require('node:url');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { execFile, execFileSync, spawnSync } = require('node:child_process');
 const { createHermeticRepo } = require('../helpers/hermetic-repo');
+const { runFlow } = require('../helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../..');
 const ENV_KEYS = ['HOME', 'LOOPX_REGISTRY', 'LOOPX_RUNTIME_ROOT', 'LOOPX_TMP_DIR'];
@@ -104,7 +105,7 @@ for (const expectedStatus of [0, 1]) {
   });
 }
 
-test('authentic review run helper passes the full sandbox environment to a real child', () => {
+test('authentic review run helper passes the full sandbox environment to a real child', async () => {
   const sandbox = createHermeticRepo({ prefix: 'issue-184-review-' });
   try {
     const source = read('tests/unit/authentic-review-pipeline.test.js');
@@ -114,14 +115,14 @@ test('authentic review run helper passes the full sandbox environment to a real 
     const probe = path.join(sandbox.tmp, 'environment.cjs');
     fs.writeFileSync(probe, ENV_PROBE);
     const run = vm.runInNewContext(`${source.slice(start, end + 2)}; run;`, {
-      process, sandbox, execFileSync, SCRIPT: probe, PROJECT_ROOT: sandbox.root,
+      process, sandbox, execFile, SCRIPT: probe, PROJECT_ROOT: sandbox.root,
       HEAD: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: sandbox.root, encoding: 'utf8' }).trim(),
     });
-    const result = run({ bin: path.dirname(process.execPath), tmpDir: sandbox.tmp }, []);
+    const result = await run({ bin: path.dirname(process.execPath), tmpDir: sandbox.tmp }, []);
     assert.equal(result.code, 0, result.out);
     const observed = JSON.parse(result.out);
     for (const key of ENV_KEYS) assert.equal(observed[key], sandbox.env[key], key);
-    const override = run({ bin: path.dirname(process.execPath), tmpDir: sandbox.tmp }, [], {
+    const override = await run({ bin: path.dirname(process.execPath), tmpDir: sandbox.tmp }, [], {
       LOOPX_TMP_DIR: sandbox.home,
     });
     assert.equal(override.code, 0, override.out);
@@ -135,12 +136,12 @@ test('standalone merge compensation invocation passes the full sandbox environme
   const sandbox = createHermeticRepo({ prefix: 'issue-184-merge-' });
   try {
     const statement = read('tests/unit/merge-compensation.test.js').match(
-      /spawnSync\(path\.join\(work, 'bin\/loopx-flow'\)[\s\S]*?\n    \}\)/,
+      /runFlow\(path\.join\(work, 'bin\/loopx-flow'\)[\s\S]*?\n    \}\)/,
     );
     assert.ok(statement, 'exercise the standalone merge invocation');
     fs.writeFileSync(sandbox.loopxFlow, `#!${process.execPath}\n${ENV_PROBE}\n`, { mode: 0o755 });
     const result = vm.runInNewContext(statement[0], {
-      spawnSync, path, process, sandbox, work: sandbox.root,
+      runFlow, path, process, sandbox, work: sandbox.root,
       mockBin: path.dirname(process.execPath), feature: 'isolation-probe',
     });
     assert.equal(result.status, 0, result.stderr);

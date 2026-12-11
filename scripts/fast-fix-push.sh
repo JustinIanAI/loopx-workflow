@@ -17,6 +17,9 @@
 # ==============================================================================
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORKFLOW_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+
 usage() {
     cat >&2 <<'EOF'
 用法: fast-fix-push.sh <ISSUE_ID> [COMMIT_MSG]
@@ -66,6 +69,22 @@ fi
 
 echo "==> [Fast-Path] Issue #${ISSUE_ID}"
 echo "    - 提交信息: ${COMMIT_MSG}"
+
+resolve_mode() {
+    local mode=""
+    [[ -f "$CONFIG_PATH" ]] || return 1
+    mode="$(node "$WORKFLOW_ROOT/scripts/branch-protection.js" read-auth-mode "$CONFIG_PATH" 2>/dev/null || true)"
+    case "$mode" in
+        independent|single_owner) printf '%s' "$mode" ;;
+        *) return 1 ;;
+    esac
+}
+
+if ! MODE="$(resolve_mode)"; then
+    echo "[!] [Fast-Path] 无法从配置解析 authorization_mode: ${CONFIG_PATH}" >&2
+    echo "    Gate2 模式未知，fail closed；请先执行 loopx-flow init 修复配置。" >&2
+    exit 1
+fi
 
 # ---------------------------------------------------------------------------
 # 1. 从当前 HEAD 创建 fast-fix 分支（本地工作区改动随分支切换保留，不落到原分支）
@@ -120,6 +139,8 @@ Fixes #${ISSUE_ID}
 
 ### 合并方式
 - 只允许 loopx-flow merge 在 Gate2 通过后合入；禁止自动合并。
+
+<!-- loopx-impact: {"issue":${ISSUE_ID},"impact":"R1","contract_impact":"none"} -->
 EOF
 )"
 
@@ -132,36 +153,6 @@ PR_NUMBER="${PR_URL##*/}"
 echo "==> [Fast-Path] PR 已创建: ${PR_URL}"
 echo "    分支: ${BRANCH_NAME}"
 echo "    HEAD: ${HEAD_SHA}"
-
-# ---------------------------------------------------------------------------
-# 5. 打印 Gate2 人工下一步（按 authorization_mode，缺/非法配置 fail closed）
-# ---------------------------------------------------------------------------
-resolve_mode() {
-    local mode=""
-    [[ -f "$CONFIG_PATH" ]] || return 1
-    mode="$(node -e '
-const fs = require("fs");
-let d;
-try { d = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); }
-catch (_) { process.exit(2); }
-if (!d || typeof d !== "object" || Array.isArray(d)) process.exit(2);
-if (typeof d.schema_version !== "undefined" && d.schema_version !== "loopx_workflow_config_v0") process.exit(3);
-const mode = d.authorization_mode;
-if (mode !== "independent" && mode !== "single_owner") process.exit(4);
-process.stdout.write(mode);
-' "$CONFIG_PATH" 2>/dev/null || true)"
-    case "$mode" in
-        independent|single_owner) printf '%s' "$mode" ;;
-        *) return 1 ;;
-    esac
-}
-
-if ! MODE="$(resolve_mode)"; then
-    echo "[!] [Fast-Path] 无法从配置解析 authorization_mode: ${CONFIG_PATH}" >&2
-    echo "    Gate2 模式未知，fail closed；请先执行 loopx-flow init 修复配置。" >&2
-    echo "    PR 已创建但未审批、未合并: ${PR_URL}" >&2
-    exit 1
-fi
 
 echo ""
 echo "==> [Fast-Path] Gate2 必须由人工完成（本脚本不自动 approve / merge）"

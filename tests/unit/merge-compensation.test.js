@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execSync } = require('node:child_process');
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
+const { createFakeBin, runFlow } = require('./helpers/fake-adapters');
 
 const sandbox = createHermeticRepo({ prefix: 'merge-comp-', config: 'none' });
 const PROJECT_ROOT = sandbox.root;
@@ -21,8 +22,7 @@ function setupMocks() {
   fs.rmSync(MOCK_BIN, { recursive: true, force: true });
   fs.mkdirSync(MOCK_BIN, { recursive: true });
   fs.writeFileSync(TEST_REGISTRY, JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
-  fs.writeFileSync(path.join(MOCK_BIN, 'gh'), `#!/usr/bin/env bash
-echo "gh $*" >> "\${CALLS}"
+  createFakeBin(MOCK_BIN, 'gh', `echo "gh $*" >> "\${CALLS}"
 if [[ "$1" == "pr" && "$2" == "view" ]]; then
   if [[ "$*" == *"state,mergedAt,reviewDecision"* ]]; then
     printf '%s\n' "\${PR_STATE:-OPEN}%\${PR_MERGED_AT:-}%\${PR_DECISION:-APPROVED}%\${PR_HEAD:-abc123}%\${PR_HEAD_REF:-feature/merge-comp-test}%\${PR_BASE:-main}"
@@ -33,9 +33,8 @@ if [[ "$1" == "pr" && "$2" == "view" ]]; then
 fi
 if [[ "$1" == "pr" && "$2" == "merge" ]]; then echo "[Mock] merged"; exit 0; fi
 exit 0
-`, { mode: 0o755 });
-  fs.writeFileSync(path.join(MOCK_BIN, 'loopx'), `#!/usr/bin/env bash
-echo "loopx $*" >> "\${CALLS}"
+`);
+  createFakeBin(MOCK_BIN, 'loopx', `echo "loopx $*" >> "\${CALLS}"
 ${require('./helpers/capability-stub').HELP_PRELUDE}
 args="$*"
 if [[ "$args" == *"goal-lifecycle"* ]]; then
@@ -52,7 +51,7 @@ if [[ "$args" == *"sync-global"* ]]; then
   exit 0
 fi
 exit 0
-`, { mode: 0o755 });
+`);
 }
 
 function cleanup(feature) {
@@ -70,7 +69,7 @@ function runMerge(pr, feature, envExtra = {}) {
     LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1',
     ...envExtra,
   };
-  return spawnSync(LOOPX_FLOW, ['merge', String(pr), feature], { cwd: PROJECT_ROOT, env, encoding: 'utf8', timeout: 60000 });
+  return runFlow(LOOPX_FLOW, ['merge', String(pr), feature], { cwd: PROJECT_ROOT, env, encoding: 'utf8', timeout: 60000 });
 }
 
 function makeFeature(feature) {
@@ -205,14 +204,9 @@ test('8. P0-B：真实 git-sync 归档先 pull main 再 git mv，远端拦截直
     execSync(`git init --bare -q -b main "${remote}"`);
     execSync(`git clone -q "${remote}" "${seed}"`);
     execSync('git config user.email t@example.com && git config user.name test', { cwd: seed });
-    fs.mkdirSync(path.join(seed, 'bin'), { recursive: true });
-    fs.mkdirSync(path.join(seed, 'lib'), { recursive: true });
+    const { copyWorkflowRuntime } = require('./helpers/copy-workflow-runtime');
     fs.mkdirSync(path.join(seed, 'scripts'), { recursive: true });
-    fs.copyFileSync(LOOPX_FLOW, path.join(seed, 'bin/loopx-flow'));
-    fs.chmodSync(path.join(seed, 'bin/loopx-flow'), 0o755);
-    fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/paths.sh'), path.join(seed, 'lib/paths.sh'));
-    fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/paths.js'), path.join(seed, 'lib/paths.js'));
-    fs.copyFileSync(path.join(PROJECT_ROOT, 'lib/capability-probe.js'), path.join(seed, 'lib/capability-probe.js'));
+    copyWorkflowRuntime(PROJECT_ROOT, seed);
     fs.writeFileSync(path.join(seed, '.gitignore'), '.loopx/\n');
     fs.writeFileSync(path.join(seed, 'README.md'), '# seed\n');
     execSync('git add -A && git commit -qm init && git push -q -u origin main', { cwd: seed });
@@ -229,13 +223,11 @@ test('8. P0-B：真实 git-sync 归档先 pull main 再 git mv，远端拦截直
     execSync('git add -A && git commit -qm "squash feature onto main" && git push -q origin main', { cwd: seed });
 
     // Bare-repo pre-receive hook blocks direct push to refs/heads/main (simulating enforce_admins)
-    const hookPath = path.join(remote, 'hooks/pre-receive');
-    fs.writeFileSync(hookPath, '#!/usr/bin/env bash\nwhile read o n ref; do\n  if [[ "$ref" == "refs/heads/main" ]]; then echo "protected main" >&2; exit 1; fi\ndone\n', { mode: 0o755 });
+    createFakeBin(path.join(remote, 'hooks'), 'pre-receive', 'while read o n ref; do\n  if [[ "$ref" == "refs/heads/main" ]]; then echo "protected main" >&2; exit 1; fi\ndone\n');
 
     fs.mkdirSync(mockBin, { recursive: true });
     const prLog = path.join(root, 'pr-create.log');
-    fs.writeFileSync(path.join(mockBin, 'gh'), `#!/usr/bin/env bash
-if [[ "$1" == "pr" && "$2" == "view" ]]; then
+    createFakeBin(mockBin, 'gh', `if [[ "$1" == "pr" && "$2" == "view" ]]; then
   if [[ "$*" == *"state,mergedAt,reviewDecision"* ]]; then
     echo "MERGED%2026-11-18T00:00:00Z%APPROVED%${'a'.repeat(40)}%feature/${feature}%main"
     exit 0
@@ -248,10 +240,10 @@ if [[ "$1" == "pr" && "$2" == "create" ]]; then
   exit 0
 fi
 exit 0
-`, { mode: 0o755 });
-    fs.writeFileSync(path.join(mockBin, 'loopx'), '#!/usr/bin/env bash\n' + require('./helpers/capability-stub').HELP_PRELUDE + 'exit 0\n', { mode: 0o755 });
+`);
+    createFakeBin(mockBin, 'loopx', require('./helpers/capability-stub').HELP_PRELUDE + 'exit 0\n');
 
-    const r = spawnSync(path.join(work, 'bin/loopx-flow'), ['merge', '88', feature], {
+    const r = runFlow(path.join(work, 'bin/loopx-flow'), ['merge', '88', feature], {
       cwd: work,
       encoding: 'utf8',
       env: { ...sandbox.env, PATH: `${mockBin}:${sandbox.env.PATH}` },

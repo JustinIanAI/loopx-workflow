@@ -12,6 +12,7 @@
     "build": "./scripts/gate-build.sh",
     "test": "npm run test:unit",
     "test:unit": "node scripts/run-unit-tests.mjs",
+    "verify": "./scripts/verify.sh",
     "prove:freshness": "node scripts/prove-freshness.js"
   },
   "devDependencies": {

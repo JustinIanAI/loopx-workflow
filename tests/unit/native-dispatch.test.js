@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
@@ -20,8 +21,7 @@ function setupMocks() {
   fs.mkdirSync(TEST_LOOPX_TMP, { recursive: true });
   fs.writeFileSync(TEST_REGISTRY, JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
 
-  fs.writeFileSync(path.join(MOCK_BIN_DIR, 'loopx'), `#!/usr/bin/env bash
-args="$*"
+  createFakeBin(MOCK_BIN_DIR, 'loopx', `args="$*"
 # 能力探针的第 1 层会真实调用 --version / --help：按 loopx 2.3.0 锚点帮助签名应答，再记录业务调用。
 if [[ "$args" == "--version" ]]; then echo "loopx 2.3.0"; exit 0; fi
 if [[ "$args" == *"--help"* ]]; then
@@ -111,10 +111,9 @@ fi
 
 echo "[Mock LoopX] $args"
 exit 0
-`, { mode: 0o755 });
+`);
 
-  fs.writeFileSync(path.join(MOCK_BIN_DIR, 'gh'), `#!/usr/bin/env bash
-cmd="$1"
+  createFakeBin(MOCK_BIN_DIR, 'gh', `cmd="$1"
 subcmd="\${2:-}"
 
 if [[ "$cmd" == "repo" && "$subcmd" == "view" ]]; then
@@ -129,7 +128,7 @@ fi
 
 echo "Mock GH unhandled: $*"
 exit 0
-`, { mode: 0o755 });
+`);
 }
 
 function cleanupMocks() {
@@ -316,10 +315,9 @@ test('6. Integrate: preview by default, --execute only when explicit, --status p
 });
 
 test('7. Source invariants: todo claim/done never calls the low-level task-lease primitives', () => {
-  const flowCode = fs.readFileSync(LOOPX_FLOW, 'utf8');
-  assert.doesNotMatch(flowCode, /loopx[^\n]*task-lease\s+(acquire|release|renew)/);
+  const flowCode = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/todo.js'), 'utf8');
+  assert.doesNotMatch(flowCode, /task-lease\s+(acquire|release|renew)/);
   assert.doesNotMatch(flowCode, /loopx-flow:claim:/);
   assert.doesNotMatch(flowCode, /loopx-flow:release:/);
-  const claimDoneSection = flowCode.slice(flowCode.indexOf('cmd_todo_lease()'));
-  assert.doesNotMatch(claimDoneSection, /run_loopx[^\n]*\|\| true/, 'todo claim/done must not swallow native failures');
+  assert.doesNotMatch(flowCode, /loopxRun\([^\n]*\)\s*\|\|\s*true/, 'todo claim/done must not swallow native failures');
 });

@@ -20,6 +20,7 @@ const INGEST = path.join(PROJECT_ROOT, 'skills/code-review/scripts/ingest-to-loo
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const { isRuntimeArtifact, committedScopeFiles } = require(INGEST);
 const { goalsMissingStateFile } = require('./helpers/registry-audit');
+const h = require('./helpers/m0-sandbox');
 
 function git(args) {
   return execFileSync('git', args, { cwd: PROJECT_ROOT, encoding: 'utf8' }).trim();
@@ -114,27 +115,56 @@ describe('运行时工件隔离（INV-ENV-3）', () => {
 });
 
 describe('doctor 控制面与 API 预算检查契约（REQ-ENV-1/2）', () => {
-  const script = fs.readFileSync(LOOPX_FLOW, 'utf8');
+  const script = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/core.js'), 'utf8');
+  const doctorSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/doctor.js'), 'utf8');
 
-  test('doctor 调用 cmd_doctor_control_plane 且包含四类控制面检查', () => {
-    assert.match(script, /cmd_doctor_control_plane\(\)/, '应定义 cmd_doctor_control_plane');
-    assert.match(script, /cmd_doctor_control_plane; then/, 'doctor 主流程应调用该函数');
-    assert.match(script, /runtime root 不一致/, '应检查 route 一致性');
-    assert.match(script, /半迁移残留/, '应检查 ~/.loopx 半迁移残留');
-    assert.match(script, /缺 state_file/, '应检查 registry goal 完整性');
-    assert.match(script, /运行时工件仍被 Git 跟踪/, '应检查运行时工件跟踪面');
+  test('doctor 调用 cmdDoctor 且包含四类控制面检查', () => {
+    assert.match(script, /async function cmdDoctor/, '应定义 cmdDoctor');
+    assert.match(script, /lib\/workflows\/doctor\.js/, 'doctor 主流程应委托给 lib/workflows/doctor.js');
+    assert.match(doctorSrc, /runtime root 不一致/, '应检查 route 一致性');
+    assert.match(doctorSrc, /半迁移残留/, '应检查 ~/.loopx 半迁移残留');
+    assert.match(doctorSrc, /缺 state_file/, '应检查 registry goal 完整性');
+    assert.match(doctorSrc, /运行时工件仍被 Git 跟踪/, '应检查运行时工件跟踪面');
   });
 
   test('API 预算检查以官方上限 50% 为基线（INV-ENV-5）', () => {
-    assert.match(script, /core_limit \/ 2|baseline=\$\(\( core_limit \/ 2 \)\)/, 'core 基线应为 limit/2');
-    assert.match(script, /50% 安全基线/, '应打印 50% 基线');
-    assert.match(script, /900 points\/min|80 content\/min|500 content\/h/, '应说明 secondary/content 官方上限');
-    assert.match(script, /40 content\/min|250 content\/h/, '应说明 50% content 基线');
+    assert.match(doctorSrc, /core_limit \/ 2|baseline=\$\(\( core_limit \/ 2 \)\)/, 'core 基线应为 limit/2');
+    assert.match(doctorSrc, /50% 安全基线/, '应打印 50% 基线');
+    assert.match(doctorSrc, /900 points\/min|80 content\/min|500 content\/h/, '应说明 secondary/content 官方上限');
+    assert.match(doctorSrc, /40 content\/min|250 content\/h/, '应说明 50% content 基线');
   });
 
   test('缺失 gh / loopx 时降级为 WARN 而非崩溃（INV-ENV-4）', () => {
-    assert.match(script, /未检测到 gh CLI，跳过 API 预算检查/);
-    assert.match(script, /无法评估 API 预算/);
+    assert.match(doctorSrc, /未检测到 gh CLI，跳过 API 预算检查/);
+    assert.match(doctorSrc, /无法评估 API 预算/);
+  });
+
+  test('doctor 恢复 preflight / change-quality / 分支保护诊断（REQ-ENV-1/2）', () => {
+    assert.match(doctorSrc, /preflight-check\.sh/, 'doctor 必须执行 preflight 哨兵');
+    assert.match(doctorSrc, /Preflight 前置体检失败/, 'preflight 失败必须 fail-closed');
+    assert.match(doctorSrc, /change-quality 资格/, '必须诊断 change-quality 资格');
+    assert.match(doctorSrc, /setup-branch-protection\.sh/, '必须检查分支保护');
+    assert.match(doctorSrc, /validateAuthConfig/, '授权配置必须校验后才宣称合法');
+  });
+
+  test('doctor 在 preflight 失败时 fail-closed（非 0 + 诊断）', () => {
+    const dir = h.makeSandbox('doctor-preflight-');
+    try {
+      fs.writeFileSync(
+        path.join(dir, 'scripts/preflight-check.sh'),
+        '#!/usr/bin/env bash\necho PREFLIGHT_BROKEN >&2\nexit 3\n',
+        { mode: 0o755 },
+      );
+      const r = spawnSync(process.execPath, [path.join(dir, 'lib/workflows/doctor.js')], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: { ...process.env, HOME: dir, LOOPX_REGISTRY: '' },
+      });
+      assert.notStrictEqual(r.status, 0, 'preflight 失败时 doctor 必须非 0');
+      assert.match(r.stdout + r.stderr, /Preflight 前置体检失败/);
+    } finally {
+      h.cleanup(dir);
+    }
   });
 });
 
