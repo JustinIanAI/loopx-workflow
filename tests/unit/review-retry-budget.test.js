@@ -148,3 +148,24 @@ test('非法 REVIEW_RETRY_BUDGET_MS 在加载期 Fail-Closed', () => {
   assert.strictEqual(r.status, 1);
   assert.match(r.stderr, /REVIEW_RETRY_BUDGET_MS/);
 });
+
+test('ADR-0017 D2：REVIEW_MAX_TOTAL_ATTEMPTS / REVIEW_MAX_TOTAL_MS 非法值在加载期 Fail-Closed', () => {
+  for (const env of [
+    { REVIEW_MAX_TOTAL_ATTEMPTS: '0' },
+    { REVIEW_MAX_TOTAL_ATTEMPTS: '7' },
+    { REVIEW_MAX_TOTAL_ATTEMPTS: 'not-a-number' },
+  ]) {
+    const r = spawnSync(process.execPath, ['-e', `require(${JSON.stringify(SRC)});`], {
+      encoding: 'utf8',
+      env: { ...process.env, ...env },
+    });
+    assert.strictEqual(r.status, 1, `env=${JSON.stringify(env)} 必须 Fail-Closed`);
+    assert.match(r.stderr, /REVIEW_MAX_TOTAL_ATTEMPTS/);
+  }
+  const over = spawnSync(process.execPath, ['-e', `require(${JSON.stringify(SRC)});`], {
+    encoding: 'utf8',
+    env: { ...process.env, REVIEW_MAX_TOTAL_MS: '0' },
+  });
+  assert.strictEqual(over.status, 1);
+  assert.match(over.stderr, /REVIEW_MAX_TOTAL_MS/);
+});

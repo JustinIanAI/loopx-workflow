@@ -377,8 +377,8 @@ test('Stage B P0：跨进程续跑——新进程发现上一轮候选目录并�
       selection_hash: identityHash,
       status: 'failed',
       error_class: 'ETIMEDOUT',
-      attempts_total: 3,
-      attempt: 3,
+      attempts_total: 1,
+      attempt: 1,
       output_path: priorOut,
     }), 'utf8');
 
@@ -395,11 +395,94 @@ test('Stage B P0：跨进程续跑——新进程发现上一轮候选目录并�
     assert.strictEqual(calls, 1, '同身份失败轮次应带 attempts_total 重试，不得跳过模型调用');
     const state = readStageState(s.dir, 73, 'stage1');
     assert.strictEqual(state.status, 'ok');
-    assert.strictEqual(state.attempts_total, 4, '跨进程带 attempts 续跑（3→4）');
+    assert.strictEqual(state.attempts_total, 2, '跨进程带 attempts 续跑（1→2），且未越过总尝试上限');
     // 候选目录已被锁定为本次运行目录：父目录下只应有 priorDir 这一个含 state 的子目录
     const subdirs = fs.readdirSync(base, { withFileTypes: true }).filter((e) => e.isDirectory());
     assert.strictEqual(subdirs.length, 1, '新进程不得创建新 pid 子目录');
     assert.strictEqual(subdirs[0].name, '99999-deadbeef');
+  } finally {
+    s.restore();
+  }
+});
+
+test('P2-1：跨进程累计 attempts 达到上限即 fail-closed，不再调用模型', async () => {
+  const s = sandbox();
+  try {
+    const ar = require(SRC);
+    const base = path.join(s.dir, 'tmp', 'review-pr73');
+    const priorDir = path.join(base, '99999-deadbeef');
+    fs.mkdirSync(priorDir, { recursive: true });
+    const promptSha = require('crypto').createHash('sha256').update('compact prompt', 'utf8').digest('hex');
+    const identityHash = require('crypto').createHash('sha256')
+      .update(`${HEAD}\ncodex\n${promptSha}\n\n`, 'utf8').digest('hex');
+    fs.writeFileSync(path.join(priorDir, 'stage1.state.json'), JSON.stringify({
+      schema_version: 'loopx_flow_review_stage_state_v1',
+      pr: 73,
+      stage: 'stage1',
+      head_oid: HEAD,
+      prompt_sha256: promptSha,
+      agent_bin: 'codex',
+      selection_hash: identityHash,
+      status: 'failed',
+      error_class: 'ETIMEDOUT',
+      attempts_total: 3,
+      attempt: 3,
+    }), 'utf8');
+    if (ar.reviewStateDir._memo) {
+      for (const k of Object.keys(ar.reviewStateDir._memo)) delete ar.reviewStateDir._memo[k];
+    }
+    let calls = 0;
+    const r = await runStageWithState(params(s, {
+      runFn: () => { calls += 1; return { stdout: OK_JSON, stderr: '', rawStdout: OK_JSON }; },
+    }));
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.total_attempts_exhausted, true);
+    assert.strictEqual(calls, 0, '累计 attempts 已达上限时不得再调用模型');
+    const log = fs.readFileSync(pipelineLogPath(s.dir, 73), 'utf8');
+    assert.match(log, /event=total_attempts_exhausted/);
+    assert.match(log, /carried_attempts=3/);
+  } finally {
+    s.restore();
+  }
+});
+
+test('P2-1：跨进程累计耗时达到总时间上限即 fail-closed', async () => {
+  const s = sandbox();
+  try {
+    const ar = require(SRC);
+    const base = path.join(s.dir, 'tmp', 'review-pr73');
+    const priorDir = path.join(base, '99999-deadbeef');
+    fs.mkdirSync(priorDir, { recursive: true });
+    const promptSha = require('crypto').createHash('sha256').update('compact prompt', 'utf8').digest('hex');
+    const identityHash = require('crypto').createHash('sha256')
+      .update(`${HEAD}\ncodex\n${promptSha}\n\n`, 'utf8').digest('hex');
+    fs.writeFileSync(path.join(priorDir, 'stage1.state.json'), JSON.stringify({
+      schema_version: 'loopx_flow_review_stage_state_v1',
+      pr: 73,
+      stage: 'stage1',
+      head_oid: HEAD,
+      prompt_sha256: promptSha,
+      agent_bin: 'codex',
+      selection_hash: identityHash,
+      status: 'failed',
+      error_class: 'ETIMEDOUT',
+      attempts_total: 1,
+      attempt: 1,
+      // timeoutMs=1500 × 默认总尝试 3 = 4500ms 总时间上限；累计已超限。
+      elapsed_total_ms: 9000,
+    }), 'utf8');
+    if (ar.reviewStateDir._memo) {
+      for (const k of Object.keys(ar.reviewStateDir._memo)) delete ar.reviewStateDir._memo[k];
+    }
+    let calls = 0;
+    const r = await runStageWithState(params(s, {
+      runFn: () => { calls += 1; return { stdout: OK_JSON, stderr: '', rawStdout: OK_JSON }; },
+    }));
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.total_time_exhausted, true);
+    assert.strictEqual(calls, 0);
+    const log = fs.readFileSync(pipelineLogPath(s.dir, 73), 'utf8');
+    assert.match(log, /event=total_time_exhausted/);
   } finally {
     s.restore();
   }
@@ -441,10 +524,15 @@ test('#110 owner.lock 原子认领：活进程锁不接管，陈旧锁可原子�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-lock-'));
   const stale = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-lock-stale-'));
   try {
-    const first = ar.claimOwnerLock(dir, process.pid);
+    const lockHead = 'b'.repeat(40);
+    const first = ar.claimOwnerLock(dir, process.pid, { headOid: lockHead });
     assert.strictEqual(first.ok, true);
     assert.ok(fs.existsSync(ar.ownerLockPath(dir)));
-    assert.strictEqual(ar.readOwnerLock(dir).pid, process.pid);
+    const lock = ar.readOwnerLock(dir);
+    assert.strictEqual(lock.pid, process.pid);
+    assert.strictEqual(lock.host, os.hostname());
+    assert.ok(lock.started_at, 'owner.lock 必须记录 started_at');
+    assert.strictEqual(lock.head_oid, lockHead, 'owner.lock 必须锚定 head_oid');
 
     // 另一个 pid 尝试认领：前一个是活进程 -> 拒绝，且不覆盖原锁。
     const blocked = ar.claimOwnerLock(dir, 2147483647);
@@ -556,10 +644,11 @@ test('跨 worktree 收据发现：linked worktree 经 git-common-dir 找到主�
     }), 'utf8');
     assert.strictEqual(git(['worktree', 'add', '-q', wt, '-b', 'review-wt'], root).status, 0);
 
-    const projected = ar.readReviewGateReceipt(wt, head, null);
-    assert.ok(projected, 'linked worktree 必须能找到主仓收据');
-    assert.strictEqual(projected.typecheck, 'PASSED');
-    assert.strictEqual(projected.test, 'PASSED');
+    const receipt = ar.readReviewGateReceipt(wt, head, null);
+    assert.ok(receipt, 'linked worktree 必须能找到主仓收据');
+    assert.strictEqual(receipt.projected.typecheck, 'PASSED');
+    assert.strictEqual(receipt.projected.test, 'PASSED');
+    assert.ok(receipt.source_file.endsWith('gate-results.json'), '必须返回收据来源文件');
 
     // 显式 --receipt-file 指向文件时优先采信并同样可投影。
     const explicit = path.join(root, 'explicit-receipt.json');
@@ -570,7 +659,8 @@ test('跨 worktree 收据发现：linked worktree 经 git-common-dir 找到主�
       gates,
     }), 'utf8');
     const viaExplicit = ar.readReviewGateReceipt(wt, head, null, { receiptFiles: [explicit] });
-    assert.strictEqual(viaExplicit.lint, 'PASSED');
+    assert.strictEqual(viaExplicit.projected.lint, 'PASSED');
+    assert.strictEqual(viaExplicit.source_file, path.resolve(explicit));
 
     // 无匹配 head 时返回 null（不得拿旧 head 冒充）。
     assert.strictEqual(ar.readReviewGateReceipt(wt, '0'.repeat(40), null), null);
@@ -578,6 +668,77 @@ test('跨 worktree 收据发现：linked worktree 经 git-common-dir 找到主�
     git(['worktree', 'remove', '--force', wt], root);
     fs.rmSync(wt, { recursive: true, force: true });
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('P2-5：本地 scoped 收据优先于无关 worktree 的残缺收据；越界 --receipt-file 被忽略', () => {
+  const { spawnSync } = require('node:child_process');
+  const ar = require(SRC);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'receipt-scoped-'));
+  const wt = `${root}-wt`;
+  const wt2 = `${root}-wt2`;
+  const git = (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  try {
+    assert.strictEqual(git(['init', '-q', '-b', 'main'], root).status, 0);
+    git(['config', 'user.email', 't@example.com'], root);
+    git(['config', 'user.name', 't'], root);
+    fs.writeFileSync(path.join(root, 'a.txt'), 'a\n', 'utf8');
+    git(['add', '.'], root);
+    assert.strictEqual(git(['commit', '-qm', 'init'], root).status, 0);
+    const head = git(['rev-parse', 'HEAD'], root).stdout.trim();
+    assert.strictEqual(git(['worktree', 'add', '-q', wt, '-b', 'review-wt'], root).status, 0);
+    assert.strictEqual(git(['worktree', 'add', '-q', wt2, '-b', 'review-wt2'], root).status, 0);
+
+    const gates = [
+      { name: 'typecheck', status: 'passed', exit_code: 0 },
+      { name: 'lint', status: 'passed', exit_code: 0 },
+      { name: 'build', status: 'passed', exit_code: 0 },
+      { name: 'test', status: 'passed', exit_code: 0 },
+    ];
+    const writeReceipt = (base, scope, body) => {
+      const dir = path.join(base, '.loopx', 'state');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `gate-results-${scope}.json`), JSON.stringify(body), 'utf8');
+    };
+    writeReceipt(wt, 'feature-x', { schema_version: 'loopx_flow_gate_results_v0', head, ok: true, gates });
+    // 无关 worktree 的同 head 残缺收据：不得毒化本地 scoped 收据。
+    writeReceipt(wt2, 'feature-x', {
+      schema_version: 'loopx_flow_gate_results_v0',
+      head,
+      ok: true,
+      gates: [{ name: 'typecheck', status: 'passed', exit_code: 0 }, { name: 'lint', status: 'failed', exit_code: 1 }],
+    });
+
+    const receipt = ar.readReviewGateReceipt(wt, head, 'feature-x');
+    assert.ok(receipt);
+    assert.strictEqual(receipt.projected.lint, 'PASSED', '本地 scoped 收据必须优先');
+    assert.ok(receipt.source_file.startsWith(wt), '来源必须是本地 worktree');
+    assert.match(receipt.source_file, /-wt\/\.loopx\/state\/gate-results-feature-x\.json$/);
+
+    // 越界 --receipt-file（仓库/已登记 worktree 之外）必须被忽略。
+    const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'receipt-outside-')), 'gate-results-evil.json');
+    fs.writeFileSync(outside, JSON.stringify({ schema_version: 'loopx_flow_gate_results_v0', head, ok: true, gates }), 'utf8');
+    try {
+      const none = ar.readReviewGateReceipt(wt, 'f'.repeat(40), 'feature-x', { receiptFiles: [outside] });
+      assert.strictEqual(none, null, '非当前 head 且无本地收据时必须返回 null');
+    } finally {
+      fs.rmSync(path.dirname(outside), { recursive: true, force: true });
+    }
+  } finally {
+    git(['worktree', 'remove', '--force', wt], root);
+    git(['worktree', 'remove', '--force', wt2], root);
+    fs.rmSync(wt, { recursive: true, force: true });
+    fs.rmSync(wt2, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('authentic-review.js --receipt-file：缺值 Fail-Closed', () => {
+  const { spawnSync } = require('node:child_process');
+  for (const argv of [['--pr', '7', '--receipt-file'], ['--pr', '7', '--receipt-file', '--force-recheck']]) {
+    const r = spawnSync(process.execPath, [SRC, ...argv], { encoding: 'utf8' });
+    assert.strictEqual(r.status, 1, `argv=${argv.join(' ')} 必须 Fail-Closed`);
+    assert.match(r.stderr, /receipt-file/);
   }
 });
 

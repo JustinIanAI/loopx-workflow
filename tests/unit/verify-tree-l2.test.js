@@ -97,17 +97,112 @@ test('未变子树写入 not_applicable（reason=unchanged_subtree + tree_sha）
     _readTreeSha: treeReader(baseTreeMap()),
   });
   const na = new Map(out.not_applicable.map(item => [item.evidence_id, item]));
-  assert.ok(na.has('default_off_isolation'), 'core-lib 未变 -> 可剪枝');
-  assert.strictEqual(na.get('default_off_isolation').reason, 'unchanged_subtree');
-  assert.strictEqual(na.get('default_off_isolation').tree_sha, 'lib-sha');
-  assert.strictEqual(na.get('default_off_isolation').subtree_id, 'core-lib');
+  // P1-1：LoopX 跨切面必填维度永久禁剪，即使声明它的子树未变。
+  assert.strictEqual(na.has('default_off_isolation'), false, 'default_off_isolation 属跨切面必填维度，禁止剪枝');
+  assert.strictEqual(na.has('behavior_change_disclosure'), false, 'behavior_change_disclosure 属跨切面必填维度，禁止剪枝');
+  assert.ok(na.has('typed_state_rule'), '非必填且所有声明者未变 -> 可剪枝');
+  assert.strictEqual(na.get('typed_state_rule').reason, 'unchanged_subtree');
+  assert.strictEqual(na.get('typed_state_rule').tree_sha, 'wf-sha');
+  assert.strictEqual(na.get('typed_state_rule').subtree_id, 'review-runtime');
   assert.strictEqual(na.has('authority_semantics'), false, '命中子树声明的维度不得剪枝');
   assert.strictEqual(na.has('scope_coverage'), false, '命中的 governance 声明了 scope_coverage');
-  assert.ok(na.has('behavior_change_disclosure'), 'review-runtime 未变 -> 可剪枝');
   for (const item of out.not_applicable) {
     assert.match(String(item.tree_sha), /^[a-z0-9-]+-sha$/);
     assert.strictEqual(item.status, 'not_applicable');
   }
+});
+
+test('P1-1：lib/workflows-only 变更不得误剪任何跨切面必填维度', () => {
+  const out = vt.resolveAffectedVerifyTree({
+    repoRoot: '/nonexistent',
+    baseRef: 'base',
+    headRef: 'HEAD',
+    changedFiles: ['lib/workflows/authentic-review.js'],
+    _readTreeSha: treeReader(baseTreeMap({
+      'base:lib/workflows': 'wf-base',
+      'HEAD:lib/workflows': 'wf-head',
+      'base:lib': 'lib-base',
+      'HEAD:lib': 'lib-head',
+      'base:lib/review-governance.js': 'gov-sha',
+      'HEAD:lib/review-governance.js': 'gov-sha',
+    })),
+  });
+  const ids = new Set(out.not_applicable.map(item => item.evidence_id));
+  for (const dim of [
+    'authority_semantics',
+    'semantic_alignment',
+    'default_off_isolation',
+    'domain_neutrality',
+    'behavior_change_disclosure',
+    'guidance_vs_obligation',
+  ]) {
+    assert.strictEqual(ids.has(dim), false, `${dim} 不得被主机剪枝`);
+  }
+  // core-lib supertree 的 lib tree sha 已变化，必须计入 changedDims。
+  assert.ok(out.affected_evidence_dimensions.includes('default_off_isolation'));
+  assert.ok(out.affected_evidence_dimensions.includes('domain_neutrality'));
+  assert.strictEqual(out.missing_tree_proof.includes('lib'), false, '已变化的 supertree 不是缺证明');
+});
+
+test('P1-1/P2-6：tests-only 变更反向映射 owner 子树，必填维度不得被剪枝', () => {
+  const out = vt.resolveAffectedVerifyTree({
+    repoRoot: '/nonexistent',
+    baseRef: 'base',
+    headRef: 'HEAD',
+    changedFiles: ['tests/unit/verify-tree-l2.test.js'],
+    _readTreeSha: treeReader(baseTreeMap({
+      'base:tests': 'tests-base',
+      'HEAD:tests': 'tests-head',
+    })),
+  });
+  const runtime = out.subtrees.find(s => s.id === 'review-runtime');
+  assert.strictEqual(runtime.changed, true, '修改 owner 声明的单测必须标记 owner 子树受影响');
+  assert.deepStrictEqual(runtime.changed_test_files, ['tests/unit/verify-tree-l2.test.js']);
+  assert.ok(runtime.unit_tests.includes('tests/unit/verify-tree-l2.test.js'));
+  assert.ok(runtime.unit_tests.includes('tests/unit/review-retry-budget.test.js'));
+  assert.ok(out.affected_unit_tests.includes('tests/unit/verify-tree-l2.test.js'));
+  const ids = new Set(out.not_applicable.map(item => item.evidence_id));
+  for (const dim of [
+    'authority_semantics',
+    'semantic_alignment',
+    'default_off_isolation',
+    'domain_neutrality',
+    'behavior_change_disclosure',
+    'guidance_vs_obligation',
+  ]) {
+    assert.strictEqual(ids.has(dim), false, `${dim} 不得被主机剪枝`);
+  }
+});
+
+test('P2-4：base_oid 合法时优先锚定不可变 oid，非法时 fail-closed 不剪枝', () => {
+  const baseOid = 'a'.repeat(40);
+  const seenRefs = [];
+  const out = vt.resolveAffectedVerifyTree({
+    repoRoot: '/nonexistent',
+    baseOid,
+    headRef: 'HEAD',
+    changedFiles: ['lib/review-governance.js'],
+    _readTreeSha: (repo, ref, subtreePath) => {
+      seenRefs.push(ref);
+      const key = `${ref}:${subtreePath}`;
+      return baseTreeMap({ [`${baseOid}:lib/workflows`]: 'wf-sha' })[key] ?? null;
+    },
+  });
+  assert.strictEqual(out.base_ref, baseOid);
+  assert.strictEqual(out.base_oid, baseOid);
+  assert.ok(seenRefs.every(ref => ref === baseOid || ref === 'HEAD'), '所有树解析必须锚定 base_oid/HEAD');
+  assert.ok(out.not_applicable.length > 0);
+
+  const invalid = vt.resolveAffectedVerifyTree({
+    repoRoot: '/nonexistent',
+    baseOid: 'main',
+    headRef: 'HEAD',
+    changedFiles: ['lib/review-governance.js'],
+    _readTreeSha: () => 'sha',
+  });
+  assert.strictEqual(invalid.base_ref, '');
+  assert.strictEqual(invalid.base_oid, null);
+  assert.deepStrictEqual(invalid.not_applicable, [], '无可信 base_oid 时禁止剪枝');
 });
 
 test('tree hash 不可得时保守不剪枝，并记录 missing_tree_proof', () => {
@@ -124,7 +219,8 @@ test('tree hash 不可得时保守不剪枝，并记录 missing_tree_proof', () 
   assert.ok(out.missing_tree_proof.includes('lib/workflows'));
   const ids = out.not_applicable.map(i => i.evidence_id);
   assert.strictEqual(ids.includes('state_projection_counterfactuals'), false, '无树证明的 review-runtime 维度不得剪枝');
-  assert.strictEqual(ids.includes('default_off_isolation'), true, '其它有树证明的未变子树仍可剪枝');
+  assert.strictEqual(ids.includes('typed_state_rule'), false, 'tests 子树虽未变，但与缺证明的 review-runtime 共享该维度，禁止剪枝');
+  assert.strictEqual(ids.includes('default_off_isolation'), false, '跨切面必填维度永久禁剪');
 });
 
 test('未命中任何已知子树时保守不剪枝（例如仅 README）', () => {
@@ -233,9 +329,9 @@ test('evidence-builder 主机剪枝：允许 not_applicable 的维度确定性�
   const contract = {
     evidence_requirements: [
       {
-        evidence_id: 'domain_neutrality',
+        evidence_id: 'scope_coverage',
         fields: ['reason'],
-        verdict_values: ['preserved', 'not_applicable'],
+        verdict_values: ['covered', 'not_applicable'],
       },
       {
         evidence_id: 'authority_semantics',
@@ -244,7 +340,7 @@ test('evidence-builder 主机剪枝：允许 not_applicable 的维度确定性�
       },
     ],
   };
-  const plan = { required_evidence_ids: ['domain_neutrality', 'authority_semantics'] };
+  const plan = { required_evidence_ids: ['scope_coverage', 'authority_semantics'] };
   const evidence = buildEvidenceGraph({
     contract,
     plan,
@@ -256,31 +352,126 @@ test('evidence-builder 主机剪枝：允许 not_applicable 的维度确定性�
     modelEvidence: {},
     repoRoot: '/nonexistent',
     notApplicable: [
-      { evidence_id: 'domain_neutrality', reason: 'unchanged_subtree', tree_sha: 'abc123', subtree_id: 'core-lib' },
+      { evidence_id: 'scope_coverage', reason: 'unchanged_subtree', tree_sha: 'abc123', subtree_id: 'review-runtime' },
+      { evidence_id: 'authority_semantics', reason: 'unchanged_subtree', tree_sha: 'abc123', subtree_id: 'cli-surface' },
     ],
   });
-  assert.strictEqual(evidence.domain_neutrality.status, 'verified');
-  assert.strictEqual(evidence.domain_neutrality.verdict, 'not_applicable');
-  assert.strictEqual(evidence.domain_neutrality.pruned, true);
-  assert.strictEqual(evidence.domain_neutrality.tree_sha, 'abc123');
-  assert.match(evidence.domain_neutrality.reason, /unchanged_subtree/);
-  assert.ok(evidence.domain_neutrality.fields === undefined || evidence.domain_neutrality.reason);
-  assert.strictEqual(evidence.authority_semantics.status, 'unverified', '未提供 tree 证明的维度不得剪枝');
+  assert.strictEqual(evidence.scope_coverage.status, 'verified');
+  assert.strictEqual(evidence.scope_coverage.verdict, 'not_applicable');
+  assert.strictEqual(evidence.scope_coverage.pruned, true);
+  assert.strictEqual(evidence.scope_coverage.tree_sha, 'abc123');
+  assert.match(evidence.scope_coverage.reason, /unchanged_subtree/);
+  assert.strictEqual(evidence.authority_semantics.status, 'unverified', '跨切面必填维度即使给出 tree 证明也不得剪枝');
+});
+
+test('P1-1：LoopX 跨切面必填维度即使 unchanged 也不得被主机剪枝', () => {
+  const required = [
+    'authority_semantics',
+    'semantic_alignment',
+    'default_off_isolation',
+    'domain_neutrality',
+    'behavior_change_disclosure',
+    'guidance_vs_obligation',
+  ];
+  const contract = {
+    evidence_requirements: required.map(id => ({
+      evidence_id: id,
+      fields: ['reason'],
+      verdict_values: ['preserved', 'not_applicable'],
+    })),
+  };
+  const evidence = buildEvidenceGraph({
+    contract,
+    plan: { required_evidence_ids: required },
+    diff: '',
+    headOid: 'f'.repeat(40),
+    pr: 1,
+    motivation: '',
+    validation: [],
+    modelEvidence: {},
+    repoRoot: '/nonexistent',
+    notApplicable: required.map(id => ({ evidence_id: id, reason: 'unchanged_subtree', tree_sha: 'abc123' })),
+  });
+  for (const id of required) {
+    assert.strictEqual(evidence[id].status, 'unverified', `${id} 不得被剪枝`);
+    assert.notStrictEqual(evidence[id].verdict, 'not_applicable', `${id} 不得写成 N/A`);
+  }
+});
+
+test('P1-2：模型实质 verdict 不得被 host prune 覆盖成 not_applicable', () => {
+  const contract = {
+    evidence_requirements: [
+      { evidence_id: 'scope_coverage', fields: ['reason'], verdict_values: ['covered', 'not_applicable'] },
+      { evidence_id: 'authority_semantics', fields: ['reason'], verdict_values: ['preserved', 'not_applicable'] },
+    ],
+  };
+  const plan = { required_evidence_ids: ['scope_coverage', 'authority_semantics'] };
+  const evidence = buildEvidenceGraph({
+    contract,
+    plan,
+    diff: '',
+    headOid: 'f'.repeat(40),
+    pr: 1,
+    motivation: '',
+    validation: [],
+    modelEvidence: {
+      scope_coverage: { status: 'verified', verdict: 'misleading' },
+      authority_semantics: { status: 'verified', verdict: 'misleading' },
+    },
+    repoRoot: '/nonexistent',
+    notApplicable: [
+      { evidence_id: 'scope_coverage', reason: 'unchanged_subtree', tree_sha: 'abc123' },
+      { evidence_id: 'authority_semantics', reason: 'unchanged_subtree', tree_sha: 'abc123' },
+    ],
+  });
+  assert.strictEqual(evidence.scope_coverage.status, 'unverified', '实质 verdict 必须 fail-closed 保留 unverified');
+  assert.notStrictEqual(evidence.scope_coverage.verdict, 'not_applicable');
+  assert.strictEqual(evidence.authority_semantics.status, 'unverified');
+  assert.notStrictEqual(evidence.authority_semantics.verdict, 'not_applicable');
+});
+
+test('P1-2：模型行缺失或显式 N/A 时才允许 host prune', () => {
+  const contract = {
+    evidence_requirements: [
+      { evidence_id: 'scope_coverage', fields: ['reason'], verdict_values: ['covered', 'not_applicable'] },
+      { evidence_id: 'state_projection_counterfactuals', fields: ['reason'], verdict_values: ['covered', 'not_applicable'] },
+    ],
+  };
+  const evidence = buildEvidenceGraph({
+    contract,
+    plan: { required_evidence_ids: ['scope_coverage', 'state_projection_counterfactuals'] },
+    diff: '',
+    headOid: 'f'.repeat(40),
+    pr: 1,
+    motivation: '',
+    validation: [],
+    modelEvidence: {
+      state_projection_counterfactuals: { status: 'not_applicable', verdict: 'not_applicable', reason: 'no state projection changes' },
+    },
+    repoRoot: '/nonexistent',
+    notApplicable: [
+      { evidence_id: 'scope_coverage', reason: 'unchanged_subtree', tree_sha: 'abc123' },
+      { evidence_id: 'state_projection_counterfactuals', reason: 'unchanged_subtree', tree_sha: 'abc123' },
+    ],
+  });
+  assert.strictEqual(evidence.scope_coverage.status, 'verified');
+  assert.strictEqual(evidence.scope_coverage.pruned, true);
+  assert.strictEqual(evidence.state_projection_counterfactuals.pruned, undefined, '模型已显式 N/A 时采用模型行');
 });
 
 test('evidence-builder 主机剪枝：契约不允许 not_applicable 时保持 unverified', () => {
   const contract = {
     evidence_requirements: [
       {
-        evidence_id: 'domain_neutrality',
+        evidence_id: 'scope_coverage',
         fields: ['reason'],
-        verdict_values: ['preserved', 'intentional_change_validated'],
+        verdict_values: ['covered', 'intentional_change_validated'],
       },
     ],
   };
   const evidence = buildEvidenceGraph({
     contract,
-    plan: { required_evidence_ids: ['domain_neutrality'] },
+    plan: { required_evidence_ids: ['scope_coverage'] },
     diff: '',
     headOid: 'f'.repeat(40),
     pr: 1,
@@ -289,10 +480,10 @@ test('evidence-builder 主机剪枝：契约不允许 not_applicable 时保持 u
     modelEvidence: {},
     repoRoot: '/nonexistent',
     notApplicable: [
-      { evidence_id: 'domain_neutrality', reason: 'unchanged_subtree', tree_sha: 'abc123' },
+      { evidence_id: 'scope_coverage', reason: 'unchanged_subtree', tree_sha: 'abc123' },
     ],
   });
-  assert.strictEqual(evidence.domain_neutrality.status, 'unverified');
+  assert.strictEqual(evidence.scope_coverage.status, 'unverified');
 });
 
 test('Stage 1 提示词：主机已剪枝维度从必填清单移除并显式说明', () => {
@@ -303,14 +494,14 @@ test('Stage 1 提示词：主机已剪枝维度从必填清单移除并显式说
     branch: 'feat/x',
     motivation: 'm',
     reviewTemplate: { sections: [{ label: '动机', minimum_prose_characters: 1, agent_instruction: 'do' }], output_hint: 'hint' },
-    reviewPlan: { required_evidence_ids: ['domain_neutrality', 'authority_semantics'] },
+    reviewPlan: { required_evidence_ids: ['scope_coverage', 'authority_semantics'] },
     evidenceCommands: [],
     evidenceText: '',
     diff: '',
     priorFindings: [],
     evidenceContract: {
       evidence_requirements: [
-        { evidence_id: 'domain_neutrality', fields: ['reason'], verdict_values: ['preserved', 'not_applicable'] },
+        { evidence_id: 'scope_coverage', fields: ['reason'], verdict_values: ['covered', 'not_applicable'] },
         { evidence_id: 'authority_semantics', fields: ['reason'], verdict_values: ['preserved', 'not_applicable'] },
       ],
     },
@@ -318,13 +509,13 @@ test('Stage 1 提示词：主机已剪枝维度从必填清单移除并显式说
     remoteChecksError: null,
     artifactManifest: null,
     prunedEvidence: [
-      { evidence_id: 'domain_neutrality', reason: 'unchanged_subtree', tree_sha: 'abc123' },
+      { evidence_id: 'scope_coverage', reason: 'unchanged_subtree', tree_sha: 'abc123' },
     ],
   });
   assert.match(prompt, /## 主机已剪枝（未变子树，无需填写）/);
-  assert.match(prompt, /domain_neutrality.*unchanged_subtree.*abc123/);
+  assert.match(prompt, /scope_coverage.*unchanged_subtree.*abc123/);
   const requiredLine = prompt.match(/## 评审范围 evidence（required_evidence_ids）\n(.+)/)[1];
-  assert.doesNotMatch(requiredLine, /domain_neutrality/);
+  assert.doesNotMatch(requiredLine, /scope_coverage/);
   assert.match(requiredLine, /authority_semantics/);
 });
 

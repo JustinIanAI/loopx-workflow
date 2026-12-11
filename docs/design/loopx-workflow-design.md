@@ -356,9 +356,9 @@ LoopX `validation.status` 只映射 `passed/failed/skipped`：`not_run/blocked/d
 
 INV2/INV4/INV5 不变量分别挂靠 `REQ-RESPOND-1`/`REQ-EVIDENCE-1`/`REQ-REVIEW-2`（见 ADR-0013 增补决策 4），不新开编号体系。
 
-#### 8.2.2 审查管线可靠性契约（ADR-0017）
+#### 8.2.2 审查管线可靠性契约（ADR-0017 / ADR-0033）
 
-以下契约以 ADR-0017（Proposed）为准；`REVIEW_MAX_TOTAL_ATTEMPTS`、`REVIEW_MAX_TOTAL_MS`、`REVIEW_STATE_STALE_MS`、`owner.lock` 与三件齐全 salvage 判据为提案项，ADR 接受并实现前不改变现有行为与失败条件。
+以下契约以 [ADR-0017](../adr/0017-review-pipeline-reliability.md) 的可靠性语义为准，并由 [ADR-0033](../adr/0033-review-runtime-v2-and-verifytree-l2.md) 在 2026-12-11 落地为**已实现**行为：`REVIEW_MAX_TOTAL_ATTEMPTS`、`REVIEW_MAX_TOTAL_MS`、三件齐全 salvage 判据与 `owner.lock` 身份字段均不再是提案项。`REVIEW_STATE_STALE_MS` 的 mtime 陈旧回收仍为 ADR-0017 D4 的后续项，普通运行不改变清理所有权。
 
 **阶段状态**：`loopx_flow_review_stage_state_v1` 是本地运行状态，不是证据。身份组（`pr`/`stage`/`head_oid`/`prompt_sha256`/`agent_bin`/`selection_hash`）任一变化即作废旧状态；`attempts_total` 跨进程累计；产物只落本进程运行目录；`pipeline.log` 写失败只告警，不阻断审查。
 
@@ -366,7 +366,7 @@ INV2/INV4/INV5 不变量分别挂靠 `REQ-RESPOND-1`/`REQ-EVIDENCE-1`/`REQ-REVIE
 
 **salvage**：只有 `review_body` + `verdict` + `declaration` 三件齐全且可解析才按成功恢复；缺一即按 `TRUNCATED` fail-closed。被接受的 salvage 必须在 `## 我的整体评价` 机械披露恢复字段清单，并写入 `05-evidence.md`，`Status` 不得因 salvage 升为 `passed`。
 
-**并发与续跑**：运行子目录 `review-pr<N>/<pid>-<random>/` 创建时原子写 `owner.lock`（`O_EXCL`）；发现候选目录必须跳过活跃锁；`pid` 不存在或 mtime 超过 `REVIEW_STATE_STALE_MS`（默认 `2 × REVIEW_TIMEOUT_MS_MAX`）视为陈旧；只删本进程子目录，父目录仅在已空时删除。
+**并发与续跑**：运行子目录 `review-pr<N>/<pid>-<random>/` 创建时原子写 `owner.lock`（`O_EXCL`，内容 `{pid, host, started_at, head_oid}`）；发现候选目录必须跳过活跃锁；`pid` 不存在或 mtime 超过 `REVIEW_STATE_STALE_MS`（默认 `2 × REVIEW_TIMEOUT_MS_MAX`，后续项）视为陈旧；只删本进程子目录，父目录仅在已空时删除。
 
 **复用分工**：阶段状态只复用"同 head + 同 prompt + 同模型身份"的模型输出；`.loopx/cache/reviews` 只做整轮短路且命中必须重跑 `--check-result`；结论是否仍有效只由原生 `--fresh-audit-exact-head` 判定。三者都不得替代发布前的 `--check-result ok === true`。
 
@@ -375,6 +375,26 @@ INV2/INV4/INV5 不变量分别挂靠 `REQ-RESPOND-1`/`REQ-EVIDENCE-1`/`REQ-REVIE
 **证据交叉**：`05-evidence.md` 必须同时记录本轮 `check-result` 摘要（`ok`、`approval_blockers` 计数、`reviewed_head`）与 `change-quality` receipt 标识（goal、diff SHA、receipt 路径/ID），两者绑定同一 `headRefOid` 与 `scope_fingerprint`。
 
 > 关系说明：本节只约束可靠性语义（阶段状态、预算、salvage、并发与续跑），异步作业面（句柄、四态、`stalled`、完成判据、detach）由 [ADR-0028](../adr/0028-async-review-execution.md) 与其 §8.4 承接；两者互不覆盖。
+
+#### 8.2.3 Review Runtime V2 与 VerifyTree L2（ADR-0033）
+
+**VerifyTree L2 剪枝不变量**（`lib/workflows/verify-tree.js` + `lib/workflows/evidence-builder.js`）：
+
+- **永久禁剪维度**：`authority_semantics`、`semantic_alignment`、`default_off_isolation`、`domain_neutrality`、`behavior_change_disclosure`、`guidance_vs_obligation`。它们是 LoopX 对 code/behavior-bearing 变更的跨切面必填证据，子树未变不足以证明其不受影响。
+- **可剪枝条件**：仅白名单判断维度，且**所有**声明该维度的子树都 `unchanged`；`changedDims` 必须并入所有 `tree_sha` 发生变化的子树（含 `core-lib` 等 supertree）。
+- **基准锚定**：只使用 packet 顶层 `base_oid`（`git cat-file -e <oid>^{commit}` 校验）；缺失/非法/本地不存在时 fail-closed 不剪枝，不使用可移动分支名 `main`。
+- **host prune 不覆盖实质裁决**：模型行缺失或原始 verdict/status 为空/`not_applicable` 时才允许；任何实质非 N/A 裁决保持 `unverified`。
+- **测试反向映射**：声明的 `unit_tests` 反向映射到 owner 子树，测试文件变化即标记 owner 受影响并进入 `affected_unit_tests`。
+- `missing_tree_proof` 只记录取不到 tree sha 的子树；已变化 supertree 不再误报。
+
+**收据发现与证据链**（`readReviewGateReceipt`）：
+
+- 返回 `{projected, source_file}`，`source_file` 写入 `validation_matrix` 每行的 `receipt_source`。
+- 采信层级：显式 `--receipt-file`（仅限仓库/已登记 worktree 路径）> 本地 scoped 收据 > 其它 linked worktree 收据；同一层级签名冲突才 fail-closed。所有采信仍要求 `head` 与被审 `headRefOid` 一致（ADR-0031）。
+
+**Diff 降噪索引**：机器生成物（Proof、lockfile、minified、sourcemap、snapshot）移入 `pr.generated.diff`，主 `pr.diff` 顶部仅保留精确 stat 摘要；`diff-index.md` 按源码/测试/文档/配置/生成物分组并给出定向验证命令。
+
+**`review.profile` 默认档位**：本仓 `loopx-workflow.config.json` 设 `stage1_reasoning_effort=medium`、`stage2_reasoning_effort=low`。优先级：CLI `--reasoning-effort` > `REVIEW_REASONING_EFFORT` > 仓库 profile > runtime 默认。未显式覆盖时，本仓 `loopx-flow review` 将使用 medium/low；这是默认行为变化，PR 正文与 Review 报告必须如实披露。非法档位忽略并告警。
 
 ### 8.3 原生 pr-review 能力消费矩阵（ADR-0017）
 

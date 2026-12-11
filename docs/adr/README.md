@@ -52,3 +52,4 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 | 0029 | [0029-proof-field-list-additive.md](0029-proof-field-list-additive.md) | Proof 字段清单为增量开放——新增证据字段不触发契约重签 | Accepted |
 | 0031 | [0031-review-evidence-projection.md](0031-review-evidence-projection.md) | 审查四门禁改为投影同一 head 的收据 | Accepted |
 | 0032 | [0032-empirical-context-governance-and-skill-topology.md](0032-empirical-context-governance-and-skill-topology.md) | 实证上下文治理、机械门禁下沉与原生技能拓扑收敛 | Accepted |
+| 0033 | [0033-review-runtime-v2-and-verifytree-l2.md](0033-review-runtime-v2-and-verifytree-l2.md) | 审查运行时 V2 与 VerifyTree L2 剪枝不变量 | Proposed |
