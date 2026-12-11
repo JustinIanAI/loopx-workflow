@@ -1,7 +1,8 @@
 # ADR-0033：审查运行时 V2（跨进程预算、salvage 判据）与 VerifyTree L2 剪枝不变量
 
-- **状态**：Proposed
+- **状态**：Accepted
 - **日期**：2026-12-11
+- **接受记录**：Owner 于 2026-12-11 在 Item #3（e89）拍板接受（方案 1：补建 Feature 胶囊 + ADR-0033 `Accepted`，并授权 Gate1 + Gate2 合入）。
 - **关联**：[ADR-0017](0017-review-pipeline-reliability.md)（审查管线可靠性，D2/D3 的语义在此落地）、[ADR-0013](0013-align-review-architecture-with-loopx-philosophy.md)（两阶段解耦与证据封顶）、[ADR-0027](0027-canonical-project-registry-for-linked-worktrees.md)（跨 worktree 收据发现）、[ADR-0031](0031-review-evidence-projection.md)（四门禁投影）、PR [#193](https://github.com/JustinIanAI/loopx-workflow/pull/193)
 
 ## 背景
@@ -95,7 +96,7 @@ PR #193 引入 Review Runtime V2（阶段状态、跨进程续跑、VerifyTree L
 ## 修订
 
 - **PRD**：`REQ-REVIEW-2` 的增补项 7（Review Runtime V2 与 VerifyTree L2 剪枝不变量）与增补项 8（收据真实性与 `review.profile` 档位治理）按本 ADR 落地；不新增编号。
-- **设计**：更新 §8.2.2（跨进程预算、salvage 与 `owner.lock` claim_id 改为已实现语义），新增 §8.2.3「Review Runtime V2 与 VerifyTree L2」；两节均标注 ADR-0033 仍为 `Proposed`，待 Owner Gate2 一并接受。
+- **设计**：更新 §8.2.2（跨进程预算、salvage 与 `owner.lock` claim_id 改为已实现语义），新增 §8.2.3「Review Runtime V2 与 VerifyTree L2」；两节均标注 ADR-0033 已由 Owner 于 2026-12-11 接受。
 - **ADR-0017**：D2/D3 的语义由本 ADR 落地；D4 的陈旧判定仍为后续项，ADR-0017 状态暂保持 Proposed。
 - **退役**：无。
 

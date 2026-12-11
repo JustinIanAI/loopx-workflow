@@ -358,7 +358,7 @@ INV2/INV4/INV5 不变量分别挂靠 `REQ-RESPOND-1`/`REQ-EVIDENCE-1`/`REQ-REVIE
 
 #### 8.2.2 审查管线可靠性契约（ADR-0017 / ADR-0033）
 
-以下契约以 [ADR-0017](../adr/0017-review-pipeline-reliability.md) 的可靠性语义为准，并由 [ADR-0033](../adr/0033-review-runtime-v2-and-verifytree-l2.md) 在 2026-12-11 落地为实现：`REVIEW_MAX_TOTAL_ATTEMPTS`、`REVIEW_MAX_TOTAL_MS`、三件齐全 salvage 判据与 `owner.lock` 身份字段均不再是提案项。**ADR-0033 状态仍为 `Proposed`，本节的实现描述不构成其已被正式接受**；ADR-0033 待 Owner Gate2 与本次合入一并接受后才转为 `Accepted`。`REVIEW_STATE_STALE_MS` 的 mtime 陈旧回收仍为 ADR-0017 D4 的后续项，普通运行不改变清理所有权。
+以下契约以 [ADR-0017](../adr/0017-review-pipeline-reliability.md) 的可靠性语义为准，并由 [ADR-0033](../adr/0033-review-runtime-v2-and-verifytree-l2.md) 在 2026-12-11 落地为实现：`REVIEW_MAX_TOTAL_ATTEMPTS`、`REVIEW_MAX_TOTAL_MS`、三件齐全 salvage 判据与 `owner.lock` 身份字段均不再是提案项。**ADR-0033 已由 Owner 于 2026-12-11 接受（`Accepted`），见 ADR-0033**；本节描述即为已接受的实现语义。`REVIEW_STATE_STALE_MS` 的 mtime 陈旧回收仍为 ADR-0017 D4 的后续项，普通运行不改变清理所有权。
 
 **阶段状态**：`loopx_flow_review_stage_state_v1` 是本地运行状态，不是证据。身份组（`pr`/`stage`/`head_oid`/`prompt_sha256`/`agent_bin`/`selection_hash`）任一变化即作废旧状态；`attempts_total` 跨进程累计；产物只落本进程运行目录；`pipeline.log` 写失败只告警，不阻断审查。
 
@@ -376,7 +376,7 @@ INV2/INV4/INV5 不变量分别挂靠 `REQ-RESPOND-1`/`REQ-EVIDENCE-1`/`REQ-REVIE
 
 > 关系说明：本节只约束可靠性语义（阶段状态、预算、salvage、并发与续跑），异步作业面（句柄、四态、`stalled`、完成判据、detach）由 [ADR-0028](../adr/0028-async-review-execution.md) 与其 §8.4 承接；两者互不覆盖。
 
-#### 8.2.3 Review Runtime V2 与 VerifyTree L2（ADR-0033，待 Owner Gate2 接受）
+#### 8.2.3 Review Runtime V2 与 VerifyTree L2（ADR-0033，已由 Owner 接受）
 
 **VerifyTree L2 剪枝不变量**（`lib/workflows/verify-tree.js` + `lib/workflows/evidence-builder.js`）：
 
