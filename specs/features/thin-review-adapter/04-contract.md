@@ -27,14 +27,14 @@
 ## Allowed Write Scope
 
 - `specs/features/thin-review-adapter`
-- `lib/review`
+- `lib/review/**`
 - `lib/workflows/authentic-review.js`
 - `lib/workflows/review.js`
 - `lib/domain/acceptable-tree.js`
 - `skills/code-review/SKILL.md`
 - `docs/design/loopx-workflow-design.md`
 - `docs/prd/loopx-workflow.md`
-- `tests/unit`
+- `tests/unit/**`
 
 ## Verification Plan
 
