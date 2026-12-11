@@ -49,7 +49,7 @@ git status --short
 
 ## Round 1 复审修复（Codex P1/P2/P3）
 
-- **P1-1/P1-2（薄编排器 + 真实调用）**：`authentic-review.js` 542 行；`main()` require 并调用
+- **P1-1/P1-2（薄编排器 + 真实调用）**：`authentic-review.js` 553 行；`main()` require 并调用
   `bundled-runner`（`planBundles`/`runBundledScan`/`microRepairLoop`）、`result-normalizer`
   （`normalizeResult`/`precheckResult`）、`host-delegation`（`publishReviewComment`）与 `native-check`。
   集成守卫：`tests/unit/review-thin-adapter-wiring.test.js`。
@@ -73,7 +73,7 @@ git status --short
   `receipt-store.js` 342、`model-runner.js` 289、`body-format.js` 283、`pipeline-steps.js` 575、
   `cache-store.js` 208、`pr-body.js` 111、`job-handle.js` 96、`budget.js` 72、`shell.js` 32、
   `native-check.js` 17、`cli.js` 72）。
-- `lib/workflows/authentic-review.js` 已从 **3600 行** 收敛为 **542 行** 薄编排器
+- `lib/workflows/authentic-review.js` 已从 **3600 行** 收敛为 **553 行** 薄编排器
   （`<=600` 目标达成）：`main()` 真实 require 并调用 `planBundles` / `runBundledScan` /
   `normalizeResult` / `precheckResult` / `microRepairLoop` / `hostDelegation.publishReviewComment`；
   `module.exports` 59 个符号与改造前逐一对齐（由 `review-thin-adapter-wiring.test.js` 锁定）。
