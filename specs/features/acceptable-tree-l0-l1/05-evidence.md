@@ -11,13 +11,13 @@
 | 类型检查 | `npm run typecheck` | exit 0 |
 | Lint（含 ADR 索引双向、tests cwd 卫生） | `npm run lint` | 9/9 PASS，exit 0 |
 | 构建 | `npm run build` | exit 0 |
-| 全量单测 | `npm run test` | 939 用例（875 + 40 + 24 分片），938 pass / 1 skip，0 fail |
+| 全量单测 | `npm run test` | 953 用例（889 + 40 + 24 分片），952 pass / 1 skip，0 fail |
 | 并发 harness 5 轮 | `node --test --test-concurrency=4 tests/unit/verification-harness*.test.js` | 5/5 轮各 25/25，0 fail / 0 skip |
 | 实时 cli-surface Proof | `node scripts/prove-freshness.js --verify-live` | exit 0，`[FRESH-LIVE] ... steps=5`，`bound_head === 当前 HEAD`，工作区保持干净 |
 | Doctor 冷启动 | `/usr/bin/time -p ./bin/loopx-flow doctor` | `real 11.42s` |
 | Doctor 热命中 | `/usr/bin/time -p ./bin/loopx-flow doctor` | `real 0.78s`（< 1.5s） |
 | 增量单测 | `/usr/bin/time -p npm run test:quick` | `real 9.62s`，136 用例 0 fail |
-| 预审准入 | `tests/unit/pre-review-check.test.js`（40 用例） | L0 五项实时执行、L1 双源、无 inert 后门、fail-closed 基线解析、逐条违规明细全部通过 |
+| 预审准入 | `tests/unit/pre-review-check.test.js`（43 用例） | L0 五项实时执行、L1 双源、无 inert 后门、fail-closed 基线解析、逐条违规明细全部通过 |
 
 ## Round-1 复审发现项收敛（PR #194）
 
@@ -52,6 +52,18 @@
 | P2-(c) `checkRunState` 聚合同名历史 run，失败重跑转绿后永久 FAILURE | 改为按每个 `check_run.name` 取最新一次 run（`completed_at`/`started_at` → `id`；无排序信息时按最坏状态 fail-closed 合并） | `review-remote-gate-evidence.test.js`「旧 failure + 新 success → SUCCESS」「旧 success + 新 failure → FAILURE」「按 completed_at 不依赖数组顺序」「较大 id 的 in_progress → PENDING」「无时间戳/id 冲突 → FAILURE」等 |
 | P3-(d) `stripMarkdownCode` 行内反引号可跨行吞噬后续真实标记 | 行内反引号配对限制在单行 `[^`\n]`，孤立反引号不再吞掉下一行的顶层 `<!-- loopx-meta -->` | `pre-review-check.test.js`「未配对反引号不跨行吞噬后续真实 loopx-meta（重复仍阻断）」「未配对反引号 + 单个合法顶层标记 → 仍放行」 |
 | P3-(e) 证据口径 | 将 Round-2 F5 如实标注为覆盖补齐（非先红后绿），并新增本 Round-3 实测记录 | 本文件 |
+
+### Round-3 实测（2026-12-11，本机 macOS / Node v22.22.3）
+
+| 项 | 命令 | 结果 |
+|---|---|---|
+| 聚焦回归（P2-a） | `node --test tests/unit/review-head-binding.test.js` | 4/4 pass，0 fail |
+| 聚焦回归（P2-c） | `node --test tests/unit/review-remote-gate-evidence.test.js` | 16/16 pass，0 fail |
+| 聚焦回归（P2-b / P3-d） | `node --test tests/unit/pre-review-check.test.js` | 43/43 pass，0 fail |
+| 全量四门禁 | `npm run verify` | exit 0；953 用例（889 + 40 + 24），952 pass / 1 skip，0 fail |
+
+> 说明：新增 14 条用例（P2-a 4 + P2-c 7 + P2-b 1 + P3-d 2），与全量从 939 → 953 的增量一致。
+> 因 P2-a 守卫要求 `review` 本地 HEAD 与被审 `headRefOid` 对齐，Round-3 同步把 `delivery-review-merge-lock`、`review-governance-cli`、`review-async-executor`、`review-model-effort-passthrough` 的 mock PR head 改为夹具真实 HEAD；`native-dispatch`、`todo-managed-execution` 依赖干净工作树，须在提交后执行全量门禁。
 
 
 ## `loopx-flow check` 阻断记录（Gate1 前置，未伪造收据）
