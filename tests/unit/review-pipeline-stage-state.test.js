@@ -553,6 +553,44 @@ test('#110 owner.lock 原子认领：活进程锁不接管，陈旧锁可原子�
   }
 });
 
+test('F2 陈旧锁替换竞态：回读 pid+claim_id 不一致必须放弃共享目录', () => {
+  const ar = require(SRC);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-lock-race-'));
+  const lockPath = path.join(dir, 'owner.lock');
+  try {
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: 2147483647, claim_id: 'dead-owner' }), 'utf8');
+    const realRename = fs.renameSync;
+    let rivalClaimId = null;
+    fs.renameSync = (from, to) => {
+      realRename(from, to);
+      if (rivalClaimId) return;
+      // 模拟竞争者 B 在 A 的 rename 之后、回读校验之前覆盖 owner.lock。
+      const installed = JSON.parse(fs.readFileSync(to, 'utf8'));
+      rivalClaimId = `${installed.pid}-rival-claim`;
+      fs.writeFileSync(to, JSON.stringify({ ...installed, claim_id: rivalClaimId }), 'utf8');
+    };
+    let a;
+    try {
+      a = ar.claimOwnerLock(dir, process.pid);
+    } finally {
+      fs.renameSync = realRename;
+    }
+    // A 回读发现 claim_id 已被 B 覆盖 -> 必须放弃，不能与 B 共享同一目录。
+    assert.strictEqual(a.ok, false, '回读 claim_id 不符时不得声称认领成功');
+    assert.strictEqual(a.lost_race, true);
+    assert.strictEqual(ar.readOwnerLock(dir).claim_id, rivalClaimId, '竞态胜者的锁必须保留');
+
+    // B 的认领结果：只有真正持有者返回 ok，两个竞争者不可能同时 ok:true。
+    const b = ar.claimOwnerLock(dir, process.pid);
+    assert.strictEqual(b.ok, true);
+    assert.strictEqual(b.claim_id, ar.readOwnerLock(dir).claim_id);
+    assert.notStrictEqual(b.claim_id, rivalClaimId);
+    assert.strictEqual([a.ok, b.ok].filter(Boolean).length, 1, '同一目录同一时刻只能有一个认领者');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('#110 活进程目录不接管、不删除：discover 跳过并写 resume_skipped 审计', async () => {
   const { spawn } = require('node:child_process');
   const s = sandbox();
@@ -650,17 +688,48 @@ test('跨 worktree 收据发现：linked worktree 经 git-common-dir 找到主�
     assert.strictEqual(receipt.projected.test, 'PASSED');
     assert.ok(receipt.source_file.endsWith('gate-results.json'), '必须返回收据来源文件');
 
-    // 显式 --receipt-file 指向文件时优先采信并同样可投影。
-    const explicit = path.join(root, 'explicit-receipt.json');
+    // 显式 --receipt-file 指向 `.loopx/state/` 内的非跟踪文件时优先采信并同样可投影。
+    const explicit = path.join(stateDir, 'explicit-receipt.json');
     fs.writeFileSync(explicit, JSON.stringify({
       schema_version: 'loopx_flow_gate_results_v0',
       head,
       ok: true,
       gates,
     }), 'utf8');
+    assert.strictEqual(git(['ls-files', '--error-unmatch', '--', path.relative(root, explicit)], root).status === 0, false, 'explicit 收据必须未被 git 跟踪');
     const viaExplicit = ar.readReviewGateReceipt(wt, head, null, { receiptFiles: [explicit] });
     assert.strictEqual(viaExplicit.projected.lint, 'PASSED');
     assert.strictEqual(viaExplicit.source_file, path.resolve(explicit));
+
+    // F1：仓库内被 git 跟踪的伪造收据必须被拒绝，不得投影为 PASSED。
+    const forged = path.join(stateDir, 'forged-receipt.json');
+    fs.writeFileSync(forged, JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head,
+      ok: true,
+      gates,
+    }), 'utf8');
+    assert.strictEqual(git(['add', '-f', path.relative(root, forged)], root).status, 0);
+    assert.strictEqual(git(['ls-files', '--error-unmatch', '--', path.relative(root, forged)], root).status, 0);
+    // 用一个没有本地收据的 head，确保唯一来源就是这份被跟踪的伪造收据。
+    assert.strictEqual(
+      ar.readReviewGateReceipt(wt, '1'.repeat(40), null, { receiptFiles: [forged] }),
+      null,
+      'git 跟踪的伪造收据必须被拒绝，不可投影为 PASSED',
+    );
+    // 仓库内但不在 `.loopx/state/` 的收据同样必须被忽略。
+    const outsideState = path.join(root, 'loose-receipt.json');
+    fs.writeFileSync(outsideState, JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head,
+      ok: true,
+      gates,
+    }), 'utf8');
+    assert.strictEqual(
+      ar.readReviewGateReceipt(wt, '1'.repeat(40), null, { receiptFiles: [outsideState] }),
+      null,
+      '不在 .loopx/state/ 内的 --receipt-file 必须被忽略',
+    );
 
     // 无匹配 head 时返回 null（不得拿旧 head 冒充）。
     assert.strictEqual(ar.readReviewGateReceipt(wt, '0'.repeat(40), null), null);

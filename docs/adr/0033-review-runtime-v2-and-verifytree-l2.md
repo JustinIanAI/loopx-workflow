@@ -54,13 +54,15 @@ PR #193 引入 Review Runtime V2（阶段状态、跨进程续跑、VerifyTree L
 
 - `readReviewGateReceipt` 返回 `{ projected, source_file }`；来源文件写入 `validation_matrix` 每行的 `receipt_source` 证据字段。
 - 采信层级：**显式 `--receipt-file` > 本地 scoped 收据 > 其它已登记 worktree 收据**。同一层级内签名冲突才 fail-closed；无关 worktree 的残缺收据不得毒化本地 scoped 收据。
-- 显式 `--receipt-file` 必须位于仓库或 `git worktree list` 已登记路径内，越界路径忽略并告警。
+- 显式 `--receipt-file` 必须位于仓库或 `git worktree list` 已登记路径内的 `.loopx/state/` 目录，越界或非 `.loopx/state/` 路径忽略并告警。
+- 显式 `--receipt-file` 必须是**未被 Git 跟踪**的文件：以 `git ls-files --error-unmatch` 拒绝 index 中任何已跟踪文件，防止作者提交伪造收据 JSON 绕过门禁；被拒绝的伪造收据不得投影为 `PASSED`。
 - 所有采信仍要求 `head` 与被审 `headRefOid` 完全一致（ADR-0031 不变）。
 
 ### D7：运行卫生
 
 - `--receipt-file` 缺值或后接 flag 一律 fail-closed，与 `review.js` 契约一致。
-- `owner.lock` 写入 `{pid, host, started_at, head_oid}`（保留既有 `acquired_at`），使并发目录可审计。
+- `owner.lock` 写入 `{pid, claim_id, host, started_at, head_oid}`（保留既有 `acquired_at`），使并发目录可审计。
+- `claim_id` 为每次认领生成的唯一标识（结合 `pid` 与随机数）。陈旧锁经 `tmp + rename` 替换后必须**回读校验** `pid === process.pid && claim_id === 本次 claim_id`；不一致说明双进程同时替换了陈旧锁，输者立即退回 `allocateIsolatedStateDir`，不得共享同一目录覆写 attempt 输出（TOCTOU 防护）。
 - `REVIEW_STATE_STALE_MS` 与基于 mtime 的陈旧回收仍为 ADR-0017 D4 的后续项，本 ADR 不改变普通运行的清理所有权。
 
 ### D8：测试文件反向映射 owner 子树
@@ -72,6 +74,14 @@ PR #193 引入 Review Runtime V2（阶段状态、跨进程续跑、VerifyTree L
 
 - `loopx-workflow.config.json` 设置 `stage1_reasoning_effort=medium`、`stage2_reasoning_effort=low`；CLI `--reasoning-effort` > `REVIEW_REASONING_EFFORT` > 仓库 profile > runtime 默认。
 - 该配置使本仓此后所有 `loopx-flow review` 在未显式覆盖时使用 medium/low，不是「旧调用路径行为不变」。PR 正文必须如实披露这一默认行为变化；非法档位值忽略并告警，不阻断审查。
+- **取舍依据**：Stage 1 承担对抗性缺陷发现，`medium` 在单次 600s 预算与审查深度之间取平衡；Stage 2 只做轻量结构化字段抽取，`low` 足够。
+- **安全兜底**：Stage 2 输出不构成裁决，必须通过主机 `buildEvidenceGraph` 的形状校验与原生 `loopx pr-review --check-result` 的 fail-closed 硬门禁（`ok === true` 才允许发布）。因此低档位不会放行残缺或伪造证据，也不会降低四门禁、`check-result` 或 Gate2 的强度。
+
+### D10：主机剪枝的结构化字段形状安全
+
+- 主机确定性剪枝禁止把同一段自由文本塞进结构化/枚举/数组字段，例如 `scope_coverage.decision`、`cases[]`、`compatibility_assessment.decision`、`architecture_assessment.mechanisms`。
+- 若维度契约（含其子契约）支持 `not_applicable` 枚举，则只填合法的 `decision`/`verdict: 'not_applicable'` + `reason` + `pruned: true` + `tree_sha`，并按子契约必填字段补全标量；子契约没有 `not_applicable` 快捷路径、或必填字段含复杂嵌套数组时，输出 `{ status: 'unverified', pruned: true, tree_sha, reason }`（宁缺毋假），不伪造合法形状。
+- 顶层契约未声明 `not_applicable` 枚举时，整行不得宣称 `not_applicable`，同样 fail-closed 为 `unverified`。
 
 ## 否决
 
@@ -84,8 +94,8 @@ PR #193 引入 Review Runtime V2（阶段状态、跨进程续跑、VerifyTree L
 
 ## 修订
 
-- **PRD**：`REQ-REVIEW-2` 的增补项按本 ADR 落地；不新增编号。
-- **设计**：更新 §8.2.2（跨进程预算与 salvage 改为已实现语义），新增 §8.2.3「Review Runtime V2 与 VerifyTree L2」。
+- **PRD**：`REQ-REVIEW-2` 的增补项 7（Review Runtime V2 与 VerifyTree L2 剪枝不变量）与增补项 8（收据真实性与 `review.profile` 档位治理）按本 ADR 落地；不新增编号。
+- **设计**：更新 §8.2.2（跨进程预算、salvage 与 `owner.lock` claim_id 改为已实现语义），新增 §8.2.3「Review Runtime V2 与 VerifyTree L2」；两节均标注 ADR-0033 仍为 `Proposed`，待 Owner Gate2 一并接受。
 - **ADR-0017**：D2/D3 的语义由本 ADR 落地；D4 的陈旧判定仍为后续项，ADR-0017 状态暂保持 Proposed。
 - **退役**：无。
 

@@ -486,6 +486,118 @@ test('evidence-builder 主机剪枝：契约不允许 not_applicable 时保持 u
   assert.strictEqual(evidence.scope_coverage.status, 'unverified');
 });
 
+test('F3 主机剪枝：结构化/枚举/数组字段不得接收自由文本', () => {
+  const contract = {
+    evidence_requirements: [
+      {
+        evidence_id: 'scope_coverage',
+        fields: ['scope_coverage', 'verdict'],
+        verdict_values: ['covered', 'not_applicable'],
+        scope_coverage: {
+          fields: ['decision', 'reason', 'cases'],
+          decision_values: ['not_applicable', 'verified', 'overbroad', 'not_yet_proven'],
+          applicable_fields: ['cases'],
+          case_ids: ['covered_subject', 'scope_escape_attempt'],
+          case_fields: ['case_id', 'status'],
+          case_statuses: ['passed', 'failed', 'unverified', 'not_applicable'],
+        },
+      },
+      {
+        evidence_id: 'decision_text_assessment',
+        fields: ['decision_text_assessment', 'verdict'],
+        verdict_values: ['equivalent', 'not_applicable'],
+        decision_text_assessment: {
+          fields: ['verdict', 'checked_scope', 'reason'],
+          verdict_values: ['equivalent', 'not_applicable'],
+          applicable_fields: ['clause_comparisons'],
+        },
+      },
+      {
+        evidence_id: 'typed_state_rule',
+        fields: ['state_classification_rule', 'matching_mechanism', 'typed_contract_or_enum'],
+      },
+    ],
+  };
+  const plan = { required_evidence_ids: ['scope_coverage', 'decision_text_assessment', 'typed_state_rule'] };
+  const evidence = buildEvidenceGraph({
+    contract,
+    plan,
+    diff: '',
+    headOid: 'f'.repeat(40),
+    pr: 1,
+    motivation: '',
+    validation: [],
+    modelEvidence: {},
+    repoRoot: '/nonexistent',
+    notApplicable: [
+      { evidence_id: 'scope_coverage', reason: 'unchanged_subtree', tree_sha: 'abc123', subtree_id: 'review-runtime' },
+      { evidence_id: 'decision_text_assessment', reason: 'unchanged_subtree', tree_sha: 'abc123', subtree_id: 'review-runtime' },
+      { evidence_id: 'typed_state_rule', reason: 'unchanged_subtree', tree_sha: 'abc123', subtree_id: 'tests' },
+    ],
+  });
+
+  // scope_coverage 子契约的必填 fields 含 cases[]（无法凭空构造合法数组）-> fail-closed unverified。
+  assert.strictEqual(evidence.scope_coverage.status, 'unverified');
+  assert.strictEqual(evidence.scope_coverage.pruned, true);
+  assert.strictEqual(evidence.scope_coverage.tree_sha, 'abc123');
+  assert.strictEqual(typeof evidence.scope_coverage.scope_coverage, 'undefined', '不得把自由文本塞进结构化字段');
+  assert.match(evidence.scope_coverage.reason, /unchanged_subtree/);
+
+  // decision_text_assessment 子契约支持 not_applicable -> 构造合法嵌套对象，而非字符串。
+  assert.strictEqual(evidence.decision_text_assessment.status, 'verified');
+  assert.strictEqual(evidence.decision_text_assessment.pruned, true);
+  const dta = evidence.decision_text_assessment.decision_text_assessment;
+  assert.ok(dta && typeof dta === 'object', 'decision_text_assessment 必须是对象');
+  assert.strictEqual(dta.verdict, 'not_applicable');
+  assert.ok(typeof dta.reason === 'string' && dta.reason.length > 0);
+  assert.ok(typeof dta.checked_scope === 'string' && dta.checked_scope.length > 0);
+
+  // 纯标量维度仍可确定性剪枝为 verified + not_applicable。
+  assert.strictEqual(evidence.typed_state_rule.status, 'verified');
+  assert.strictEqual(evidence.typed_state_rule.verdict, 'not_applicable');
+  assert.match(evidence.typed_state_rule.state_classification_rule, /unchanged_subtree/);
+});
+
+test('F3 主机剪枝：顶层契约无 not_applicable 枚举时输出 unverified 而非伪造形状', () => {
+  const contract = {
+    evidence_requirements: [
+      {
+        evidence_id: 'observable_semantics',
+        fields: ['scope_coverage', 'decision_text_assessment', 'verdict'],
+        verdict_values: ['equivalent', 'intentional_change_validated', 'unintended_drift', 'not_yet_proven'],
+        scope_coverage: {
+          fields: ['decision', 'reason'],
+          decision_values: ['not_applicable', 'verified', 'overbroad', 'not_yet_proven'],
+          applicable_fields: ['cases'],
+          case_ids: ['covered_subject'],
+          case_fields: ['case_id', 'status'],
+        },
+        decision_text_assessment: {
+          fields: ['verdict', 'checked_scope', 'reason'],
+          verdict_values: ['equivalent', 'not_applicable'],
+        },
+      },
+    ],
+  };
+  const evidence = buildEvidenceGraph({
+    contract,
+    plan: { required_evidence_ids: ['observable_semantics'] },
+    diff: '',
+    headOid: 'f'.repeat(40),
+    pr: 1,
+    motivation: '',
+    validation: [],
+    modelEvidence: {},
+    repoRoot: '/nonexistent',
+    notApplicable: [
+      { evidence_id: 'observable_semantics', reason: 'unchanged_subtree', tree_sha: 'abc123' },
+    ],
+  });
+  assert.strictEqual(evidence.observable_semantics.status, 'unverified');
+  assert.strictEqual(typeof evidence.observable_semantics.scope_coverage, 'undefined', '不得伪造 scope_coverage');
+  assert.strictEqual(typeof evidence.observable_semantics.decision_text_assessment, 'undefined', '不得伪造 decision_text_assessment');
+});
+
 test('Stage 1 提示词：主机已剪枝维度从必填清单移除并显式说明', () => {
   const ar = require('../../skills/code-review/scripts/authentic-review.js');
   const prompt = ar.buildNativePrompt({
