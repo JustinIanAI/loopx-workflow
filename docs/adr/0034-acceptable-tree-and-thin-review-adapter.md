@@ -29,17 +29,17 @@
 - 保留 GitHub Actions Job 名 `Proof Freshness`（满足 `main` 分支保护 Required Status Contexts），内部改为在隔离 venv 安装锚定 `loopx==2.4.2` 后运行 `node scripts/prove-freshness.js --verify-live --output-dir "$RUNNER_TEMP/cli-surface-proof"`，对叶节点做严格裁决。
 - `.gitignore` 增加 `specs/**/proofs/cli-surface-proof.*` 防回流守卫。
 
-### D3 — `loopx-flow review` 回归薄宿主适配器 + 双模执行（Wave 1B 落地）
+### D3 — `loopx-flow review` 回归薄宿主适配器 + 双模执行（Wave 1B 已落地）
 
-引入 `--prepare` / `--submit` 一等宿主委派协议，收敛 `authentic-review.js` 为薄适配与分包并发兜底，内置 `result_check` 无损类型归一化与 `CHECK_RESULT_REJECTED` 低推理档微修回环（覆盖 `APPROVE` 与 `REQUEST_CHANGES`）。本 Wave 只落地其前置确定性准入（`pre-review-check.js`），不改 `authentic-review.js`、不新建 `lib/review/*`。
+引入 `--prepare` / `--submit` 一等宿主委派协议（`lib/review/host-delegation.js`）：`--prepare` 在 `<2s` 内完成预审准入、原生 packet 与只读工作包物化；`--submit` 在 `<3s` 内完成无损归一化、本地预检、原生 `check-result`、HEAD 零漂移、幂等 Upsert 发布与 Readback 二次校验，两者均零 LLM。大 diff 由 `lib/review/bundled-runner.js` 按 AcceptableTree 表面拆 2–4 包并发（`Promise.all`），内置 `REVIEW_IDLE_TIMEOUT_MS=180000` 空闲看门狗与覆盖 `APPROVE` / `REQUEST_CHANGES` 的 `CHECK_RESULT_REJECTED` 低推理档（`low`）单轮微修回环。`lib/review/result-normalizer.js` 承担 `result_check` 无损类型归一化（数组→字符串、空容器清理、`verified` 缺 detail 降级），并在调用原生校验前给出精确的本地预检 key。`authentic-review.js` 收敛为约 450 行编排器，保留为无人值守/同步兜底执行路径。
 
 ### D4 — 可靠性不变量继承（`#193@ef2316b`）
 
 固化并保留 `#193@ef2316b` 已验证有效的可靠性内核：
 
-- POSIX 单胜者防竞态：`tmp` 文件 + `linkSync` 原子发布 + `owner.lock` 的 `claim_id` 回读确认，避免 TOCTOU 双写；
+- POSIX 单胜者防竞态：`tmp` 文件 + `linkSync` 原子发布 + `owner.lock.reclaim.lock` 独占回收，单一赢家取得阶段目录所有权（不使用 R2 的 `claim_id` 抢占版本）；
 - 双轨防伪造：`isGitTrackedPath` 同时校验“路径在 Git 索引内”与“内容属于允许的受跟踪文件”，防止伪造回执绕过证据核验；
-- 跨进程总尝试/总时间上限（`REVIEW_MAX_TOTAL_ATTEMPTS` / `REVIEW_MAX_TOTAL_MS`）、`owner.lock` `claim_id` 回读、三件齐全 Salvage 披露及跨 worktree 收据发现优先级。
+- 跨进程总尝试/总时间上限（`REVIEW_MAX_TOTAL_ATTEMPTS` / `REVIEW_MAX_TOTAL_MS`）与剩余预算裁剪、按阶段完整可核验件 Salvage 及正文披露、跨 worktree 收据发现优先级（本地 scoped 优先）。
 
 ## 否决
 
@@ -56,5 +56,5 @@
 ## 不做什么
 
 - 不改变 LoopX 上游 `pr-review` 协议与 `review_template` 五段结构。
-- 不在本 ADR 内实现 `lib/review/*` 拆分与 `authentic-review.js` 瘦身（Wave 1B）。
+- 不把 `--prepare` / `--submit` 做成模型入口：两者只做确定性准备、归一化与原生核验，评审结论必须来自宿主会话本身。
 - 不引入 TTL 或账本式证据过期（沿用 ADR-0011 的内容指纹语义）。
