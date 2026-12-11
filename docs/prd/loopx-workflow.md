@@ -189,7 +189,7 @@ LoopX 提供 `change-quality`、`pr-review`、`task-lease`、`integration-branch
 
 #### 审查与 PR 正文
 
-- **REQ-REVIEW-1** `review` 的报告结构只使用 LoopX `pr-review` 给出的 `review_template` 五段：动机、改动思路、具体改动、对主干的风险、我的整体评价。代码变更的「具体改动」包含 `### 关键代码讲解`。实现是 `skills/code-review/scripts/authentic-review.js`。原生模板不可用、审查者 CLI 不可用、输出不可解析、或 `check-result` 未通过时，输出 `NOT_VERIFIED` 且进程非 0，不发布自造报告。**前置准入（ADR-0034 D1，Wave 1A）**：`review` 在调用任何模型前先跑 `<2s` `lib/workflows/pre-review-check.js`，只校验 100% 确定性的结构化机器字段（Draft/轮次、`loopx-meta`/`loopx-impact`/`pr-program` 标记闭合与无重复键、结构化文件表与 diff 一致、ADR Accepted 授权边界、双源门禁凭据）；任一缺失一次性聚合报错并快退，`--allow-unverified-gates` 仅供显式离线诊断。
+- **REQ-REVIEW-1** `review` 的报告结构只使用 LoopX `pr-review` 给出的 `review_template` 五段：动机、改动思路、具体改动、对主干的风险、我的整体评价。代码变更的「具体改动」包含 `### 关键代码讲解`。实现是 `skills/code-review/scripts/authentic-review.js`。原生模板不可用、审查者 CLI 不可用、输出不可解析、或 `check-result` 未通过时，输出 `NOT_VERIFIED` 且进程非 0，不发布自造报告。**前置准入（ADR-0034 D1，Wave 1A）**：`review` 在调用任何模型前先跑 `<2s` `lib/workflows/pre-review-check.js`，只校验 100% 确定性的机器事实：AcceptableTree 三角色（`checker`/`input_refs`/`output_refs`）两两无交集、`docs/adr` 与 `docs/adr/README.md` 双向索引一致、`tests/**` 不写真实工作树、以及受影响 L1 节点的双源凭据（运行时节点回执或同 HEAD 四门禁收据）与六态新鲜度；`stale`/`failed` 永远阻断，`--allow-unverified-gates` 只豁免缺失/不可用回执。
 - **REQ-REVIEW-2** (ADR-0013, ADR-0031) 审查执行契约对齐 LoopX 原生文件/流协议与两阶段解耦：
   1. 禁止通过 CLI argv 参数直接传递全量内存 Prompt 字符串，全面迁移为文件路径（写入项目沙箱 `.loopx/tmp/review-prompt-<pr>-<head>.md`）或 stdin 管道传递；彻底废除任何人工字符截断限制（如 240,000 字符硬截断）。
   2. 审查流程实施两阶段解耦：阶段 1 由模型产出主观对抗性评审（缺陷与五段式报告）；阶段 2 由主机装配静态事实证据（代码行分类、符号位置，以及同一 head 的 `gate-results` 投影）。审查 worker 不重跑四门禁。模型点名的已有测试文件仍由主机执行 `node --test`。

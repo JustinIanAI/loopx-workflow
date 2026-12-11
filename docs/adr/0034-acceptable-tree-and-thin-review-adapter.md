@@ -17,7 +17,7 @@
 
 ### D1 — AcceptableTree 统一分层验证模型
 
-废除 VerifyTree L1（入库 Proof JSON）与 L2（剪枝原生字段）的双轨分裂，统一为 `lib/domain/acceptable-tree.js` 声明并求值的 `L0` / `L1-Quick` / `L1-Premerge` / `L2` 四层快退树：
+废除 VerifyTree L1（入库 Proof JSON）与 L2（剪枝原生字段）的双轨分裂，统一为 `lib/domain/acceptable-tree.js` 声明并求值的 `L0` / `L1-Quick` / `L1-Premerge` 三层确定性快退树（L2 模型审查仍由既有 `authentic-review.js` 承担，其准入由本树的聚合门禁把关）：
 
 - 每个节点严格隔离 `checker`（校验脚本与参数，含自身 sha256）、`input_refs`（受检源码/配置/契约路径）、`output_refs`（运行时回执路径）。三者两两**严禁路径交集**，构造期即抛协议错误，从结构上杜绝“校验器改自己”“回执反向污染输入”的自证循环。
 - 六态只读投影：`unverified | recorded | current | stale | failed | unavailable`。`checker + input_refs` 内容指纹未变时投影为 `current`（`0ms` 免跑），指纹漂移为 `stale`。
