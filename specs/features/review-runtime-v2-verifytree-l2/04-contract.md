@@ -36,33 +36,50 @@ export interface ReviewStageStateV1 {
 
 // owner.lock 身份（ADR-0033 D7）
 export interface OwnerLockV1 {
+  schema_version: 'loopx_flow_review_owner_lock_v1';
   pid: number;
   claim_id: string;
   host: string;
   started_at: string;
-  head_oid: string;
   acquired_at: string;
+  head_oid: string | null;
 }
 
-// VerifyTree L2（lib/workflows/verify-tree.js）
-export type VerifyTreeDimension =
-  | 'authority_semantics'
-  | 'semantic_alignment'
-  | 'default_off_isolation'
-  | 'domain_neutrality'
-  | 'behavior_change_disclosure'
-  | 'guidance_vs_obligation'
-  | string;
+// VerifyTree L2（lib/workflows/verify-tree.js#resolveAffectedVerifyTree 实际返回形状）
+export interface VerifySubtree {
+  id: string;
+  prefix: string;
+  files: string[];
+  changed: boolean;              // 有文件命中或测试反向映射命中
+  tree_changed: boolean;         // base tree_sha !== head tree_sha（含 supertree）
+  unchanged: boolean;            // !changed && tree_changed === false && 树证明完整
+  changed_files: string[];
+  changed_test_files: string[];
+  base_tree_sha: string | null;
+  head_tree_sha: string | null;
+  unit_tests: string[];
+  proof_leaves: string[];
+  evidence_dimensions: string[];
+}
 
 export interface AffectedVerifyTree {
-  affected: string[];              // 受影响子树
-  unchanged: string[];             // base tree_sha === head tree_sha 且无文件/测试命中
-  changedDims: string[];           // 含所有 tree_sha 变化的子树（supertree 并入）
-  changed_test_files: string[];    // 测试反向映射
+  base_ref: string;                        // 合法 base_oid 时为该 oid，否则为空（fail-closed 不剪枝）
+  base_oid: string | null;
+  head_ref: string;
+  changed_files: string[];
+  subtrees: VerifySubtree[];
   affected_unit_tests: string[];
-  missing_tree_proof: string[];    // 只记录取不到 tree sha 的子树
-  base_oid: string;                // 仅合法 40/64 位十六进制且本地存在
-  prunable: boolean;               // 缺失/非法/本地不存在时恒为 false
+  affected_proof_leaves: string[];
+  affected_evidence_dimensions: string[];  // 含所有 tree_sha 变化子树（supertree 并入）
+  not_applicable: Array<{
+    evidence_id: string;
+    status: 'not_applicable';
+    reason: 'unchanged_subtree';
+    tree_sha: string;
+    subtree_id: string;
+    subtree_prefix: string;
+  }>;
+  missing_tree_proof: string[];            // 只记录取不到 tree sha 的子树
 }
 
 // 收据投影（lib/workflows/evidence-builder.js）
