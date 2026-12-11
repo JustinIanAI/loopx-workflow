@@ -362,6 +362,19 @@ describe('runPreReviewCheck：仓库级集成', () => {
     } finally { cleanup(dir); }
   });
 
+  test('失败时逐条打印违规明细（CLI 可诊断）', () => {
+    const dir = tempRepo();
+    try {
+      fs.writeFileSync(path.join(dir, 'lib/workflows/pre-review-check.js'), '// v2\n');
+      execFileSync('git', ['commit', '-qam', 'change'], { cwd: dir, stdio: 'ignore' });
+      const errs = [];
+      const ctx = { projectRoot: dir, out: () => {}, errt: (s) => errs.push(s) };
+      const r = pre.runPreReviewCheck(ctx, { base: 'HEAD~1', enforceL1: true, l0: l0Ok() });
+      assert.strictEqual(r.ok, false);
+      assert.match(errs.join(''), /^ {4}- .*缺少运行时回执/m, '每个违规都必须单独成行输出');
+    } finally { cleanup(dir); }
+  });
+
   test('默认只执行 L0（pr create/update 在 Gate1 前）', () => {
     const dir = tempRepo();
     try {

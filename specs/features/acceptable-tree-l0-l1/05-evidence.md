@@ -17,7 +17,7 @@
 | Doctor 冷启动 | `/usr/bin/time -p ./bin/loopx-flow doctor` | `real 11.42s` |
 | Doctor 热命中 | `/usr/bin/time -p ./bin/loopx-flow doctor` | `real 0.78s`（< 1.5s） |
 | 增量单测 | `/usr/bin/time -p npm run test:quick` | `real 9.62s`，136 用例 0 fail |
-| 预审准入 | `tests/unit/pre-review-check.test.js`（28 用例） | L0 五项实时执行、L1 双源、无 inert 后门、fail-closed 基线解析全部通过 |
+| 预审准入 | `tests/unit/pre-review-check.test.js`（29 用例） | L0 五项实时执行、L1 双源、无 inert 后门、fail-closed 基线解析、逐条违规明细全部通过 |
 
 ## Round-1 复审发现项收敛（PR #194）
 
@@ -63,7 +63,7 @@
 | AC-6 | `tests/unit/run-unit-tests-*.test.js` + `npm run test:quick` 基准（9.62s） |
 | AC-7 | doctor 冷/热基准（热命中 0.78s < 1.5s） |
 | AC-8 | `tests/unit/acceptable-tree.test.js`（26 用例，含 checker id/args 摘要） |
-| AC-9 | `tests/unit/pre-review-check.test.js`（28 用例：L0 实时、L1 双源、fail-closed） |
+| AC-9 | `tests/unit/pre-review-check.test.js`（29 用例：L0 实时、L1 双源、fail-closed、逐条违规明细） |
 | AC-10 | `tests/unit/gate-cache.test.js`（5 用例）+ 全量四门禁 exit 0 |
 
 ## Real-vs-Mock
