@@ -18,6 +18,10 @@ const {
   isNoActionPacket,
   surfaceForFile,
   listIssueComments,
+  reviewMarker,
+  publishReviewComment,
+  readbackReviewComment,
+  partitionPrDiffEvidence,
 } = require('../../lib/review/host-delegation');
 
 const HEAD = 'b'.repeat(40);
@@ -503,4 +507,177 @@ test('P3-9：Upsert 检索使用 gh api --paginate --slurp（分页遍历全部�
   assert.ok(calls[0].includes('--paginate'));
   assert.ok(calls[0].includes('--slurp'));
   assert.strictEqual(calls[0][1], '--paginate');
+});
+
+// ---------------------------------------------------------------------------
+// Round 2（Codex #issuecomment-7622767769）：P1 create 路径解析 commentId
+// ---------------------------------------------------------------------------
+/**
+ * 最小 gh 状态机：真实复刻 create（`gh api -X POST` / `gh pr comment`）、
+ * marker 分页检索、PATCH 与单条读回，供真实 create 路径回归使用。
+ */
+function fakeGhState({ create = 'api-json', repo = 'o/r', pr = 193 } = {}) {
+  const calls = [];
+  const state = { comments: [], nextId: 777 };
+  const exec = (args, opts = {}) => {
+    calls.push({ args: args.slice(), input: opts.input });
+    const joined = args.join(' ');
+    // 单条读回：repos/<repo>/issues/comments/<id>
+    const single = joined.match(/issues\/comments\/(\d+)$/);
+    if (args[0] === 'api' && single) {
+      const found = state.comments.find((c) => c.id === Number(single[1]));
+      if (!found) return { status: 1, stdout: '', stderr: 'not found' };
+      return { status: 0, stdout: JSON.stringify({ id: found.id, body: found.body }), stderr: '' };
+    }
+    // PATCH 更新
+    if (args[0] === 'api' && args.includes('PATCH')) {
+      const id = Number((joined.match(/issues\/comments\/(\d+)/) || [])[1]);
+      const found = state.comments.find((c) => c.id === id);
+      if (found) found.body = String(opts.input || '');
+      return { status: 0, stdout: JSON.stringify({ id }), stderr: '' };
+    }
+    // 分页检索（upsert 预检 / marker 兜底检索）
+    if (args[0] === 'api' && args.includes('--paginate')) {
+      const page = state.comments.map((c) => ({ id: c.id, body: c.body }));
+      return { status: 0, stdout: JSON.stringify([page]), stderr: '' };
+    }
+    // 创建：gh api -X POST repos/<repo>/issues/<pr>/comments -F body=@-
+    if (args[0] === 'api' && args.includes('POST')) {
+      if (create === 'api-fail') return { status: 1, stdout: '', stderr: 'HTTP 500' };
+      const id = state.nextId;
+      state.nextId += 1;
+      state.comments.push({ id, body: String(opts.input || '') });
+      if (create === 'api-empty-json') return { status: 0, stdout: '{}', stderr: '' };
+      return {
+        status: 0,
+        stdout: JSON.stringify({ id, html_url: `https://github.com/${repo}/pull/${pr}#issuecomment-${id}` }),
+        stderr: '',
+      };
+    }
+    // 兼容路径：gh pr comment 只回纯 URL
+    if (args[0] === 'pr' && args[1] === 'comment') {
+      const id = 888;
+      state.comments.push({ id, body: String(opts.input || '') });
+      return { status: 0, stdout: `https://github.com/${repo}/pull/${pr}#issuecomment-${id}\n`, stderr: '' };
+    }
+    return { status: 1, stdout: '', stderr: `unexpected gh args: ${joined}` };
+  };
+  return { exec, calls, state };
+}
+
+test('P1：首次创建走 gh api -X POST，原生 JSON 返回 commentId', () => {
+  const { exec, calls } = fakeGhState({ create: 'api-json' });
+  const out = publishReviewComment({ repo: 'o/r', pr: 193, headOid: HEAD, body: 'review body', exec });
+  assert.strictEqual(out.ok, true);
+  assert.strictEqual(out.mode, 'created');
+  assert.strictEqual(out.commentId, 777);
+  const create = calls.find((c) => c.args[0] === 'api' && c.args.includes('POST'));
+  assert.ok(create, '必须用 gh api -X POST 创建评论');
+  assert.deepStrictEqual(create.args.slice(0, 4), ['api', '-X', 'POST', 'repos/o/r/issues/193/comments']);
+  assert.ok(create.args.includes('body=@-'), '正文经 stdin 传入，不落临时文件');
+  assert.ok(String(create.input).includes(reviewMarker(193, HEAD)), '创建正文必须携带 marker');
+});
+
+test('P1：gh api 失败时兼容 gh pr comment 纯 URL 响应（#issuecomment-<id>）', () => {
+  const { exec } = fakeGhState({ create: 'api-fail' });
+  const out = publishReviewComment({ repo: 'o/r', pr: 193, headOid: HEAD, body: 'review body', exec });
+  assert.strictEqual(out.ok, true);
+  assert.strictEqual(out.mode, 'created');
+  assert.strictEqual(out.commentId, 888, '必须从纯 URL 提取 issuecomment id');
+});
+
+test('P1：创建成功但响应无 id 时按 marker 重新分页检索 commentId', () => {
+  const { exec, calls } = fakeGhState({ create: 'api-empty-json' });
+  const out = publishReviewComment({ repo: 'o/r', pr: 193, headOid: HEAD, body: 'review body', exec });
+  assert.strictEqual(out.ok, true);
+  assert.strictEqual(out.commentId, 777, '必须按 marker 回查已创建评论的 id');
+  assert.ok(calls.filter((c) => c.args.includes('--paginate')).length >= 1, '兜底需分页检索');
+});
+
+test('P1：首次 --submit 单趟完成 create → Readback ok=true → cache written', async () => {
+  const s = sandbox();
+  try {
+    const workDir = preparedFixture(s);
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.writeFileSync(path.join(workDir, 'packet.json'), JSON.stringify(packet(), null, 2));
+    const draftPath = path.join(s.dir, 'draft.json');
+    fs.writeFileSync(draftPath, JSON.stringify(draft()), 'utf8');
+
+    const { exec, calls } = fakeGhState({ create: 'api-json' });
+    const { deps, calls: submitCalls } = submitDeps(s);
+    // 用真实 create/readback 底座替换注入桩，验证线上真实路径。
+    deps.publish = (reviewBody) => publishReviewComment({
+      repo: 'o/r', pr: 193, headOid: HEAD, body: reviewBody, mode: 'upsert', exec,
+    });
+    deps.readback = (published) => readbackReviewComment({
+      repo: 'o/r', commentId: published && published.commentId, exec,
+    });
+
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+    });
+    assert.strictEqual(out.ok, true, JSON.stringify(out));
+    assert.strictEqual(out.published.mode, 'created');
+    assert.strictEqual(out.published.commentId, 777);
+    assert.strictEqual(out.readback_check.ok, true);
+    assert.strictEqual(submitCalls.cache.length, 1, '单趟提交必须写缓存');
+
+    const postIdx = calls.findIndex((c) => c.args[0] === 'api' && c.args.includes('POST'));
+    const readbackIdx = calls.findIndex((c) => /issues\/comments\/777$/.test(c.args.join(' ')));
+    assert.ok(postIdx >= 0, '必须先创建评论');
+    assert.ok(readbackIdx > postIdx, 'readback 必须读回刚创建的评论');
+  } finally {
+    s.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Round 2：P3 复用 --prepare 已拉取 diff，跳过重复 gh pr diff 远端请求
+// ---------------------------------------------------------------------------
+test('P3：prDiffEvidence 只复用指向同一 PR 的纯 gh pr diff', () => {
+  const { reusable, remaining } = partitionPrDiffEvidence([
+    'gh pr diff --patch',
+    'gh pr diff 193 --repo o/r --patch',
+    'gh pr diff 999 --patch',
+    'gh pr diff --name-only',
+    'echo ok',
+    'gh pr diff 193 --repo other/r',
+  ], { pr: 193, repo: 'o/r' });
+  assert.deepStrictEqual(reusable, ['gh pr diff --patch', 'gh pr diff 193 --repo o/r --patch']);
+  assert.deepStrictEqual(remaining, [
+    'gh pr diff 999 --patch',
+    'gh pr diff --name-only',
+    'echo ok',
+    'gh pr diff 193 --repo other/r',
+  ]);
+});
+
+test('P3：--prepare 复用已拉取 diff，不重复执行 gh pr diff', async () => {
+  const s = sandbox();
+  try {
+    const diff = 'diff --git a/lib/review/a.js b/lib/review/a.js\n+y\n';
+    const value = packet();
+    value.pull_requests[0].evidence_commands = ['gh pr diff --patch', 'echo evidence-ok'];
+    let fetchDiffCalls = 0;
+    const evidenceSeen = [];
+    const deps = basePrepareDeps(s, value, { diff });
+    deps.fetchDiff = () => { fetchDiffCalls += 1; return diff; };
+    deps.runEvidence = (commands) => {
+      evidenceSeen.push(commands.slice());
+      return '### `echo evidence-ok`\n\n```\nok\n```';
+    };
+    const out = await prepareReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, deps,
+    });
+    assert.strictEqual(out.status, 'prepared');
+    assert.strictEqual(fetchDiffCalls, 1, 'diff 只允许拉取一次');
+    assert.deepStrictEqual(evidenceSeen, [['echo evidence-ok']], '重复的 gh pr diff 不得再次执行');
+    assert.deepStrictEqual(out.reused_evidence_commands, ['gh pr diff --patch']);
+    const evidenceText = fs.readFileSync(out.files['evidence-output.md'], 'utf8');
+    assert.match(evidenceText, /gh pr diff --patch/, '证据仍须标注该命令');
+    assert.match(evidenceText, /复用已拉取 PR diff/);
+    assert.match(evidenceText, /\+y/);
+  } finally {
+    s.cleanup();
+  }
 });
