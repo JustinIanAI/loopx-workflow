@@ -236,7 +236,10 @@ test('真实 fake 二进制：spawnSync 超时被归类为 ETIMEDOUT 并给出�
     const r = await runStageWithState(params(s, { timeoutMs: 200 }));
     assert.strictEqual(r.ok, false);
     assert.strictEqual(r.error_class, 'ETIMEDOUT');
-    assert.match(r.error, /^ETIMEDOUT after 200ms/);
+    // #105：重试预算按剩余额度裁剪，最后一轮的超时可能小于首轮预算。
+    const m = String(r.error).match(/^ETIMEDOUT after (\d+)ms/);
+    assert.ok(m, r.error);
+    assert.ok(Number(m[1]) > 0 && Number(m[1]) <= 200, r.error);
     const state = readStageState(s.dir, 73, 'stage1');
     assert.strictEqual(state.status, 'failed');
     assert.ok(fs.existsSync(stateDir));
@@ -400,4 +403,190 @@ test('Stage B P0：跨进程续跑——新进程发现上一轮候选目录并�
   } finally {
     s.restore();
   }
+});
+
+// ---------------------------------------------------------------------------
+// #102：状态目录 ENOENT 兜底
+// ---------------------------------------------------------------------------
+test('#102 状态目录被并发清理后写盘自动重建（ENOENT 兜底）', () => {
+  const s = sandbox();
+  try {
+    const ar = require(SRC);
+    const dir = ar.reviewStateDir(s.dir, 73);
+    fs.rmSync(dir, { recursive: true, force: true });
+    assert.strictEqual(fs.existsSync(dir), false);
+    assert.doesNotThrow(() => ar.writeStageState(s.dir, 73, 'stage1', { status: 'running' }));
+    assert.ok(fs.existsSync(path.join(dir, 'stage1.state.json')));
+    assert.doesNotThrow(() => ar.appendPipelineLog(s.dir, 73, 'event=test_after_rmdir'));
+    assert.match(fs.readFileSync(path.join(dir, 'pipeline.log'), 'utf8'), /event=test_after_rmdir/);
+  } finally {
+    s.restore();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// #110：owner.lock 原子认领 + pidIsAlive 判活
+// ---------------------------------------------------------------------------
+test('#110 pidIsAlive：自身存活、明显不存在的 pid 与非法值判死', () => {
+  const ar = require(SRC);
+  assert.strictEqual(ar.pidIsAlive(process.pid), true);
+  assert.strictEqual(ar.pidIsAlive(2147483647), false);
+  assert.strictEqual(ar.pidIsAlive(0), false);
+  assert.strictEqual(ar.pidIsAlive('not-a-pid'), false);
+  assert.strictEqual(ar.pidIsAlive(null), false);
+});
+
+test('#110 owner.lock 原子认领：活进程锁不接管，陈旧锁可原子替换', () => {
+  const ar = require(SRC);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-lock-'));
+  const stale = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-lock-stale-'));
+  try {
+    const first = ar.claimOwnerLock(dir, process.pid);
+    assert.strictEqual(first.ok, true);
+    assert.ok(fs.existsSync(ar.ownerLockPath(dir)));
+    assert.strictEqual(ar.readOwnerLock(dir).pid, process.pid);
+
+    // 另一个 pid 尝试认领：前一个是活进程 -> 拒绝，且不覆盖原锁。
+    const blocked = ar.claimOwnerLock(dir, 2147483647);
+    assert.strictEqual(blocked.ok, false);
+    assert.strictEqual(blocked.alive, true);
+    assert.strictEqual(blocked.owner, process.pid);
+    assert.strictEqual(ar.readOwnerLock(dir).pid, process.pid, '活进程锁不得被覆盖');
+
+    // 陈旧锁（pid 已死）-> 可原子替换。
+    fs.writeFileSync(path.join(stale, 'owner.lock'), JSON.stringify({ pid: 2147483647 }), 'utf8');
+    const claimed = ar.claimOwnerLock(stale, process.pid);
+    assert.strictEqual(claimed.ok, true);
+    assert.strictEqual(claimed.replaced_stale, true);
+    assert.strictEqual(ar.readOwnerLock(stale).pid, process.pid);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(stale, { recursive: true, force: true });
+  }
+});
+
+test('#110 活进程目录不接管、不删除：discover 跳过并写 resume_skipped 审计', async () => {
+  const { spawn } = require('node:child_process');
+  const s = sandbox();
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
+  try {
+    const ar = require(SRC);
+    const base = path.join(s.dir, 'tmp', 'review-pr73');
+    const priorDir = path.join(base, `${child.pid}-live`);
+    fs.mkdirSync(priorDir, { recursive: true });
+    fs.writeFileSync(path.join(priorDir, 'stage1.state.json'), JSON.stringify({ status: 'running' }), 'utf8');
+    fs.writeFileSync(path.join(priorDir, 'owner.lock'), JSON.stringify({ pid: child.pid }), 'utf8');
+    const stateBefore = fs.readFileSync(path.join(priorDir, 'stage1.state.json'), 'utf8');
+
+    const found = ar.discoverPriorStateDir(s.dir, 73);
+    assert.strictEqual(found, null, '活进程目录不得被选为续跑候选');
+    assert.strictEqual(fs.existsSync(priorDir), true, '活进程目录不得删除');
+    assert.strictEqual(fs.readFileSync(path.join(priorDir, 'stage1.state.json'), 'utf8'), stateBefore, '活进程目录内容不得改动');
+    assert.match(fs.readFileSync(path.join(priorDir, 'pipeline.log'), 'utf8'), /event=resume_skipped reason=live_owner/);
+  } finally {
+    try { child.kill('SIGKILL'); } catch (_) { /* ignore */ }
+    s.restore();
+  }
+});
+
+test('#110 并发隔离：runStageWithState 不接管活进程目录，改用独立目录', async () => {
+  const { spawn } = require('node:child_process');
+  const s = sandbox();
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
+  try {
+    const ar = require(SRC);
+    const base = path.join(s.dir, 'tmp', 'review-pr73');
+    const priorDir = path.join(base, `${child.pid}-live`);
+    fs.mkdirSync(priorDir, { recursive: true });
+    fs.writeFileSync(path.join(priorDir, 'stage1.state.json'), JSON.stringify({ status: 'running' }), 'utf8');
+    fs.writeFileSync(path.join(priorDir, 'owner.lock'), JSON.stringify({ pid: child.pid }), 'utf8');
+    if (ar.reviewStateDir._memo) {
+      for (const k of Object.keys(ar.reviewStateDir._memo)) delete ar.reviewStateDir._memo[k];
+    }
+
+    let calls = 0;
+    const r = await runStageWithState(params(s, {
+      runFn: () => { calls += 1; return { stdout: OK_JSON, stderr: '', rawStdout: OK_JSON }; },
+    }));
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(calls, 1);
+    assert.strictEqual(fs.existsSync(priorDir), true, '活进程目录不得删除');
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(priorDir, 'stage1.state.json'), 'utf8')).status, 'running', '活进程状态不得被覆盖');
+    const state = readStageState(s.dir, 73, 'stage1');
+    assert.ok(state && state.status === 'ok');
+    const ownDirs = fs.readdirSync(base, { withFileTypes: true })
+      .filter(e => e.isDirectory() && e.name !== path.basename(priorDir));
+    assert.strictEqual(ownDirs.length, 1, '应在独立目录写本次状态');
+  } finally {
+    try { child.kill('SIGKILL'); } catch (_) { /* ignore */ }
+    s.restore();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// ADR-0027：跨 worktree 同 HEAD 收据发现
+// ---------------------------------------------------------------------------
+test('跨 worktree 收据发现：linked worktree 经 git-common-dir 找到主仓 gate-results', () => {
+  const { spawnSync } = require('node:child_process');
+  const ar = require(SRC);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'receipt-main-'));
+  const wt = `${root}-wt`;
+  const git = (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  try {
+    assert.strictEqual(git(['init', '-q', '-b', 'main'], root).status, 0);
+    git(['config', 'user.email', 't@example.com'], root);
+    git(['config', 'user.name', 't'], root);
+    fs.writeFileSync(path.join(root, 'a.txt'), 'a\n', 'utf8');
+    git(['add', '.'], root);
+    assert.strictEqual(git(['commit', '-qm', 'init'], root).status, 0);
+    const head = git(['rev-parse', 'HEAD'], root).stdout.trim();
+    const gates = [
+      { name: 'typecheck', status: 'passed', exit_code: 0 },
+      { name: 'lint', status: 'passed', exit_code: 0 },
+      { name: 'build', status: 'passed', exit_code: 0 },
+      { name: 'test', status: 'passed', exit_code: 0 },
+    ];
+    const stateDir = path.join(root, '.loopx', 'state');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'gate-results.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head,
+      ok: true,
+      gates,
+    }), 'utf8');
+    assert.strictEqual(git(['worktree', 'add', '-q', wt, '-b', 'review-wt'], root).status, 0);
+
+    const projected = ar.readReviewGateReceipt(wt, head, null);
+    assert.ok(projected, 'linked worktree 必须能找到主仓收据');
+    assert.strictEqual(projected.typecheck, 'PASSED');
+    assert.strictEqual(projected.test, 'PASSED');
+
+    // 显式 --receipt-file 指向文件时优先采信并同样可投影。
+    const explicit = path.join(root, 'explicit-receipt.json');
+    fs.writeFileSync(explicit, JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head,
+      ok: true,
+      gates,
+    }), 'utf8');
+    const viaExplicit = ar.readReviewGateReceipt(wt, head, null, { receiptFiles: [explicit] });
+    assert.strictEqual(viaExplicit.lint, 'PASSED');
+
+    // 无匹配 head 时返回 null（不得拿旧 head 冒充）。
+    assert.strictEqual(ar.readReviewGateReceipt(wt, '0'.repeat(40), null), null);
+  } finally {
+    git(['worktree', 'remove', '--force', wt], root);
+    fs.rmSync(wt, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('review.js --receipt-file：透传到审查管线，缺值 Fail-Closed', () => {
+  const { parseReviewArgs } = require('../../lib/workflows/review.js');
+  const o = parseReviewArgs(['7', '--receipt-file', '/tmp/gate-results.json']);
+  assert.deepStrictEqual(o.receiptFiles, ['/tmp/gate-results.json']);
+  const repeated = parseReviewArgs(['7', '--receipt-file', 'a.json', '--receipt-file', 'b.json']);
+  assert.deepStrictEqual(repeated.receiptFiles, ['a.json', 'b.json']);
+  assert.throws(() => parseReviewArgs(['7', '--receipt-file']), /receipt-file/);
+  assert.throws(() => parseReviewArgs(['7', '--receipt-file', '--async']), /receipt-file/);
 });

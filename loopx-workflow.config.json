@@ -2,7 +2,11 @@
   "schema_version": "loopx_workflow_config_v0",
   "authorization_mode": "single_owner",
   "review": {
-    "max_rounds": 3
+    "max_rounds": 3,
+    "profile": {
+      "stage1_reasoning_effort": "medium",
+      "stage2_reasoning_effort": "low"
+    }
   },
   "single_owner_risk_acceptance": {
     "accepted_by": "JustinIanAI",

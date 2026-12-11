@@ -257,7 +257,15 @@ describe('S1 invocation: codex exec with default model', { concurrency: 6 }, () 
     assert.match(calls, /-o \S+ -$/m);
     assert.doesNotMatch(calls, /--add-dir/);
     assert.doesNotMatch(calls, /codex exec .*-m |codex exec .*--model /);
-    assert.doesNotMatch(calls, /model_reasoning_effort=/);
+    // 仓库级 review.profile 在 CLI/env 未显式覆盖时提供 Stage 1 推理档；
+    // 未配置 profile 时保持历史行为（不附加 effort 参数）。
+    const cfg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'loopx-workflow.config.json'), 'utf8'));
+    const profileEffort = cfg && cfg.review && cfg.review.profile && cfg.review.profile.stage1_reasoning_effort;
+    if (profileEffort) {
+      assert.match(calls, new RegExp(`-c model_reasoning_effort=${profileEffort}`));
+    } else {
+      assert.doesNotMatch(calls, /model_reasoning_effort=/);
+    }
   });
 
   test('REVIEW_MODEL and REVIEW_REASONING_EFFORT are forwarded, declared_model is the product family', async () => {
@@ -290,6 +298,57 @@ describe('S1 invocation: codex exec with default model', { concurrency: 6 }, () 
     assert.doesNotMatch(calls, /--effort low/);
     assert.match(r.out, /model=claude-sonnet/);
     assert.doesNotMatch(r.out, /model=magpie\//);
+  });
+});
+
+describe('仓库级 review.profile（Stage 1/2 职责轻量化）', () => {
+  test('CLI/env 显式 effort 优先；缺省时按 stage 读取 profile；非法值被忽略', () => {
+    const ar = require(IMPL_SCRIPT);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-profile-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'loopx-workflow.config.json'), JSON.stringify({
+        review: {
+          profile: {
+            stage1_reasoning_effort: 'medium',
+            stage2_reasoning_effort: 'low',
+            stage1_bogus: 'turbo',
+          },
+        },
+      }), 'utf8');
+      const profile = ar.loadReviewProfile(dir);
+      assert.deepStrictEqual(profile, { stage1_reasoning_effort: 'medium', stage2_reasoning_effort: 'low' });
+      assert.deepStrictEqual(
+        ar.applyStageReviewProfile({ model: null, reasoningEffort: null }, profile, 'stage1'),
+        { model: null, reasoningEffort: 'medium' },
+      );
+      assert.deepStrictEqual(
+        ar.applyStageReviewProfile({ model: null, reasoningEffort: 'high' }, profile, 'stage1'),
+        { model: null, reasoningEffort: 'high' },
+        'CLI/env 显式值不得被 profile 覆盖',
+      );
+      const args = ar.reviewAgentArgs('codex', { dir: '/sandbox/review-pr1' }, null, {
+        model: null, reasoningEffort: null, profile, stage: 'stage2',
+      });
+      assert.ok(args.includes('model_reasoning_effort=low'), String(args));
+      const off = ar.reviewAgentArgs('codex', { dir: '/sandbox/review-pr1' }, null, { env: {} });
+      assert.strictEqual(off.includes('model_reasoning_effort=medium'), false, '未提供 profile 时保持 default-off');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('非法 profile 值与缺失配置都退化为历史行为（不附加 effort）', () => {
+    const ar = require(IMPL_SCRIPT);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-profile-bad-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'loopx-workflow.config.json'), JSON.stringify({
+        review: { profile: { stage1_reasoning_effort: 'ultra-fast', stage2_reasoning_effort: '' } },
+      }), 'utf8');
+      assert.deepStrictEqual(ar.loadReviewProfile(dir), {});
+      assert.deepStrictEqual(ar.applyStageReviewProfile({ reasoningEffort: null }, {}, 'stage1'), { reasoningEffort: null });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
