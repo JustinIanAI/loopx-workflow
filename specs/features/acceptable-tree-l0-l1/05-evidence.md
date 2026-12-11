@@ -11,14 +11,28 @@
 | 类型检查 | `npm run typecheck` | exit 0 |
 | Lint（含 ADR 索引双向、tests cwd 卫生） | `npm run lint` | 9/9 PASS，exit 0 |
 | 构建 | `npm run build` | exit 0 |
-| 全量单测 | `npm run test` | 846 用例，0 fail，`real 126.53s` |
-| 并发 harness 5 轮 | `node --test --test-concurrency=4 tests/unit/verification-harness*.test.js` | 5/5 轮各 25/25，0 fail |
-| 实时 cli-surface Proof | `node scripts/prove-freshness.js --verify-live` | exit 0，`[FRESH-LIVE] ... steps=5`，工作区保持干净 |
-| Doctor 冷启动 | `/usr/bin/time -p ./bin/loopx-flow doctor` | `real 7.44s` |
-| Doctor 热命中 | `/usr/bin/time -p ./bin/loopx-flow doctor` | `real 0.70s`（< 1.5s） |
-| 增量单测 | `/usr/bin/time -p npm run test:quick` | `real 6.76s`，82 用例 0 fail |
-| 预审聚合 | `runPreReviewCheck(ctx, { quiet: true })` | `55ms`，12 个受影响节点，0 违规 |
-| 写范围核验 | `./bin/loopx-flow check ...` 首段 | `[✓] 写范围核验通过（contract_allowed_write_scope）` |
+| 全量单测 | `npm run test` | 917 用例（853 + 40 + 24 分片），916 pass / 1 skip，0 fail |
+| 并发 harness 5 轮 | `node --test --test-concurrency=4 tests/unit/verification-harness*.test.js` | 5/5 轮各 25/25，0 fail / 0 skip |
+| 实时 cli-surface Proof | `node scripts/prove-freshness.js --verify-live` | exit 0，`[FRESH-LIVE] ... steps=5`，`bound_head === 当前 HEAD`，工作区保持干净 |
+| Doctor 冷启动 | `/usr/bin/time -p ./bin/loopx-flow doctor` | `real 11.42s` |
+| Doctor 热命中 | `/usr/bin/time -p ./bin/loopx-flow doctor` | `real 0.78s`（< 1.5s） |
+| 增量单测 | `/usr/bin/time -p npm run test:quick` | `real 9.62s`，136 用例 0 fail |
+| 预审准入 | `tests/unit/pre-review-check.test.js`（28 用例） | L0 五项实时执行、L1 双源、无 inert 后门、fail-closed 基线解析全部通过 |
+
+## Round-1 复审发现项收敛（PR #194）
+
+| 发现 | 修复 | 回归证据 |
+|---|---|---|
+| P1-1 review 入口自锁 | L0 五节点全部实时执行；L1 双源（本地同 HEAD/同源摘要收据 OR 远端 `Four Gates`+`Proof Freshness` 精确 HEAD 双绿）；删除「无 `.loopx/state` 即 inert」；`check` 缓存命中刷新绑定当前 HEAD 的收据 | `pre-review-check.test.js`「L0 未执行即阻断」「无任何状态 → fail-closed」「源 A/源 B」「摘要漂移」「check 刷新」 |
+| P1-2 变更集 fail-open | `collectChangedFiles`/`resolveBaseRef` 失败即抛错，不再硬编码 `main`；默认分支缺失时以 root commit 为最保守基线 | `pre-review-check.test.js`「不存在的 baseRef → 抛错」「空 baseRef 直接拒绝」 |
+| P2-3 checker 身份未入摘要 | `checker.id` + 归一化 `args` 折入 `computeNodeInputDigest` | `acceptable-tree.test.js` 摘要随 args/id 变化 |
+| P2-4 `--syntax-only` 空转 | 真正执行 `node --check` / `bash -n` + tests cwd 卫生 | `lint-runner-syntax-only.test.js`（4 用例） |
+| P2-5 摘要覆盖面不足 | 折入 `package-lock.json`、`.github/**`、`skills/**`；`skills/**/*.md` 非纯文档 | `gate-cache.test.js` 摘要覆盖与 lockfile 失效 |
+| P2-6 quick 静默退出 0 | 非纯文档变更未命中专属测试时回退全量 | `run-unit-tests-quick.test.js`（4 用例） |
+| P2-7 Proof 未绑定 HEAD | live 校验要求 `bound_head === 当前 HEAD` | `prove-freshness` live 运行 + harness 用例 7 |
+| P2-8/P2-9/P2-10 | 摘要/收据/quick/cli-surface 回归；step-4 真实 hermetic 执行；仅豁免显式 `--output-dir` | `check-cli-surface-receipt.test.js`（3）、`verification-harness.test.js` 用例 18、`verification-harness-isolation.test.js` |
+| P3-12/13/15/17 | 注册 `pre-review` 命令；`REVIEW_HELP` 记录 `--allow-unverified-gates`；HEAD 不可解析判 false；`--summary` 先于 L1 闸门 | `review-model-effort-passthrough.test.js`、`pre-review-check.test.js` |
+
 
 ## `loopx-flow check` 阻断记录（Gate1 前置，未伪造收据）
 
@@ -45,12 +59,12 @@
 | AC-2 | `docs/adr/0034-acceptable-tree-and-thin-review-adapter.md` 为 `Accepted`；`npm run lint` 的 `[8/9] ADR 索引双向一致` PASS |
 | AC-3 | `.github/workflows/proof-freshness.yml` 保持 `name: Proof Freshness`；CI 该 Job 已在 PR #194 通过；本地 `--verify-live` exit 0 |
 | AC-4 | `tests/unit/hermetic-large-diff.test.js`（3 用例） |
-| AC-5 | 上述 5 轮并发 harness |
-| AC-6 | `tests/unit/run-unit-tests-*.test.js` + `npm run test:quick` 基准 |
-| AC-7 | doctor 冷/热基准 |
-| AC-8 | `tests/unit/acceptable-tree.test.js`（23 用例） |
-| AC-9 | `tests/unit/pre-review-check.test.js`（14 用例）+ 55ms 实测 |
-| AC-10 | `tests/unit/gate-cache.test.js` + 全量四门禁 exit 0 |
+| AC-5 | 上述 5 轮并发 harness（各 25/25，0 Flake） |
+| AC-6 | `tests/unit/run-unit-tests-*.test.js` + `npm run test:quick` 基准（9.62s） |
+| AC-7 | doctor 冷/热基准（热命中 0.78s < 1.5s） |
+| AC-8 | `tests/unit/acceptable-tree.test.js`（26 用例，含 checker id/args 摘要） |
+| AC-9 | `tests/unit/pre-review-check.test.js`（28 用例：L0 实时、L1 双源、fail-closed） |
+| AC-10 | `tests/unit/gate-cache.test.js`（5 用例）+ 全量四门禁 exit 0 |
 
 ## Real-vs-Mock
 
