@@ -19,6 +19,7 @@ const {
   surfaceForFile,
   listIssueComments,
   reviewMarker,
+  readPriorFindings,
   publishReviewComment,
   readbackReviewComment,
   partitionPrDiffEvidence,
@@ -634,8 +635,8 @@ test('P1：首次 --submit 单趟完成 create → Readback ok=true → cache wr
 // ---------------------------------------------------------------------------
 // Round 2：P3 复用 --prepare 已拉取 diff，跳过重复 gh pr diff 远端请求
 // ---------------------------------------------------------------------------
-test('P3：prDiffEvidence 只复用指向同一 PR 的纯 gh pr diff', () => {
-  const { reusable, remaining } = partitionPrDiffEvidence([
+test('P3：prDiffEvidence 只复用指向同一 PR 的纯 gh pr diff（--name-only 归入推导通道）', () => {
+  const { reusable, nameOnly, remaining } = partitionPrDiffEvidence([
     'gh pr diff --patch',
     'gh pr diff 193 --repo o/r --patch',
     'gh pr diff 999 --patch',
@@ -644,9 +645,9 @@ test('P3：prDiffEvidence 只复用指向同一 PR 的纯 gh pr diff', () => {
     'gh pr diff 193 --repo other/r',
   ], { pr: 193, repo: 'o/r' });
   assert.deepStrictEqual(reusable, ['gh pr diff --patch', 'gh pr diff 193 --repo o/r --patch']);
+  assert.deepStrictEqual(nameOnly, ['gh pr diff --name-only']);
   assert.deepStrictEqual(remaining, [
     'gh pr diff 999 --patch',
-    'gh pr diff --name-only',
     'echo ok',
     'gh pr diff 193 --repo other/r',
   ]);
@@ -680,4 +681,218 @@ test('P3：--prepare 复用已拉取 diff，不重复执行 gh pr diff', async (
   } finally {
     s.cleanup();
   }
+});
+
+// ---------------------------------------------------------------------------
+// Round 3（Codex #issuecomment-7624407707）：P2-2 findings 标记发射与 carryover 恢复
+// ---------------------------------------------------------------------------
+function findingsMarkerComment({ head, findings = [], p3 = [], pr = 193 }) {
+  const payload = {
+    schema_version: 'loopx_review_findings_v1',
+    pr,
+    head,
+    verdict: 'REQUEST_CHANGES',
+    findings,
+    p3,
+  };
+  return `审查报告正文\n\n<!-- loopx-review-findings: ${JSON.stringify(payload)} -->`;
+}
+
+test('P2-2：--submit 发布体同时携带 loopx-flow:review 与 loopx-review-findings，review 标记在后', async () => {
+  const s = sandbox();
+  try {
+    const workDir = preparedFixture(s);
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.writeFileSync(path.join(workDir, 'packet.json'), JSON.stringify(packet(), null, 2));
+    const draftPath = path.join(s.dir, 'draft.json');
+    const input = draft({
+      findings: [
+        { id: 'R-3-F1', severity: 'P1', file: 'lib/workflows/review.js', line: 315, summary: 'round cap bypass' },
+        { id: 'R-3-F2', severity: 'P3', file: 'lib/review/host-delegation.js', line: 42, summary: 'nit' },
+      ],
+    });
+    fs.writeFileSync(draftPath, JSON.stringify(input), 'utf8');
+
+    const { exec, state } = fakeGhState({ create: 'api-json' });
+    const { deps } = submitDeps(s);
+    deps.publish = (reviewBody) => publishReviewComment({
+      repo: 'o/r', pr: 193, headOid: HEAD, body: reviewBody, mode: 'upsert', exec,
+    });
+    deps.readback = (published) => readbackReviewComment({
+      repo: 'o/r', commentId: published && published.commentId, exec,
+    });
+
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+    });
+    assert.strictEqual(out.ok, true, JSON.stringify(out));
+    assert.strictEqual(state.comments.length, 1);
+    const posted = state.comments[0].body;
+    assert.match(posted, /<!-- loopx-review-findings: /, '必须追加结构化 findings 标记');
+    assert.match(posted, /<!-- loopx-flow:review:193@b{40} -->/, '必须保留 review 标记');
+    assert.ok(
+      posted.indexOf('loopx-review-findings:') < posted.indexOf('loopx-flow:review:193@'),
+      'findings 标记必须在 review 标记之前（与 standalone 顺序一致）',
+    );
+    const marker = JSON.parse(posted.match(/<!-- loopx-review-findings: (\{[\s\S]*?\}) -->/)[1]);
+    assert.deepStrictEqual(marker.findings.map((f) => f.id), ['R-3-F1'], 'P0–P2 进入 findings');
+    assert.deepStrictEqual(marker.p3.map((f) => f.id), ['R-3-F2'], 'P3 进入 p3');
+    assert.strictEqual(marker.head, HEAD);
+    assert.strictEqual(marker.pr, 193);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('P2-2：草稿已含合法 findings 标记时不得重复追加', async () => {
+  const s = sandbox();
+  try {
+    const workDir = preparedFixture(s);
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.writeFileSync(path.join(workDir, 'packet.json'), JSON.stringify(packet(), null, 2));
+    const draftPath = path.join(s.dir, 'draft.json');
+    const existing = findingsMarkerComment({
+      head: HEAD,
+      findings: [{ id: 'R-existing', severity: 'P2', file: 'a.js', line: 1, summary: 'existing' }],
+    });
+    const input = draft({ review_body: `${body()}\n\n${existing}` });
+    fs.writeFileSync(draftPath, JSON.stringify(input), 'utf8');
+
+    const { deps, calls } = submitDeps(s);
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+    });
+    assert.strictEqual(out.ok, true, JSON.stringify(out));
+    const posted = calls.publish[0].body;
+    assert.strictEqual(
+      (posted.match(/<!-- loopx-review-findings: /g) || []).length,
+      1,
+      '已有 findings 标记时绝不重复追加',
+    );
+    assert.match(posted, /R-existing/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('P2-2：readPriorFindings 优先从 PR 评论恢复，再兼容合并 review-carryover.json', () => {
+  const s = sandbox();
+  try {
+    const feature = 'thin-review-adapter';
+    const carryDir = path.join(s.dir, 'specs', 'features', feature);
+    fs.mkdirSync(carryDir, { recursive: true });
+    fs.writeFileSync(path.join(carryDir, 'review-carryover.json'), JSON.stringify({
+      findings: [
+        { file: 'lib/workflows/review.js', line: 315, severity: 'P1', summary: 'comment finding (duplicate)' },
+        { file: 'lib/review/host-delegation.js', line: 578, severity: 'P2', summary: 'file-only carryover' },
+      ],
+    }, null, 2));
+
+    const oldHead = '1'.repeat(40);
+    const latestHead = '2'.repeat(40);
+    const bodies = [
+      findingsMarkerComment({
+        head: oldHead,
+        findings: [{ id: 'R-1-F1', severity: 'P1', file: 'old.js', line: 1, summary: 'already fixed' }],
+      }),
+      findingsMarkerComment({
+        head: latestHead,
+        findings: [
+          { id: 'R-2-F1', severity: 'P1', file: 'lib/workflows/review.js', line: 315, summary: 'comment finding (duplicate)' },
+          { id: 'R-2-F2', severity: 'P2', file: 'closed.js', line: 2, summary: 'closed last round', status: 'fixed' },
+        ],
+      }),
+    ];
+
+    const prior = readPriorFindings(s.dir, feature, { pr: 193, headOid: HEAD, commentBodies: bodies });
+    assert.strictEqual(prior.length, 2, '上轮未闭环 P1 + carryover 独有 P2');
+    assert.deepStrictEqual(prior.map((f) => f.index), [1, 2], 'index 必须连续（carryover 索引契约）');
+    assert.strictEqual(prior[0].file, 'lib/workflows/review.js', 'PR 评论优先于 carryover 文件');
+    assert.strictEqual(prior[0].severity, 'P1');
+    assert.strictEqual(prior[1].file, 'lib/review/host-delegation.js', 'carryover 独有条目被合并');
+    assert.ok(!prior.some((f) => f.summary === 'closed last round'), 'fixed 条目不再进入 carryover');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('P2-2：--prepare 从 PR 历史评论恢复 prior-findings.json', async () => {
+  const s = sandbox();
+  try {
+    const priorHead = '2'.repeat(40);
+    const bodies = [findingsMarkerComment({
+      head: priorHead,
+      findings: [{ id: 'R-2-F1', severity: 'P1', file: 'lib/workflows/review.js', line: 315, summary: 'still open' }],
+    })];
+    const deps = basePrepareDeps(s, packet());
+    deps.priorFindings = () => readPriorFindings(s.dir, 'feat', {
+      pr: 193, headOid: HEAD, commentBodies: bodies,
+    });
+    const out = await prepareReview({ repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, deps });
+    assert.strictEqual(out.status, 'prepared');
+    const written = JSON.parse(fs.readFileSync(out.files['prior-findings.json'], 'utf8'));
+    assert.strictEqual(written.length, 1);
+    assert.deepStrictEqual(
+      { index: written[0].index, file: written[0].file, line: written[0].line, severity: written[0].severity },
+      { index: 1, file: 'lib/workflows/review.js', line: 315, severity: 'P1' },
+    );
+  } finally {
+    s.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Round 3：P3-2 `--name-only` 证据命令复用已拉取 diff
+// ---------------------------------------------------------------------------
+test('P3-2：--prepare 用已拉取 diff 推导 gh pr diff --name-only，不再发远端请求', async () => {
+  const s = sandbox();
+  try {
+    const diff = [
+      'diff --git a/lib/workflows/review.js b/lib/workflows/review.js',
+      '+x',
+      'diff --git a/tests/unit/a.test.js b/tests/unit/a.test.js',
+      '+y',
+    ].join('\n');
+    const value = packet();
+    value.pull_requests[0].evidence_commands = ['gh pr diff 193 --repo o/r --name-only', 'echo evidence-ok'];
+    let fetchDiffCalls = 0;
+    const evidenceSeen = [];
+    const deps = basePrepareDeps(s, value, { diff });
+    deps.fetchDiff = () => { fetchDiffCalls += 1; return diff; };
+    deps.runEvidence = (commands) => {
+      evidenceSeen.push(commands.slice());
+      return '### `echo evidence-ok`\n\n```\nok\n```';
+    };
+    const out = await prepareReview({ repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, deps });
+    assert.strictEqual(out.status, 'prepared');
+    assert.strictEqual(fetchDiffCalls, 1, 'diff 只允许拉取一次');
+    assert.deepStrictEqual(evidenceSeen, [['echo evidence-ok']], '--name-only 不得再次执行远端命令');
+    assert.deepStrictEqual(out.reused_name_only_commands, ['gh pr diff 193 --repo o/r --name-only']);
+    const evidenceText = fs.readFileSync(out.files['evidence-output.md'], 'utf8');
+    assert.match(evidenceText, /gh pr diff 193 --repo o\/r --name-only/);
+    assert.match(evidenceText, /由已拉取 PR diff 推导/);
+    assert.match(evidenceText, /lib\/workflows\/review\.js/);
+    assert.match(evidenceText, /tests\/unit\/a\.test\.js/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('P3-2：partitionPrDiffEvidence 区分纯 diff 复用与 --name-only 推导，其他形态保留原命令', () => {
+  const { reusable, nameOnly, remaining } = partitionPrDiffEvidence([
+    'gh pr diff 193 --patch',
+    'gh pr diff 193 --name-only',
+    'gh pr diff 999 --name-only',
+    'gh pr diff 193 --stat',
+    'gh pr diff --patch --name-only',
+    'echo ok',
+  ], { pr: 193, repo: 'o/r' });
+  assert.deepStrictEqual(reusable, ['gh pr diff 193 --patch']);
+  assert.deepStrictEqual(nameOnly, ['gh pr diff 193 --name-only']);
+  assert.deepStrictEqual(remaining, [
+    'gh pr diff 999 --name-only',
+    'gh pr diff 193 --stat',
+    'gh pr diff --patch --name-only',
+    'echo ok',
+  ]);
 });
