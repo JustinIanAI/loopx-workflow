@@ -16,7 +16,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawnSync, execFileSync } = require('node:child_process');
 const { createFakeBin, createFakeNodeBin } = require('./helpers/fake-adapters');
 const {
   runReviewAgent,
@@ -112,7 +112,9 @@ test('异步执行：等待模型期间调用方事件循环持续可用（并�
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
 const { readJobHandle, writeJobHandle } = require('../../skills/code-review/scripts/authentic-review.js');
 
-const JOB_HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+// P2 Round 3: `review` now requires the local HEAD to equal the PR
+// `headRefOid`, so the mock PR head must be this sandbox's actual HEAD.
+let JOB_HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 
 test('AC4.4 writeJobHandle 原子写并强制 schema/updated_at，readJobHandle 可读回', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'job-handle-'));
@@ -137,6 +139,7 @@ test('AC4.4 writeJobHandle 原子写并强制 schema/updated_at，readJobHandle 
 describe('ADR-0028 review jobs: CLI', () => {
   const sandbox = createHermeticRepo({ prefix: 'review-jobs-cli-' });
   const root = sandbox.root;
+  JOB_HEAD = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const BIN = path.join(root, 'bin/loopx-flow');
   const ghLog = path.join(root, '.loopx/tmp/gh-calls.log');
 
@@ -348,7 +351,7 @@ describe('ADR-0028 review jobs: --status / --help / env 继承', () => {
   const sandbox = createHermeticRepo({ prefix: 'review-jobs-status2-' });
   const root = sandbox.root;
   const BIN = path.join(root, 'bin/loopx-flow');
-  const HEAD2 = 'c'.repeat(40);
+  const HEAD2 = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const jobsDir = path.join(root, '.loopx/jobs');
   const jobPath2 = path.join(jobsDir, `review-321@${HEAD2.slice(0, 10)}.json`);
   const stageDir = path.join(root, '.loopx/tmp/review-pr321-test');

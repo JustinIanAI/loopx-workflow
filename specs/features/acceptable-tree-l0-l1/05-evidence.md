@@ -35,13 +35,23 @@
 
 ## Round-2 复审发现项收敛（Codex `#issuecomment-7614308492`）
 
-| 发现 | 修复 | 回归证据（先红后绿） |
+| 发现 | 修复 | 回归证据 |
 |---|---|---|
 | F1（P1）PR 模板反引号示例被当成第二个 `loopx-meta` | `runPrStructuredCheck` 扫描前先剥离围栏代码块与行内反引号片段（`stripMarkdownCode`），模板第 6 条示例不再误判，顶层真实重复/非法 JSON 仍阻断 | `pre-review-check.test.js`「模板检查表第 6 条的反引号示例 + 顶层真实 loopx-meta → 放行」「围栏代码块内的示例标记不误判」「顶层真正的重复标记仍阻断」「顶层非法 JSON 仍阻断」 |
 | F2（P1）`gh pr checks --json ...,headSha` 字段不存在，`sourceB` 恒 null | 改用 `gh api repos/<owner>/<repo>/commits/<headOid>/check-runs`，仅当该精确 HEAD 上 `Four Gates`（含 Node 25 变体）与 `Proof Freshness` 全部 completed/success 才放行；漂移/红灯/in_progress/缺失/gh 失败一律不放行 | `review-remote-gate-evidence.test.js`（9 用例：双绿、HEAD 漂移、红灯、in_progress、缺失、gh 失败、repo 缺失、空 head、非法 JSON） |
 | F3（P1）`digest=null`、缺 `source_digest`、未知 `status` 仍 `ok` | `digest === null → unavailable`；缺 `source_digest` 或未知枚举 `status → unverified`；默认阻断（`--allow-unverified-gates` 仍只豁免 unverified/unavailable） | `pre-review-check.test.js`「digest === null + 旧 passed 回执 → ok=false」「回执缺少 source_digest → ok=false」「未知 receipt.status → ok=false」 |
 | F4（P2）`sourceA` 只绑本地 HEAD，可为另一 head 的 PR 放行 | `readFourGateReceipt(root, expectedHead)` 与被审目标对齐；`evaluatePreReview` 的 `sourceA` 要求 `gate.head === currentHead` 或 `source === 'source-digest'` | `pre-review-check.test.js`「本地 head 收据不能为另一个远端 head 的 PR 放行」「同源摘要…仍放行」「gate.head 与 currentHead 一致 → 放行」「传入被审目标 head 不同 → sameHead 不放行」 |
-| F5（P3）check 缓存命中刷新无单测 | 新增真实 `cmdCheck` 驱动的回归：预置「旧 HEAD + 同源摘要」收据命中 digest 快速路径，断言写回收据 `head === 当前 HEAD`、`cache_hit: true`、`cached_from`、当前 `acceptable_tree_source_digest` | `check-gate-receipt-refresh.test.js`「缓存命中刷新为绑定当前 HEAD 的新收据（cache_hit/cached_from/源摘要）」 |
+| F5（P3）check 缓存命中刷新无单测 | **口径校准**：F5 不是「先红后绿」的缺陷修复，而是 Round-2 补齐的**覆盖补齐测试**；`cmdCheck` 的缓存命中刷新行为在加入该用例时已正确，用例在 `e4fe6e0` 提交时即转绿。 | `check-gate-receipt-refresh.test.js`「缓存命中刷新为绑定当前 HEAD 的新收据（cache_hit/cached_from/源摘要）」（覆盖补齐，非缺陷回归） |
+
+## Round-3 复审发现项收敛（Codex `#issuecomment-7615668599`，0×P0 / 0×P1）
+
+| 发现 | 修复 | 回归证据 |
+|---|---|---|
+| P2-(a) `cmdReview` 未校验本地 HEAD 与 PR `headRefOid` | 在调用 `runPreReviewCheck` 之前比对 `git rev-parse HEAD` 与 `headRefOid`；不一致或无法解析时 fail-closed（不可被 `--allow-unverified-gates` 豁免），避免错位工作树以空变更集误放行 | 新增 `review-head-binding.test.js`（4 用例）：不一致 → 拒绝且 `runPreReviewCheck` 调用数为 0；一致 → 正常进入预审；HEAD 不可解析 → 拒绝；`--allow-unverified-gates` 不豁免 |
+| P2-(b) `SUCCESSFUL_RECEIPT_STATUS` 误含 `recorded` | 收紧为仅 `passed`；`check.js:324` 在 Proof `overall_status !== 'passed'` 时写入的 `recorded`（design.md §8.2.3「保留待裁决」）现按 `unverified` 阻断 | `pre-review-check.test.js`「status: 'recorded'（Proof partial）+ 摘要匹配 → 仍 ok=false」 |
+| P2-(c) `checkRunState` 聚合同名历史 run，失败重跑转绿后永久 FAILURE | 改为按每个 `check_run.name` 取最新一次 run（`completed_at`/`started_at` → `id`；无排序信息时按最坏状态 fail-closed 合并） | `review-remote-gate-evidence.test.js`「旧 failure + 新 success → SUCCESS」「旧 success + 新 failure → FAILURE」「按 completed_at 不依赖数组顺序」「较大 id 的 in_progress → PENDING」「无时间戳/id 冲突 → FAILURE」等 |
+| P3-(d) `stripMarkdownCode` 行内反引号可跨行吞噬后续真实标记 | 行内反引号配对限制在单行 `[^`\n]`，孤立反引号不再吞掉下一行的顶层 `<!-- loopx-meta -->` | `pre-review-check.test.js`「未配对反引号不跨行吞噬后续真实 loopx-meta（重复仍阻断）」「未配对反引号 + 单个合法顶层标记 → 仍放行」 |
+| P3-(e) 证据口径 | 将 Round-2 F5 如实标注为覆盖补齐（非先红后绿），并新增本 Round-3 实测记录 | 本文件 |
 
 
 ## `loopx-flow check` 阻断记录（Gate1 前置，未伪造收据）

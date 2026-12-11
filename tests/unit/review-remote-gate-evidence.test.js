@@ -112,3 +112,69 @@ describe('fetchRemoteGateEvidence：精确 HEAD check-runs', () => {
     assert.strictEqual(review.fetchRemoteGateEvidence(ctx, 194, HEAD), null);
   });
 });
+
+// ---------------------------------------------------------------------------
+// P2 Round 3 (Codex #issuecomment-7615668599): same-sha re-run must be judged by
+// the LATEST check-run per name, so red→green recovers and green→red still blocks.
+// ---------------------------------------------------------------------------
+describe('checkRunState：同名 check-run 取最新一次（P2 Round 3）', () => {
+  const NAME_RE = /^Four Gates/;
+  const latest = (id, conclusion, at) => ({
+    name: 'Four Gates', head_sha: HEAD, status: 'completed', conclusion, id, completed_at: at,
+  });
+
+  test('同 SHA 同名：旧 failure + 新 success → SUCCESS（红转绿恢复）', () => {
+    const runs = [
+      latest(100, 'failure', '2026-12-01T00:00:00Z'),
+      latest(200, 'success', '2026-12-02T00:00:00Z'),
+    ];
+    assert.strictEqual(review.checkRunState(runs, HEAD, NAME_RE), 'SUCCESS');
+  });
+
+  test('同 SHA 同名：旧 success + 新 failure → FAILURE（绿转红仍阻断）', () => {
+    const runs = [
+      latest(100, 'success', '2026-12-01T00:00:00Z'),
+      latest(200, 'failure', '2026-12-02T00:00:00Z'),
+    ];
+    assert.strictEqual(review.checkRunState(runs, HEAD, NAME_RE), 'FAILURE');
+  });
+
+  test('以 completed_at 判定，不依赖数组顺序（旧 failure 排在后面也恢复）', () => {
+    const runs = [
+      latest(200, 'success', '2026-12-02T00:00:00Z'),
+      latest(100, 'failure', '2026-12-01T00:00:00Z'),
+    ];
+    assert.strictEqual(review.checkRunState(runs, HEAD, NAME_RE), 'SUCCESS');
+  });
+
+  test('id 区分最新一次：较大 id 的 in_progress 覆盖旧 success → PENDING', () => {
+    const runs = [
+      latest(100, 'success', '2026-12-01T00:00:00Z'),
+      { name: 'Four Gates', head_sha: HEAD, status: 'in_progress', conclusion: null, id: 200, started_at: '2026-12-02T00:00:00Z' },
+    ];
+    assert.strictEqual(review.checkRunState(runs, HEAD, NAME_RE), 'PENDING');
+  });
+
+  test('无时间戳/id 时的同名冲突按 fail-closed 合并 → FAILURE', () => {
+    const runs = [
+      { name: 'Four Gates', head_sha: HEAD, status: 'completed', conclusion: 'failure' },
+      { name: 'Four Gates', head_sha: HEAD, status: 'completed', conclusion: 'success' },
+    ];
+    assert.strictEqual(review.checkRunState(runs, HEAD, NAME_RE), 'FAILURE');
+  });
+
+  test('不同 name 各自取最新，任一最新为 FAILURE 仍 FAILURE', () => {
+    const runs = [
+      { name: 'Four Gates', head_sha: HEAD, status: 'completed', conclusion: 'success', id: 10, completed_at: '2026-12-02T00:00:00Z' },
+      { name: 'Four Gates', head_sha: HEAD, status: 'completed', conclusion: 'failure', id: 5, completed_at: '2026-12-01T00:00:00Z' },
+      { name: 'Four Gates (Node 25)', head_sha: HEAD, status: 'completed', conclusion: 'failure', id: 10, completed_at: '2026-12-02T00:00:00Z' },
+    ];
+    assert.strictEqual(review.checkRunState(runs, HEAD, NAME_RE), 'FAILURE');
+  });
+
+  test('别的 SHA 的重跑记录不参与判定 → MISSING', () => {
+    const other = 'b'.repeat(40);
+    const runs = [{ name: 'Four Gates', head_sha: other, status: 'completed', conclusion: 'success', id: 200 }];
+    assert.strictEqual(review.checkRunState(runs, HEAD, NAME_RE), 'MISSING');
+  });
+});

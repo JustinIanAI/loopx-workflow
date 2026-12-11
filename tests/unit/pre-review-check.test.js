@@ -485,6 +485,31 @@ describe('runPrStructuredCheck：跳过围栏代码块与行内反引号示例�
       assert.ok(r.violations.some((v) => /合法 JSON/.test(v)), r.violations.join('; '));
     } finally { cleanup(dir); }
   });
+
+  // P3 (Codex Round 3): inline backtick stripping must pair within one line.
+  test('未配对反引号不跨行吞噬后续真实 loopx-meta（重复仍阻断）', () => {
+    const dir = structuredRepo();
+    try {
+      const prBody = [
+        '正文有一个孤立 ` 反引号',
+        '<!-- loopx-meta: {"goal_id": "g1"} -->',
+        '<!-- loopx-meta: {"goal_id": "g2"} -->',
+        '行尾另一个 ` 反引号',
+      ].join('\n');
+      const r = pre.runPrStructuredCheck(dir, { prBody });
+      assert.strictEqual(r.ok, false, '两个真实顶层标记必须被识别为重复，不得被跨行反引号吞掉');
+      assert.ok(r.violations.some((v) => /重复/.test(v)), r.violations.join('; '));
+    } finally { cleanup(dir); }
+  });
+
+  test('未配对反引号 + 单个合法顶层标记 → 仍放行', () => {
+    const dir = structuredRepo();
+    try {
+      const prBody = '孤立 ` 反引号\n<!-- loopx-meta: {"goal_id": "g1"} -->\n又一个 ` 反引号\n';
+      const r = pre.runPrStructuredCheck(dir, { prBody });
+      assert.strictEqual(r.ok, true, r.violations.join('; '));
+    } finally { cleanup(dir); }
+  });
 });
 
 describe('evaluatePreReview：不可读/缺失/未知回执一律阻断（F3）', () => {
@@ -522,6 +547,18 @@ describe('evaluatePreReview：不可读/缺失/未知回执一律阻断（F3）'
       receipts: currentReceipts({ 'acceptable-tree-core': { source_digest: LIVE_DIGEST, status: 'mystery' } }),
     });
     assert.strictEqual(r.ok, false);
+  });
+
+  // P2 (Codex Round 3): `recorded` means "保留待裁决" (design.md §8.2.3), never a
+  // pass. `check.js:324` writes it when a Proof is `partial`, so it must block.
+  test("status: 'recorded'（Proof partial）+ 摘要匹配 → 仍 ok=false", () => {
+    const r = pre.evaluatePreReview({
+      ...base,
+      readDigest: READ_DIGEST,
+      receipts: currentReceipts({ 'acceptable-tree-core': { source_digest: LIVE_DIGEST, status: 'recorded' } }),
+    });
+    assert.strictEqual(r.ok, false, 'recorded 回执不得放行 L1 预审');
+    assert.ok(r.violations.some((v) => /acceptable-tree-core/.test(v)), r.violations.join('; '));
   });
 });
 

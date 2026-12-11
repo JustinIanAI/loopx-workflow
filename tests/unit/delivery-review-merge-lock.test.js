@@ -14,6 +14,7 @@ const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const TEST_TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-review-lock-'));
 const MOCK_BIN_DIR = path.join(TEST_TMP_DIR, 'mock-bin');
 const MOCK_COMMENT_LOG = path.join(TEST_TMP_DIR, 'last-mock-pr-comment.txt');
+const SANDBOX_HEAD = execSync('git -C ' + JSON.stringify(PROJECT_ROOT) + ' rev-parse HEAD', { encoding: 'utf8' }).trim();
 after(() => { fs.rmSync(TEST_TMP_DIR, { recursive: true, force: true }); sandbox.cleanup(); });
 
 function setupMockGh(options = {}) {
@@ -38,7 +39,7 @@ if [[ "$cmd" == "pr" && "$subcmd" == "view" ]]; then
   "number": 123,
   "title": "feat: harden delivery review and merge lock",
   "headRefName": "feature/delivery-review-merge-lock",
-  "headRefOid": "abcd1234ef567890",
+  "headRefOid": "${SANDBOX_HEAD}",
   "additions": 45,
   "deletions": 12,
   "changedFiles": 3,
@@ -72,7 +73,7 @@ exit 0
   // Feature 5: authentic review pipeline requires codex (default model), loopx check-result, npm gates stubs
   const codexStub = `cat <<'JSON'
 \`\`\`json
-{"review_body":"Reviewer: model_agent\\n## 动机\\nPR #123 · 分支 feature/delivery-review-merge-lock · 3 files changed。动机段落说明本次交付审查的必要性与动态元数据来源。\\n## 改动思路\\n按 LoopX 原生 review_template 五段式组织审查证据，说明实现路径与取舍，并覆盖动态证据来源。\\n## 具体改动\\n### 关键代码讲解\\n- bin/loopx-flow — dynamic review verified by mock agent\\n## 对主干的风险\\n风险段落说明触发条件与最小修复方向，并要求精确 head 复核。\\n## 我的整体评价\\n评价段落给出交付、长程与体验判断，并说明复审所需证据。\\nEnglish verdict: APPROVE","verdict":"APPROVE","findings":[{"file":"bin/loopx-flow","line":3,"severity":"minor","summary":"dynamic review verified by mock agent"}],"reviewer":{"actor_kind":"model_agent","declaration_source":"self_reported","declared_model":"codex","declared_provider":"openai"},"headOid":"abcd1234ef567890"}
+{"review_body":"Reviewer: model_agent\\n## 动机\\nPR #123 · 分支 feature/delivery-review-merge-lock · 3 files changed。动机段落说明本次交付审查的必要性与动态元数据来源。\\n## 改动思路\\n按 LoopX 原生 review_template 五段式组织审查证据，说明实现路径与取舍，并覆盖动态证据来源。\\n## 具体改动\\n### 关键代码讲解\\n- bin/loopx-flow — dynamic review verified by mock agent\\n## 对主干的风险\\n风险段落说明触发条件与最小修复方向，并要求精确 head 复核。\\n## 我的整体评价\\n评价段落给出交付、长程与体验判断，并说明复审所需证据。\\nEnglish verdict: APPROVE","verdict":"APPROVE","findings":[{"file":"bin/loopx-flow","line":3,"severity":"minor","summary":"dynamic review verified by mock agent"}],"reviewer":{"actor_kind":"model_agent","declaration_source":"self_reported","declared_model":"codex","declared_provider":"openai"},"headOid":"${SANDBOX_HEAD}"}
 \`\`\`
 JSON
 exit 0
@@ -87,7 +88,7 @@ if [[ "$args" == *"--check-result"* ]]; then
 fi
 if [[ "$args" == *"pr-review"* && "$args" == *"--format json"* ]]; then
   cat <<JSON
-{"schema_version":"pull_request_review_packet_v0","repository":"local/sim","reviewer_execution":{"status":"unavailable","reason":"session_not_bound"},"agent_response_contract":{"review_execution_contract":{"policy_revision":26}},"pull_requests":[{"number":123,"head_oid":"abcd1234ef567890","headRefOid":"abcd1234ef567890","headRefName":"feature/delivery-review-merge-lock","title":"t","review_action_kind":"review","review_template":{"schema":"pr_review_five_block_template_v0","sections":[{"label":"动机","minimum_prose_characters":40,"agent_instruction":"x"},{"label":"改动思路","minimum_prose_characters":80,"agent_instruction":"x"},{"label":"具体改动","minimum_prose_characters":180,"agent_instruction":"x"},{"label":"对主干的风险","minimum_prose_characters":120,"agent_instruction":"x"},{"label":"我的整体评价","minimum_prose_characters":60,"agent_instruction":"x"}],"output_hint":"x"},"review_plan":{"required_evidence_ids":[],"applicability":{"behavior_bearing_change":true}},"evidence_commands":[],"motivation":"m1。m2。m3。m4。"}]}
+{"schema_version":"pull_request_review_packet_v0","repository":"local/sim","reviewer_execution":{"status":"unavailable","reason":"session_not_bound"},"agent_response_contract":{"review_execution_contract":{"policy_revision":26}},"pull_requests":[{"number":123,"head_oid":"${SANDBOX_HEAD}","headRefOid":"${SANDBOX_HEAD}","headRefName":"feature/delivery-review-merge-lock","title":"t","review_action_kind":"review","review_template":{"schema":"pr_review_five_block_template_v0","sections":[{"label":"动机","minimum_prose_characters":40,"agent_instruction":"x"},{"label":"改动思路","minimum_prose_characters":80,"agent_instruction":"x"},{"label":"具体改动","minimum_prose_characters":180,"agent_instruction":"x"},{"label":"对主干的风险","minimum_prose_characters":120,"agent_instruction":"x"},{"label":"我的整体评价","minimum_prose_characters":60,"agent_instruction":"x"}],"output_hint":"x"},"review_plan":{"required_evidence_ids":[],"applicability":{"behavior_bearing_change":true}},"evidence_commands":[],"motivation":"m1。m2。m3。m4。"}]}
 JSON
   exit 0
 fi
@@ -111,7 +112,7 @@ function cleanupMock() {
   if (fs.existsSync(MOCK_COMMENT_LOG)) {
     fs.unlinkSync(MOCK_COMMENT_LOG);
   }
-  const reviewCache = path.join(PROJECT_ROOT, '.loopx/cache/reviews/123@abcd1234ef567890.json');
+  const reviewCache = path.join(PROJECT_ROOT, `.loopx/cache/reviews/123@${SANDBOX_HEAD}.json`);
   if (fs.existsSync(reviewCache)) {
     fs.unlinkSync(reviewCache);
   }
