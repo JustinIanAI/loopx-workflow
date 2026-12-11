@@ -137,6 +137,37 @@ describe('computeNodeInputDigest：输入摘要', () => {
   test('缺少 io.readDigest 直接报错', () => {
     assert.throws(() => computeNodeInputDigest(node(), {}), /requires io.readDigest/);
   });
+
+  test('checker.args 参与摘要：改参数即失效（P2-3）', () => {
+    const io = { readDigest: (ref) => `digest:${ref}` };
+    const loose = node({ checker: { id: 'tsc', paths: ['scripts/check.js'], args: ['--noEmit'] } });
+    const strict = node({ checker: { id: 'tsc', paths: ['scripts/check.js'], args: ['--noEmit', '--strict'] } });
+    assert.notStrictEqual(
+      computeNodeInputDigest(loose, io),
+      computeNodeInputDigest(strict, io),
+      '不同 checker.args 必须得到不同摘要',
+    );
+  });
+
+  test('checker.id 参与摘要', () => {
+    const io = { readDigest: (ref) => `digest:${ref}` };
+    const a = node({ checker: { id: 'a', paths: ['scripts/check.js'], args: [] } });
+    const b = node({ checker: { id: 'b', paths: ['scripts/check.js'], args: [] } });
+    assert.notStrictEqual(computeNodeInputDigest(a, io), computeNodeInputDigest(b, io));
+  });
+
+  test('args 变更使旧回执变 stale（P2-3 反例）', () => {
+    const io = { readDigest: (ref) => `digest:${ref}` };
+    const baseNode = getNode('acceptable-tree-core');
+    const oldDigest = computeNodeInputDigest(baseNode, io);
+    const changed = { ...baseNode, checker: { ...baseNode.checker, args: ['--strict'] } };
+    const obs = observeAcceptableTree({
+      nodes: [changed],
+      io,
+      receipts: { 'acceptable-tree-core': { source_digest: oldDigest, status: 'passed' } },
+    });
+    assert.strictEqual(obs.nodes[0].state, STATES.STALE);
+  });
 });
 
 describe('observeAcceptableTree：六态投影', () => {

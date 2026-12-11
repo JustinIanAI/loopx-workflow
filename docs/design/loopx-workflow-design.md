@@ -389,7 +389,11 @@ INV2/INV4/INV5 不变量分别挂靠 `REQ-RESPOND-1`/`REQ-EVIDENCE-1`/`REQ-REVIE
 | `unavailable` | `checker`/必填 `input_refs` 不可读 | 立即阻断 |
 | `unverified` | 无回执 | 进入最低必跑层 |
 
-`pre-review-check.js` 是 L0/L1 聚合快退器（`<2s`），只校验 100% 确定性的机器事实：AcceptableTree 三角色（`checker`/`input_refs`/`output_refs`）两两无交集、`docs/adr` 与 `docs/adr/README.md` 双向索引一致（仓库确有该索引时）、`tests/**` 不写真实工作树，以及受影响 L1 节点的双源凭据（运行时节点回执 **OR** 同 HEAD 四门禁收据）与六态新鲜度；`stale`/`failed` 永远阻断，`--allow-unverified-gates` 只豁免缺失/不可用回执。无任何 L1 状态（无 `.loopx/state/acceptable-tree/` 且无 `gate-results` 收据）时 L1 段保持惰性，仅执行 L0。任一项失败一次性聚合全报并非 0 快退。PR 正文标记闭合性、`adr-accepted` 授权边界与远端 CI 状态核验属于 Wave 1B 薄宿主适配器的准入范围。
+`pre-review-check.js` 是 L0/L1 聚合快退器（`<2s`）。**L0 五个节点（`syntax-and-hygiene`/`arch-layer-boundary`/`adr-and-context-index`/`write-scope-guard`/`pr-structured-consistency`）全部实时执行裁决**，不读取任何磁盘运行时回执：语法与 `tests/**` 隔离卫生、`arch-guard` 分层边界、`docs/adr` 双向索引、胶囊 `Allowed Write Scope` 结构与分支 diff 归位、PR 结构化标记生成器与正文标记闭合性均当场计算。因此 Gate1 后提交 `05-evidence.md` 不会因「L0 无回执生产者」重新锁死 review 入口。
+
+L1 准入采用**双源等价放行**：受影响 L1 节点由以下任一来源担保——**源 A：** 本 worktree 或（经 `git --git-common-dir` 解析的）主 checkout 的 `.loopx/state/gate-results*.json`（非 Git 跟踪、四门禁全绿，且 `head === 当前 HEAD` **或** `acceptable_tree_source_digest === 当前源指纹`）；**源 B：** 远端 GitHub CI 在该精确 HEAD 上 `Four Gates` 与 `Proof Freshness` 均 `SUCCESS`。`stale`/`failed` 回执永远阻断；`--allow-unverified-gates` 只豁免 `unverified`/`unavailable`（缺失/不可用），绝不豁免 `stale`/`failed`。
+
+**不存在「无 `.loopx/state` 即 inert 放行」的后门**：删除运行时状态后，若双源皆无或远端 CI 红灯，review 明确 fail-closed，除非显式传 `--allow-unverified-gates`。`check` 命中同源摘要缓存时会把聚合收据**刷新重写为绑定当前 HEAD** 的新收据（`cache_hit: true` + `acceptable_tree_source_digest`），打通 `check → 提交 05-evidence.md → review`。需要诚实标注的是：本地四门禁收据是可自行书写、可删除的**快速路径**；真正不可自证的强制力是 GitHub CI 的 `Four Gates`/`Proof Freshness` 与 LoopX 原生 `change-quality verify`、`pr-review --check-result` 门禁。`pr create/update` 在 Gate1 之前只执行 L0（此时不可能已有四门禁收据），L1 强制准入只作用于 `review` 与 `pre-review` CLI。PR 正文标记闭合性、`adr-accepted` 授权边界与远端 CI 状态核验的完整薄宿主适配属于 Wave 1B。
 
 
 ### 8.3 原生 pr-review 能力消费矩阵（ADR-0017）

@@ -269,8 +269,11 @@ test('7. Proof freshness is proven live, never by a committed artifact (ADR-0034
 
   const freshness = require(FRESHNESS_SCRIPT);
   const scratch = makeScratch('vh-live-');
-  const writeStub = (overall, steps) => {
-    const stub = path.join(scratch, `stub-prove-${overall}.js`);
+  const headRes = spawnSync('git', ['-C', PROJECT_ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
+  assert.strictEqual(headRes.status, 0, 'git rev-parse HEAD must succeed');
+  const currentHead = headRes.stdout.trim();
+  const writeStub = (overall, steps, boundHead = currentHead) => {
+    const stub = path.join(scratch, `stub-prove-${overall}-${String(boundHead).slice(0, 6)}.js`);
     const outDirExpr = "process.argv[process.argv.indexOf('--output-dir') + 1]";
     const body = [
       "'use strict';",
@@ -278,7 +281,7 @@ test('7. Proof freshness is proven live, never by a committed artifact (ADR-0034
       "const path = require('node:path');",
       `const outDir = ${outDirExpr};`,
       'fs.mkdirSync(outDir, { recursive: true });',
-      `fs.writeFileSync(path.join(outDir, 'cli-surface-proof.json'), JSON.stringify(${JSON.stringify({ schema_version: 'loopx_verification_harness_proof_v1', bound_head: 'a'.repeat(40), overall_status: overall, steps })}));`,
+      `fs.writeFileSync(path.join(outDir, 'cli-surface-proof.json'), JSON.stringify(${JSON.stringify({ schema_version: 'loopx_verification_harness_proof_v1', bound_head: boundHead, overall_status: overall, steps })}));`,
     ].join('\n');
     fs.writeFileSync(stub, `${body}\n`);
     return stub;
@@ -292,7 +295,12 @@ test('7. Proof freshness is proven live, never by a committed artifact (ADR-0034
 
     process.env.LOOPX_PROVE_CLI_SURFACE = writeStub('passed', [{ id: 'fixture', status: 'passed' }]);
     const green = freshness.verifyLive(PROJECT_ROOT, FEATURE_NAME, path.join(scratch, 'out-green'));
-    assert.strictEqual(green, freshness.EXIT_FRESH, 'a certifiable live Proof must pass');
+    assert.strictEqual(green, freshness.EXIT_FRESH, 'a certifiable live Proof bound to HEAD must pass');
+
+    // P2-7: a Proof bound to any other commit must never be certified as fresh.
+    process.env.LOOPX_PROVE_CLI_SURFACE = writeStub('passed', [{ id: 'fixture', status: 'passed' }], 'a'.repeat(40));
+    const staleHead = freshness.verifyLive(PROJECT_ROOT, FEATURE_NAME, path.join(scratch, 'out-stale-head'));
+    assert.strictEqual(staleHead, freshness.EXIT_INDETERMINATE, 'bound_head !== current HEAD must fail closed');
   } finally {
     if (previous === undefined) delete process.env.LOOPX_PROVE_CLI_SURFACE;
     else process.env.LOOPX_PROVE_CLI_SURFACE = previous;
@@ -323,13 +331,52 @@ test('17. P2-B: agent-facing inventories have no drift', () => {
   assert.strictEqual(result.status, 0, result.stderr || result.stdout);
 });
 
-test('18. Step 4 covers ADR-0019 headless single_owner gate=1 authorization (no TTY)', () => {
-  // The Proof is no longer committed, so the coverage contract is asserted at its
-  // source: the cli-surface oracle must still drive the headless single_owner path.
-  const source = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/prove-surface.js'), 'utf8');
-  assert.match(source, /cli-gate1-approve-and-tamper-detect/, 'oracle must keep the Gate 1 step');
-  assert.match(source, /single_owner/, 'step 4 must record the single_owner comment path');
-  assert.match(source, /accepted_by/, 'step 4 must record the accepted_by author condition');
-  assert.match(source, /no TTY/, 'step 4 must record that the pass needs no TTY');
-  assert.match(source, /authorization_mode: 'independent'/, 'step 4 must keep the independent second-principal path');
+test('18. Step 4 executes ADR-0019 headless single_owner gate=1 authorization (no TTY) for real', (t) => {
+  // P2-9: run the oracle end-to-end inside a hermetic clone with a temp
+  // `--output-dir` and assert the emitted step-4 observations, instead of
+  // grepping `prove-surface.js` source strings.
+  const { createHermeticRepo } = require('./helpers/hermetic-repo');
+  let repo;
+  try {
+    repo = createHermeticRepo({ prefix: 'vh-step4-' });
+  } catch (err) {
+    t.skip(`hermetic repo unavailable: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  const outDir = path.join(makeScratch('vh-step4-out-'), 'proof');
+  const script = path.join(repo.root, 'skills/verification-harness/scripts/prove-cli-surface.js');
+  try {
+    // createHermeticRepo() replays the real working-tree diff without committing
+    // it so local fixes are testable. Prove correctly refuses a dirty workspace,
+    // so snapshot the replayed state into one commit before the live run.
+    git(repo.root, ['add', '-A']);
+    git(repo.root, ['commit', '--allow-empty', '-qm', 'hermetic snapshot']);
+    assert.strictEqual(fs.existsSync(script), true, 'hermetic repo must carry the cli-surface oracle');
+    const res = spawnSync(process.execPath, [script, '--output-dir', outDir], {
+      cwd: repo.root,
+      encoding: 'utf8',
+      timeout: 10 * 60 * 1000,
+      env: { ...process.env, ...repo.env, LOOPX_USAGE_PING: '0' },
+    });
+    assert.strictEqual(
+      res.status,
+      0,
+      `hermetic cold-start Prove failed (status=${res.status}):\nSTDOUT:\n${res.stdout}\nSTDERR:\n${res.stderr}`,
+    );
+    const proof = JSON.parse(fs.readFileSync(path.join(outDir, 'cli-surface-proof.json'), 'utf8'));
+    const step = (proof.steps || []).find((s) => s.id === 'cli-gate1-approve-and-tamper-detect');
+    assert.ok(step, 'emitted Proof must contain the Gate 1 step');
+    assert.strictEqual(
+      step.status,
+      'passed',
+      `step 4 must pass headlessly; observations: ${(step.observations || []).join(' | ')}`,
+    );
+    const observations = (step.observations || []).join('\n');
+    assert.match(observations, /single_owner/, 'step 4 must record the single_owner comment path');
+    assert.match(observations, /accepted_by/, 'step 4 must record the accepted_by author condition');
+    assert.match(observations, /no TTY/, 'step 4 must record that the pass needs no TTY');
+    assert.match(observations, /independent second-principal/, 'step 4 must keep the independent second-principal path');
+  } finally {
+    if (repo && typeof repo.cleanup === 'function') repo.cleanup();
+  }
 });

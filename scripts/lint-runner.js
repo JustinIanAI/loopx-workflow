@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { execFile, execFileSync } = require('node:child_process');
-const { checkAdrIndex, checkTestsCwdHygiene } = require('../lib/infra/acceptance-rules');
+const { checkAdrIndex, checkTestsCwdHygiene, runSyntaxAndHygiene } = require('../lib/infra/acceptance-rules');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -269,12 +269,14 @@ function runSingleRule(mode) {
     process.stdout.write('[✓] ADR 索引双向一致\n');
     process.exit(0);
   }
-  // syntax-only: shell + JS AST + static hygiene for production files.
-  const hygiene = checkTestsCwdHygiene(ROOT);
-  if (!hygiene.ok) {
-    process.stdout.write(hygiene.violations.map((v) => `      [!] ${v}`).join('\n') + '\n');
+  // syntax-only: real JS/Shell syntax (`node --check` / `bash -n`) plus the
+  // tests/** cwd-isolation hygiene rule.
+  const syntax = runSyntaxAndHygiene(ROOT);
+  if (!syntax.ok) {
+    process.stdout.write(syntax.violations.map((v) => `      [!] ${v}`).join('\n') + '\n');
     process.exit(1);
   }
+  process.stdout.write('[✓] JS/Shell 语法与 tests 隔离卫生 PASS\n');
   process.exit(0);
 }
 
@@ -290,4 +292,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { checkAdrIndex, checkTestsCwdHygiene };
+module.exports = { checkAdrIndex, checkTestsCwdHygiene, runSyntaxAndHygiene };

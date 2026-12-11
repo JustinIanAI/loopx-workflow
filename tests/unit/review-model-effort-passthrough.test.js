@@ -225,6 +225,8 @@ test('loopx-flow review help, fail-closed, and flag forwarding', () => {
   const nodeMock = createFakeBin(dir, 'node-capture', `printf '%s\\n' "$*" >> ${JSON.stringify(capture)}\nexit 0`);
   const forwarded = spawnSync(process.execPath, [
     FLOW, 'review', '12', '--model=agy-cli/gemini-3.8-flash', '--reasoning-effort=high', '--agent-bin=claude',
+    // L1 admission is fail-closed now; this test only exercises flag forwarding.
+    '--allow-unverified-gates',
   ], { encoding: 'utf8', env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, LOOPX_TMP_DIR: dir, REVIEW_MODEL: 'env-model', LOOPX_FLOW_NODE_BIN: nodeMock } });
   try {
     assert.strictEqual(forwarded.status, 0, forwarded.stderr || forwarded.stdout);

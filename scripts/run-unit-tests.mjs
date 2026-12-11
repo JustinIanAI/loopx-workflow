@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const hermetic = require('../tests/unit/helpers/hermetic-repo.js');
 const { testsForChangedFiles, ACCEPTABLE_TREE_NODES } = require('../lib/domain/acceptable-tree.js');
+const { isDocOnlyRef } = require('../lib/workflows/gate-cache.js');
 
 export const TIERS = Object.freeze(['quick', 'premerge', 'full']);
 // ADR-0034 D1: per-runner and global parallel budgets. A single runner may use
@@ -248,30 +249,67 @@ export function loadSerialOnlySet(rootDir) {
   );
 }
 
+/**
+ * Resolve which unit tests `--tier quick` must run for a changed-file set.
+ *
+ * Fail-safe rule (P2-6): an empty surface mapping is only a legitimate no-op
+ * when *every* changed file is pure documentation. If any changed file is
+ * executable (`!isDocOnlyRef`) but no owned test was selected — e.g.
+ * `scripts/lint-runner.js`, `package-lock.json`, `.github/**`,
+ * `skills\/**\/*.md` — fall back to the full unit suite instead of silently
+ * exiting 0.
+ *
+ * @param {string[]} changedFiles
+ * @param {string} repoRoot
+ * @param {string} rootDir
+ * @returns {{ skip: boolean, fallback: boolean, files: string[], surfaces: string[], executableCount: number }}
+ */
+export function selectQuickTests(changedFiles, repoRoot, rootDir) {
+  const selected = selectTestsForChanges(changedFiles, repoRoot);
+  if (selected.files.length > 0) {
+    return { skip: false, fallback: false, files: selected.files, surfaces: selected.surfaces, executableCount: 0 };
+  }
+  const executable = (changedFiles || []).filter((f) => !isDocOnlyRef(f));
+  if (executable.length === 0) {
+    return { skip: true, fallback: false, files: [], surfaces: selected.surfaces, executableCount: 0 };
+  }
+  return {
+    skip: false,
+    fallback: true,
+    files: discoverUnitTests(rootDir),
+    surfaces: selected.surfaces,
+    executableCount: executable.length,
+  };
+}
+
 export function runUnitTests(rootDir, extraArgs = [], options = {}) {
   const explicitFiles = Array.isArray(options.explicitFiles) ? options.explicitFiles : [];
   const stderr = options.stderr || process.stderr;
   const repoRoot = path.resolve(rootDir, '../..');
   let files = explicitFiles.length > 0 ? explicitFiles : discoverUnitTests(rootDir);
 
-  // ADR-0034 D1: `--tier quick --from-git-diff` runs only the tests owned by
-  // surfaces whose inputs changed. An empty selection is a legitimate no-op
-  // (nothing this change can break), never a false pass: the exit code stays 0
-  // because the gate that selected it already proved there is no work to do.
+  // ADR-0034 D1 + P2-6: `--tier quick --from-git-diff` runs only the tests owned
+  // by surfaces whose inputs changed. It never silently reports a false pass: if
+  // any executable file changed but maps to no owned test, the full suite runs.
   if (explicitFiles.length === 0 && options.tier === 'quick') {
     if (!options.fromGitDiff) {
       stderr.write('run-unit-tests: --tier quick requires --from-git-diff\n');
       return 2;
     }
     const changed = changedFilesFromGit(repoRoot);
-    const selected = selectTestsForChanges(changed, repoRoot);
-    files = selected.files;
-    if (files.length === 0) {
+    const quick = selectQuickTests(changed, repoRoot, rootDir);
+    if (quick.skip) {
       stderr.write(
-        `[i] test:quick: ${changed.length} 个变更文件未映射到任何单测（受影响 surface: ${selected.surfaces.join(', ') || 'none'}），跳过执行。\n`,
+        `[i] test:quick: ${changed.length} 个变更文件全部为纯文档，未映射到任何单测，跳过执行。\n`,
       );
       return 0;
     }
+    if (quick.fallback) {
+      stderr.write(
+        `[i] test:quick: ${quick.executableCount} 个非纯文档变更未命中专属单测，fail-safe 回退全量单测。\n`,
+      );
+    }
+    files = quick.files;
   }
 
   if (files.length === 0) {

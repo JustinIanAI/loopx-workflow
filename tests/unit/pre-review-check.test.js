@@ -2,12 +2,14 @@
 /**
  * Feature: acceptable-tree-l0-l1 — pre-review 准入闸门回归（ADR-0034 D1）
  *
- * 覆盖：
- *   - L0 结构规则（ADR 索引 / tests 隔离）失败即阻断
- *   - L1 凭据：缺回执默认阻断，`--allow-unverified-gates` 仅豁免缺失
- *   - stale / failed 永远阻断（不可被 allow 豁免）
- *   - 聚合四门禁收据可作为凭据来源（dual-source）
- *   - 无 AcceptableTree 状态时闸门保持 inert（不阻断裸仓库）
+ * 覆盖 P1-1 / P1-2 / P3-15 / P2-8：
+ *   - L0 五项静态检查实时执行：未执行或失败即阻断（不依赖磁盘回执）
+ *   - L1 双源：本地四门禁收据（head 或源摘要）OR 远端 CI 双绿
+ *   - 删除 `.loopx/state` 不再是 inert 后门：默认 fail-closed
+ *   - `--allow-unverified-gates` 仅豁免 unverified/unavailable，绝不豁免 stale/failed
+ *   - collectChangedFiles 失败 fail-closed；不存在 baseRef 必报错
+ *   - readFourGateReceipt：head 或源摘要匹配放行；HEAD 不可解析时 sameHead=false
+ *   - 跨 worktree 读取主 checkout 的 gate-results
  */
 const { test, describe } = require('node:test');
 const assert = require('node:assert');
@@ -19,27 +21,28 @@ const { execFileSync } = require('node:child_process');
 const pre = require('../../lib/workflows/pre-review-check');
 const { getNode, computeNodeInputDigest, testsForChangedFiles } = require('../../lib/domain/acceptable-tree');
 
-const OK_STRUCTURAL = {
-  adr: { ok: true, violations: [] },
-  hygiene: { ok: true, violations: [] },
-};
 const AFFECTED_FILE = 'lib/workflows/pre-review-check.js';
 const READ_DIGEST = () => 'digest:v1';
 const AFFECTED_SURFACES = testsForChangedFiles([AFFECTED_FILE]).surfaces;
+const L1_SURFACES = AFFECTED_SURFACES.filter((id) => !id.startsWith('syntax') && getNode(id).layer !== 'L0');
 const LIVE_DIGEST = computeNodeInputDigest(getNode('acceptable-tree-core'), { readDigest: READ_DIGEST });
 
-// Every surface whose input_refs cover the changed file needs its own receipt.
+const L0_NODE_IDS = ['syntax-and-hygiene', 'arch-layer-boundary', 'adr-and-context-index', 'write-scope-guard', 'pr-structured-consistency'];
+function l0Ok() {
+  return Object.fromEntries(L0_NODE_IDS.map((id) => [id, { ok: true, violations: [] }]));
+}
+
 function currentReceipts(overrides = {}) {
   const out = {};
-  for (const id of AFFECTED_SURFACES) {
+  for (const id of L1_SURFACES) {
     out[id] = { source_digest: computeNodeInputDigest(getNode(id), { readDigest: READ_DIGEST }), status: 'passed' };
   }
   return { ...out, ...overrides };
 }
 
-function tempRepo() {
+function tempRepo(branch = 'main') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pre-review-'));
-  execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['init', '-q', '-b', branch], { cwd: dir, stdio: 'ignore' });
   execFileSync('git', ['config', 'user.email', 'pre-review@example.com'], { cwd: dir, stdio: 'ignore' });
   execFileSync('git', ['config', 'user.name', 'pre-review'], { cwd: dir, stdio: 'ignore' });
   fs.mkdirSync(path.join(dir, 'lib/workflows'), { recursive: true });
@@ -49,81 +52,131 @@ function tempRepo() {
   return dir;
 }
 
+function headOf(dir) {
+  return execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+}
+
+function writeGateReceipt(dir, overrides = {}) {
+  fs.mkdirSync(path.join(dir, '.loopx/state'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.loopx/state/gate-results.json'), JSON.stringify({
+    head: headOf(dir),
+    gates: [
+      { name: 'typecheck', status: 'passed', exit_code: 0 },
+      { name: 'lint', status: 'passed', exit_code: 0 },
+      { name: 'build', status: 'passed', exit_code: 0 },
+      { name: 'test', status: 'passed', exit_code: 0 },
+    ],
+    ...overrides,
+  }));
+}
+
 function cleanup(dir) {
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
 }
 
-describe('evaluatePreReview：L0 结构规则', () => {
-  test('ADR 索引违规 → 即使闸门未启用也阻断', () => {
-    const r = pre.evaluatePreReview({
-      root: '/tmp/does-not-matter',
-      changedFiles: [],
-      receipts: {},
-      gate: { present: false, passed: false, head: '' },
-      active: false,
-      readDigest: () => 'x',
-      structural: { adr: { ok: false, violations: ['docs/adr/9999-x.md 未登记'] }, hygiene: { ok: true, violations: [] } },
-    });
-    assert.strictEqual(r.ok, false);
-    assert.ok(r.violations.some((v) => /ADR 索引/.test(v)));
+describe('evaluatePreReview：L0 实时静态检查', () => {
+  const base = {
+    root: '/tmp/does-not-matter',
+    changedFiles: [],
+    receipts: {},
+    gate: { present: false, passed: false, head: '' },
+    readDigest: () => 'x',
+    l0: l0Ok(),
+  };
+
+  test('L0 全部通过 → 放行', () => {
+    const r = pre.evaluatePreReview(base);
+    assert.strictEqual(r.ok, true, r.violations.join('; '));
   });
 
-  test('tests cwd 卫生违规 → 阻断', () => {
-    const r = pre.evaluatePreReview({
-      root: '/tmp/does-not-matter',
-      changedFiles: [],
-      receipts: {},
-      gate: { present: false, passed: false, head: '' },
-      active: false,
-      readDigest: () => 'x',
-      structural: { adr: { ok: true, violations: [] }, hygiene: { ok: false, violations: ['tests/x.test.js:1 禁止写真实根'] } },
-    });
+  test('任一 L0 未执行 → 阻断（不依赖磁盘回执）', () => {
+    const l0 = l0Ok();
+    delete l0['adr-and-context-index'];
+    const r = pre.evaluatePreReview({ ...base, l0 });
     assert.strictEqual(r.ok, false);
-    assert.ok(r.violations.some((v) => /tests 隔离/.test(v)));
+    assert.ok(r.violations.some((v) => /adr-and-context-index.*未执行/.test(v)));
+  });
+
+  test('L0 校验失败 → 聚合阻断', () => {
+    const l0 = l0Ok();
+    l0['write-scope-guard'] = { ok: false, violations: ['capsule 越界'] };
+    const r = pre.evaluatePreReview({ ...base, l0 });
+    assert.strictEqual(r.ok, false);
+    assert.ok(r.violations.some((v) => /write-scope-guard.*capsule 越界/.test(v)));
   });
 });
 
-describe('evaluatePreReview：L1 凭据（dual-source）', () => {
+describe('evaluatePreReview：L1 双源凭据', () => {
   const base = {
     root: '/tmp/does-not-matter',
     changedFiles: [AFFECTED_FILE],
     gate: { present: false, passed: false, head: '' },
+    currentHead: 'h-current',
     readDigest: READ_DIGEST,
-    structural: OK_STRUCTURAL,
+    l0: l0Ok(),
   };
 
-  test('闸门未启用（无状态）→ inert 通过', () => {
-    const r = pre.evaluatePreReview({ ...base, receipts: {}, active: false });
-    assert.strictEqual(r.ok, true);
-    assert.ok(r.affected.includes('acceptable-tree-core'));
-  });
-
-  test('闸门启用 + 缺回执 → 默认阻断', () => {
-    const r = pre.evaluatePreReview({ ...base, receipts: {}, active: true });
+  test('无任何状态（删除 .loopx/state）→ fail-closed，不是 inert', () => {
+    const r = pre.evaluatePreReview({ ...base, receipts: {} });
     assert.strictEqual(r.ok, false);
-    assert.ok(r.violations.some((v) => /acceptable-tree-core.*缺少运行时回执/.test(v)));
+    assert.ok(r.violations.some((v) => /缺少运行时回执/.test(v)));
   });
 
-  test('--allow-unverified-gates 仅豁免缺失回执', () => {
-    const r = pre.evaluatePreReview({ ...base, receipts: {}, active: true, allowUnverifiedGates: true });
-    assert.strictEqual(r.ok, true, '缺失回执可被显式放行');
+  test('--allow-unverified-gates 仅豁免缺失/不可用', () => {
+    const missing = pre.evaluatePreReview({ ...base, receipts: {}, allowUnverifiedGates: true });
+    assert.strictEqual(missing.ok, true, missing.violations.join('; '));
+    const unavailable = pre.evaluatePreReview({
+      ...base,
+      receipts: currentReceipts({ 'acceptable-tree-core': { source_digest: LIVE_DIGEST, status: 'unavailable' } }),
+      allowUnverifiedGates: true,
+    });
+    assert.strictEqual(unavailable.ok, true, unavailable.violations.join('; '));
   });
 
-  test('聚合四门禁收据可作为凭据来源', () => {
+  test('源 A：本地四门禁收据全绿 → 放行', () => {
     const r = pre.evaluatePreReview({
       ...base,
       receipts: {},
-      active: true,
-      gate: { present: true, passed: true, head: 'abc' },
+      gate: { present: true, passed: true, head: 'h-current', source: 'head' },
     });
-    assert.strictEqual(r.ok, true, '四门禁全绿时 L1 节点视为已验证');
+    assert.strictEqual(r.ok, true, r.violations.join('; '));
   });
 
-  test('摘要漂移 → stale，且 allow 不可豁免', () => {
+  test('源 B：远端 CI 在精确 HEAD 双绿 → 放行', () => {
     const r = pre.evaluatePreReview({
       ...base,
-      active: true,
+      receipts: {},
+      remote: { head: 'h-current', fourGates: 'SUCCESS', proofFreshness: 'SUCCESS' },
+    });
+    assert.strictEqual(r.ok, true, r.violations.join('; '));
+  });
+
+  test('源 B：HEAD 漂移或红灯 → 不放行', () => {
+    const drift = pre.evaluatePreReview({
+      ...base,
+      receipts: {},
+      remote: { head: 'other', fourGates: 'SUCCESS', proofFreshness: 'SUCCESS' },
+    });
+    assert.strictEqual(drift.ok, false);
+    const red = pre.evaluatePreReview({
+      ...base,
+      receipts: {},
+      remote: { head: 'h-current', fourGates: 'FAILURE', proofFreshness: 'SUCCESS' },
+    });
+    assert.strictEqual(red.ok, false);
+    const partial = pre.evaluatePreReview({
+      ...base,
+      receipts: {},
+      remote: { head: 'h-current', fourGates: 'SUCCESS', proofFreshness: 'PENDING' },
+    });
+    assert.strictEqual(partial.ok, false);
+  });
+
+  test('摘要漂移 → stale，且 allow/双源均不可豁免', () => {
+    const r = pre.evaluatePreReview({
+      ...base,
       allowUnverifiedGates: true,
+      gate: { present: true, passed: true, head: 'h-current' },
       receipts: currentReceipts({ 'acceptable-tree-core': { source_digest: 'digest:old', status: 'passed' } }),
     });
     assert.strictEqual(r.ok, false);
@@ -133,7 +186,6 @@ describe('evaluatePreReview：L1 凭据（dual-source）', () => {
   test('回执 failed → 阻断，且 allow 不可豁免', () => {
     const r = pre.evaluatePreReview({
       ...base,
-      active: true,
       allowUnverifiedGates: true,
       receipts: currentReceipts({ 'acceptable-tree-core': { source_digest: LIVE_DIGEST, status: 'failed' } }),
     });
@@ -142,8 +194,19 @@ describe('evaluatePreReview：L1 凭据（dual-source）', () => {
   });
 
   test('全部摘要一致 + passed → 通过', () => {
-    const r = pre.evaluatePreReview({ ...base, active: true, receipts: currentReceipts() });
+    const r = pre.evaluatePreReview({ ...base, receipts: currentReceipts() });
     assert.strictEqual(r.ok, true, r.violations.join('; '));
+  });
+
+  test('enforceL1=false（Gate1 前的 pr create/update）只跑 L0', () => {
+    const r = pre.evaluatePreReview({ ...base, receipts: {}, enforceL1: false });
+    assert.strictEqual(r.ok, true, r.violations.join('; '));
+  });
+
+  test('变更文件收集失败 → fail-closed', () => {
+    const r = pre.evaluatePreReview({ ...base, changedError: '无法解析基线 main' });
+    assert.strictEqual(r.ok, false);
+    assert.ok(r.violations.some((v) => /变更文件收集失败/.test(v)));
   });
 });
 
@@ -151,20 +214,35 @@ describe('readFourGateReceipt：聚合收据读取', () => {
   test('四门禁全绿 + 同 HEAD → passed', () => {
     const dir = tempRepo();
     try {
-      const head = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-      fs.mkdirSync(path.join(dir, '.loopx/state'), { recursive: true });
-      fs.writeFileSync(path.join(dir, '.loopx/state/gate-results.json'), JSON.stringify({
-        head,
-        gates: [
-          { name: 'typecheck', status: 'passed', exit_code: 0 },
-          { name: 'lint', status: 'passed', exit_code: 0 },
-          { name: 'build', status: 'passed', exit_code: 0 },
-          { name: 'test', status: 'passed', exit_code: 0 },
-        ],
-      }));
+      writeGateReceipt(dir);
       const r = pre.readFourGateReceipt(dir);
       assert.strictEqual(r.present, true);
       assert.strictEqual(r.passed, true);
+      assert.strictEqual(r.source, 'head');
+    } finally { cleanup(dir); }
+  });
+
+  test('HEAD 漂移但源摘要匹配 → passed（digest 快速路径）', () => {
+    const dir = tempRepo();
+    try {
+      const { computeAcceptableTreeSourceDigest } = require('../../lib/workflows/gate-cache');
+      writeGateReceipt(dir, {
+        head: 'b'.repeat(40),
+        acceptable_tree_source_digest: computeAcceptableTreeSourceDigest(dir),
+      });
+      const r = pre.readFourGateReceipt(dir);
+      assert.strictEqual(r.passed, true);
+      assert.strictEqual(r.source, 'source-digest');
+    } finally { cleanup(dir); }
+  });
+
+  test('HEAD 漂移且无摘要 → 不构成凭据', () => {
+    const dir = tempRepo();
+    try {
+      writeGateReceipt(dir, { head: 'b'.repeat(40) });
+      const r = pre.readFourGateReceipt(dir);
+      assert.strictEqual(r.present, true);
+      assert.strictEqual(r.passed, false);
     } finally { cleanup(dir); }
   });
 
@@ -173,6 +251,7 @@ describe('readFourGateReceipt：聚合收据读取', () => {
     try {
       fs.mkdirSync(path.join(dir, '.loopx/state'), { recursive: true });
       fs.writeFileSync(path.join(dir, '.loopx/state/gate-results.json'), JSON.stringify({
+        head: headOf(dir),
         gates: [
           { name: 'typecheck', status: 'passed', exit_code: 0 },
           { name: 'lint', status: 'failed', exit_code: 1 },
@@ -194,10 +273,49 @@ describe('readFourGateReceipt：聚合收据读取', () => {
       assert.strictEqual(r.passed, false);
     } finally { cleanup(dir); }
   });
+
+  test('HEAD 不可解析时 sameHead 判 false（P3-15 fail-closed）', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pre-review-nogit-'));
+    try {
+      fs.mkdirSync(path.join(dir, '.loopx/state'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.loopx/state/gate-results.json'), JSON.stringify({
+        head: 'c'.repeat(40),
+        gates: [
+          { name: 'typecheck', status: 'passed', exit_code: 0 },
+          { name: 'lint', status: 'passed', exit_code: 0 },
+          { name: 'build', status: 'passed', exit_code: 0 },
+          { name: 'test', status: 'passed', exit_code: 0 },
+        ],
+      }));
+      const r = pre.readFourGateReceipt(dir);
+      assert.strictEqual(r.present, true);
+      assert.strictEqual(r.passed, false, '无法解析 HEAD 时不得把 sameHead 判真');
+    } finally { cleanup(dir); }
+  });
+
+  test('跨 worktree：读取主 checkout 的 gate-results', () => {
+    const main = tempRepo();
+    const wt = `${main}-wt`;
+    try {
+      execFileSync('git', ['-C', main, 'worktree', 'add', '-q', '-b', 'feature/x', wt], { stdio: 'ignore' });
+      writeGateReceipt(main);
+      const dirs = pre.gateStateDirs(wt);
+      const realMainState = fs.realpathSync(path.join(main, '.loopx', 'state'));
+      assert.ok(
+        dirs.some((d) => { try { return fs.realpathSync(d) === realMainState; } catch (_) { return false; } }),
+        `expected main state dir in ${dirs.join(', ')}`,
+      );
+      const r = pre.readFourGateReceipt(wt);
+      assert.strictEqual(r.passed, true, 'worktree 应复用主 checkout 的同 HEAD 收据');
+    } finally {
+      cleanup(wt);
+      cleanup(main);
+    }
+  });
 });
 
-describe('collectChangedFiles / runPreReviewCheck：仓库级集成', () => {
-  test('collectChangedFiles 返回...HEAD 的变更文件', () => {
+describe('collectChangedFiles / resolveBaseRef：fail-closed', () => {
+  test('collectChangedFiles 返回 base...HEAD 的变更文件', () => {
     const dir = tempRepo();
     try {
       fs.writeFileSync(path.join(dir, 'lib/workflows/pre-review-check.js'), '// v2\n');
@@ -207,16 +325,75 @@ describe('collectChangedFiles / runPreReviewCheck：仓库级集成', () => {
     } finally { cleanup(dir); }
   });
 
-  test('runPreReviewCheck 在无状态仓库保持 inert 且不写真实根', () => {
+  test('不存在的 baseRef → 抛错（不得吞错返回 []）', () => {
     const dir = tempRepo();
     try {
-      const lines = [];
-      const ctx = { projectRoot: dir, out: (s) => lines.push(s), errt: (s) => lines.push(s) };
+      assert.throws(() => pre.resolveBaseRef(dir, 'does-not-exist'), /无法解析基线/);
+      assert.throws(() => pre.collectChangedFiles(dir, 'does-not-exist'), /git|ambiguous|unknown revision/i);
+    } finally { cleanup(dir); }
+  });
+
+  test('空 baseRef → collectChangedFiles 直接拒绝', () => {
+    assert.throws(() => pre.collectChangedFiles('/tmp', ''), /显式 base ref/);
+  });
+
+  test('本地 main 缺失时回退 origin/main', () => {
+    const dir = tempRepo();
+    try {
+      execFileSync('git', ['-C', dir, 'update-ref', 'refs/remotes/origin/main', headOf(dir)], { stdio: 'ignore' });
+      execFileSync('git', ['-C', dir, 'branch', '-m', 'main', 'trunk'], { stdio: 'ignore' });
+      assert.strictEqual(pre.resolveBaseRef(dir, 'main'), 'origin/main');
+    } finally { cleanup(dir); }
+  });
+});
+
+describe('runPreReviewCheck：仓库级集成', () => {
+  test('enforceL1=true + 无状态 → fail-closed；有 head 对齐收据 → 放行', () => {
+    const dir = tempRepo();
+    try {
+      fs.writeFileSync(path.join(dir, 'lib/workflows/pre-review-check.js'), '// v2\n');
+      execFileSync('git', ['commit', '-qam', 'change'], { cwd: dir, stdio: 'ignore' });
+      const ctx = { projectRoot: dir, out: () => {}, errt: () => {} };
+      const red = pre.runPreReviewCheck(ctx, { base: 'HEAD~1', quiet: true, enforceL1: true, l0: l0Ok() });
+      assert.strictEqual(red.ok, false, '删除/缺失 .loopx/state 不得放行');
+      writeGateReceipt(dir);
+      const green = pre.runPreReviewCheck(ctx, { base: 'HEAD~1', quiet: true, enforceL1: true, l0: l0Ok() });
+      assert.strictEqual(green.ok, true, green.violations.join('; '));
+    } finally { cleanup(dir); }
+  });
+
+  test('默认只执行 L0（pr create/update 在 Gate1 前）', () => {
+    const dir = tempRepo();
+    try {
+      fs.writeFileSync(path.join(dir, 'lib/workflows/pre-review-check.js'), '// v2\n');
+      execFileSync('git', ['commit', '-qam', 'change'], { cwd: dir, stdio: 'ignore' });
+      const ctx = { projectRoot: dir, out: () => {}, errt: () => {} };
+      const r = pre.runPreReviewCheck(ctx, { base: 'HEAD~1', quiet: true, l0: l0Ok() });
+      assert.strictEqual(r.ok, true, r.violations.join('; '));
+      assert.ok(!fs.existsSync(path.join(dir, '.loopx')), '预审闸门不得创建 .loopx 运行时状态');
+    } finally { cleanup(dir); }
+  });
+
+  test('L0 实时执行：语法错误文件阻断（无注入）', () => {
+    const dir = tempRepo();
+    try {
+      fs.writeFileSync(path.join(dir, 'lib/broken.js'), 'function ( {\n');
+      execFileSync('git', ['add', '-A'], { cwd: dir, stdio: 'ignore' });
+      execFileSync('git', ['commit', '-qm', 'break'], { cwd: dir, stdio: 'ignore' });
+      const ctx = { projectRoot: dir, out: () => {}, errt: () => {} };
       const r = pre.runPreReviewCheck(ctx, { base: 'HEAD~1', quiet: true });
-      assert.strictEqual(r.ok, true);
-      assert.strictEqual(r.status, 'passed');
-      const before = fs.readdirSync(dir).sort();
-      assert.ok(!before.includes('.loopx'), '预审闸门不得创建 .loopx 运行时状态');
+      assert.strictEqual(r.ok, false);
+      assert.ok(r.violations.some((v) => /syntax-and-hygiene/.test(v)), r.violations.join('; '));
+    } finally { cleanup(dir); }
+  });
+
+  test('base 不可解析 → 预审 fail-closed', () => {
+    const dir = tempRepo();
+    try {
+      const ctx = { projectRoot: dir, out: () => {}, errt: () => {} };
+      const r = pre.runPreReviewCheck(ctx, { base: 'no-such-ref', quiet: true, l0: l0Ok() });
+      assert.strictEqual(r.ok, false);
+      assert.ok(r.violations.some((v) => /变更文件收集失败/.test(v)));
     } finally { cleanup(dir); }
   });
 });

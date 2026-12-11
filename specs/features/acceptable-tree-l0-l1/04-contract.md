@@ -41,6 +41,7 @@
 - `lib/workflows/gate-cache.js`
 - `lib/workflows/check.js`
 - `lib/workflows/pr.js`
+- `lib/workflows/pipeline.js`
 - `lib/workflows/review.js`
 - `scripts/preflight-check.sh`
 - `scripts/lint-runner.js`

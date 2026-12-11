@@ -574,6 +574,19 @@ function verifyLive(root, feature, outputDir) {
   }
   const leafVerdict = validateProofLeafVerdict(proof);
   if (!leafVerdict.ok) return fail(leafVerdict.error);
+  // P2-7: the Proof must certify *this* HEAD. A live Proof for an older commit
+  // (or a hand-written `bound_head`) must never pass the freshness gate.
+  const headRes = gitText(root, ['rev-parse', 'HEAD']);
+  const currentHead = headRes.status === 0 ? headRes.stdout.trim() : '';
+  if (!currentHead) {
+    return fail('cannot resolve the current git HEAD; live Proof freshness is unverifiable.');
+  }
+  const proofHead = String(proof.bound_head || '').trim().toLowerCase();
+  if (proofHead !== currentHead.toLowerCase()) {
+    return fail(
+      `live Proof bound_head=${JSON.stringify(String(proof.bound_head || ''))} does not match current HEAD ${currentHead}.`,
+    );
+  }
   if (proof.overall_status !== 'passed') {
     return fail(`live Proof overall_status=${JSON.stringify(proof.overall_status)} (expected "passed").`);
   }
