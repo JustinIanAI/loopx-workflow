@@ -73,6 +73,41 @@ test('findings marker round-trips and ignores fenced examples', () => {
   assert.strictEqual(rg.parseFindingsMarker(fenced), null);
 });
 
+test('findings marker escapes comment/brace literals and round-trips them', () => {
+  const summary = 'literal } --> boundary <!-- nested -->';
+  const evidence = 'git show } --> `x`';
+  const marker = rg.buildFindingsMarker({
+    pr: 187, head: 'abc1234', findings: [{ id: 'A', summary, evidence }],
+  });
+  assert.strictEqual(marker.includes('<!--', 4), false);
+  assert.strictEqual(marker.includes('`'), false);
+  assert.strictEqual(marker.indexOf('} -->'), marker.length - 5);
+  assert.strictEqual(marker.lastIndexOf('} -->'), marker.length - 5);
+  const parsed = rg.parseFindingsMarker(marker);
+  assert.ok(parsed);
+  assert.strictEqual(parsed.findings[0].summary, summary);
+  assert.strictEqual(parsed.findings[0].evidence, evidence);
+});
+
+test('findings marker parser rejects duplicate keys at any depth', () => {
+  const head = (findings) => `<!-- loopx-review-findings: {"schema_version":"loopx_review_findings_v1",`
+    + `"pr":187,"head":"abc1234","verdict":"REQUEST_CHANGES","findings":${findings},"p3":[]} -->`;
+  assert.strictEqual(rg.parseFindingsMarker(head(
+    '[{"id":"A","status":"reproducible","status":"fixed"}]',
+  )), null);
+  // Unicode 转义等价键："status" 与 "status" 归一后同键。
+  assert.strictEqual(rg.parseFindingsMarker(head(
+    '[{"id":"A","status":"reproducible","\\u0073tatus":"fixed"}]',
+  )), null);
+  // 嵌套对象同样严格。
+  assert.strictEqual(rg.parseFindingsMarker(head(
+    '[{"id":"A","meta":{"a":1,"\\u0061":2}}]',
+  )), null);
+  const ok = rg.parseFindingsMarker(head('[{"id":"A","status":"reproducible","meta":{"a":1,"b":2}}]'));
+  assert.ok(ok);
+  assert.strictEqual(ok.findings[0].status, 'reproducible');
+});
+
 test('rounds count distinct heads only for the target PR', () => {
   const comments = [
     '<!-- loopx-flow:review:116@aaaaaaa -->',
