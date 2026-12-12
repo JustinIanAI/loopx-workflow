@@ -27,6 +27,8 @@ const sandbox = createHermeticRepo({ prefix: 'auth-review-project-' });
 const PROJECT_ROOT = sandbox.root;
 const SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-review.js');
 const IMPL_SCRIPT = path.join(PROJECT_ROOT, 'lib/workflows/authentic-review.js');
+// Round 2 P1：创建评论统一走 `gh api -X POST .../issues/<pr>/comments`，仍兼容 `gh pr comment`。
+const PUBLISH_CALL_RE = /\/gh (?:pr comment|api -X POST \S*comments)/;
 
 const HEAD = '1111111111111111111111111111111111111111';
 
@@ -300,7 +302,7 @@ describe('S2 fail-closed: native review_template unavailable', { concurrency: 6 
     assert.notStrictEqual(r.code, 0);
     assert.match(r.out, /NOT_VERIFIED|review_template/i);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.doesNotMatch(calls, /\/gh pr comment/);
+    assert.doesNotMatch(calls, PUBLISH_CALL_RE);
   });
 
   test('legacy model schema without review_body -> NOT_VERIFIED (不再降级渲染)', async () => {
@@ -378,7 +380,7 @@ describe('INV1 fail-closed', { concurrency: 6 }, () => {
     assert.notStrictEqual(r.code, 0);
     assert.match(r.out, /NOT_VERIFIED/);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.doesNotMatch(calls, /\/gh pr comment/);
+    assert.doesNotMatch(calls, PUBLISH_CALL_RE);
   });
 
   test('missing model declaration -> rejected', async () => {
@@ -427,7 +429,7 @@ describe('INV3 native check-result gate', { concurrency: 6 }, () => {
     assert.notStrictEqual(r.code, 0);
     assert.match(r.out, /NOT_VERIFIED|check-result/i);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.doesNotMatch(calls, /\/gh pr comment/);
+    assert.doesNotMatch(calls, PUBLISH_CALL_RE);
     assert.match(calls, /RESULT_FILE_PRESENT_AT_CALL_TIME/);
   });
 });
@@ -502,7 +504,7 @@ describe('issue #19 dynamic loopx and policy_revision', { concurrency: 6 }, () =
     assert.match(r.out, /policy_revision/);
     assert.match(r.out, /fail-closed/);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.doesNotMatch(calls, /\/gh pr comment/);
+    assert.doesNotMatch(calls, PUBLISH_CALL_RE);
   });
 
   test('LOOPX_BIN pointing at a missing file fails closed before pr-review', async () => {
@@ -588,7 +590,7 @@ describe('R3 carryover adjudication', () => {
     assert.notStrictEqual(r.code, 0);
     assert.ok(r.out.includes('NOT_VERIFIED') || r.out.includes('carryover status'));
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.ok(!calls.includes('gh pr comment'));
+    assert.ok(!PUBLISH_CALL_RE.test(calls));
   });
 
   test('invalid carryover status -> NOT_VERIFIED', async () => {
@@ -809,7 +811,7 @@ describe('P0-A1 gates env isolation', () => {
   });
 
   test('stage2 manifest includes priorEntries with the sandbox and stage2 files', async () => {
-    const src = fs.readFileSync(IMPL_SCRIPT, 'utf8');
+    const src = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/review/pipeline-steps.js'), 'utf8');
     assert.match(
       src,
       /const stage2Manifest = formatArtifactManifest\(\[\.\.\.sandboxEntries, \.\.\.priorEntries, \.\.\.stage2Entries\]\);/,
@@ -879,7 +881,7 @@ ${stage2Script}
     const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 1, r.out);
     assert.match(r.out, /\[NOT_VERIFIED\] 阶段 2 拒绝发布/);
-    assert.doesNotMatch(fs.readFileSync(sbx.logs, 'utf8'), /pr comment/);
+    assert.doesNotMatch(fs.readFileSync(sbx.logs, 'utf8'), PUBLISH_CALL_RE);
   });
 
   test('stage2 输出不可解析 → 以 OUTPUT_UNPARSABLE 拒绝发布，不再降级为封顶正文', async () => {
@@ -888,11 +890,12 @@ ${stage2Script}
     const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 1, r.out);
     assert.match(r.out, /\[NOT_VERIFIED\] 阶段 2 拒绝发布（OUTPUT_UNPARSABLE）/);
-    assert.doesNotMatch(fs.readFileSync(sbx.logs, 'utf8'), /pr comment/);
+    assert.doesNotMatch(fs.readFileSync(sbx.logs, 'utf8'), PUBLISH_CALL_RE);
   });
 
   test('ghApiWithBackoff PATCH passes separate -X and PATCH tokens (no leading space method)', async () => {
-    const src = fs.readFileSync(IMPL_SCRIPT, 'utf8');
+    // PATCH 现在由 host-delegation 的共享 upsert 底座发出（cache-store 只做退避适配）。
+    const src = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/review/host-delegation.js'), 'utf8');
     assert.strictEqual(src.includes("'-X', 'PATCH'"), true, 'must pass -X and PATCH as separate args');
     assert.strictEqual(src.includes('`-X PATCH`'), false, 'must not embed space in -X PATCH single arg');
   });
@@ -1000,7 +1003,7 @@ describe('host truncation fail-closed guard', { concurrency: 6 }, () => {
     assert.notStrictEqual(r.code, 0);
     assert.match(r.out, /\[NOT_VERIFIED\]/);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.doesNotMatch(calls, /pr comment/);
+    assert.doesNotMatch(calls, PUBLISH_CALL_RE);
     const runDirs = fs.readdirSync(sbx.tmpDir).filter((d) => d.startsWith('review-pr7-'));
     assert.strictEqual(runDirs.length, 1, 'failed run must keep the sandbox');
     fs.rmSync(pre, { recursive: true, force: true });
@@ -1015,7 +1018,7 @@ describe('host truncation fail-closed guard', { concurrency: 6 }, () => {
     createFakeBin(sbx.bin, 'codex', `out=""; p=""\nfor a in "$@"; do [ "\$p" = "-o" ] && out="\$a"; p="\$a"; done\ncat >/dev/null\ncat ${JSON.stringify(file)} > "\$out"\necho ${JSON.stringify(marker)} >&2\nexit 0\n`);
     const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
-    assert.match(fs.readFileSync(sbx.logs, 'utf8'), /pr comment/);
+    assert.match(fs.readFileSync(sbx.logs, 'utf8'), PUBLISH_CALL_RE);
     fs.rmSync(pre, { recursive: true, force: true });
   });
 
@@ -1026,7 +1029,7 @@ describe('host truncation fail-closed guard', { concurrency: 6 }, () => {
     const sbx = makeSandbox({ codexStdoutFile: file });
     const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
-    assert.match(fs.readFileSync(sbx.logs, 'utf8'), /pr comment/);
+    assert.match(fs.readFileSync(sbx.logs, 'utf8'), PUBLISH_CALL_RE);
     fs.rmSync(pre, { recursive: true, force: true });
   });
 });
@@ -1149,7 +1152,8 @@ describe('ADR-0028 worker --job', () => {
     assert.match(h.artifact, /\.loopx\/cache\/reviews\/7@[0-9a-f]+\.json$/);
     assert.strictEqual(fs.existsSync(h.artifact), true, 'artifact 必须指向真实完成标记');
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.strictEqual((calls.match(/\/gh pr comment/g) || []).length, 1, '成功路径只能发布一次');
+    // Round 2 P1：创建统一走 `gh api -X POST .../issues/<pr>/comments`（保留对 gh pr comment 的兼容）。
+    assert.strictEqual((calls.match(/\/gh (?:pr comment|api -X POST \S*comments)/g) || []).length, 1, '成功路径只能发布一次');
   });
 
   test('模型阶段崩溃：句柄 failed + last_error，不发布评论', async () => {
@@ -1161,7 +1165,7 @@ describe('ADR-0028 worker --job', () => {
     assert.strictEqual(h.state, 'failed');
     assert.match(String(h.last_error), /code 1|exit/i);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.doesNotMatch(calls, /\/gh pr comment/, '崩溃路径不得发布评论');
+    assert.doesNotMatch(calls, PUBLISH_CALL_RE, '崩溃路径不得发布评论');
   });
 
   test('退避/短路：同 head 已有 v1 缓存时短路也写 published（不被 exit 兜底误判 failed）', async () => {

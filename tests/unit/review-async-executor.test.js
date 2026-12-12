@@ -214,7 +214,9 @@ esac
     assert.match(spawnBlock, /stdio: \['ignore', fd, fd\]/);
     assert.match(spawnBlock, /\.unref\(\)/);
     assert.doesNotMatch(spawnBlock, /pipe/);
-    assert.match(fs.readFileSync(IMPL_SRC, 'utf8'), /process\.on\('exit'/, 'AC4.4：worker 必须有 exit 兜底');
+    // ADR-0034 / KR4-Wave 1B：exit 兜底下沉到 lib/review/job-handle.js；生产入口必须真的装它。
+    assert.match(fs.readFileSync(IMPL_SRC, 'utf8'), /initJobWorker\(o\)/, 'AC4.4：worker 必须安装 job-handle 的 exit 兜底');
+    assert.match(fs.readFileSync(path.join(__dirname, '../../lib/review/job-handle.js'), 'utf8'), /process\.on\('exit'/, 'AC4.4：job-handle 必须有 exit 兜底');
   });
 
   test('AC2.5 v0 缓存（缺 cache schema）不算完成', () => {

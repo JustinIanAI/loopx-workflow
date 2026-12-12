@@ -60,6 +60,14 @@ if [[ "$cmd" == "pr" && "$subcmd" == "comment" ]]; then
   exit 0
 fi
 
+# Round 2 P1：创建评论走 gh api -X POST .../issues/<pr>/comments（正文经 stdin 传入）。
+if [[ "$cmd" == "api" && "$2" == "-X" && "$3" == "POST" ]]; then
+  echo "$*" > ${JSON.stringify(MOCK_COMMENT_LOG)}
+  cat >> ${JSON.stringify(MOCK_COMMENT_LOG)}
+  echo '{"id":123456,"html_url":"https://github.com/JustinIanAI/loopx-workflow/pull/123#issuecomment-123456"}'
+  exit 0
+fi
+
 if [[ "$cmd" == "pr" && "$subcmd" == "merge" ]]; then
   echo "[Mock GH] Merged"
   exit 0

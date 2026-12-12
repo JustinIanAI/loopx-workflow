@@ -63,7 +63,7 @@ flowchart LR
 | `integrate [--execute] [--status]` | `cmd_integrate` | `REQ-NATIVE-1` | 默认 preview，不落盘。`--execute` 才 sync 落盘 |
 | `integrate configure --base-ref <ref> --integration-branch <ref> --source-branch <ref> [--replace] [--execute] [--plan-file <path>]` | `cmd_integrate_configure` | `REQ-FACADE-1`、`REQ-FACADE-2`、`REQ-NATIVE-1`、`REQ-FAILCLOSED-1` | 与 `integrate` 共用 `require_loopx_capabilities integrate` 能力门（integration-branch 缺失/UNKNOWN 即阻断）；仅首参数 configure 分派；三个必填项各一次。缺值/空白值/重复项/未知项 exit 2 且零 LoopX 调用；带值项不能吞掉后续 `--option`。原生非零 exit 1 并保留诊断；成功 exit 0，仅打印可读成功提示；旧的 `integrate configure` 不再退化为 sync |
 | `pr create/preview/update/ready` | `cmd_pr` | `REQ-PR-BODY-1`、`REQ-PR-LIFECYCLE-1` | 调用 `authentic-review.js --generate-pr-body`；draft→ready 不代表合并授权；`create` 失败写 `presentation=pending` 持久标记并非 0（Gate1 据此阻断） |
-| `review <pr>` | `cmd_review` | `REQ-REVIEW-1`、`REQ-REVIEW-2`、`REQ-GATE2-MODE-1` | 发布 formal review（Agent 只发 COMMENT）；基于文件流契约与两阶段解耦；模板/审查不可用 `NOT_VERIFIED`，不发评论 |
+| `review <pr>` | `cmd_review` | `REQ-REVIEW-1`、`REQ-REVIEW-2`、`REQ-REVIEW-6`、`REQ-GATE2-MODE-1` | 发布 formal review（Agent 只发 COMMENT）；`--prepare`/`--submit` 薄宿主协议零 LLM；基于文件流契约与两阶段解耦；模板/审查不可用 `NOT_VERIFIED`，不发评论 |
 | `respond <pr>` | `cmd_respond` | `REQ-RESPOND-1` | 只接受精确 head artifact；四门禁或既有产物失败不发评论；无 `loopx` 时 status 记为跳过 |
 | `merge <pr> [feature]` | `cmd_merge` | `REQ-CHECKPOINT-2`、`REQ-CHECKPOINT-3`、`REQ-GATE2-MODE-1`、`REQ-CI-PROTECTION-1`、`REQ-GOAL-1`、`REQ-CAPSULE-1` | 见第 6 节；按 Mode A/B 校验审批与 readiness；已 MERGED 可重跑补步骤，任何未完成步骤非 0 |
 | `context <feature>` | `cmd_context` | 审阅入口 | 打印 `00-INDEX.md` |
@@ -282,6 +282,8 @@ squash 不可回滚，merge 只做前向补偿；补偿以 PR/Goal/目录的可�
 AGENTS 管线 B 的规程必须在 `REQ-ISSUE-PIPELINE-1` 内执行，不能把 Fast-Path 当作绕过 Gate2 的例外。`fix_pr` 进入 Review 时，审查输入遵循 §8：大 Diff 落在运行沙箱并以只读路径传给审查者，stdin 超限或宿主截断标记一律 Fail-Closed，不在本管线内联大 Diff。
 
 ## 8. 审查
+
+**薄宿主协议（ADR-0034 D3 / REQ-REVIEW-6，Wave 1B）**：`loopx-flow review <pr> --prepare` 完成确定性预审、原生 packet 获取与只读工作包物化（`.loopx/tmp/review-pr<pr>-<head10>/`，`review_action_kind === null` 时零模型秒退）；当前宿主会话据此直接撰写 `draft-result.json`；`review <pr> --submit <draft.json>` 完成无损归一化（`lib/review/result-normalizer.js`）、本地预检、原生 `check-result`、HEAD 零漂移、按 `<!-- loopx-flow:review:<pr>@<head> -->` 幂等 Upsert 发布、Readback 二次校验并写 `.loopx/cache/reviews/<pr>@<head>.json`。两者均零 LLM 子进程；本地确定性装配目标 `<2s`，但端到端包含 GitHub/LoopX packet 拉取与发布，实测通常 5–30s（不承诺端到端 `<2s`）。失败保留工作包并返回精确 key；`--dry-run` 只校验不发布；`--prepare`/`--submit` 与 `--async`/`--status`/`--resume`/`--summary` 互斥，且均不启动模型。大 diff 由 `lib/review/bundled-runner.js` 按 AcceptableTree 表面拆 2–4 包并发，`REVIEW_IDLE_TIMEOUT_MS`（默认 180000ms）空闲看门狗兜底，`CHECK_RESULT_REJECTED` 允许最多 1 轮 `low` effort 微修。`authentic-review.js` 仍保留为同步/异步兜底执行器。
 
 `skills/code-review/scripts/authentic-review.js` 的发布条件：
 

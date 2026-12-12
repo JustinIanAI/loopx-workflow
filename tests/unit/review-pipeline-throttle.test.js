@@ -94,6 +94,11 @@ function makeSandbox(opts = {}) {
     '      echo \'{"node_id":"CM-NEW","id":901,"url":"https://api.github.com/repos/o/r/issues/7/comments/901"}\'',
     '      exit 0',
     '    fi',
+    // Round 2 P1：创建走 `gh api -X POST .../issues/<pr>/comments`（原生 JSON 含 id）。
+    '    if [[ "$args" == *"api"* && "$args" == *"-X POST"* ]]; then',
+    '      echo \'{"node_id":"CM-NEW","id":901,"html_url":"https://github.com/o/r/pull/7#issuecomment-901"}\'',
+    '      exit 0',
+    '    fi',
     '    if [[ "$args" == *"api"* && "$args" == *"comments"* ]]; then',
     `      if [[ "${apiFailFirst}" == "true" && ! -f ${JSON.stringify(apiStateFile)} ]]; then`,
     `        : > ${JSON.stringify(apiStateFile)}`,
@@ -295,7 +300,7 @@ describe('T2 comment upsert', () => {
       { REVIEW_UPSERT_PUBLISH: '1' }, repo, 0);
     assert.strictEqual(rA.code, 0, rA.out);
     const callsA = fs.readFileSync(sbx.logs, 'utf8');
-    assert.match(callsA, /gh .*comment.*--body-file/, '首次发布应走 POST');
+    assert.match(callsA, /gh .*api.*-X POST.*\/comments/, '首次发布应走 POST');
     assert.ok(!/gh .*api.*-X PATCH/i.test(callsA), '无命中时不应有 PATCH');
 
     // 阶段 B：预置带标记的既有 comment + 已落盘 artifact（debounce 窗口内）
@@ -353,6 +358,6 @@ describe('T3 客户端节流', () => {
     const calls = fs.readFileSync(sbx.logs, 'utf8');
     const apiGetAttempts = (calls.match(/gh api .*comments/g) || []).length;
     assert.ok(apiGetAttempts >= 2, `429 后应重试检索（实际 ${apiGetAttempts} 次）`);
-    assert.match(calls, /gh .*comment.*--body-file/, '退避重试后仍应完成发布');
+    assert.match(calls, /gh .*api.*-X POST.*\/comments/, '退避重试后仍应完成发布');
   });
 });
