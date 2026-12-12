@@ -174,6 +174,30 @@ test('verdict parsing and marker presence', () => {
   assert.strictEqual(rg.hasMarker(['a <!-- loopx-flow:docs-static:1@abc -->'], '<!-- loopx-flow:docs-static:1@abc -->'), true);
 });
 
+test('verdict 接受标准说明性尾注：破折号 / 括号 / COMMENT', () => {
+  // Codex 标准尾注：不应逼着操作者手搓 review-summary。
+  assert.strictEqual(rg.verdictFromBody('English verdict: APPROVE — head 2b6c1f0 (comment-only fallback)\n'), 'APPROVE');
+  assert.strictEqual(rg.verdictFromBody('English verdict: APPROVE - legacy review lane\n'), 'APPROVE');
+  assert.strictEqual(rg.verdictFromBody('English verdict: APPROVE (comment-only fallback)\n'), 'APPROVE');
+  assert.strictEqual(rg.verdictFromBody('English verdict: APPROVE (a) (b)\n'), 'APPROVE');
+  assert.strictEqual(rg.verdictFromBody('English verdict: REQUEST_CHANGES — P1 未闭环\n'), 'REQUEST_CHANGES');
+  assert.strictEqual(rg.verdictFromBody('English verdict: COMMENT (informational)\n'), 'COMMENT');
+  assert.strictEqual(rg.verdictFromBody('English verdict: APPROVE\r\n'), 'APPROVE', 'CRLF 行尾同样可识别');
+});
+
+test('verdict 对否定/歧义文本严格 fail-closed', () => {
+  assert.strictEqual(rg.verdictFromBody('English verdict: NOT APPROVE\n'), '');
+  assert.strictEqual(rg.verdictFromBody('English verdict: APPROVE?\n'), '');
+  assert.strictEqual(rg.verdictFromBody('English verdict: APPROVED\n'), '');
+  assert.strictEqual(rg.verdictFromBody('English verdict: APPROVE_MAYBE\n'), '');
+  assert.strictEqual(rg.verdictFromBody('English verdict: APPROVE: not really\n'), '');
+  assert.strictEqual(rg.verdictFromBody('English verdict: REQUEST_CHANGES (not APPROVE)\n'), 'REQUEST_CHANGES');
+  assert.strictEqual(rg.verdictFromBody('prefix English verdict: APPROVE\n'), '');
+  assert.strictEqual(rg.verdictFromBody('we should not say APPROVE here\n'), '');
+  assert.strictEqual(rg.verdictFromBody(''),
+    '');
+});
+
 test('summary uses effective capped verdict and prints per-round decisions', () => {
   const marker = rg.buildFindingsMarker({
     pr: 134,

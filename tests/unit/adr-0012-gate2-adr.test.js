@@ -2,8 +2,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const h = require('./helpers/m0-sandbox');
+const mergeMod = require('../../lib/workflows/merge');
 const {
   FEATURE, HEAD, OLD, setup, releaseComment, registerGoal, setImpact,
   goalAcceptanceFixture, writeGoalAcceptanceConfig, installGoalAcceptanceMock,
@@ -369,4 +371,101 @@ test('feature 分支上未声明 issue 的 loopx-impact 标记不套用 Issue �
       'Feature PR 引用示例标记不应被当成 Issue 交付');
     assert.match(r.stdout + r.stderr, /按 Feature PR 处理/);
   } finally { h.cleanup(dir); }
+});
+
+test('ADR 短 ID 从 PR diff 唯一解析为 canonical 路径并继续授权核验', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(dir, {
+    level: 'R2', issue: 19, contract_impact: 'changed',
+    adrs: ['0099'], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  }, ['tests/unit/issues/issue-19.test.js', 'docs/adr/0099-y.md']);
+  fs.writeFileSync(path.join(dir, 'adr-content.md'), '# ADR\n\n- **状态**：Accepted\n');
+  fs.writeFileSync(path.join(dir, 'comments.json'), JSON.stringify([
+    { body: 'adr-accepted: docs/adr/0099-y.md\nhead=' + HEAD, user: { login: 'reviewer' } }
+  ]));
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.doesNotMatch(r.stderr, /ADR 引用无法解析|短 ID/, '唯一匹配的短 ID 必须解析为 canonical 路径');
+    assert.doesNotMatch(r.stderr, /自证|没有绑定当前 head/);
+    assert.match(r.stderr, /未登记/, 'ADR 通过后改为在 Goal 门 fail-closed');
+  } finally { h.cleanup(dir); }
+});
+
+test('ADR 短 ID 零匹配：fail-closed 且零 gh pr merge 调用', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(dir, {
+    level: 'R2', issue: 19, contract_impact: 'changed',
+    adrs: ['0022'], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  }, ['tests/unit/issues/issue-19.test.js']);
+  fs.writeFileSync(path.join(dir, 'adr-content.md'), '# ADR\n\n- **状态**：Accepted\n');
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /ADR 引用无法解析|无匹配/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '');
+  } finally { h.cleanup(dir); }
+});
+
+test('ADR 短 ID 歧义匹配：fail-closed 且列出候选', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  setImpact(dir, {
+    level: 'R2', issue: 19, contract_impact: 'changed',
+    adrs: ['0099'], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert'
+  }, ['tests/unit/issues/issue-19.test.js', 'docs/adr/0099-a.md', 'docs/adr/0099-b.md']);
+  fs.writeFileSync(path.join(dir, 'adr-content.md'), '# ADR\n\n- **状态**：Accepted\n');
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /歧义/);
+    assert.match(r.stderr, /0099-a\.md/);
+    assert.match(r.stderr, /0099-b\.md/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '');
+  } finally { h.cleanup(dir); }
+});
+
+test('结构化 ADR_CHECK：短 ID 唯一解析 canonical；0 匹配与歧义均 fail-closed', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'adr-resolve-'));
+  fs.mkdirSync(path.join(root, 'docs/adr'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'docs/adr/0022-merge-verify-change-quality-receipt.md'), '# ADR-0022\n');
+  fs.writeFileSync(path.join(root, 'docs/adr/0027-canonical-registry.md'), '# ADR-0027\n');
+  const ctx = { projectRoot: root };
+  try {
+    assert.deepStrictEqual(
+      mergeMod.resolveAdrRef(ctx, '0022', []),
+      { ok: true, path: 'docs/adr/0022-merge-verify-change-quality-receipt.md' },
+    );
+    assert.deepStrictEqual(
+      mergeMod.resolveAdrRef(ctx, 'docs/adr/0027-canonical-registry.md', []),
+      { ok: true, path: 'docs/adr/0027-canonical-registry.md' },
+    );
+    const zero = mergeMod.resolveAdrRef(ctx, '0099', []);
+    assert.strictEqual(zero.ok, false);
+    assert.match(zero.error, /无匹配/);
+    fs.writeFileSync(path.join(root, 'docs/adr/0099-a.md'), '# a\n');
+    fs.writeFileSync(path.join(root, 'docs/adr/0099-b.md'), '# b\n');
+    const ambiguous = mergeMod.resolveAdrRef(ctx, '0099', []);
+    assert.strictEqual(ambiguous.ok, false);
+    assert.match(ambiguous.error, /歧义/);
+    // diff 中的 ADR 也参与候选，本地没有时仍能唯一解析。
+    fs.rmSync(path.join(root, 'docs/adr/0099-a.md'));
+    fs.rmSync(path.join(root, 'docs/adr/0099-b.md'));
+    assert.deepStrictEqual(
+      mergeMod.resolveAdrRef(ctx, '0099', ['docs/adr/0099-diff.md']),
+      { ok: true, path: 'docs/adr/0099-diff.md' },
+    );
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('结构化 ADR_CHECK：builder 返回 canonical 计划而不是拼接字符串', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'adr-plan-'));
+  fs.mkdirSync(path.join(root, 'docs/adr'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'docs/adr/0022-merge-verify-change-quality-receipt.md'), '# ADR-0022\n');
+  try {
+    const plan = mergeMod.buildAdrCheckPlan({ projectRoot: root }, { adrs: ['0022'] }, ['tests/unit/x.test.js']);
+    assert.strictEqual(plan.ok, true);
+    assert.deepStrictEqual(plan.adrs, ['docs/adr/0022-merge-verify-change-quality-receipt.md']);
+    assert.deepStrictEqual(plan.declared, ['docs/adr/0022-merge-verify-change-quality-receipt.md']);
+    assert.strictEqual(plan.declaredInDiff, false);
+    assert.strictEqual(plan.changed.size, 0);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

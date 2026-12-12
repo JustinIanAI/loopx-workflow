@@ -64,6 +64,7 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 | 0017 | [0017-review-pipeline-reliability.md](0017-review-pipeline-reliability.md) | 审查管线可靠性、复用边界与原生能力消费 | Proposed |
 | 0018 | [0018-gate1-github-signed-authorization.md](0018-gate1-github-signed-authorization.md) | Gate1 授权通道与 GitHub 评论签名（被 ADR-0019 取代） | Superseded by ADR-0019 |
 | 0019 | [0019-gate-signature-via-github.md](0019-gate-signature-via-github.md) | Gate 授权签名面迁移到 GitHub | Accepted |
+| 0022 | [0022-merge-verify-change-quality-receipt.md](0022-merge-verify-change-quality-receipt.md) | 合入前核验 change-quality 严格收据（覆盖全部可解析 Goal 的 PR） | Accepted |
 | 0023 | [0023-issue-impact-levels-and-fix-delivery.md](0023-issue-impact-levels-and-fix-delivery.md) | Issue 修复的影响分级与交付检查 | Accepted |
 | 0024 | [0024-resolve-runtime-registry-from-loopx.md](0024-resolve-runtime-registry-from-loopx.md) | 本地 registry 缺失时向 LoopX 解析运行时 registry | Proposed |
 | 0025 | [0025-gate1-decisions-checkpoint-not-a-precondition.md](0025-gate1-decisions-checkpoint-not-a-precondition.md) | Gate1 决策落款不再作为 `approve` 的前置 | Proposed |
