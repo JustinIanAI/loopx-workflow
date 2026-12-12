@@ -22,7 +22,18 @@ const HEAD = 'd'.repeat(40);
 
 function sandbox(prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  return { dir, restore() { fs.rmSync(dir, { recursive: true, force: true }); } };
+  // Issue #184: the runner injects a shared LOOPX_TMP_DIR. Keep stage state
+  // per-case so one case's exhausted budget cannot be resumed by the next.
+  const prevTmp = process.env.LOOPX_TMP_DIR;
+  process.env.LOOPX_TMP_DIR = path.join(dir, '.loopx', 'tmp');
+  return {
+    dir,
+    restore() {
+      if (prevTmp === undefined) delete process.env.LOOPX_TMP_DIR;
+      else process.env.LOOPX_TMP_DIR = prevTmp;
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
 }
 
 function timedOutStage(delayMs) {
