@@ -370,16 +370,28 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
   }
 
   let finalStatus = 0;
-  const tmpBase = process.env.LOOPX_TMP_DIR || path.join(repoRoot, '.loopx', 'tmp');
-  const sharedCapCache = path.join(tmpBase, `loopx-unit-cap-cache-${process.pid}.json`);
-  const baseEnv = options.env || process.env;
+  // Issue #184: the machine-wide slot directory stays on the established
+  // checkout-local runtime path so concurrent runners still share admission.
+  const slotsBase = process.env.LOOPX_TMP_DIR || path.join(repoRoot, '.loopx', 'tmp');
+  // Every test child runs against a private runtime: temp HOME, registry,
+  // runtime root and tmp dir, all removed once the last batch finishes so no
+  // assertion can leak into the developer's real $HOME/.loopx or registry.
+  const sandbox = hermetic.createHermeticRepo({ prefix: 'loopx-unit-runner-' });
+  const sharedCapCache = path.join(sandbox.tmp, `loopx-unit-cap-cache-${process.pid}.json`);
+  const baseEnv = {
+    ...(options.env || sandbox.env),
+    HOME: sandbox.home,
+    LOOPX_RUNTIME_ROOT: sandbox.runtime,
+    LOOPX_REGISTRY: sandbox.registry,
+    LOOPX_TMP_DIR: sandbox.tmp,
+  };
   const batchEnv = baseEnv.LOOPX_CAPABILITY_CACHE
     ? baseEnv
     : { ...baseEnv, LOOPX_CAPABILITY_CACHE: sharedCapCache, LOOPX_CAPABILITY_CACHE_BY_CONTENT: '1' };
   const bucketRunner = fileURLToPath(new URL('./run-parallel-buckets.mjs', import.meta.url));
   // ADR-0034 D1: machine-wide admission. Wait up to 60s for one of 10 global
   // slots; if none frees up we proceed unslotted rather than hang forever.
-  const slot = acquireGlobalSlot(path.join(tmpBase, 'test-slots'));
+  const slot = acquireGlobalSlot(path.join(slotsBase, 'test-slots'));
   try {
     for (const batch of batches) {
       const result = batch.buckets
@@ -409,6 +421,7 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
     }
   } finally {
     try { fs.rmSync(sharedCapCache, { force: true }); } catch (_) {}
+    sandbox.cleanup();
     releaseGlobalSlot(slot);
   }
 

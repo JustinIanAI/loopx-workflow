@@ -3,6 +3,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createHermeticRepo } = require('./helpers/hermetic-repo');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 
@@ -37,7 +38,7 @@ test('2. Real Typecheck Gate: package.json script must invoke tsc with --noEmit'
 
 test('3. Real Lint Gate: gate-lint.sh must execute cleanly and intercept syntax errors', () => {
   const gateLint = path.join(PROJECT_ROOT, 'scripts/gate-lint.sh');
-  // Positive run
+  // Positive run against the real checkout: read-only, no fixture is written.
   const resPass = spawnSync(gateLint, [], {
     cwd: PROJECT_ROOT,
     encoding: 'utf8'
@@ -45,17 +46,28 @@ test('3. Real Lint Gate: gate-lint.sh must execute cleanly and intercept syntax 
   assert.strictEqual(resPass.status, 0, `gate-lint.sh must pass on valid project files: ${resPass.stderr}`);
   assert.strictEqual(resPass.stdout.includes('Lint verification passed'), true);
 
-  // Negative run: test temporary broken script
-  const tmpBrokenScript = path.join(PROJECT_ROOT, 'scripts/.tmp-broken-lint-test.sh');
+  // Negative run: the broken script must live in a hermetic clone. Writing it
+  // into the real checkout made verification-harness report a dirty source
+  // workspace whenever both files ran concurrently (issue #184).
+  const lintSandbox = createHermeticRepo({ prefix: 'gates-hardening-lint-' });
   try {
+    const sandboxLint = path.join(lintSandbox.root, 'scripts/gate-lint.sh');
+    const tmpBrokenScript = path.join(lintSandbox.root, 'scripts/.tmp-broken-lint-test.sh');
     fs.writeFileSync(tmpBrokenScript, '#!/bin/bash\nif [ a == b then\n', { mode: 0o755 });
-    const resFail = spawnSync(gateLint, [], {
-      cwd: PROJECT_ROOT,
+    const resFail = spawnSync(sandboxLint, [], {
+      cwd: lintSandbox.root,
+      env: lintSandbox.env,
       encoding: 'utf8'
     });
     assert.strictEqual(resFail.status, 1, 'gate-lint.sh must fail when broken shell script is detected');
+    assert.match(resFail.stdout + resFail.stderr, /\.tmp-broken-lint-test\.sh|语法错误/);
+    assert.strictEqual(
+      fs.existsSync(path.join(PROJECT_ROOT, 'scripts/.tmp-broken-lint-test.sh')),
+      false,
+      'the broken fixture must never reach the real project root'
+    );
   } finally {
-    if (fs.existsSync(tmpBrokenScript)) fs.unlinkSync(tmpBrokenScript);
+    lintSandbox.cleanup();
   }
 });
 
