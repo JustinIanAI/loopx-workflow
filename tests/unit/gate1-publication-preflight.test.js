@@ -136,6 +136,120 @@ exit 0
   } finally { h.cleanup(dir); }
 });
 
+/**
+ * 真实模拟 gh 的 open PR inventory：第一次 create 成功后把提交的正文落盘，
+ * 后续 `pr list`（无论是否带 --head）都返回该 PR。这样第二次 create 会读到
+ * 一个带真实 loopx-topic 标记的在途 PR，而不是被 mock 成空列表绕过同主题检查。
+ * `gh-open-as-other` 存在时，把在途 PR 伪装成另一个分支，用于验证仍会报冲突。
+ */
+function existingPrGhMock(dir, feature) {
+  h.mockGh(dir, `if [[ "$1" == "api" && "$2" == "user" ]]; then echo "executor"; exit 0; fi
+if [[ "$1" == "pr" && "$2" == "list" ]]; then
+  if [[ -f "$PWD/gh-created-body.txt" ]]; then
+    head=""
+    prev=""
+    for a in "$@"; do
+      if [[ "$prev" == "--head" ]]; then head="$a"; fi
+      prev="$a"
+    done
+    if [[ -z "$head" ]]; then head="feature/${feature}"; fi
+    if [[ -f "$PWD/gh-open-as-other" ]]; then head="feature/other-topic"; fi
+    node -e 'const fs=require("fs");const body=fs.readFileSync(process.argv[1],"utf8");process.stdout.write(JSON.stringify([{number:9,url:"https://example.test/pr/9",state:"OPEN",headRefName:process.argv[2],isDraft:true,body:body,files:[]}])+"\\n")' "$PWD/gh-created-body.txt" "$head"
+    exit 0
+  fi
+  printf '%s\\n' '[]'
+  exit 0
+fi
+if [[ "$1" == "pr" && "$2" == "create" ]]; then
+  echo called >> "$PWD/gh-create-called.log"
+  cat > "$PWD/gh-created-body.txt"
+  printf '%s\\n' 'https://example.test/pr/9'
+  exit 0
+fi
+exit 0
+`);
+}
+
+function setupExistingPrScenario(prefix) {
+  const dir = h.makeSandbox(prefix);
+  h.writeCapsule(dir, FEATURE);
+  h.writeConfig(dir, 'independent');
+  execFileSync('git', ['checkout', '-q', '-b', `feature/${FEATURE}`], { cwd: dir, stdio: 'ignore' });
+  h.write(dir, 'skills/code-review/scripts/authentic-review.js', 'process.stdout.write("PR body for test\\n");\n');
+  existingPrGhMock(dir, FEATURE);
+  // 第一次 create：真实创建 PR，并把带 topic 标记的正文落盘供后续 pr list 返回。
+  const first = h.run(dir, ['pr', 'create', FEATURE, '--draft']);
+  assert.strictEqual(first.status, 0, first.stdout + first.stderr);
+  assert.strictEqual(fs.existsSync(path.join(dir, 'gh-created-body.txt')), true, '首次 create 必须真实提交正文');
+  // 模拟上一次创建后遗留的 presentation=pending。
+  h.write(dir, `.loopx/presentation/${FEATURE}.json`, JSON.stringify({ presentation: 'pending', feature: FEATURE }));
+  fs.rmSync(path.join(dir, 'gh-create-called.log'), { force: true });
+  return dir;
+}
+
+test('常规连续两次 pr create：gh pr list 真实返回本分支已开 PR → 第二次幂等返回 0 并清除 presentation=pending', () => {
+  const dir = setupExistingPrScenario('gate1-existingpr-');
+  try {
+    const pending = path.join(dir, '.loopx/presentation', FEATURE + '.json');
+    const r = h.run(dir, ['pr', 'create', FEATURE, '--draft']);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /presentation=published/);
+    assert.match(r.stdout + r.stderr, /读回既有 PR/);
+    assert.match(r.stdout + r.stderr, /#9/);
+    assert.strictEqual(fs.existsSync(pending), false, 'pending 标记必须被清除');
+    assert.strictEqual(fs.existsSync(path.join(dir, 'gh-create-called.log')), false, '已存在本分支 PR 时不应再调用 gh pr create');
+  } finally { h.cleanup(dir); }
+});
+
+test('另一分支存在同主题 open PR → 仍报同主题冲突并退出 2，pending 保留', () => {
+  const dir = setupExistingPrScenario('gate1-existingpr-other-');
+  try {
+    const pending = path.join(dir, '.loopx/presentation', FEATURE + '.json');
+    h.write(dir, 'gh-open-as-other', '1');
+    const r = h.run(dir, ['pr', 'create', FEATURE, '--draft']);
+    assert.strictEqual(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stdout + r.stderr, /同一主题已有在途 PR/);
+    assert.match(r.stdout + r.stderr, /#9/);
+    assert.strictEqual(fs.existsSync(pending), true, '冲突时不得清除 pending 标记');
+    assert.strictEqual(fs.existsSync(path.join(dir, 'gh-create-called.log')), false, '冲突检查必须在创建前阻断');
+  } finally { h.cleanup(dir); }
+});
+
+test('gh pr create 报「已存在」→ 失败后读回既有 PR，不写 pending 并返回 0', () => {
+  const dir = h.makeSandbox('gate1-existingpr-race-');
+  try {
+    h.writeCapsule(dir, FEATURE);
+    h.writeConfig(dir, 'independent');
+    execFileSync('git', ['checkout', '-q', '-b', `feature/${FEATURE}`], { cwd: dir, stdio: 'ignore' });
+    h.write(dir, 'skills/code-review/scripts/authentic-review.js', 'process.stdout.write("PR body for test\\n");\n');
+    // 首次 --head 查询看不到 PR（竞态窗口），创建失败后再查才出现。
+    h.mockGh(dir, `if [[ "$1" == "api" && "$2" == "user" ]]; then echo "executor"; exit 0; fi
+if [[ "$1" == "pr" && "$2" == "list" ]]; then
+  if [[ "$*" == *"--jq"* ]]; then echo "9"; exit 0; fi
+  if [[ "$*" == *"--head"* ]]; then printf '%s\\n' '[]'; exit 0; fi
+  printf '%s\\n' '[]'; exit 0
+fi
+if [[ "$1" == "pr" && "$2" == "create" ]]; then
+  echo create >> "$PWD/gh-create-called.log"
+  echo 'a pull request for branch "feature/${FEATURE}" already exists' >&2
+  exit 1
+fi
+if [[ "$1" == "pr" && "$2" == "view" ]]; then
+  printf '%s\\n' '{"number":9,"url":"https://example.test/pr/9","state":"OPEN","headRefName":"feature/${FEATURE}"}'
+  exit 0
+fi
+exit 0
+`);
+
+    const r = h.run(dir, ['pr', 'create', FEATURE, '--draft']);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /presentation=published/);
+    assert.match(r.stdout + r.stderr, /读回既有 PR/);
+    assert.strictEqual(fs.existsSync(path.join(dir, 'gh-create-called.log')), true, '应先尝试 gh pr create');
+    assert.strictEqual(fs.existsSync(path.join(dir, '.loopx/presentation', FEATURE + '.json')), false, '读回成功后不得写 pending 标记');
+  } finally { h.cleanup(dir); }
+});
+
 test('远端领先（本地未拉取）→ Gate1 非 0，禁止签落后于远端的 HEAD', () => {
   const { dir, capsule, published } = publishedCapsule('gate1-ahead-');
   const clone = fs.mkdtempSync(path.join(os.tmpdir(), 'gate1-ahead-clone-'));
