@@ -104,24 +104,24 @@ test('isDocOnlyRef：skills/**/*.md 不是纯文档（ADR-0026），docs/*.md �
   assert.strictEqual(gc.isDocOnlyRef('scripts/lint-runner.js'), false);
 });
 
-test('computeAcceptableTreeSourceDigest 覆盖 package-lock.json / .github / skills（P2-5）', () => {
+test('computeAcceptanceTreeSourceDigest 覆盖 package-lock.json / .github / skills（P2-5）', () => {
   const dir = makeRichRepo();
   try {
-    const before = gc.computeAcceptableTreeSourceDigest(dir);
+    const before = gc.computeAcceptanceTreeSourceDigest(dir);
 
     fs.writeFileSync(path.join(dir, 'package-lock.json'), '{"lockfileVersion":3,"v":2}\n');
     commit(dir, 'lock');
-    const afterLock = gc.computeAcceptableTreeSourceDigest(dir);
+    const afterLock = gc.computeAcceptanceTreeSourceDigest(dir);
     assert.notStrictEqual(afterLock, before, 'package-lock.json 变更必须改变源摘要');
 
     fs.writeFileSync(path.join(dir, '.github/workflows/ci.yml'), 'name: ci-v2\n');
     commit(dir, 'ci');
-    const afterCi = gc.computeAcceptableTreeSourceDigest(dir);
+    const afterCi = gc.computeAcceptanceTreeSourceDigest(dir);
     assert.notStrictEqual(afterCi, afterLock, '.github/** 变更必须改变源摘要');
 
     fs.writeFileSync(path.join(dir, 'skills/demo/SKILL.md'), '# skill v2\n');
     commit(dir, 'skill');
-    const afterSkill = gc.computeAcceptableTreeSourceDigest(dir);
+    const afterSkill = gc.computeAcceptanceTreeSourceDigest(dir);
     assert.notStrictEqual(afterSkill, afterCi, 'skills/**/*.md 变更必须改变源摘要');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -133,7 +133,7 @@ test('readValidGateReceipt：acceptable_tree_source_digest 命中，lockfile 变
   try {
     writeGreenReceipt(dir, {
       head: 'b'.repeat(40),
-      acceptable_tree_source_digest: gc.computeAcceptableTreeSourceDigest(dir),
+      acceptable_tree_source_digest: gc.computeAcceptanceTreeSourceDigest(dir),
     });
     const hit = gc.readValidGateReceipt(dir);
     assert.strictEqual(hit.hit, true);

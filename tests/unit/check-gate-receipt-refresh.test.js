@@ -18,7 +18,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const check = require('../../lib/workflows/check');
-const { gateReceiptPath, computeAcceptableTreeSourceDigest } = require('../../lib/workflows/gate-cache');
+const { gateReceiptPath, computeAcceptanceTreeSourceDigest } = require('../../lib/workflows/gate-cache');
 
 const tempDirs = [];
 function scratch(prefix) {
@@ -55,7 +55,7 @@ function makeRepoWithStaleDigestReceipt() {
   execFileSync('git', ['update-ref', 'refs/remotes/origin/main', HEAD_OF(repo)], { cwd: repo, stdio: 'ignore' });
 
   const oldHead = 'c'.repeat(40);
-  const digest = computeAcceptableTreeSourceDigest(repo);
+  const digest = computeAcceptanceTreeSourceDigest(repo);
   fs.mkdirSync(path.join(repo, '.loopx/state'), { recursive: true });
   const stale = {
     schema_version: 'loopx_flow_gate_results_v0',
@@ -111,7 +111,7 @@ test('缓存命中刷新为绑定当前 HEAD 的新收据（cache_hit/cached_fro
       assert.notStrictEqual(receipt.head, oldHead, `${file} 不得残留旧 HEAD`);
       assert.strictEqual(receipt.cache_hit, true, `${file} 必须标记 cache_hit`);
       assert.ok(receipt.cached_from, `${file} 必须记录 cached_from`);
-      assert.strictEqual(receipt.acceptable_tree_source_digest, computeAcceptableTreeSourceDigest(repo), `${file} 必须带当前源摘要`);
+      assert.strictEqual(receipt.acceptable_tree_source_digest, computeAcceptanceTreeSourceDigest(repo), `${file} 必须带当前源摘要`);
       assert.strictEqual(receipt.tree_oid, git(repo, ['rev-parse', 'HEAD^{tree}']).stdout.trim());
     }
   } finally {
