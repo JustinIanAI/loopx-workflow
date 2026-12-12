@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const hermetic = require('../tests/unit/helpers/hermetic-repo.js');
-const { testsForChangedFiles, ACCEPTABLE_TREE_NODES } = require('../lib/domain/acceptable-tree.js');
+const { testsForChangedFiles, globMatches, ACCEPTANCE_TREE_NODES } = require('../lib/domain/acceptance-tree.js');
 const { isDocOnlyRef } = require('../lib/workflows/gate-cache.js');
 
 export const TIERS = Object.freeze(['quick', 'premerge', 'full']);
@@ -140,7 +140,40 @@ export function changedFilesFromGit(repoRoot) {
 }
 
 /**
- * Map a changed-file set to the unit tests owned by the affected AcceptableTree
+ * Expand `optional_unit_test_globs` for the affected surfaces against files that
+ * actually exist on disk. A pattern for a not-yet-created ADR test therefore
+ * contributes nothing (no `node --test` missing-file error) and starts applying
+ * automatically once the file lands.
+ *
+ * @param {string[]} surfaces
+ * @param {string} repoRoot
+ * @returns {string[]} absolute test paths
+ */
+export function expandOptionalTestGlobs(surfaces, repoRoot) {
+  const unitDir = path.join(repoRoot, 'tests', 'unit');
+  let names = [];
+  try { names = fs.readdirSync(unitDir); } catch { return []; }
+  const selected = new Set(surfaces || []);
+  const out = [];
+  const seen = new Set();
+  for (const node of ACCEPTANCE_TREE_NODES) {
+    if (!selected.has(node.id)) continue;
+    for (const pattern of node.optional_unit_test_globs || []) {
+      for (const name of names) {
+        const rel = `tests/unit/${name}`;
+        if (!globMatches(pattern, rel)) continue;
+        const abs = path.join(unitDir, name);
+        if (!fs.existsSync(abs) || seen.has(abs)) continue;
+        seen.add(abs);
+        out.push(abs);
+      }
+    }
+  }
+  return out.sort(compareUtf8);
+}
+
+/**
+ * Map a changed-file set to the unit tests owned by the affected AcceptanceTree
  * surfaces, restricted to files that actually exist on disk.
  *
  * @param {string[]} changedFiles
@@ -148,10 +181,13 @@ export function changedFilesFromGit(repoRoot) {
  * @returns {{ files: string[], surfaces: string[] }}
  */
 export function selectTestsForChanges(changedFiles, repoRoot) {
-  const mapped = testsForChangedFiles(changedFiles, ACCEPTABLE_TREE_NODES);
+  const mapped = testsForChangedFiles(changedFiles, ACCEPTANCE_TREE_NODES);
   const files = mapped.tests
     .map((rel) => path.join(repoRoot, ...rel.split('/')))
     .filter((abs) => fs.existsSync(abs));
+  for (const abs of expandOptionalTestGlobs(mapped.surfaces, repoRoot)) {
+    if (!files.includes(abs)) files.push(abs);
+  }
   return { files, surfaces: mapped.surfaces };
 }
 

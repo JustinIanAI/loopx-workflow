@@ -19,13 +19,13 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const pre = require('../../lib/workflows/pre-review-check');
-const { getNode, computeNodeInputDigest, testsForChangedFiles } = require('../../lib/domain/acceptable-tree');
+const { getNode, computeNodeInputDigest, testsForChangedFiles } = require('../../lib/domain/acceptance-tree');
 
 const AFFECTED_FILE = 'lib/workflows/pre-review-check.js';
 const READ_DIGEST = () => 'digest:v1';
 const AFFECTED_SURFACES = testsForChangedFiles([AFFECTED_FILE]).surfaces;
 const L1_SURFACES = AFFECTED_SURFACES.filter((id) => !id.startsWith('syntax') && getNode(id).layer !== 'L0');
-const LIVE_DIGEST = computeNodeInputDigest(getNode('acceptable-tree-core'), { readDigest: READ_DIGEST });
+const LIVE_DIGEST = computeNodeInputDigest(getNode('acceptance-tree-core'), { readDigest: READ_DIGEST });
 
 const L0_NODE_IDS = ['syntax-and-hygiene', 'arch-layer-boundary', 'adr-and-context-index', 'write-scope-guard', 'pr-structured-consistency'];
 function l0Ok() {
@@ -127,7 +127,7 @@ describe('evaluatePreReview：L1 双源凭据', () => {
     assert.strictEqual(missing.ok, true, missing.violations.join('; '));
     const unavailable = pre.evaluatePreReview({
       ...base,
-      receipts: currentReceipts({ 'acceptable-tree-core': { source_digest: LIVE_DIGEST, status: 'unavailable' } }),
+      receipts: currentReceipts({ 'acceptance-tree-core': { source_digest: LIVE_DIGEST, status: 'unavailable' } }),
       allowUnverifiedGates: true,
     });
     assert.strictEqual(unavailable.ok, true, unavailable.violations.join('; '));
@@ -177,20 +177,20 @@ describe('evaluatePreReview：L1 双源凭据', () => {
       ...base,
       allowUnverifiedGates: true,
       gate: { present: true, passed: true, head: 'h-current' },
-      receipts: currentReceipts({ 'acceptable-tree-core': { source_digest: 'digest:old', status: 'passed' } }),
+      receipts: currentReceipts({ 'acceptance-tree-core': { source_digest: 'digest:old', status: 'passed' } }),
     });
     assert.strictEqual(r.ok, false);
-    assert.ok(r.violations.some((v) => /acceptable-tree-core.*回执过期/.test(v)));
+    assert.ok(r.violations.some((v) => /acceptance-tree-core.*回执过期/.test(v)));
   });
 
   test('回执 failed → 阻断，且 allow 不可豁免', () => {
     const r = pre.evaluatePreReview({
       ...base,
       allowUnverifiedGates: true,
-      receipts: currentReceipts({ 'acceptable-tree-core': { source_digest: LIVE_DIGEST, status: 'failed' } }),
+      receipts: currentReceipts({ 'acceptance-tree-core': { source_digest: LIVE_DIGEST, status: 'failed' } }),
     });
     assert.strictEqual(r.ok, false);
-    assert.ok(r.violations.some((v) => /acceptable-tree-core.*failed/.test(v)));
+    assert.ok(r.violations.some((v) => /acceptance-tree-core.*failed/.test(v)));
   });
 
   test('全部摘要一致 + passed → 通过', () => {
@@ -225,10 +225,10 @@ describe('readFourGateReceipt：聚合收据读取', () => {
   test('HEAD 漂移但源摘要匹配 → passed（digest 快速路径）', () => {
     const dir = tempRepo();
     try {
-      const { computeAcceptableTreeSourceDigest } = require('../../lib/workflows/gate-cache');
+      const { computeAcceptanceTreeSourceDigest } = require('../../lib/workflows/gate-cache');
       writeGateReceipt(dir, {
         head: 'b'.repeat(40),
-        acceptable_tree_source_digest: computeAcceptableTreeSourceDigest(dir),
+        acceptable_tree_source_digest: computeAcceptanceTreeSourceDigest(dir),
       });
       const r = pre.readFourGateReceipt(dir);
       assert.strictEqual(r.passed, true);
@@ -535,7 +535,7 @@ describe('evaluatePreReview：不可读/缺失/未知回执一律阻断（F3）'
     const r = pre.evaluatePreReview({
       ...base,
       readDigest: READ_DIGEST,
-      receipts: currentReceipts({ 'acceptable-tree-core': { status: 'passed' } }),
+      receipts: currentReceipts({ 'acceptance-tree-core': { status: 'passed' } }),
     });
     assert.strictEqual(r.ok, false);
   });
@@ -544,7 +544,7 @@ describe('evaluatePreReview：不可读/缺失/未知回执一律阻断（F3）'
     const r = pre.evaluatePreReview({
       ...base,
       readDigest: READ_DIGEST,
-      receipts: currentReceipts({ 'acceptable-tree-core': { source_digest: LIVE_DIGEST, status: 'mystery' } }),
+      receipts: currentReceipts({ 'acceptance-tree-core': { source_digest: LIVE_DIGEST, status: 'mystery' } }),
     });
     assert.strictEqual(r.ok, false);
   });
@@ -555,10 +555,10 @@ describe('evaluatePreReview：不可读/缺失/未知回执一律阻断（F3）'
     const r = pre.evaluatePreReview({
       ...base,
       readDigest: READ_DIGEST,
-      receipts: currentReceipts({ 'acceptable-tree-core': { source_digest: LIVE_DIGEST, status: 'recorded' } }),
+      receipts: currentReceipts({ 'acceptance-tree-core': { source_digest: LIVE_DIGEST, status: 'recorded' } }),
     });
     assert.strictEqual(r.ok, false, 'recorded 回执不得放行 L1 预审');
-    assert.ok(r.violations.some((v) => /acceptable-tree-core/.test(v)), r.violations.join('; '));
+    assert.ok(r.violations.some((v) => /acceptance-tree-core/.test(v)), r.violations.join('; '));
   });
 });
 

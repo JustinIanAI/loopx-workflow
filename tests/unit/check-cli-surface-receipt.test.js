@@ -12,7 +12,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const check = require('../../lib/workflows/check');
-const { readAcceptableTreeReceipts, acceptableTreeReceiptDir } = require('../../lib/workflows/gate-cache');
+const { readAcceptanceTreeReceipts, acceptanceTreeReceiptDir } = require('../../lib/workflows/gate-cache');
 
 const tempDirs = [];
 function scratch(prefix) {
@@ -48,10 +48,10 @@ test('oracle 失败 → 记录 unavailable 回执并返回 0', () => {
   try {
     const code = check.runCliSurfaceReceipt(ctx);
     assert.strictEqual(code, 0);
-    const receipt = readAcceptableTreeReceipts(ctx.projectRoot)['cli-surface-oracle'];
+    const receipt = readAcceptanceTreeReceipts(ctx.projectRoot)['cli-surface-oracle'];
     assert.ok(receipt, 'must write a cli-surface-oracle receipt');
     assert.strictEqual(receipt.status, 'unavailable');
-    assert.ok(fs.existsSync(acceptableTreeReceiptDir(ctx.projectRoot)));
+    assert.ok(fs.existsSync(acceptanceTreeReceiptDir(ctx.projectRoot)));
     assert.strictEqual(check.cliSurfaceReceiptFresh(ctx), false, 'unavailable is not fresh/passed');
   } finally {
     if (prev === undefined) delete process.env.LOOPX_CHECK_CLI_SURFACE;
@@ -79,7 +79,7 @@ test('LOOPX_CHECK_CLI_SURFACE=0 → 跳过且不写回执', () => {
   try {
     const code = check.runCliSurfaceReceipt(ctx);
     assert.strictEqual(code, 0);
-    assert.deepStrictEqual(readAcceptableTreeReceipts(ctx.projectRoot), {});
+    assert.deepStrictEqual(readAcceptanceTreeReceipts(ctx.projectRoot), {});
   } finally {
     if (prev === undefined) delete process.env.LOOPX_CHECK_CLI_SURFACE;
     else process.env.LOOPX_CHECK_CLI_SURFACE = prev;
