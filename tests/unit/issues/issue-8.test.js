@@ -311,7 +311,7 @@ test('7. linked worktree 默认使用主 checkout 项目 registry；主 registry
 echo '{"goals":[]}'
 exit 0
 `);
-    const env = { ...process.env, PATH: `${mockBin}:${process.env.PATH || ''}` };
+    const env = { ...process.env, LOOPX_REGISTRY: '', PATH: `${mockBin}:${process.env.PATH || ''}` };
 
     const autoRes = runFlow(LOOPX_FLOW, ['todo', 'list'], { cwd: wtRepo, env, encoding: 'utf8' });
     assert.strictEqual(autoRes.status, 0, `linked worktree 必须默认使用主 registry: ${autoRes.stdout}\n${autoRes.stderr}`);
