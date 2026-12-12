@@ -426,6 +426,67 @@ test('Issue #84：异常输入不抛错且不产生越界归属', () => {
   assert.strictEqual(orphan.choices.size, 0);
 });
 
+test('Issue #84 / P2：CRLF / CR-only 折行 help 的 choices 仍归属同一 usage 段落', () => {
+  // P2 回归：段落起点必须换行无关。折到下一行时 CRLF（\r\n）与纯 CR（\r）
+  // 都不得把 choices 判成无主，否则窄终端折行会重新误阻断 merge。
+  for (const [label, eol] of Object.entries({ 'CRLF 折行': '\r\n', 'CR-only 折行': '\r' })) {
+    const folded = [
+      'usage: loopx goal-lifecycle [-h] --goal-id GOAL_ID --operation',
+      '                            {stop,resume} [--reason REASON] [--execute]'
+    ].join(eol);
+    const signature = probe.extractSignature(folded);
+    assert.deepStrictEqual(
+      [...signature.choices.get('--operation') || []].sort(),
+      ['resume', 'stop'],
+      `${label}：同段折行不得丢失 choices 归属`
+    );
+
+    const bin = makeFakeCli({ help: withHelp({ 'goal-lifecycle --help': folded }) });
+    const r = runModule(['require', '--scope', 'merge', '--loopx-bin', bin]);
+    assert.strictEqual(r.status, 0, `${label}：折行 choices 必须让 merge 放行：${r.stderr}`);
+    assert.strictEqual(r.stderr, '');
+  }
+});
+
+test('Issue #84 / P2：CRLF / CR-only 空行都是段落边界，跨段 choices 不得回溯归属', () => {
+  // P2 回归：空行判定未识别 \r 时，段落起点停在 0，后一段的 choices 会回溯
+  // 归属到更早段落的 --operation（fail-open）；此处必须保持 fail-closed。
+  for (const [label, eol] of Object.entries({ 'CRLF 空行': '\r\n', 'CR-only 空行': '\r' })) {
+    const help = [
+      'usage: loopx goal-lifecycle [-h] --goal-id GOAL_ID --operation OPERATION',
+      '',
+      'positional arguments:',
+      '  {stop,resume}   Accepted operation tags, documented in another paragraph.'
+    ].join(eol);
+    const signature = probe.extractSignature(help);
+    assert.ok(signature.words.has('stop'), `${label}：前置，选择词仍进入 words`);
+    assert.strictEqual(signature.choices.get('--operation'), undefined, `${label}：空行之后的 choices 不得回溯归属`);
+
+    const bin = makeFakeCli({ help: withHelp({ 'goal-lifecycle --help': help }) });
+    const r = runModule(['require', '--scope', 'merge', '--loopx-bin', bin]);
+    assert.strictEqual(r.status, 1, `${label}：跨空行的 choices 必须让 merge 继续阻断`);
+    assert.match(r.stderr, /--operation 缺少取值 stop/);
+    assert.match(r.stderr, /--operation 缺少取值 resume/);
+  }
+});
+
+test('Issue #84 / P2：含空白的 CRLF 空行同样视为段落边界', () => {
+  // 仅含空格 / 制表符 + \r\n 的空行也必须分段，避免空白行成为 fail-open 缺口。
+  const help = [
+    'usage: loopx goal-lifecycle [-h] --goal-id GOAL_ID --operation OPERATION',
+    '  \t ',
+    'positional arguments:',
+    '  {stop,resume}   Accepted operation tags.'
+  ].join('\r\n');
+  const signature = probe.extractSignature(help);
+  assert.strictEqual(signature.choices.get('--operation'), undefined, '含空白的 CRLF 空行之后的 choices 不得回溯归属');
+
+  const bin = makeFakeCli({ help: withHelp({ 'goal-lifecycle --help': help }) });
+  const r = runModule(['require', '--scope', 'merge', '--loopx-bin', bin]);
+  assert.strictEqual(r.status, 1, '含空白的 CRLF 空行必须让 merge 继续阻断');
+  assert.match(r.stderr, /--operation 缺少取值 stop/);
+});
+
 test('real CLI canary: loopx 2.3.x satisfies every BLOCK capability', { skip: (() => {
   const r = spawnSync('loopx', ['--version'], { encoding: 'utf8' });
   const raw = `${r.stdout || ''}${r.stderr || ''}`;
