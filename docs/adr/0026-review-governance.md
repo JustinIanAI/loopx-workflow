@@ -1,6 +1,7 @@
 # ADR-0026：审查治理——文档静态分流、上轮继承、单在途主题与三轮上限
 
-- **状态**：Proposed（本 PR 交付代码与正文；Accepted 需 Owner 在 Gate2 发布含 `adr-accepted: docs/adr/0026-review-governance.md` 与 `head=<oid>` 的授权评论）
+- **状态**：Accepted
+- **治理注记**：已于 v1.0.0 实现并验证，随 V1.1.0 Owner 统一签批转正（2026-12-12）。
 - **日期**：2026-11-29
 - **关联**：[ADR-0006](0006-document-code-change-governance.md)、[ADR-0013](0013-align-review-architecture-with-loopx-philosophy.md)、[ADR-0017](0017-review-pipeline-reliability.md)、[ADR-0023](0023-issue-impact-levels-and-fix-delivery.md)、`REQ-DOCS-DELIVERY-1`、`REQ-REVIEW-1`、`REQ-REVIEW-2`
 

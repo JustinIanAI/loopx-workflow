@@ -79,12 +79,14 @@ describe('scanAdrStatusDrift：只扫描 NNNN-*.md 并告警非 Accepted/Superse
   });
 });
 
-describe('真实仓库：准确检出 0017 / 0024 / 0025 / 0026 四个 Proposed 漂移', () => {
-  test('scanAdrStatusDrift(docs/adr) 只报告这 4 个 ADR', () => {
+describe('真实仓库：ADR 状态零漂移闭环', () => {
+  test('scanAdrStatusDrift(docs/adr) 报告 0 条漂移', () => {
     const drift = scanAdrStatusDrift(path.join(PROJECT_ROOT, 'docs', 'adr'));
-    const numbers = drift.map((d) => d.file.slice(0, 4)).sort();
-    assert.deepStrictEqual(numbers, ['0017', '0024', '0025', '0026']);
-    for (const item of drift) assert.strictEqual(item.status, 'Proposed');
+    assert.deepStrictEqual(
+      drift,
+      [],
+      `真实仓库仍存在 ADR 状态漂移：${drift.map((d) => `${d.file}:${d.status}`).join(', ')}`,
+    );
   });
 });
 

@@ -61,14 +61,16 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 | 0014 | [0014-temp-artifact-path-remediation-and-history-sanitization.md](0014-temp-artifact-path-remediation-and-history-sanitization.md) | 临时工件与路径映射治理及历史凭据净化 | Accepted |
 | 0015 | [0015-todo-managed-execution-and-capability-probe.md](0015-todo-managed-execution-and-capability-probe.md) | 受管 Todo 执行委托与三层能力探针 | Accepted |
 | 0016 | [0016-todo-sync-and-write-scope-boundary.md](0016-todo-sync-and-write-scope-boundary.md) | 独立 todo sync 与双层写范围边界 | Accepted |
-| 0017 | [0017-review-pipeline-reliability.md](0017-review-pipeline-reliability.md) | 审查管线可靠性、复用边界与原生能力消费 | Proposed |
+| 0017 | [0017-review-pipeline-reliability.md](0017-review-pipeline-reliability.md) | 审查管线可靠性、复用边界与原生能力消费 | Accepted |
 | 0018 | [0018-gate1-github-signed-authorization.md](0018-gate1-github-signed-authorization.md) | Gate1 授权通道与 GitHub 评论签名（被 ADR-0019 取代） | Superseded by ADR-0019 |
 | 0019 | [0019-gate-signature-via-github.md](0019-gate-signature-via-github.md) | Gate 授权签名面迁移到 GitHub | Accepted |
+| 0020 | [0020-authorization-mode-switch.md](0020-authorization-mode-switch.md) | 授权模式切换命令与授权纪元失效 | Accepted |
+| 0021 | [0021-gate2-rebind-patch-id.md](0021-gate2-rebind-patch-id.md) | Gate2 授权复用：`gate2_rebind=patch_id` 的纯 base 前进安全边界 | Accepted |
 | 0022 | [0022-merge-verify-change-quality-receipt.md](0022-merge-verify-change-quality-receipt.md) | 合入前核验 change-quality 严格收据（覆盖全部可解析 Goal 的 PR） | Accepted |
 | 0023 | [0023-issue-impact-levels-and-fix-delivery.md](0023-issue-impact-levels-and-fix-delivery.md) | Issue 修复的影响分级与交付检查 | Accepted |
-| 0024 | [0024-resolve-runtime-registry-from-loopx.md](0024-resolve-runtime-registry-from-loopx.md) | 本地 registry 缺失时向 LoopX 解析运行时 registry | Proposed |
-| 0025 | [0025-gate1-decisions-checkpoint-not-a-precondition.md](0025-gate1-decisions-checkpoint-not-a-precondition.md) | Gate1 决策落款不再作为 `approve` 的前置 | Proposed |
-| 0026 | [0026-review-governance.md](0026-review-governance.md) | 审查治理：文档静态分流、上轮继承、单在途主题与三轮上限 | Proposed |
+| 0024 | [0024-resolve-runtime-registry-from-loopx.md](0024-resolve-runtime-registry-from-loopx.md) | 本地 registry 缺失时向 LoopX 解析运行时 registry | Accepted |
+| 0025 | [0025-gate1-decisions-checkpoint-not-a-precondition.md](0025-gate1-decisions-checkpoint-not-a-precondition.md) | Gate1 决策落款不再作为 `approve` 的前置 | Accepted |
+| 0026 | [0026-review-governance.md](0026-review-governance.md) | 审查治理：文档静态分流、上轮继承、单在途主题与三轮上限 | Accepted |
 | 0027 | [0027-canonical-project-registry-for-linked-worktrees.md](0027-canonical-project-registry-for-linked-worktrees.md) | linked worktree 绑定 canonical 项目 registry | Accepted |
 | 0028 | [0028-async-review-execution.md](0028-async-review-execution.md) | 审查管线异步执行（后台作业、状态机、完成标记） | Accepted |
 | 0029 | [0029-proof-field-list-additive.md](0029-proof-field-list-additive.md) | Proof 字段清单为增量开放——新增证据字段不触发契约重签 | Accepted |
