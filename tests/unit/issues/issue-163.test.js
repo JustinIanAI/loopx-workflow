@@ -20,7 +20,7 @@ const PROPOSED_ADR = '# ADR-0024: 示例\n\n- **状态**：Proposed（讨论中�
 
 /**
  * @param {string} dir
- * @param {{ body?: string, files?: string[], adrContents?: Record<string, string> }} opts
+ * @param {{ body?: string, files?: string[], adrContents?: Record<string, string>, filesReadFailed?: boolean, adrNotFound?: boolean }} opts
  */
 function setup(dir, opts = {}) {
   h.writeCapsule(dir, 'gate2');
@@ -29,6 +29,8 @@ function setup(dir, opts = {}) {
   const files = opts.files || [];
   h.write(dir, 'pr-body.txt', body);
   h.write(dir, 'pr-files.txt', files.join('\n') + (files.length ? '\n' : ''));
+  if (opts.filesReadFailed) h.write(dir, 'gh-files-failed', '1');
+  if (opts.adrNotFound) h.write(dir, 'gh-adr-404', '1');
   h.write(dir, 'reviews.json', JSON.stringify(['pr-author', 'COMMENT', 'false', [
     { author: { login: 'reviewer' }, commit: { oid: HEAD }, state: 'APPROVED' },
   ]]));
@@ -40,7 +42,10 @@ if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi
 if [[ "$1" == "pr" && "$2" == "view" ]]; then
   args="$*"
   if [[ "$args" == *"--json body"* ]]; then cat "$PWD/pr-body.txt"; exit 0; fi
-  if [[ "$args" == *"--json files"* ]]; then cat "$PWD/pr-files.txt"; exit 0; fi
+  if [[ "$args" == *"--json files"* ]]; then
+    if [[ -f "$PWD/gh-files-failed" ]]; then echo "gh: HTTP 502 Bad Gateway" >&2; exit 1; fi
+    cat "$PWD/pr-files.txt"; exit 0
+  fi
   if [[ "$args" == *"reviews,author,reviewDecision,isDraft"* ]]; then cat "$PWD/reviews.json"; exit 0; fi
   if [[ "$args" == *"state,mergedAt,reviewDecision,headRefOid,headRefName,baseRefName"* ]]; then echo "OPEN%%%${HEAD}%feature/gate2%main"; exit 0; fi
   if [[ "$args" == *"isDraft"* ]]; then echo "false"; exit 0; fi
@@ -49,10 +54,11 @@ if [[ "$1" == "pr" && "$2" == "view" ]]; then
   exit 0
 fi
 if [[ "$1" == "api" && "$2" == *"/contents/"* ]]; then
+  if [[ -f "$PWD/gh-adr-404" ]]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
   p="$2"
   case "$p" in
-    *0023-x.md*) cat "$PWD/adr/0023-x.md"; exit 0;;
-    *0024-y.md*) cat "$PWD/adr/0024-y.md"; exit 0;;
+    *0023-x.md*) if [[ -f "$PWD/adr/0023-x.md" ]]; then cat "$PWD/adr/0023-x.md"; exit 0; fi; echo "gh: HTTP 502 Bad Gateway" >&2; exit 1;;
+    *0024-y.md*) if [[ -f "$PWD/adr/0024-y.md" ]]; then cat "$PWD/adr/0024-y.md"; exit 0; fi; echo "gh: HTTP 502 Bad Gateway" >&2; exit 1;;
   esac
   exit 1
 fi
@@ -125,7 +131,7 @@ test('保留原有标记路径：contract_impact=changed 的 adrs[] 仍生成接
   } finally { h.cleanup(dir); }
 });
 
-test('head 上无法读取 ADR 内容：跳过而非凭空生成接受行', () => {
+test('head 上读取 ADR 内容失败 → fail-closed 阻断，绝不静默当作无 ADR 变更', () => {
   const dir = h.makeSandbox('issue163-unreadable-');
   try {
     setup(dir, {
@@ -134,7 +140,31 @@ test('head 上无法读取 ADR 内容：跳过而非凭空生成接受行', () =
       adrContents: {}, // gh api contents 对未知路径返回非 0
     });
     const r = runPrepare(dir);
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr + r.stdout, /FAIL-CLOSED/);
+    assert.match(r.stderr + r.stdout, /0023-x\.md/);
+    assert.doesNotMatch(r.stdout, /未新增\/修改需要 Owner 接受的 ADR/, '读取失败不得伪装成「无 ADR 变更」');
+  } finally { h.cleanup(dir); }
+});
+
+test('PR files 列表读取失败 → fail-closed 阻断，不把读不到当成无 ADR 变更', () => {
+  const dir = h.makeSandbox('issue163-filesfail-');
+  try {
+    setup(dir, { body: 'no marker', files: [], filesReadFailed: true });
+    const r = runPrepare(dir);
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr + r.stdout, /FAIL-CLOSED/);
+    assert.doesNotMatch(r.stdout, /未新增\/修改需要 Owner 接受的 ADR/);
+  } finally { h.cleanup(dir); }
+});
+
+test('ADR 在 PR head 上不存在（删除/重命名移出）→ 明确警告且不产出接受行，命令成功', () => {
+  const dir = h.makeSandbox('issue163-deleted-');
+  try {
+    setup(dir, { body: 'no marker', files: ['docs/adr/0023-x.md'], adrNotFound: true });
+    const r = runPrepare(dir);
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.doesNotMatch(r.stdout, /adr-accepted:/);
+    assert.match(r.stderr + r.stdout, /不存在|删除|重命名/);
   } finally { h.cleanup(dir); }
 });
