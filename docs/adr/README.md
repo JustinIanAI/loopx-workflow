@@ -68,7 +68,7 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 | 0024 | [0024-resolve-runtime-registry-from-loopx.md](0024-resolve-runtime-registry-from-loopx.md) | 本地 registry 缺失时向 LoopX 解析运行时 registry | Proposed |
 | 0025 | [0025-gate1-decisions-checkpoint-not-a-precondition.md](0025-gate1-decisions-checkpoint-not-a-precondition.md) | Gate1 决策落款不再作为 `approve` 的前置 | Proposed |
 | 0026 | [0026-review-governance.md](0026-review-governance.md) | 审查治理：文档静态分流、上轮继承、单在途主题与三轮上限 | Proposed |
-| 0027 | [0027-canonical-project-registry-for-linked-worktrees.md](0027-canonical-project-registry-for-linked-worktrees.md) | linked worktree 绑定 canonical 项目 registry | Proposed |
+| 0027 | [0027-canonical-project-registry-for-linked-worktrees.md](0027-canonical-project-registry-for-linked-worktrees.md) | linked worktree 绑定 canonical 项目 registry | Accepted |
 | 0028 | [0028-async-review-execution.md](0028-async-review-execution.md) | 审查管线异步执行（后台作业、状态机、完成标记） | Accepted |
 | 0029 | [0029-proof-field-list-additive.md](0029-proof-field-list-additive.md) | Proof 字段清单为增量开放——新增证据字段不触发契约重签 | Accepted |
 | 0030 | [0030-feature-object-model-and-multi-pr-delivery.md](0030-feature-object-model-and-multi-pr-delivery.md) | Feature 对象模型与多 PR 交付生命周期 | Accepted |
