@@ -407,6 +407,35 @@ test('T19: 终验补偿中断后重跑 close 幂等续跑完成闭环', () => {
   }
 });
 
+test('T06-closeOpenTodos: completed / closed / 已 approve 的 user_gate 视为已闭环，open / pending 继续阻断', () => {
+  // 终验判据必须与 status-next.js 同口径：status=completed|closed 与已批准 user_gate 不再阻断
+  const closedTodos = [
+    { todo_id: 't-completed', status: 'completed', role: 'agent' },
+    { todo_id: 't-closed', status: 'closed', task_class: 'blocker' },
+    { todo_id: 't-gate', status: 'open', task_class: 'user_gate', decision_outcome: 'approve' },
+    { todo_id: 't-done', status: 'done', role: 'agent' },
+    { todo_id: 't-archived', status: 'open', role: 'agent', archive_state: 'archived' },
+    { todo_id: 't-superseded', status: 'open', role: 'agent', superseded_by: 't-new' },
+  ];
+  const closedVerdict = closeout.checkOpenTodos(closedTodos);
+  assert.strictEqual(closedVerdict.ok, true, `不应阻断: ${JSON.stringify(closedVerdict.open_todos)}`);
+  assert.deepStrictEqual(closedVerdict.open_todos, []);
+
+  const blockingTodos = [
+    { todo_id: 't-open', status: 'open', role: 'agent' },
+    { todo_id: 't-pending', status: 'pending', task_class: 'blocker' },
+    { todo_id: 't-gate-pending', status: 'open', task_class: 'user_gate' },
+    { todo_id: 't-gate-rejected', status: 'open', task_class: 'user_gate', decision_outcome: 'reject' },
+    { todo_id: 't-advance', status: 'open', task_class: 'advancement_task' },
+  ];
+  const blockingVerdict = closeout.checkOpenTodos(blockingTodos);
+  assert.strictEqual(blockingVerdict.ok, false, '未闭环必需工作项必须继续阻断');
+  assert.deepStrictEqual(
+    blockingVerdict.open_todos.map((t) => t.todo_id).sort(),
+    ['t-advance', 't-gate-pending', 't-gate-rejected', 't-open', 't-pending'],
+  );
+});
+
 test('9-State: ADR-0030 决策 12 九态只读推导与 ADR-0006 五态映射全覆盖', () => {
   const cases = [
     [{ terminal: 'unknown', goalBound: false }, 'Proposed', 'Proposed'],
