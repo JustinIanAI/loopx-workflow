@@ -331,7 +331,7 @@ test('extractSignature keeps long flags and brace choices apart', () => {
   assert.ok(signature.words.has('stop'));
   assert.ok(signature.words.has('resume'));
   assert.ok(!signature.words.has('--operation'), 'flags must not leak into the word set');
-  // P2：选择集必须绑定到同一行内它前面的 Flag，而不是整段帮助的全局词表。
+  // P2：选择集必须绑定到同一 usage 段落内它前面的 Flag，而不是整段帮助的全局词表。
   assert.deepStrictEqual([...signature.choices.get('--operation')].sort(), ['resume', 'stop']);
 });
 
@@ -363,6 +363,67 @@ test('P2 回归：帮助里出现选择词但 Flag 完全缺失时不得放行�
   const r = runModule(['require', '--scope', 'merge', '--loopx-bin', bin]);
   assert.strictEqual(r.status, 1);
   assert.match(r.stderr, /缺少 Flag --operation/);
+});
+
+test('Issue #84：折行 help 的 choices 归属同一 usage 段落（不再要求同一行）', () => {
+  // argparse 在 80 列终端把 `--operation` 与 `{stop,resume}` 折到两行；
+  // 旧实现按“同一行”归属，choices 为空 → merge 误阻断。
+  const folded = [
+    'usage: loopx goal-lifecycle [-h] --goal-id GOAL_ID --operation',
+    '                            {stop,resume} [--reason REASON] [--execute]'
+  ].join('\n');
+  const signature = probe.extractSignature(folded);
+  assert.ok(signature.flags.has('--operation'), '前置：折行后 --operation 仍在签名里');
+  assert.deepStrictEqual([...signature.choices.get('--operation') || []].sort(), ['resume', 'stop']);
+  assert.strictEqual(signature.choices.get('--reason'), undefined, 'choices 不得外溢到后置的 --reason');
+
+  const bin = makeFakeCli({ help: withHelp({ 'goal-lifecycle --help': folded }) });
+  const r = runModule(['require', '--scope', 'merge', '--loopx-bin', bin]);
+  assert.strictEqual(r.status, 0, `折行 choices 必须让 merge 放行：${r.stderr}`);
+  assert.strictEqual(r.stderr, '');
+});
+
+test('Issue #84：跨空行不归属，不得退化为全文词表匹配（false pass 防线）', () => {
+  const help = [
+    'usage: loopx goal-lifecycle [-h] --goal-id GOAL_ID --operation OPERATION',
+    '',
+    'positional arguments:',
+    '  {stop,resume}   Accepted operation tags, documented in another paragraph.'
+  ].join('\n');
+  const signature = probe.extractSignature(help);
+  assert.ok(signature.words.has('stop'), '前置：选择词仍进入 words，供无主选择集使用');
+  assert.strictEqual(signature.choices.get('--operation'), undefined, '空行之后的 choices 不得回溯归属');
+
+  const bin = makeFakeCli({ help: withHelp({ 'goal-lifecycle --help': help }) });
+  const r = runModule(['require', '--scope', 'merge', '--loopx-bin', bin]);
+  assert.strictEqual(r.status, 1, '跨空行的 choices 必须让 merge 继续阻断');
+  assert.match(r.stderr, /--operation 缺少取值 stop/);
+  assert.match(r.stderr, /--operation 缺少取值 resume/);
+});
+
+test('Issue #84：同段落多个 Flag 仍按就近归属（折行后各归其主）', () => {
+  // `--operation` 与 `--reason` 同段落，`{stop,resume}` 折行在 `--reason` 之后：
+  // 归属最近的 `--reason`，`--operation` 不得借用。
+  const help = [
+    'usage: loopx goal-lifecycle [-h] --goal-id GOAL_ID',
+    '                            --operation OPERATION',
+    '                            --reason',
+    '                            {stop,resume} [--execute]'
+  ].join('\n');
+  const signature = probe.extractSignature(help);
+  assert.deepStrictEqual([...signature.choices.get('--reason') || []].sort(), ['resume', 'stop']);
+  assert.strictEqual(signature.choices.get('--operation'), undefined, '就近归属不得把 choices 推给更早的 --operation');
+});
+
+test('Issue #84：异常输入不抛错且不产生越界归属', () => {
+  for (const text of ['', null, undefined, '   ', '\n\n\n', '{stop,resume}', 'usage: x {a,b', 'usage: x {}']) {
+    const signature = probe.extractSignature(text);
+    assert.ok(signature.choices instanceof Map, `输入 ${JSON.stringify(text)} 必须返回签名结构`);
+  }
+  // 仅空白行分段：段落起点在 choices 之前且段内没有 Flag → 无主，不得回溯到更早段落。
+  const orphan = probe.extractSignature('usage: x --operation OPERATION\n   \n{stop,resume}');
+  assert.strictEqual(orphan.choices.get('--operation'), undefined);
+  assert.strictEqual(orphan.choices.size, 0);
 });
 
 test('real CLI canary: loopx 2.3.x satisfies every BLOCK capability', { skip: (() => {
