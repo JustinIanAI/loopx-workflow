@@ -71,10 +71,11 @@ flowchart LR
 - 新增 L0 命令 `loopx-flow close <feature>`：执行 8 项终验（含 `loopx goal-acceptance verify --execute`、汇总 `05-evidence.md`、`Contract v1 → v2` 按 AC 影响面保鲜校验）+ ADR-0002 幂等前向补偿（`stop / retire / sync-global / archive`）；
 - `cmd_status_next`：升级为 9 态跨来源只读推导谓词 + ADR-0006 五态映射。
 
-### M5：指令面与文档正式化、存量兼容与全量 Canary 收口
+### M5：指令面与文档正式化、存量兼容与全量验收收口
 
 - 更新 `AGENTS.md`、`skills/**`、`docs/prd/loopx-workflow.md` 与 `docs/design/loopx-workflow-design.md`（去除目标态标注，走完整代码审查与质量收据）；
-- 新增 `tests/unit/adr-0030-canary-matrix.test.js` 在隔离 Registry 下全量回归 T01–T20 与存量老胶囊兼容性，确保主仓 0 残留。
+- 验证矩阵 T01–T20 与存量老胶囊兼容性不再由 pre-`#189` 的旧 Bash canary 矩阵夹具承载：该夹具已随 Node L0 架构（`bin/loopx-flow` → `lib/workflows/**`）落地而退役，仓库中不再存在 `tests/unit/adr-0030-canary-matrix.test.js`；
+- 当前 M5 验收改由 `tests/unit/adr-0030-m4-close-merge-status.test.js`（终验 8 项、单 PR 合入解耦与 9 态状态投影核心矩阵）与 `verification-harness` 实测（`./bin/loopx-flow check --goal-id verification-harness-goal` + `node scripts/prove-freshness.js --verify-live`）共同覆盖，确保主仓 0 残留。
 
 ---
 
