@@ -2,15 +2,18 @@
 /**
  * ADR-0021：Gate2 `gate2_rebind=patch_id` 安全边界回归。
  *
- * 覆盖 8 条先红后绿场景：
+ * 覆盖先红后绿场景：
  *  1. 关闭态回退（默认未配置）拒绝复用旧 head 授权；
  *  2. 非法 `gate2_rebind` 值 fail-closed；
- *  3. base 前进 + merge 同步 + 同 patch-id + 零新非合并提交 → 放行复用；
+ *  3. base 前进 + merge 同步 + 同内容指纹 + 零新非合并提交 → 放行复用；
  *  4. rebase 改写提交图 → 拒复用；
  *  5. force-push / amend 改写提交 → 拒复用；
- *  6. merge commit 顺手改代码致 patch-id 变化 → 拒复用；
+ *  6. merge commit 顺手改代码致内容指纹变化 → 拒复用；
+ *  6b. P1：evil merge 只改模板字符串缩进（空白语义变化）→ 拒复用；
+ *  6c. P2：合并无关侧支（第二父非目标 base 祖先）→ 拒复用；
  *  7. signedHead..HEAD 含新增非合并提交 → 拒复用；
- *  8. contract_sha 变化 → 拒复用。
+ *  8. contract_sha / 模式漂移 → 拒复用；
+ *  9/10. exact-head 与 rebind 候选共用同一 Gate2 字段谓词（含授权纪元）。
  */
 const { test, describe } = require('node:test');
 const assert = require('node:assert');
@@ -45,6 +48,8 @@ function initRepo() {
   git(dir, ['config', 'commit.gpgsign', 'false']);
   commitFile(dir, 'base.txt', 'base\n', 'base');
   git(dir, ['checkout', '-q', '-b', 'feature']);
+  // 模板字符串缩进在运行时是语义的一部分：P1 的空白绕过回归依赖这一点。
+  commitFile(dir, 'x.js', 'const s = `\n  hello\n`;\n', 'feature template');
   const signedHead = commitFile(dir, 'feature.txt', 'feature v1\n', 'feature v1');
   return { dir, signedHead };
 }
@@ -69,6 +74,34 @@ function advanceAndMergeWithCodeChange(dir) {
   fs.writeFileSync(path.join(dir, 'feature.txt'), 'merged v1 + main\n');
   git(dir, ['add', '-A']);
   git(dir, ['commit', '-qm', 'merge main (resolve with code change)']);
+  return git(dir, ['rev-parse', 'HEAD']);
+}
+
+/** main 前进无关提交后纯 merge；随后只改模板字符串缩进（evil merge，空白语义变化）。 */
+function advanceAndMergeWhitespaceChange(dir) {
+  git(dir, ['checkout', '-q', 'main']);
+  commitFile(dir, 'main-only.txt', 'main advance\n', 'main advance');
+  git(dir, ['checkout', '-q', 'feature']);
+  const merged = spawnSync('git', ['merge', '--no-ff', '-m', 'merge main', 'main'], { cwd: dir, encoding: 'utf8' });
+  assert.strictEqual(merged.status, 0, merged.stdout + merged.stderr);
+  // 运行时字符串从 "\n  hello\n" 变成 "\n      hello\n"：只改空白，稳定 patch-id 看不出差异。
+  // 只提交 x.js：避免把测试写入的未跟踪配置一并卷进 merge commit 掩盖真实差异。
+  fs.writeFileSync(path.join(dir, 'x.js'), 'const s = `\n      hello\n`;\n');
+  git(dir, ['add', 'x.js']);
+  git(dir, ['commit', '--amend', '-qm', 'merge main (evil whitespace)']);
+  return git(dir, ['rev-parse', 'HEAD']);
+}
+
+/** 把无关侧支 rogue 合进 feature，并在 merge 结果中删除 rogue 文件（第一父链仍为空、内容看似不变）。 */
+function mergeUnrelatedSideBranch(dir) {
+  const base = git(dir, ['rev-parse', 'main']);
+  git(dir, ['checkout', '-q', '-b', 'rogue', base]);
+  commitFile(dir, 'rogue.txt', 'rogue\n', 'rogue commit');
+  git(dir, ['checkout', '-q', 'feature']);
+  const merged = spawnSync('git', ['merge', '--no-ff', '-m', 'merge rogue', 'rogue'], { cwd: dir, encoding: 'utf8' });
+  assert.strictEqual(merged.status, 0, merged.stdout + merged.stderr);
+  git(dir, ['rm', '-q', 'rogue.txt']);
+  git(dir, ['commit', '--amend', '-q', '--no-edit']);
   return git(dir, ['rev-parse', 'HEAD']);
 }
 
@@ -165,6 +198,7 @@ describe('ADR-0021 gate2_rebind 放行路径', () => {
       const v = auth.verifyGate2Rebind(ctx, head, signedHead, 'main');
       assert.strictEqual(v.ok, true, JSON.stringify(v));
       assert.ok(v.patchId);
+      assert.match(String(v.fingerprint || ''), /^[0-9a-f]{64}$/, '必须返回逐字节内容指纹');
       const r = auth.resolveGate2Authorization(ctx, 1, head, SHA_OLD, 'main');
       assert.strictEqual(r.ok, true);
       assert.strictEqual(r.source, 'rebind');
@@ -217,15 +251,47 @@ describe('ADR-0021 gate2_rebind 拒绝路径', () => {
     });
   });
 
-  test('⑥ merge commit 顺手改代码致 patch-id 变化 → 拒复用', () => {
+  test('⑥ merge commit 顺手改代码致内容指纹变化 → 拒复用', () => {
     withRepo((dir, signedHead) => {
       writeConfig(dir, { gate2_rebind: 'patch_id' });
       const head = advanceAndMergeWithCodeChange(dir);
       const ctx = makeCtx(dir, [releaseComment(signedHead)]);
       const v = auth.verifyGate2Rebind(ctx, head, signedHead, 'main');
       assert.strictEqual(v.ok, false, JSON.stringify(v));
-      assert.strictEqual(v.code, 'patch_id_mismatch');
+      assert.strictEqual(v.code, 'content_mismatch');
       assert.strictEqual(auth.resolveGate2Authorization(ctx, 1, head, SHA_OLD, 'main').ok, false);
+    });
+  });
+
+  test('⑥b P1 evil merge 只改模板字符串缩进 → 逐字节内容指纹拒绝复用', () => {
+    withRepo((dir, signedHead) => {
+      writeConfig(dir, { gate2_rebind: 'patch_id' });
+      const head = advanceAndMergeWhitespaceChange(dir);
+      const signed = git(dir, ['show', `${signedHead}:x.js`]);
+      const merged = git(dir, ['show', `${head}:x.js`]);
+      assert.notStrictEqual(signed, merged, '两侧运行时字符串必须不同（空白语义变化）');
+      const ctx = makeCtx(dir, [releaseComment(signedHead)]);
+      const v = auth.verifyGate2Rebind(ctx, head, signedHead, 'main');
+      assert.strictEqual(v.ok, false, '仅改缩进也必须 fail-closed');
+      assert.strictEqual(v.code, 'content_mismatch');
+      const r = auth.resolveGate2Authorization(ctx, 1, head, SHA_OLD, 'main');
+      assert.strictEqual(r.ok, false);
+      assert.strictEqual(r.source, 'none');
+    });
+  });
+
+  test('⑥c P2 合入无关侧支（第二父非目标 base 祖先）→ 拒绝复用', () => {
+    withRepo((dir, signedHead) => {
+      // 先构图再写配置：避免未跟踪的配置被侧支 commitFile 的 `git add -A` 卷进 rogue 提交。
+      const head = mergeUnrelatedSideBranch(dir);
+      writeConfig(dir, { gate2_rebind: 'patch_id' });
+      const ctx = makeCtx(dir, [releaseComment(signedHead)]);
+      const v = auth.verifyGate2Rebind(ctx, head, signedHead, 'main');
+      assert.strictEqual(v.ok, false, '第三方分支不得冒充 base 前进');
+      assert.strictEqual(v.code, 'foreign_parent');
+      const r = auth.resolveGate2Authorization(ctx, 1, head, SHA_OLD, 'main');
+      assert.strictEqual(r.ok, false);
+      assert.strictEqual(r.source, 'none');
     });
   });
 
@@ -273,6 +339,41 @@ describe('ADR-0021 gate2_rebind 拒绝路径', () => {
       const r = auth.resolveGate2Authorization(ctx, 1, head, SHA_OLD, 'main');
       assert.strictEqual(r.ok, false);
       assert.notStrictEqual(r.source, 'rebind');
+    });
+  });
+});
+
+describe('ADR-0021 P2：exact-head 与 rebind 候选共用同一 Gate2 谓词', () => {
+  test('⑨ 任一授权字段漂移时，exact-head 与 rebind 候选必须同时拒绝', () => {
+    withRepo((dir) => {
+      writeConfig(dir, { gate2_rebind: 'patch_id' });
+      const head = git(dir, ['rev-parse', 'HEAD']);
+      const base = releaseComment(head).body;
+      const mutations = [
+        ['principal', (b) => b.replace('principal=owner', 'principal=someone')],
+        ['risk', (b) => b.replace('risk_acceptance=owner@2026-11-12T00:00:00Z', 'risk_acceptance=someone@2026-11-12T00:00:00Z')],
+        ['contract_sha', (b) => b.replace(`contract_sha=${SHA_OLD}`, `contract_sha=${SHA_NEW}`)],
+        ['mode', (b) => b.replace('mode=single_owner', 'mode=independent')],
+        ['marker/head', (b) => b.replace(`head=${head}`, `head=${'e'.repeat(40)}`)],
+        ['duplicate-field', (b) => `${b};gate=2`],
+      ];
+      for (const [name, mutate] of mutations) {
+        const ctx = makeCtx(dir, [{ ...releaseComment(head), body: mutate(base) }]);
+        assert.strictEqual(auth.releaseAuthorizationOk(ctx, 1, head, SHA_OLD), false, `exact-head 不得接受 ${name} 漂移`);
+        assert.deepStrictEqual(auth.releaseAuthorizationCandidates(ctx, 1, 'owner', SHA_OLD), [], `rebind 候选不得接受 ${name} 漂移`);
+      }
+    });
+  });
+
+  test('⑩ 授权纪元存在时，无 epoch 的评论在 exact-head 与 rebind 候选同时失效', () => {
+    withRepo((dir) => {
+      writeConfig(dir, { gate2_rebind: 'patch_id', authorization_mode_epoch: '2026-12-12T00:00:00Z#cafe' });
+      const head = git(dir, ['rev-parse', 'HEAD']);
+      const ctx = makeCtx(dir, [releaseComment(head)]);
+      assert.strictEqual(auth.releaseAuthorizationOk(ctx, 1, head, SHA_OLD), false);
+      assert.deepStrictEqual(auth.releaseAuthorizationCandidates(ctx, 1, 'owner', SHA_OLD), []);
+      assert.strictEqual(auth.gate2AuthorizationNeed({ mode: 'single_owner', contractSha: SHA_OLD, risk: 'x', epoch: 'E' }, head).authorization_mode_epoch, 'E');
+      assert.strictEqual(auth.gate2AuthorizationNeed({ mode: 'independent', contractSha: SHA_OLD, risk: 'x', epoch: '' }, head), null);
     });
   });
 });

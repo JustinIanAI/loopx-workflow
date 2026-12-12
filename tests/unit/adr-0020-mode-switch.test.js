@@ -17,7 +17,7 @@ const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 
 const h = require('./helpers/m0-sandbox');
-const { setup, releaseComment, FEATURE } = require('./helpers/adr-0012-gate2-helper');
+const { setup, releaseComment, FEATURE, HEAD, setImpact } = require('./helpers/adr-0012-gate2-helper');
 const { FlowContext } = require('../../lib/workflows/runtime');
 const auth = require('../../lib/workflows/auth-gate');
 
@@ -102,6 +102,79 @@ describe('ADR-0020 config set authorization-mode：参数与确认 fail-closed',
       assert.strictEqual(after.authorization_mode, 'single_owner');
       assert.strictEqual(after.authorization_mode_epoch, undefined, '拒绝路径不得写纪元或改配置');
     } finally { h.cleanup(dir); }
+  });
+});
+
+describe('ADR-0020 config set authorization-mode：生产 stdin 确认可达', () => {
+  test('⑥ 管道 stdin 输入模式名可真正完成切换；不匹配输入仍 fail-closed', () => {
+    const dir = h.makeSandbox('adr20-stdin-');
+    try {
+      h.writeConfig(dir, 'single_owner', RISK);
+      const script = path.join(dir, 'bin/loopx-flow');
+      const env = {
+        ...process.env,
+        PATH: path.join(dir, '.mockbin') + ':' + (process.env.PATH || ''),
+        HOME: path.join(dir, '.home'),
+        LOOPX_REGISTRY: path.join(dir, '.loopx/registry.json'),
+      };
+      const ok = spawnSync(process.execPath, [script, 'config', 'set', 'authorization-mode', 'independent'], {
+        cwd: dir, env, input: 'independent\n', encoding: 'utf8', timeout: 60000,
+      });
+      assert.strictEqual(ok.status, 0, ok.stdout + ok.stderr);
+      assert.strictEqual(readConfig(dir).authorization_mode, 'independent');
+      assert.ok(readConfig(dir).authorization_mode_epoch);
+
+      const wrong = spawnSync(process.execPath, [script, 'config', 'set', 'authorization-mode', 'single_owner'], {
+        cwd: dir, env, input: 'nope\n', encoding: 'utf8', timeout: 60000,
+      });
+      assert.notStrictEqual(wrong.status, 0, '不匹配的 stdin 必须 fail-closed');
+      assert.strictEqual(readConfig(dir).authorization_mode, 'independent', '拒绝路径不得写配置');
+    } finally { h.cleanup(dir); }
+  });
+});
+
+describe('ADR-0020：adr-accepted 评论绑定授权纪元', () => {
+  test('⑦ 有 epoch 时旧 adr-accepted 评论失效；无 epoch 的存量项目保持兼容', () => {
+    const ctxOpts = { mode: 'single_owner', headRef: 'fix/issue-19' };
+    const marker = {
+      level: 'R2', issue: 19, contract_impact: 'changed',
+      adrs: ['docs/adr/0023-x.md'], regression: ['tests/unit/issues/issue-19.test.js'], rollback: 'revert',
+    };
+    const files = ['tests/unit/issues/issue-19.test.js', 'docs/adr/0023-x.md'];
+
+    const withEpoch = setup(ctxOpts);
+    try {
+      addConfig(withEpoch.dir, { authorization_mode_epoch: '2026-12-12T00:00:00Z#beef' });
+      setImpact(withEpoch.dir, marker, files);
+      fs.writeFileSync(path.join(withEpoch.dir, 'adr-content.md'), '# ADR-0023\n\n- **状态**：Accepted\n');
+      const adrComment = (extra) => JSON.stringify([{
+        body: `adr-accepted: docs/adr/0023-x.md\nhead=${HEAD}\n${extra}`,
+        user: { login: 'owner' },
+      }]);
+      fs.writeFileSync(path.join(withEpoch.dir, 'comments.json'), adrComment(''));
+
+      const stale = h.run(withEpoch.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+      assert.strictEqual(stale.status, 1, stale.stdout + stale.stderr);
+      assert.match(stale.stderr + stale.stdout, /authorization_mode_epoch/, '无纪元的 adr-accepted 必须被拒');
+
+      fs.writeFileSync(path.join(withEpoch.dir, 'comments.json'), adrComment('authorization_mode_epoch=2026-12-12T00:00:00Z#beef\n'));
+      const fresh = h.run(withEpoch.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+      assert.doesNotMatch(fresh.stderr, /adr-accepted|authorization_mode_epoch/, '绑定纪元后 ADR 门应放行');
+      assert.match(fresh.stderr, /未登记/, '继续在 Goal 登记门 fail-closed，证明 ADR 门已通过');
+    } finally { h.cleanup(withEpoch.dir); }
+
+    const legacy = setup(ctxOpts);
+    try {
+      setImpact(legacy.dir, marker, files);
+      fs.writeFileSync(path.join(legacy.dir, 'adr-content.md'), '# ADR-0023\n\n- **状态**：Accepted\n');
+      fs.writeFileSync(path.join(legacy.dir, 'comments.json'), JSON.stringify([{
+        body: `adr-accepted: docs/adr/0023-x.md\nhead=${HEAD}\n`,
+        user: { login: 'owner' },
+      }]));
+      const r = h.run(legacy.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+      assert.doesNotMatch(r.stderr, /adr-accepted|authorization_mode_epoch/, '无 epoch 的存量项目必须 100% 兼容');
+      assert.match(r.stderr, /未登记/);
+    } finally { h.cleanup(legacy.dir); }
   });
 });
 

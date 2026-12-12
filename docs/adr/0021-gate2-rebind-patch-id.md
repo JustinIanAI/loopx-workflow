@@ -52,39 +52,51 @@ gate=2;mode=single_owner;head=<signedHead>;contract_sha=<sha>;principal=<accepte
 
 ### D3：双条件安全边界
 
-**条件 ①：提交图未改写，且没有新增非合并提交。**
+**条件 ①：提交图未改写，没有新增非合并提交，且非第一父节点都来自目标 base。**
 
 ```bash
 git merge-base --is-ancestor <signedHead> <head>          # 必须成功
 git rev-list --first-parent --no-merges <signedHead>..<head>  # 必须为空
+git rev-list --first-parent --merges <signedHead>..<head>     # 每个 merge commit：
+git rev-list --parents -n 1 <merge>                           #   枚举 p2..pn
+git merge-base --is-ancestor <p2..pn> <baseRef>               #   每个父节点都必须成功
 ```
 
 - `signedHead` 必须是当前 `HEAD` 的祖先。rebase、amend、force-push 都会重写提交图，使旧 commit 不再是祖先——这一类操作**一律拒绝**，即使补丁内容相同。
 - 第一父链上不得出现任何非合并提交。允许的只有「把目标分支进展合进来」的 merge commit；在同步过程中追加的普通提交（包括「顺手修复」）必须重新签批。
+- **非第一父节点（second parent chain）必须是目标 base 的祖先。** 只检查第一父链会允许 `merge rogue` 把任意第三方分支并入 PR 祖先历史，再在合并结果里删除其文件来伪装成「只是同步了 base」；因此每个 merge commit 的 `p2..pn` 都要逐一验证属于 `baseRef`。目标 base 无法解析或任一父节点不是其祖先时立即 fail-closed（`foreign_parent`）。
 
-**条件 ②：补丁逐字节等价。**
+**条件 ②：内容逐字节等价（不是空白归一化后的补丁等价）。**
 
 对 `rev ∈ {head, signedHead}` 分别计算：
 
 ```bash
 base=$(git merge-base <rev> <baseRef>)
-git diff --binary --no-color "$base" "$rev" | git patch-id --stable
+# 主判据：post-image 精确 blob OID（文件模式 + 状态 + 新 blob）
+git diff --raw --no-abbrev --no-renames "$base" "$rev"
+# 第二道：不剥空白的 verbatim patch-id
+git diff --binary --no-color "$base" "$rev" | git patch-id --verbatim
 ```
 
-两次得到的 stable patch-id 必须逐字节一致。`--binary` 让二进制内容进入 patch 文本，避免不同二进制改动折叠成同一 patch-id。`baseRef` 依次尝试 PR 的 `baseRefName` 与 `origin/<baseRefName>`；解析不到基线即 fail-closed。
+两组结果都必须逐字节一致。
 
-这一条排除「merge 冲突解决时顺手改代码」：此时第一父链上只有 merge commit（条件 ① 通过），但相对新基线的 diff 与授权时不同，patch-id 必然变化。
+- **为什么不使用 `git patch-id --stable`**：`--stable` 按设计归一化空白。只修改模板字符串、YAML 块标量或其它空白敏感文本的缩进，运行时字符串已经改变，但 stable patch-id 不变——这曾使 `gate2_rebind` 可以被仅改空白的 evil merge 绕过（Round 1 P1）。改为比较 post-image 的精确 blob OID（内容 SHA）后，任何空白/缩进/字面量/二进制改动都会改变指纹。
+- `--no-renames` 让重命名稳定地展开为「删除 + 新增」，两侧口径一致；文件模式变化也会进入指纹。
+- 只比较 post-image 而不比较 old blob：base 前进本身会改变文件的历史版本，但仍要求最终内容与授权 head 完全一致。
+- 空 diff、未知 raw 格式、merge-base 无法解析一律 fail-closed；`baseRef` 依次尝试 PR 的 `baseRefName` 与 `origin/<baseRefName>`。
+- 这一条排除「merge 冲突解决时顺手改代码」以及「只改空白」：第一父链上只有 merge commit（条件 ① 通过），但 post-image 指纹必然变化。
 
 ### D4：安全不变量（全部 fail-closed）
 
 出现以下任一情况，必须拒绝复用并要求 Owner 重新签批 Gate2：
 
-- 任何代码/配置/契约内容改动（patch-id 变化）；
+- 任何代码/配置/契约内容改动，包括只改空白/缩进/字面量（post-image blob OID 或 verbatim patch-id 变化）；
 - `signedHead..HEAD` 第一父链存在新增非合并提交；
+- `signedHead..HEAD` 第一父链 merge commit 的非第一父节点不是目标 base 的祖先（第三方分支冒充 base 前进）；
 - rebase / amend / force-push 导致 `signedHead` 不再是祖先；
 - `contract_sha` 漂移；
 - 授权模式或授权纪元漂移；
-- 无法计算 merge-base / diff / patch-id（空 diff、对象缺失、基线无法解析）；
+- 无法计算 merge-base / raw diff / verbatim patch-id（空 diff、对象缺失、基线无法解析）；
 - `gate2_rebind` 为非法值。
 
 ### D5：与其他硬门禁正交
@@ -100,13 +112,14 @@ rebind **只复用 Gate2 的人类授权**，不豁免任何其他门禁：
 
 ### D6：可观测性
 
-- rebind 成功：`[i] Gate2 rebind: 复用 <signedHead12> 的授权（patch-id <prefix>，零新非合并提交）`，之后仍打印原有 Mode B 通过行。
-- rebind 失败：错误信息包含拒绝码（`not_ancestor` / `non_merge_commits` / `patch_id_mismatch` / `patch_id_unavailable` / `base_unresolved` / `no_candidate`），便于人工判断是重新签批还是修复分支。
+- rebind 成功：`[i] Gate2 rebind: 复用 <signedHead12> 的授权（内容指纹 <prefix>，零新非合并提交）`，之后仍打印原有 Mode B 通过行。
+- rebind 失败：错误信息包含拒绝码（`not_ancestor` / `non_merge_commits` / `foreign_parent` / `content_mismatch` / `content_unavailable` / `patch_id_mismatch` / `patch_id_unavailable` / `base_unresolved` / `no_candidate`），便于人工判断是重新签批还是修复分支。
 
 ## 否决
 
 1. **只比 patch-id、不比提交图**：rebase 后 patch-id 可能完全相同，等于允许重写历史。否决。
-2. **用文件树 hash 或 tree OID 比较**：会把「base 前进导致的文件集变化」误判为代码改动，无法区分同步与偷改。否决。
+2. **用整棵文件树 hash 或 tree OID 比较**：会把「base 前进导致的文件集变化」误判为代码改动，无法区分同步与偷改。本 ADR 只比较 PR 自身 diff 的 post-image 指纹，不比较整树。否决整树方案。
+3. **`git patch-id --stable` 作为唯一内容判据**：它会归一化空白，evil merge 只改模板字符串缩进即可绕过。改用 post-image blob OID + `--verbatim`。否决 `--stable`。
 3. **允许 rebase 后复用**：与「签名描述的是哪次交付」直接冲突；force-push 后旧签名可能覆盖未经审阅的新提交。否决。
 4. **自动重签 / 静默延长授权**：授权必须来自人类，编排器不得代签。否决。
 5. **`gate2_rebind: true` 或按时间窗口复用**：无法机械证明补丁等价。否决。
@@ -114,6 +127,7 @@ rebind **只复用 Gate2 的人类授权**，不豁免任何其他门禁：
 
 ## 修订
 
+- **2026-12-13（Round 1 复审）**：内容比较从 `git patch-id --stable`（会归一化空白）改为 post-image 精确 blob OID 指纹 + `git patch-id --verbatim`；新增 merge commit 非第一父节点的目标 base 祖先校验；exact-head 与 rebind 候选共用单一 Gate2 字段谓词。
 - **PRD**：新增 `REQ-GATE2-REBIND-1`；修订 `REQ-CHECKPOINT-2` 的 Mode B 描述，声明可选 rebind 及其安全边界。
 - **设计**：修订 §3 `merge` 行与 §3.1 `merge` 契约行的失败/恢复策略；新增 `gate2_rebind` 配置说明；`usage()` 不新增命令，仅由 PRD/设计描述配置键。
 - **退役**：无旧说明作废；旧 PR #110 的 rebind 实现不迁移。

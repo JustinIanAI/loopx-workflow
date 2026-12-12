@@ -33,8 +33,10 @@ loopx-flow config set authorization-mode <single_owner|independent> [--confirm <
 授权模式切换会立即作废所有既有未合入授权，必须由操作者显式确认：
 
 - **TTY**：交互提示要求逐字输入目标模式名（不接受 `y`/`yes`）；
-- **非 TTY**：必须传 `--confirm <mode>`，且值必须与目标模式逐字一致；或通过 stdin 提供首行等于目标模式的确认；
+- **非 TTY**：必须传 `--confirm <mode>`，且值必须与目标模式逐字一致；或通过管道 stdin（`printf '<mode>\n' | loopx-flow config set ...`）提供首行等于目标模式的确认；
 - 三者都没有 → fail-closed，配置零写入。
+
+stdin 通道在生产 CLI 中直接读取进程标准输入（带超时、`/dev/null` 等字符设备直接视为无输入），不依赖测试注入，因此 `printf '<mode>\n' | loopx-flow ...` 真实可达；单测仍可用 `ctx.stdin` 注入。
 
 `--confirm` 是显式、可审计的断言，不是静默绕过：它要求调用者把目标模式写全，避免「一个 `--yes` 顺带切换治理模型」。不提供 `--yes` 别名。
 
@@ -59,6 +61,7 @@ loopx-flow config set authorization-mode <single_owner|independent> [--confirm <
 
 - Gate1：`approve contract` 在 `user_gate` 的 evidence 串中追加 `authorization_mode_epoch=<epoch>`；`gate verify contract` 在配置存在纪元时要求 evidence 绑定同一纪元，缺失或不一致即非 0。
 - Gate2：`release-approve` 生成的 `release-authorization` 评论追加 `authorization_mode_epoch=<epoch>`；`merge` 的精确 head 校验与 ADR-0021 rebind 候选过滤都要求评论绑定当前纪元。
+- ADR 接受：配置存在纪元时，变更 ADR 所需的 `adr-accepted:` 评论也必须包含 `authorization_mode_epoch=<epoch>`；`release-approve --prepare`（Mode A/B）生成的模板同步打印该字段。无纪元的存量项目不新增要求。
 - 配置**没有**纪元时，上述校验不新增任何要求，与 v1.0.0 逐字节一致（兼容既有仓库）。
 - 纪元只前进、不删除、不回滚：即使之后再切回原模式，切换前签署的 Gate1/Gate2 授权仍保持失效。
 
