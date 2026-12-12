@@ -117,7 +117,7 @@ test('3. ADR-002: Double-anchored Contract Gate: fails closed on tampered contra
 
 test('4. ADR-005: package.json and environment version alignment', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '2.0.0', 'package.json version must be aligned to 2.0.0');
+  assert.strictEqual(pkg.version, '1.0.0', 'package.json version must be aligned to 1.0.0');
   assert.ok(pkg.engines && pkg.engines.node, 'package.json must declare engines.node');
   assert.match(pkg.engines.node, />=22\.22\.3/, 'Node engine must require >=22.22.3');
 });
