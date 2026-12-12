@@ -1,6 +1,6 @@
 # ADR-0027：linked worktree 绑定 canonical 项目 registry
 
-- **状态**：Accepted（解析机制、`doctor` 影子检测与 linked worktree 绑定回归单测均已落地；本状态随 v1.0.0 发版 PR 提请 Owner 在 Gate2 以 `adr-accepted:` 正式签批）
+- **状态**：Accepted（解析机制、`doctor` 影子检测与 linked worktree 绑定回归单测均已落地；本状态随 v1.0.0 发版 PR 提请 Owner 在 Gate2 以 `adr-accepted:` 正式签批。范围对应 Issue #148 AC-1/AC-2；AC-3「ADR 已合入但状态仍非 Accepted」的漂移告警检查尚未实现，留待 V1.1+ 在 Issue #148 继续跟进，本 PR 以 `Refs #148` 引用而不关闭该 Issue）
 - **日期**：2026-11-30
 - **关联**：[ADR-0007](0007-environment-governance.md)（D1 worktree 隔离）、[ADR-0024](0024-resolve-runtime-registry-from-loopx.md)（本地缺失时向 LoopX 解析运行时 registry）、`REQ-CONTRACT-LOCK-1`
 

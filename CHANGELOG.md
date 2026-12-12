@@ -8,9 +8,9 @@ V1.0.0 是 LoopX 应用编排层的首个正式版本：纯 Node L0 编排引擎
 
 ### 架构
 
-- 纯 Node L0 编排引擎落地，Shell 工作流全面退役；`bin/loopx-flow` 统一走 `lib/workflows/*`，`lib/cli.js`、`lib/paths.sh` 不再回归（#189）。
+- 纯 Node L0 编排引擎落地，Shell 工作流全面退役；`bin/loopx-flow` 统一走 `lib/workflows/*`，`lib/cli.js` 退役，`lib/paths.sh`（293 行）仅保留给残余 shell 门禁（`scripts/preflight-check.sh`、`scripts/run-ocr-audit.sh`、`scripts/workflow-init.sh` 仍 `source` 它），不再新增 shell 工作流（#189）。
 - `ADR-0034` 架构落地：退役 Git 入库的 `cli-surface-proof.{json,md}`，改由 CI `Proof Freshness` 现场验证；新增纯函数 `lib/domain/acceptable-tree.js` 的 `AcceptableTree` L0/L1 门禁与同 HEAD 门禁收据缓存；`check` 并行执行 typecheck/lint/build 并短路 test；`doctor` 热路径通过指纹缓存降到 1.5s 以内（#194）。
-- 薄宿主 Review 适配器 `--prepare / --submit` 与双模式 L2 落地；`authentic-review.js` 由约 3600 行拆到 542 行，状态/锁/抢救/prompt/body/cache/模型子进程/packet 下沉 `lib/review/*`，`module.exports` 保持 100% 向后兼容；补齐 submit 读回、远端 HEAD fail-closed、normalizer 与 LoopX 2.4.2 对齐等 4 项可靠性加固（#196）。
+- 薄宿主 Review 适配器 `--prepare / --submit` 与双模式 L2 落地；`authentic-review.js` 由 `6558a08` 的 2984 行降到 `ceb9913`（#196 合入提交）的 553 行，状态/锁/抢救/prompt/body/cache/模型子进程/packet 下沉 `lib/review/*`，`module.exports` 保持 100% 向后兼容；补齐 submit 读回、远端 HEAD fail-closed、normalizer 与 LoopX 2.4.2 对齐等 4 项可靠性加固（#196）。
 
 ### 性能
 
@@ -27,5 +27,7 @@ V1.0.0 是 LoopX 应用编排层的首个正式版本：纯 Node L0 编排引擎
 
 ### 治理
 
-- `ADR-0027`（linked worktree 绑定 canonical 项目 registry）状态置为 `Accepted`，随本版本发版 PR 提请 Owner 在 Gate2 以 `adr-accepted:` 正式签批（Closes #148）。
+- `ADR-0027`（linked worktree 绑定 canonical 项目 registry）状态置为 `Accepted`，随本版本发版 PR 提请 Owner 在 Gate2 以 `adr-accepted:` 正式签批（Refs #148：覆盖 AC-1/AC-2；AC-3「ADR 已合入但状态仍非 Accepted」的漂移告警检查尚未实现，留待 V1.1+ 在 Issue #148 继续跟进，本 PR 不关闭该 Issue）。
 - 项目版本号由 `2.0.0` 统一为 `1.0.0`（`package.json` 与 `package-lock.json` 同步，依赖解析不变）。
+- 本次发版准备由 PR #200 承载：版本统一、ADR-0027 状态翻转与 `CHANGELOG.md` / `docs/releases/v1.0.0.md` 的实证取证；该 PR 自身在 Round 1 审查后完成行数口径与 Issue 关闭范围校准。
+- 历史胶囊 `specs/features/fail-closed-hardening/01-decisions.md` 与 `03-stories.md` 记录的是 ADR-005 时期「升级至 `2.0.0`」目标；本版按 Owner 2026-12-10 决定统一为 `1.0.0`，历史胶囊保留原文，以本 CHANGELOG 与 Release Notes 为最新版本口径（supersedes），不回写历史记录。
