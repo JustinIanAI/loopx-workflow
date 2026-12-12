@@ -224,7 +224,7 @@ function invokedBinaries(sbx) {
 
 function run(sbx, args, envExtra) {
   const env = {
-    ...process.env,
+    ...sandbox.env,
     PATH: `${sbx.bin}:${process.env.PATH}`,
     AUTHENTIC_REVIEW_HEAD_OID: HEAD,
     LOOPX_TMP_DIR: sbx.tmpDir,
@@ -750,7 +750,7 @@ describe('P0-A1 gates env isolation', () => {
       const res = gates({
         noCache: true,
         env: {
-          ...process.env,
+          ...sandbox.env,
           REVIEW_SHORTCIRCUIT: '1',
           REVIEW_DEBOUNCE_SECONDS: '60',
           REVIEW_UPSERT_PUBLISH: '1',
@@ -784,12 +784,15 @@ describe('P0-A1 gates env isolation', () => {
 
     const leaked = path.join(os.tmpdir(), 'loopx-gate-env-leak');
     const env = isolatedGateEnv({
-      ...process.env,
+      ...sandbox.env,
       LOOPX_TMP_DIR: leaked,
       LOOPX_KEEP_TMP: '1',
       REVIEW_SHORTCIRCUIT: '1',
     });
     delete env.NODE_TEST_CONTEXT;
+    // The nested issue-8 fixture resolves a linked worktree's main-checkout
+    // registry on its own; an inherited LOOPX_REGISTRY would mask that path.
+    delete env.LOOPX_REGISTRY;
     assert.strictEqual(env.LOOPX_TMP_DIR, undefined);
     assert.strictEqual(env.LOOPX_KEEP_TMP, undefined);
     assert.strictEqual(env.REVIEW_SHORTCIRCUIT, undefined);
