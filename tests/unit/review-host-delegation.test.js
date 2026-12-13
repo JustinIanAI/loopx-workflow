@@ -896,3 +896,233 @@ test('P3-2：partitionPrDiffEvidence 区分纯 diff 复用与 --name-only 推导
     'echo ok',
   ]);
 });
+
+// ---------------------------------------------------------------------------
+// V1.2 Wave 1B：Mode A formal review / Mode B legacy upsert 双轨
+// ---------------------------------------------------------------------------
+function modeFixture(s, { verdict = 'REQUEST_CHANGES' } = {}) {
+  const workDir = preparedFixture(s);
+  fs.mkdirSync(workDir, { recursive: true });
+  fs.writeFileSync(path.join(workDir, 'packet.json'), JSON.stringify(packet(), null, 2));
+  const draftPath = path.join(s.dir, 'draft.json');
+  const payload = draft({ verdict });
+  payload.review_body = payload.review_body.replace(/^English verdict:.*$/m, `English verdict: ${verdict}`);
+  fs.writeFileSync(draftPath, JSON.stringify(payload), 'utf8');
+  return { workDir, draftPath };
+}
+
+test('V1.2 Mode A：同作者 APPROVE 在发布前 fail-closed，绝不写缓存', async () => {
+  const s = sandbox();
+  try {
+    const { workDir, draftPath } = modeFixture(s, { verdict: 'APPROVE' });
+    const { deps, calls } = submitDeps(s);
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+      authorizationMode: 'independent', caller: 'author', prAuthor: 'author',
+    });
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.status, 'rejected');
+    assert.strictEqual(out.stage, 'authorization_mode');
+    assert.match(out.errors.join(' '), /forbids a PR author/);
+    assert.strictEqual(calls.publish.length, 0, '同作者 APPROVE 不得发布');
+    assert.strictEqual(calls.cache.length, 0, '拒绝时不得写缓存');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('V1.2 Mode A：未知 actor 一律拒绝，连 check-result 都不发布', async () => {
+  const s = sandbox();
+  try {
+    const { workDir, draftPath } = modeFixture(s);
+    const { deps, calls } = submitDeps(s);
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+      authorizationMode: 'independent',
+    });
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.stage, 'authorization_mode');
+    assert.strictEqual(calls.publish.length, 0);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('V1.2 Mode A：非作者 formal review 精确绑定 commit_id，readback 校验 commit/state', async () => {
+  const s = sandbox();
+  try {
+    const { workDir, draftPath } = modeFixture(s);
+    const { deps, calls } = submitDeps(s);
+    deps.publish = (reviewBody, meta) => {
+      calls.publish.push({ body: reviewBody, meta });
+      return {
+        ok: true,
+        reviewId: 555,
+        mode: 'formal',
+        event: meta.event,
+        state: 'CHANGES_REQUESTED',
+        commitId: HEAD,
+        body: reviewBody,
+      };
+    };
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+      authorizationMode: 'independent', caller: 'reviewer', prAuthor: 'author',
+    });
+    assert.strictEqual(out.ok, true, JSON.stringify(out));
+    assert.strictEqual(out.status, 'published');
+    assert.strictEqual(calls.publish.length, 1);
+    assert.strictEqual(calls.publish[0].meta.reviewMode, 'formal');
+    assert.strictEqual(calls.publish[0].meta.event, 'REQUEST_CHANGES');
+    assert.strictEqual(calls.publish[0].meta.commitId, HEAD);
+    assert.ok(
+      calls.publish[0].body.includes(`<!-- loopx-flow:review:193@${HEAD} -->`),
+      'formal 发布正文必须补 reviewMarker',
+    );
+    assert.strictEqual(out.readback_check.mode, 'formal');
+    assert.strictEqual(out.readback_check.commit_id, HEAD);
+    assert.strictEqual(out.readback_check.state, 'CHANGES_REQUESTED');
+    assert.strictEqual(calls.cache.length, 1);
+    assert.strictEqual(calls.cache[0].payload.published.reviewId, 555);
+    assert.strictEqual(calls.cache[0].payload.published.commitId, HEAD);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('V1.2 Mode A：远端 readback 缺 body 时 fail-closed，绝不用本地草稿兜底', async () => {
+  const s = sandbox();
+  try {
+    const { workDir, draftPath } = modeFixture(s);
+    const { deps, calls } = submitDeps(s);
+    deps.publish = (reviewBody, meta) => {
+      calls.publish.push({ body: reviewBody, meta });
+      return { ok: true, reviewId: 555, mode: 'formal', event: meta.event, state: 'CHANGES_REQUESTED', commitId: HEAD };
+    };
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+      authorizationMode: 'independent', caller: 'reviewer', prAuthor: 'author',
+    });
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.status, 'rejected');
+    assert.strictEqual(out.stage, 'readback');
+    assert.match(out.errors.join(' '), /missing body/);
+    assert.strictEqual(calls.cache.length, 0, 'readback 缺 body 不得写缓存');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('V1.2 Mode A：远端 readback 缺 review marker 时 fail-closed（P3-1）', async () => {
+  const s = sandbox();
+  try {
+    const { workDir, draftPath } = modeFixture(s);
+    const { deps, calls } = submitDeps(s);
+    deps.publish = (reviewBody, meta) => {
+      calls.publish.push({ body: reviewBody, meta });
+      // 模拟远端正文被截断：commit/state 正确，但尾部 reviewMarker 丢失。
+      return { ok: true, reviewId: 555, mode: 'formal', event: meta.event, state: 'CHANGES_REQUESTED', commitId: HEAD, body: 'truncated body without marker' };
+    };
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+      authorizationMode: 'independent', caller: 'reviewer', prAuthor: 'author',
+    });
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.status, 'rejected');
+    assert.strictEqual(out.stage, 'readback');
+    assert.match(out.errors.join(' '), /marker/);
+    assert.strictEqual(calls.cache.length, 0, '缺 marker 不得写缓存');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('V1.2 Mode A：缺失 caller/prAuthor 时用 deps.resolveActors 补齐（production 接口）', async () => {
+  const s = sandbox();
+  try {
+    const { workDir, draftPath } = modeFixture(s);
+    const { deps, calls } = submitDeps(s);
+    let resolveCalls = 0;
+    deps.resolveActors = () => {
+      resolveCalls += 1;
+      return { caller: 'reviewer', prAuthor: 'author' };
+    };
+    deps.publish = (reviewBody, meta) => {
+      calls.publish.push({ body: reviewBody, meta });
+      return {
+        ok: true, reviewId: 555, mode: 'formal', event: meta.event,
+        state: 'CHANGES_REQUESTED', commitId: HEAD, body: reviewBody,
+      };
+    };
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+      authorizationMode: 'independent',
+    });
+    assert.strictEqual(out.ok, true, JSON.stringify(out));
+    assert.strictEqual(resolveCalls, 1);
+    assert.strictEqual(calls.publish[0].meta.reviewMode, 'formal');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('V1.2 Mode A：resolveActors 解析出同作者 APPROVE 仍 fail-closed', async () => {
+  const s = sandbox();
+  try {
+    const { workDir, draftPath } = modeFixture(s, { verdict: 'APPROVE' });
+    const { deps, calls } = submitDeps(s);
+    deps.resolveActors = () => ({ caller: 'author', prAuthor: 'author' });
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+      authorizationMode: 'independent',
+    });
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.stage, 'authorization_mode');
+    assert.strictEqual(calls.publish.length, 0);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('V1.2 Mode A：formal readback commit 漂移按 head_drift 拒绝，不写缓存', async () => {
+  const s = sandbox();
+  try {
+    const { workDir, draftPath } = modeFixture(s);
+    const { deps, calls } = submitDeps(s);
+    deps.publish = () => ({
+      ok: true,
+      reviewId: 555,
+      mode: 'formal',
+      event: 'REQUEST_CHANGES',
+      state: 'CHANGES_REQUESTED',
+      commitId: OTHER_HEAD,
+    });
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+      authorizationMode: 'independent', caller: 'reviewer', prAuthor: 'author',
+    });
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.stage, 'head_drift');
+    assert.match(out.errors.join(' '), /commit_id/);
+    assert.strictEqual(calls.cache.length, 0);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('V1.2 Mode B 向后兼容：默认 authorizationMode 仍是幂等 upsert', async () => {
+  const s = sandbox();
+  try {
+    const { workDir, draftPath } = modeFixture(s);
+    const { deps, calls } = submitDeps(s);
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+    });
+    assert.strictEqual(out.ok, true, JSON.stringify(out));
+    assert.strictEqual(calls.publish[0].meta.reviewMode, 'upsert');
+    assert.strictEqual(out.published.mode, 'updated');
+    assert.strictEqual(out.readback_check.mode, undefined, 'Mode B readback 不携带 formal 字段');
+  } finally {
+    s.cleanup();
+  }
+});

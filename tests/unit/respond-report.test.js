@@ -131,3 +131,27 @@ test('4. Resolution mapping is honored per finding index', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('5. 缺少与 head 精确对应的产物时 fail-closed，绝不回退旧 artifact（REQ-RESPOND-1 / ADR-0011 T4）', () => {
+  const dir = makeArtifactDir();
+  try {
+    const staleHead = '2'.repeat(40);
+    fs.renameSync(path.join(dir, `7@${HEAD}.json`), path.join(dir, `7@${staleHead}.json`));
+    const r = runHelper(['--pr', '7', '--head', HEAD, '--review-dir', dir, '--gates-json', GATES, '--print']);
+    assert.notStrictEqual(r.code, 0, '旧 head 产物不得被当作当前 head 的评审结果');
+    assert.match(r.out, /拒绝回退旧 artifact/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('6. 产物 head_oid 与响应 head 不一致时 fail-closed', () => {
+  const dir = makeArtifactDir({ head_oid: '3'.repeat(40) });
+  try {
+    const r = runHelper(['--pr', '7', '--head', HEAD, '--review-dir', dir, '--gates-json', GATES, '--print']);
+    assert.notStrictEqual(r.code, 0);
+    assert.match(r.out, /不一致/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
