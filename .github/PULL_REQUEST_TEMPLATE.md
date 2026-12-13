@@ -5,6 +5,27 @@ Fixes #<!-- 可选：关联的 GitHub Issue 编号，例如 Fixes #123 -->
 
 ---
 
+## PR 六问 (Six Questions)
+> 30 秒可读证据：每问只写实测事实或显式 `NOT_PROVIDED`；未实测不得声称结果。
+
+1. **① 改什么与为什么**：<!-- 改了哪些文件/模块；解决什么问题 -->
+2. **② 改动思路与边界**：<!-- 方案、替代方案取舍；本 PR 不碰什么 -->
+3. **③ 怎么验证与可复跑命令**：<!-- 列出一条条可复跑的验证命令 -->
+4. **④ Real-vs-Mock 覆盖与未测面**：<!-- 哪些用真实环境验证（real），哪些是 mock，哪些未覆盖 -->
+5. **⑤ 对主干风险与回滚**：<!-- 触发条件、影响范围、回滚方式 -->
+6. **⑥ 人类需决策项**：<!-- Gate2 / ADR / 发布窗口等需要人决策的事项 -->
+
+### 验证矩阵
+| Check | Result | Details | Real-vs-Mock |
+|---|---|---|---|
+| `npm run typecheck` | `PASS` / `FAIL` / `NOT_RUN` | <!-- 退出码或关键输出 --> | real |
+| `npm run lint` | `PASS` / `FAIL` / `NOT_RUN` | | real |
+| `npm run build` | `PASS` / `FAIL` / `NOT_RUN` | | real |
+| `npm run test` | `PASS` / `FAIL` / `NOT_RUN` | | real |
+| <!-- 手工/模拟检查 --> | | | mock / not_applicable |
+
+---
+
 ## LoopX 准入三大核心判据 (Admission Criteria: Outcome, Spec & Boundary)
 > LoopX 遵循「结果锚定 + 证据核验 + 边界声明」审查准入范式，**不按代码行数（LOC）评判质量或阻断有效 PR**；任何测试文件超过 500 行的提示仅作为人工 Review Prompt，绝非自动门禁。
 

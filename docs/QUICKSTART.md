@@ -82,6 +82,10 @@ gh pr create --fill
 bin/loopx-flow review <PR_NUMBER>
 ```
 
+> **PR 可读性合同（V1.2）**：`loopx-flow pr` 生成的正文固定携带 [PR 六问](../.github/PULL_REQUEST_TEMPLATE.md)（改什么与为什么 / 改动思路与边界 / 怎么验证与可复跑命令 / Real-vs-Mock 覆盖与未测面 / 对主干风险与回滚 / 人类需决策项）与带 `Real-vs-Mock` 列的验证矩阵。缺输入一律写 `NOT_PROVIDED`，禁止静态填写结果；L0 预审 `pr-structured-consistency` 会离线机检这两块结构（历史无六问正文保持兼容）。
+>
+> **证据合同**：`05-evidence.md` 额外输出 16 字段结构化证据表（含 `Oracle`、`Scope`、`Real-vs-Mock`、`Freshness` 与六态 `unverified/recorded/current/stale/failed/unavailable`）、Freshness 失效矩阵（`scope_fingerprint` / `headRefOid` / `contract_revision` / docs-only / package lock），以及 `REQ-TRACE-3` 未追踪需求 WARN。运行态临时 `evidence_refs`（`.loopx/`、tmp 等）在写收据前会被过滤。
+
 ### 第 5 步：GitHub PR 页面审核与断点 2 原子合并
 1. 人类审批员在 GitHub PR 页面对照 [8 项事实核验表](guides/reviewer-inspection-guide.md) 核查无误后，点击 **Approve**。
 2. 执行一键物理防偷跑核验、原子 Squash 合并与资产包归档：
