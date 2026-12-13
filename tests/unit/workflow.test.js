@@ -39,9 +39,13 @@ test('1. Feature Capsule & Directory skeleton integrity check', () => {
     );
   }
 
-  // Check that sample feature capsule exists and contains self-contained files
-  const hardGuardDir = path.join(PROJECT_ROOT, 'specs/features/hard-guard');
-  assert.strictEqual(fs.existsSync(hardGuardDir), true, 'Sample feature specs/features/hard-guard must exist');
+  // Check that a sample feature capsule exists and contains self-contained files.
+  // Delivered capsules are archived under specs/archive/<feature>/; fall back there
+  // so the skeleton guard survives `specs/features/` being intentionally empty.
+  const hardGuardActive = path.join(PROJECT_ROOT, 'specs/features/hard-guard');
+  const hardGuardArchived = path.join(PROJECT_ROOT, 'specs/archive/hard-guard');
+  const hardGuardDir = fs.existsSync(hardGuardActive) ? hardGuardActive : hardGuardArchived;
+  assert.strictEqual(fs.existsSync(hardGuardDir), true, 'Sample feature capsule hard-guard must exist (active or archived)');
   const capsuleFiles = ['00-INDEX.md', '01-decisions.md', '02-prd.md', '03-stories.md', '04-contract.md', '05-evidence.md'];
   for (const f of capsuleFiles) {
     assert.strictEqual(fs.existsSync(path.join(hardGuardDir, f)), true, `Capsule file ${f} must exist in hard-guard`);
