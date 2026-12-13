@@ -2,15 +2,13 @@
 /**
  * V1.1.1 KR1：`loopx-flow close` 单 PR 自动归档 + `cmdArchive` 幂等重入回归。
  *
- * 背景（#194 acceptable-tree-l0-l1 / #196 thin-review-adapter 实测断层）：
- * 这两个单 PR Feature 合入后运行 `loopx-flow close <feature>` 会被
- * `[MISSING_PR_PROGRAM_SNAPSHOT]` 永久阻断——它们从未登记多 PR Program 快照。
- *
- * 覆盖矩阵（先红后绿）：
- *   - 单 PR 已 MERGED、无 pr-program snapshot → close 通过权威 GitHub 读回自动归档；
- *   - 单 PR 仍 OPEN → fail-closed，胶囊不动；
- *   - 多 PR Feature 缺 snapshot → 仍 fail-closed（不得绕过完整 PR Program 闭环）；
- *   - cmdArchive 首次归档 / 重复归档幂等 / 双边共存冲突 fail-closed。
+ * Round 1 审查（PR #205 / issuecomment-7664080237）后补齐：
+ *   F1 全量分页：跨页（>100）多 PR Feature 不得被截断误判为单 PR；
+ *   F2 契约保鲜：合成快照的 contract_sha 必须来自 PR 权威绑定（loopx-meta 或
+ *      绑定 head 的 release-authorization Gate2 评论），且与当前 04-contract.md 一致；
+ *   F3 真实读回：checks / review 不得硬编码 passing/approved，缺失或失败必须 fail-closed；
+ *   F4 cmdArchive 双边皆缺失 → fail-closed；
+ *   F5 feature 名路径段白名单（拒绝 ../、/、.. 等穿越输入）。
  */
 const { test } = require('node:test');
 const assert = require('node:assert');
@@ -23,7 +21,7 @@ const FEATURE = 'single-pr-feature';
 const GOAL_ID = `${FEATURE}-goal`;
 const HEAD = 'a'.repeat(40);
 
-function contractText() {
+function contractText(extra = []) {
   return [
     `# Contract: ${FEATURE}`,
     '',
@@ -34,33 +32,79 @@ function contractText() {
     '- **Verification Plan**: npm test',
     '- **依赖顺序**: 无',
     '- **引用**: REQ-SINGLE-PR-1, REQ-SINGLE-PR-2',
+    ...extra,
     '',
   ].join('\n');
 }
 
-function pr(number, state, headRefName, extra = {}) {
+/** REST `/pulls` 形态（F1 分页读回使用）。 */
+function restPr(number, opts = {}) {
+  const merged = opts.merged !== false;
   return {
     number,
-    state,
-    isDraft: false,
-    url: `https://github.com/owner/repo/pull/${number}`,
-    headRefOid: HEAD,
-    headRefName,
-    baseRefName: 'main',
-    body: '',
-    ...extra,
+    title: `PR #${number}`,
+    state: merged ? 'closed' : 'open',
+    draft: false,
+    html_url: `https://github.com/owner/repo/pull/${number}`,
+    head: { ref: opts.headRefName || `feature/${FEATURE}`, sha: opts.head || HEAD },
+    base: { ref: 'main' },
+    merged_at: merged ? '2026-01-02T00:00:00Z' : null,
+    body: opts.body || '',
   };
 }
 
-function setup({ prs }) {
+/** 旧版 `gh pr list` 形态（仅用于还原修复前的截断行为）。 */
+function legacyPr(p) {
+  return {
+    number: p.number,
+    state: p.merged_at ? 'MERGED' : (p.state === 'open' ? 'OPEN' : 'CLOSED'),
+    isDraft: Boolean(p.draft),
+    url: p.html_url,
+    headRefOid: p.head.sha,
+    headRefName: p.head.ref,
+    baseRefName: p.base.ref,
+    body: p.body || '',
+  };
+}
+
+function gate2Comment(number, head, contractSha) {
+  return {
+    body: [
+      `<!-- loopx-flow:release-authorization:${number}@${head} -->`,
+      `gate=2;mode=single_owner;head=${head};contract_sha=${contractSha};principal=owner;risk_acceptance=owner@2026-01-01T00:00:00Z`,
+    ].join('\n'),
+  };
+}
+
+function setup({
+  pages = [[restPr(194)]],
+  legacyPrList = null,
+  comments = [],
+  reviews = [{ state: 'APPROVED' }],
+  checkRuns = [{ status: 'completed', conclusion: 'success' }],
+  contract = contractText(),
+  evidence = true,
+} = {}) {
   const dir = h.makeSandbox('close-archive-');
-  const contract = contractText();
   h.write(dir, `specs/features/${FEATURE}/04-contract.md`, contract);
   h.write(dir, `specs/features/${FEATURE}/01-decisions.md`, '# Decisions\n\n- **Status**: APPROVED\n');
   const sha = h.sha256(contract);
-  h.write(dir, `specs/features/${FEATURE}/05-evidence.md`, `# Evidence\n\n- **Status**: PASSING\n- **Contract-SHA**: ${sha}\n`);
+  if (evidence) {
+    h.write(dir, `specs/features/${FEATURE}/05-evidence.md`, `# Evidence\n\n- **Status**: PASSING\n- **Contract-SHA**: ${sha}\n`);
+  }
   h.writeConfig(dir, 'single_owner', { accepted_by: 'owner', accepted_at: '2026-01-01T00:00:00Z' });
   h.registryWithGoal(dir, GOAL_ID, sha);
+
+  const flat = [].concat(...pages);
+  const fixtures = path.join(dir, 'fixtures');
+  fs.mkdirSync(fixtures, { recursive: true });
+  fs.writeFileSync(path.join(fixtures, 'pulls.json'), JSON.stringify(pages));
+  fs.writeFileSync(path.join(fixtures, 'prlist.json'), JSON.stringify(legacyPrList || flat.map(legacyPr)));
+  fs.writeFileSync(path.join(fixtures, 'comments.json'), JSON.stringify(comments));
+  fs.writeFileSync(path.join(fixtures, 'reviews.json'), JSON.stringify(reviews));
+  fs.writeFileSync(path.join(fixtures, 'checks.json'), JSON.stringify([
+    { total_count: checkRuns.length, check_runs: checkRuns },
+  ]));
 
   h.mockLoopx(dir, [
     'if [[ "$*" == *"goal-acceptance verify"* ]]; then printf \'%s\\n\' ' + JSON.stringify(JSON.stringify({
@@ -73,22 +117,35 @@ function setup({ prs }) {
     'exit 0',
   ].join('\n'));
 
+  const q = (name) => JSON.stringify(path.join(fixtures, name));
   h.mockGh(dir, [
     'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "owner"; exit 0; fi',
     'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
-    'if [[ "$1" == "pr" && "$2" == "list" ]]; then printf \'%s\\n\' ' + JSON.stringify(JSON.stringify(prs)) + '; exit 0; fi',
+    'if [[ "$1" == "pr" && "$2" == "list" ]]; then cat ' + q('prlist.json') + '; exit 0; fi',
+    'if [[ "$1" == "api" ]]; then',
+    '  if [[ "$*" == *"/pulls?state=all"* ]]; then cat ' + q('pulls.json') + '; exit 0; fi',
+    '  if [[ "$*" == *"/comments"* ]]; then cat ' + q('comments.json') + '; exit 0; fi',
+    '  if [[ "$*" == *"/reviews"* ]]; then cat ' + q('reviews.json') + '; exit 0; fi',
+    '  if [[ "$*" == *"/check-runs"* ]]; then cat ' + q('checks.json') + '; exit 0; fi',
+    'fi',
     'exit 0',
   ].join('\n'));
 
   return { dir, sha };
 }
 
+function runClose(dir, extraArgs = []) {
+  return h.run(dir, ['close', FEATURE, '--goal-id', GOAL_ID, ...extraArgs], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+}
+
 test('单 PR 已合入且无 pr-program snapshot → close 权威读回并自动归档', () => {
+  const sha = h.sha256(contractText());
   const { dir } = setup({
-    prs: [pr(194, 'MERGED', `feature/${FEATURE}`)],
+    pages: [[restPr(194)]],
+    comments: [gate2Comment(194, HEAD, sha)],
   });
   try {
-    const r = h.run(dir, ['close', FEATURE, '--goal-id', GOAL_ID], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    const r = runClose(dir);
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /单 PR Feature 权威读回成功/);
     assert.match(r.stdout, /delivery_outcome=primary_goal_outcome/);
@@ -101,12 +158,106 @@ test('单 PR 已合入且无 pr-program snapshot → close 权威读回并自动
   }
 });
 
-test('单 PR 仍 OPEN → close fail-closed 且不归档', () => {
+test('F1 全量分页：跨页较早归属 PR 可见 → 多 PR 不得被截断误判为单 PR', () => {
+  // 修复前 `gh pr list --limit 100` 只看到 page1（1 个归属 PR）→ 误判单 PR 并归档。
+  // 修复后 `gh api --paginate` 看到 page2 的第二个归属 PR → MULTI_PR fail-closed。
+  const recent = [restPr(194)];
+  for (let i = 0; i < 99; i += 1) recent.push(restPr(1000 + i, { headRefName: `feature/unrelated-${i}` }));
+  const older = [restPr(150, { headRefName: `feature/${FEATURE}/slice-b` })];
   const { dir } = setup({
-    prs: [pr(195, 'OPEN', `feature/${FEATURE}`)],
+    pages: [recent, older],
+    legacyPrList: recent.map(legacyPr),
   });
   try {
-    const r = h.run(dir, ['close', FEATURE, '--goal-id', GOAL_ID], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    const r = runClose(dir);
+    assert.notStrictEqual(r.status, 0, '跨页多 PR Feature 必须 fail-closed');
+    assert.match(r.stderr, /MULTI_PR_REQUIRES_SNAPSHOT/);
+    assert.ok(fs.existsSync(path.join(dir, `specs/features/${FEATURE}/04-contract.md`)), '胶囊不得被归档');
+    assert.ok(!fs.existsSync(path.join(dir, `specs/archive/${FEATURE}`)), '归档目录不得创建');
+  } finally {
+    h.cleanup(dir);
+  }
+});
+
+test('F2 契约保鲜：PR 绑定 sha1、当前契约已改为 sha2 → close fail-closed 不归档', () => {
+  const sha1 = h.sha256(contractText());
+  const { dir } = setup({
+    pages: [[restPr(194)]],
+    comments: [gate2Comment(194, HEAD, sha1)],
+  });
+  try {
+    // Contract v1 -> v2：受影响 AC 需要新绑定 sha2 的覆盖，旧 PR 不得伪装成 sha2。
+    h.write(dir, `specs/features/${FEATURE}/04-contract.md`, contractText([
+      '- **Contract-Revision-Affected-ACs**: AC-2',
+    ]));
+    const r = runClose(dir);
+    assert.notStrictEqual(r.status, 0, '契约 SHA 漂移必须阻断');
+    assert.match(r.stderr, /CONTRACT_SHA_MISMATCH/);
+    assert.ok(fs.existsSync(path.join(dir, `specs/features/${FEATURE}/04-contract.md`)));
+    assert.ok(!fs.existsSync(path.join(dir, `specs/archive/${FEATURE}`)));
+  } finally {
+    h.cleanup(dir);
+  }
+});
+
+test('F2 契约保鲜：读不到权威 contract_sha 绑定 → close fail-closed 不归档', () => {
+  const { dir } = setup({
+    pages: [[restPr(194)]],
+    comments: [], // 无 loopx-meta.contract_sha，也无 Gate2 绑定评论
+  });
+  try {
+    const r = runClose(dir);
+    assert.notStrictEqual(r.status, 0);
+    assert.match(r.stderr, /MISSING_BOUND_CONTRACT_SHA/);
+    assert.ok(!fs.existsSync(path.join(dir, `specs/archive/${FEATURE}`)));
+  } finally {
+    h.cleanup(dir);
+  }
+});
+
+test('F3 真实读回：已 MERGED 但 check-runs 失败 → close fail-closed 不归档', () => {
+  const sha = h.sha256(contractText());
+  const { dir } = setup({
+    pages: [[restPr(194)]],
+    comments: [gate2Comment(194, HEAD, sha)],
+    reviews: [{ state: 'APPROVED' }],
+    checkRuns: [{ status: 'completed', conclusion: 'failure' }],
+  });
+  try {
+    const r = runClose(dir);
+    assert.notStrictEqual(r.status, 0, 'CI 失败不得被硬编码为 passing');
+    assert.match(r.stderr, /PR_CHECKS_NOT_PASSING/);
+    assert.ok(!fs.existsSync(path.join(dir, `specs/archive/${FEATURE}`)));
+  } finally {
+    h.cleanup(dir);
+  }
+});
+
+test('F3 真实读回：无 APPROVED review 且无 Gate2 评论 → close fail-closed 不归档', () => {
+  const sha = h.sha256(contractText());
+  const body = `<!-- loopx-meta: ${JSON.stringify({ feature: FEATURE, goal_id: GOAL_ID, contract_sha: sha })} -->`;
+  const { dir } = setup({
+    pages: [[restPr(194, { body })]],
+    comments: [],
+    reviews: [],
+    checkRuns: [{ status: 'completed', conclusion: 'success' }],
+  });
+  try {
+    const r = runClose(dir);
+    assert.notStrictEqual(r.status, 0, '缺失有效 review/Gate2 证据不得被硬编码为 approved');
+    assert.match(r.stderr, /PR_REVIEW_NOT_APPROVED/);
+    assert.ok(!fs.existsSync(path.join(dir, `specs/archive/${FEATURE}`)));
+  } finally {
+    h.cleanup(dir);
+  }
+});
+
+test('单 PR 仍 OPEN → close fail-closed 且不归档', () => {
+  const { dir } = setup({
+    pages: [[restPr(195, { merged: false })]],
+  });
+  try {
+    const r = runClose(dir);
     assert.notStrictEqual(r.status, 0, '未合入 PR 必须阻断');
     assert.match(r.stderr, /PR_NOT_MERGED/);
     assert.ok(fs.existsSync(path.join(dir, `specs/features/${FEATURE}/04-contract.md`)), '胶囊不得被归档');
@@ -118,10 +269,10 @@ test('单 PR 仍 OPEN → close fail-closed 且不归档', () => {
 
 test('零归属 PR（找不到权威已合入 PR）→ close 仍 fail-closed，不归档', () => {
   const { dir } = setup({
-    prs: [pr(300, 'MERGED', 'feature/unrelated-feature')],
+    pages: [[restPr(300, { headRefName: 'feature/unrelated-feature' })]],
   });
   try {
-    const r = h.run(dir, ['close', FEATURE, '--goal-id', GOAL_ID], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    const r = runClose(dir);
     assert.notStrictEqual(r.status, 0, '无权威归属 PR 必须阻断');
     assert.match(r.stderr, /MISSING_PR_PROGRAM_SNAPSHOT/);
     assert.ok(fs.existsSync(path.join(dir, `specs/features/${FEATURE}/04-contract.md`)));
@@ -133,13 +284,13 @@ test('零归属 PR（找不到权威已合入 PR）→ close 仍 fail-closed，�
 
 test('多 PR Feature 缺 snapshot → 仍 fail-closed，不得被单 PR 读回绕过', () => {
   const { dir } = setup({
-    prs: [
-      pr(196, 'MERGED', `feature/${FEATURE}`),
-      pr(197, 'MERGED', `feature/${FEATURE}/slice-b`),
-    ],
+    pages: [[
+      restPr(196),
+      restPr(197, { headRefName: `feature/${FEATURE}/slice-b` }),
+    ]],
   });
   try {
-    const r = h.run(dir, ['close', FEATURE, '--goal-id', GOAL_ID], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    const r = runClose(dir);
     assert.notStrictEqual(r.status, 0, '多 PR Feature 缺快照必须阻断');
     assert.match(r.stderr, /MULTI_PR_REQUIRES_SNAPSHOT/);
     assert.ok(fs.existsSync(path.join(dir, `specs/features/${FEATURE}/04-contract.md`)));
@@ -149,33 +300,53 @@ test('多 PR Feature 缺 snapshot → 仍 fail-closed，不得被单 PR 读回�
   }
 });
 
-test('cmdArchive：首次归档 → 重复归档幂等 exit 0 → 双边共存 fail-closed', () => {
+test('cmdArchive 四态矩阵：仅源归档 / 仅归档幂等 0 / 双边冲突 / 双边皆缺失 fail-closed', () => {
   const dir = h.makeSandbox('archive-idem-');
   try {
+    // 1) 仅源存在 → 正常归档
     h.write(dir, 'specs/features/legacy-x/04-contract.md', '# Legacy Contract\n');
-
-    // 1) 首次归档
     const r1 = h.run(dir, ['archive', 'legacy-x']);
     assert.strictEqual(r1.status, 0, r1.stdout + r1.stderr);
     assert.match(r1.stdout, /已成功归档/);
     assert.ok(fs.existsSync(path.join(dir, 'specs/archive/legacy-x/04-contract.md')));
     assert.ok(!fs.existsSync(path.join(dir, 'specs/features/legacy-x')));
 
-    // 2) 重复归档：幂等成功，不产生嵌套目录、不改变内容
+    // 2) 仅归档存在 → 幂等 exit 0，不嵌套、不改内容
     const r2 = h.run(dir, ['archive', 'legacy-x']);
     assert.strictEqual(r2.status, 0, r2.stdout + r2.stderr);
     assert.match(r2.stdout, /幂等重入/);
     assert.strictEqual(fs.readFileSync(path.join(dir, 'specs/archive/legacy-x/04-contract.md'), 'utf8'), '# Legacy Contract\n');
     assert.ok(!fs.existsSync(path.join(dir, 'specs/archive/legacy-x/legacy-x')), '不得嵌套归档');
 
-    // 3) 双边共存：fail-closed，不覆盖既有归档
+    // 3) 双边共存 → fail-closed，不覆盖既有归档
     h.write(dir, 'specs/features/legacy-x/04-contract.md', '# Conflicting Contract\n');
     const r3 = h.run(dir, ['archive', 'legacy-x']);
     assert.notStrictEqual(r3.status, 0, '双边共存必须 fail-closed');
     assert.match(r3.stderr, /FAIL-CLOSED/);
     assert.match(r3.stderr, /同时存在/);
-    assert.strictEqual(fs.readFileSync(path.join(dir, 'specs/archive/legacy-x/04-contract.md'), 'utf8'), '# Legacy Contract\n', '既有归档不得被覆盖');
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'specs/archive/legacy-x/04-contract.md'), 'utf8'), '# Legacy Contract\n');
     assert.ok(!fs.existsSync(path.join(dir, 'specs/archive/legacy-x/legacy-x')));
+
+    // 4) 双边皆缺失 → fail-closed，不得假成功
+    const r4 = h.run(dir, ['archive', 'does-not-exist']);
+    assert.notStrictEqual(r4.status, 0, '双边皆缺失必须 fail-closed');
+    assert.match(r4.stderr, /未找到特性目录/);
+    assert.ok(!fs.existsSync(path.join(dir, 'specs/archive/does-not-exist')));
+  } finally {
+    h.cleanup(dir);
+  }
+});
+
+test('F5 feature 名路径段白名单：archive / close 拒绝 ../ 与 / 输入（exit 2）', () => {
+  const dir = h.makeSandbox('feature-name-guard-');
+  try {
+    for (const bad of ['../escape', 'a/b', '..', '.']) {
+      const ra = h.run(dir, ['archive', bad]);
+      assert.strictEqual(ra.status, 2, `archive ${bad} 必须 exit 2: ${ra.stdout}${ra.stderr}`);
+      const rc = h.run(dir, ['close', bad]);
+      assert.strictEqual(rc.status, 2, `close ${bad} 必须 exit 2: ${rc.stdout}${rc.stderr}`);
+    }
+    assert.ok(!fs.existsSync(path.join(dir, 'specs/escape')), '不得发生目录穿越');
   } finally {
     h.cleanup(dir);
   }
@@ -196,12 +367,40 @@ test('selectFeaturePullRequests：只按 feature 分支或 loopx-meta.feature �
   assert.deepStrictEqual(prp.selectFeaturePullRequests('', pulls), []);
 });
 
+test('extractBoundContractSha：优先 loopx-meta，其次绑定 head 的 Gate2 评论，绝不盲拷', () => {
+  const shaA = 'a'.repeat(64);
+  const shaB = 'b'.repeat(64);
+  assert.deepStrictEqual(
+    prp.extractBoundContractSha({ meta: { contract_sha: shaA }, comments: [], head: HEAD }),
+    { sha: shaA, source: 'loopx-meta' },
+  );
+  assert.deepStrictEqual(
+    prp.extractBoundContractSha({
+      meta: null,
+      head: HEAD,
+      comments: [{ body: `gate=2;mode=single_owner;head=${HEAD};contract_sha=${shaB};principal=owner` }],
+    }),
+    { sha: shaB, source: 'gate2-comment' },
+  );
+  // head 不匹配的 Gate2 评论不得复用
+  assert.deepStrictEqual(
+    prp.extractBoundContractSha({
+      meta: null,
+      head: HEAD,
+      comments: [{ body: `gate=2;head=${'c'.repeat(40)};contract_sha=${shaB}` }],
+    }),
+    { sha: '', source: '' },
+  );
+});
+
 test('buildSinglePrSnapshot：生成的快照通过 validateSnapshot 且 checkCloseEligibility 放行', () => {
   const snapshot = prp.buildSinglePrSnapshot({
     repository: 'owner/repo',
     feature: FEATURE,
     contractSha: 'c'.repeat(64),
     requirementIds: ['REQ-SINGLE-PR-1', 'AC-1'],
+    checks: 'passing',
+    review: 'approved',
     pr: { number: 194, baseRefName: 'main', headRefOid: HEAD, url: 'https://example.test/194' },
   });
   const verdict = prp.validateSnapshot(snapshot);
@@ -210,4 +409,24 @@ test('buildSinglePrSnapshot：生成的快照通过 validateSnapshot 且 checkCl
   assert.strictEqual(prp.checkCloseEligibility(snapshot).ok, true);
   assert.strictEqual(snapshot.change_requests[0].state, 'merged');
   assert.strictEqual(snapshot.change_requests[0].contract_sha, 'c'.repeat(64));
+  assert.strictEqual(snapshot.change_requests[0].checks, 'passing');
+  assert.strictEqual(snapshot.change_requests[0].review, 'approved');
+});
+
+test('checkCloseEligibility：显式失败 checks / rejected review 必须拒签', () => {
+  const base = prp.buildSinglePrSnapshot({
+    repository: 'owner/repo',
+    feature: FEATURE,
+    contractSha: 'c'.repeat(64),
+    requirementIds: ['AC-1'],
+    checks: 'passing',
+    review: 'approved',
+    pr: { number: 194, baseRefName: 'main', headRefOid: HEAD },
+  });
+  const badChecks = JSON.parse(JSON.stringify(base));
+  badChecks.change_requests[0].checks = 'failed';
+  assert.strictEqual(prp.checkCloseEligibility(badChecks).ok, false);
+  const badReview = JSON.parse(JSON.stringify(base));
+  badReview.change_requests[0].review = 'changes_requested';
+  assert.strictEqual(prp.checkCloseEligibility(badReview).ok, false);
 });
