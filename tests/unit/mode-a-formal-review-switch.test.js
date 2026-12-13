@@ -17,20 +17,32 @@ const {
   FORMAL_REVIEW_STATE_BY_EVENT,
   formalEventForVerdict,
   resolveReviewMode,
+  reviewMarker,
   submitFormalReview,
   publishReviewComment,
 } = require('../../lib/review/host-delegation');
+const { getNode, testsForChangedFiles } = require('../../lib/domain/acceptance-tree');
 
 const HEAD = 'b'.repeat(40);
 const OTHER_HEAD = 'c'.repeat(40);
 
-function fakeGh({ postStatus = 0, readbackCommit = HEAD, readbackState = 'CHANGES_REQUESTED' } = {}) {
+function fakeGh({
+  postStatus = 0,
+  readbackCommit = HEAD,
+  readbackState = 'CHANGES_REQUESTED',
+  readbackBody = null,
+  omitBody = false,
+  omitCommit = false,
+  omitState = false,
+} = {}) {
   const calls = [];
+  let lastPostedBody = '';
   const exec = (args, opts = {}) => {
     calls.push({ args: args.slice(), input: opts.input });
     const joined = args.join(' ');
     if (args[0] === 'api' && args.includes('POST')) {
       if (postStatus !== 0) return { status: postStatus, stdout: '', stderr: 'HTTP 422 review rejected' };
+      lastPostedBody = String(opts.input || '');
       return {
         status: 0,
         stdout: JSON.stringify({ id: 555, state: readbackState, commit_id: readbackCommit }),
@@ -38,11 +50,11 @@ function fakeGh({ postStatus = 0, readbackCommit = HEAD, readbackState = 'CHANGE
       };
     }
     if (args[0] === 'api' && /\/pulls\/193\/reviews\/555$/.test(joined)) {
-      return {
-        status: 0,
-        stdout: JSON.stringify({ id: 555, state: readbackState, commit_id: readbackCommit }),
-        stderr: '',
-      };
+      const review = { id: 555 };
+      if (!omitCommit) review.commit_id = readbackCommit;
+      if (!omitState) review.state = readbackState;
+      if (!omitBody) review.body = readbackBody === null ? lastPostedBody : readbackBody;
+      return { status: 0, stdout: JSON.stringify(review), stderr: '' };
     }
     return { status: 1, stdout: '', stderr: `unexpected gh args: ${joined}` };
   };
@@ -106,6 +118,7 @@ test('3. submitFormalReview 精确绑定 commit_id 并 readback 复核', () => {
   assert.strictEqual(out.state, 'CHANGES_REQUESTED');
   assert.strictEqual(out.commitId, HEAD);
   assert.strictEqual(out.readback, true);
+  assert.strictEqual(out.body, 'review body', '必须返回远端 GET readback 的 body');
 
   assert.strictEqual(calls.length, 2, 'POST + readback 各一次');
   const post = calls[0];
@@ -162,5 +175,42 @@ test('8. publishReviewComment(mode=formal) 分流到 formal review API，不改 
   assert.strictEqual(out.ok, true, JSON.stringify(out));
   assert.strictEqual(out.mode, 'formal');
   assert.strictEqual(calls[0].args.slice(0, 4).join(' '), 'api -X POST repos/o/r/pulls/193/reviews');
+  assert.ok(
+    String(calls[0].input).includes(reviewMarker(193, HEAD)),
+    'formal 发布正文必须携带 loopx-flow:review 标记',
+  );
   assert.strictEqual(calls.some((c) => /issues\/193\/comments/.test(c.args.join(' '))), false, 'formal 模式不得写 issue comment');
+});
+
+test('9. GET readback 缺 body 时 fail-closed，不回退本地草稿', () => {
+  const { exec } = fakeGh({ omitBody: true });
+  const out = submitFormalReview({ repo: 'o/r', pr: 193, headOid: HEAD, body: 'local draft', event: 'REQUEST_CHANGES', exec });
+  assert.strictEqual(out.ok, false);
+  assert.match(out.error, /readback missing body/);
+});
+
+test('10. GET readback 缺 commit_id / state 时 fail-closed，不回退 POST 响应', () => {
+  const noCommit = fakeGh({ omitCommit: true });
+  const outCommit = submitFormalReview({ repo: 'o/r', pr: 193, headOid: HEAD, body: 'x', event: 'APPROVE', exec: noCommit.exec });
+  assert.strictEqual(outCommit.ok, false, 'POST 有 commit_id 但 GET 缺失时也必须拒绝');
+  assert.match(outCommit.error, /missing commit_id/);
+
+  const noState = fakeGh({ omitState: true });
+  const outState = submitFormalReview({ repo: 'o/r', pr: 193, headOid: HEAD, body: 'x', event: 'APPROVE', exec: noState.exec });
+  assert.strictEqual(outState.ok, false);
+  assert.match(outState.error, /missing state/);
+});
+
+test('11. Mode A 单测归属 review-adapter，respond-report 归属 review-evidence（P3-1）', () => {
+  const adapter = getNode('review-adapter');
+  const evidence = getNode('review-evidence');
+  assert.ok(adapter.unit_tests.includes('tests/unit/mode-a-formal-review-switch.test.js'));
+  assert.strictEqual(evidence.unit_tests.includes('tests/unit/mode-a-formal-review-switch.test.js'), false);
+  assert.ok(evidence.unit_tests.includes('tests/unit/respond-report.test.js'));
+  assert.deepStrictEqual(adapter.input_refs.includes('lib/adapters/gh.js'), true);
+
+  const selected = testsForChangedFiles(['lib/review/host-delegation.js']).tests;
+  assert.ok(selected.includes('tests/unit/mode-a-formal-review-switch.test.js'), '单改 host-delegation 必须触发 Mode A 单测');
+  const ghSelected = testsForChangedFiles(['lib/adapters/gh.js']).tests;
+  assert.ok(ghSelected.includes('tests/unit/mode-a-formal-review-switch.test.js'), '单改 gh.js 必须触发 Mode A 单测');
 });

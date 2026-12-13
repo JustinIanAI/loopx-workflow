@@ -13,6 +13,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const {
   EVIDENCE_FIELDS,
@@ -23,6 +24,7 @@ const {
   collectTraceWarnings,
   filterEvidenceRefs,
   isDocsOnlyChange,
+  packageLockChangedSinceGate,
   renderStructuredEvidenceTable,
   renderFreshnessMatrix,
   buildEvidenceContent,
@@ -185,9 +187,50 @@ test('6. filterEvidenceRefs 过滤运行态临时/越界 refs，保留 exact sco
   assert.deepStrictEqual(filterEvidenceRefs([], ['lib/a.js']), []);
 });
 
-test('7. docs-only 判定：纯文档变更不使代码证据失效，契约文件不算 docs-only', () => {
-  assert.strictEqual(isDocsOnlyChange(['docs/QUICKSTART.md', 'README.md']), true);
-  assert.strictEqual(isDocsOnlyChange(['docs/a.md', 'lib/a.js']), false);
+test('7. docs-only 判定对齐 ADR-0026：AGENTS/README/skills/.github 不算纯文档', () => {
+  assert.strictEqual(isDocsOnlyChange(['docs/QUICKSTART.md']), true);
+  assert.strictEqual(isDocsOnlyChange(['docs/a.md', 'notes.md']), true);
+  // ADR-0026 第 24 行：常驻指令/模板面不属于文档静态路径。
+  assert.strictEqual(isDocsOnlyChange(['AGENTS.md']), false);
+  assert.strictEqual(isDocsOnlyChange(['README.md']), false);
+  assert.strictEqual(isDocsOnlyChange(['skills/code-review/SKILL.md']), false);
+  assert.strictEqual(isDocsOnlyChange(['.github/PULL_REQUEST_TEMPLATE.md']), false);
+  assert.strictEqual(isDocsOnlyChange(['docs/QUICKSTART.md', 'README.md']), false);
   assert.strictEqual(isDocsOnlyChange(['specs/features/f/04-contract.md']), false);
   assert.strictEqual(isDocsOnlyChange([]), false);
+});
+
+test('8. packageLockChanged 只比较门禁 head 之后的依赖 blob，不误伤合规 PR', () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'lock-drift-'));
+  const git = (args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    execFileSync('git', ['config', 'user.email', 't@example.com'], { cwd: repo });
+    execFileSync('git', ['config', 'user.name', 't'], { cwd: repo });
+    fs.writeFileSync(path.join(repo, 'package.json'), '{"name":"a","version":"1.0.0"}\n');
+    fs.writeFileSync(path.join(repo, 'README.md'), '# a\n');
+    execFileSync('git', ['add', '-A'], { cwd: repo });
+    execFileSync('git', ['commit', '-qm', 'gate-head'], { cwd: repo });
+    const gateHead = git(['rev-parse', 'HEAD']);
+
+    // 门禁就在当前 HEAD：即使 package.json 相对 base 改过，也不 stale。
+    assert.strictEqual(packageLockChangedSinceGate(gateHead, gateHead, repo), false);
+
+    fs.writeFileSync(path.join(repo, 'package.json'), '{"name":"a","version":"1.0.1"}\n');
+    execFileSync('git', ['add', '-A'], { cwd: repo });
+    execFileSync('git', ['commit', '-qm', 'post-gate-lock'], { cwd: repo });
+    const afterGate = git(['rev-parse', 'HEAD']);
+    assert.strictEqual(packageLockChangedSinceGate(gateHead, afterGate, repo), true, '门禁后改 package.json 必须 stale');
+
+    // 只有 docs 变化不算依赖 blob 变化。
+    fs.writeFileSync(path.join(repo, 'README.md'), '# a2\n');
+    execFileSync('git', ['add', '-A'], { cwd: repo });
+    execFileSync('git', ['commit', '-qm', 'docs-only'], { cwd: repo });
+    const docsHead = git(['rev-parse', 'HEAD']);
+    assert.strictEqual(packageLockChangedSinceGate(afterGate, docsHead, repo), false);
+    assert.strictEqual(packageLockChangedSinceGate('', docsHead, repo), false);
+    assert.strictEqual(packageLockChangedSinceGate('not-a-sha', docsHead, repo), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
 });

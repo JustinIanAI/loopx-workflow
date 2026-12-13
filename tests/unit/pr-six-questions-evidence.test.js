@@ -165,3 +165,58 @@ test('7. 仓库源码仍渲染六问与 Real-vs-Mock（静态防回退）', () =
   const violations = checkSixQuestionContract(PROJECT_ROOT, '');
   assert.deepStrictEqual(violations, []);
 });
+
+test('8. 仓库真实 PR 模板通过 L0 六问机检（P2-1 零假阳性）', () => {
+  const template = fs.readFileSync(path.join(PROJECT_ROOT, '.github', 'PULL_REQUEST_TEMPLATE.md'), 'utf8');
+  const violations = checkSixQuestionContract(PROJECT_ROOT, template);
+  assert.deepStrictEqual(violations, [], '官方模板必须 0 违规（八项检查表中的“已通过”不得误伤）');
+});
+
+test('9. 六问段落内的“已通过”仍被捕获（P2-1 不放松）', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'six-question-fake-'));
+  try {
+    const faked = fullSixQuestionBody().replace('按实测填写。', '已通过。');
+    const violations = checkSixQuestionContract(tmpRoot, faked);
+    assert.ok(violations.some((v) => v.includes('已通过')), '六问答案伪造必须报错');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('10. 带六问但缺 ### 验证矩阵 段落时显式报错（P3-2）', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'six-question-matrix-'));
+  try {
+    const body = fullSixQuestionBody().replace(/### 验证矩阵[\s\S]*$/, '');
+    const violations = checkSixQuestionContract(tmpRoot, body);
+    assert.ok(violations.some((v) => v.includes('验证矩阵')), '缺失矩阵段落必须显式提示');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('11. 05-evidence 回退只统计第 4 节，避免第 3 节重复计数（P3-2）', () => {
+  const evidenceText = [
+    '# Evidence',
+    '## 3. 本地四大硬门禁实测',
+    '| 门禁 | 命令 | 退出码 | 状态 | 覆盖 | Oracle | Scope | Real-vs-Mock | 风险 |',
+    '|---|---|---|---|---|---|---|---|---|',
+    '| typecheck | `npm run typecheck` | 0 | passed | x | `npm run typecheck` | exact_scope | real | 无 |',
+    '| lint | `npm run lint` | 0 | passed | x | `npm run lint` | exact_scope | real | 无 |',
+    '| build | `npm run build` | 0 | passed | x | `npm run build` | exact_scope | real | 无 |',
+    '| test | `npm run test` | 0 | passed | x | `npm run test` | exact_scope | real | 无 |',
+    '',
+    '## 4. 结构化证据合同 (16-Field Evidence Contract)',
+    '| Evidence Ref | Status | Oracle | Scope | Real-vs-Mock |',
+    '|---|---|---|---|---|',
+    '| a | current | `npm run typecheck` | exact_scope | real |',
+    '| b | current | `npm run lint` | exact_scope | real |',
+    '| c | current | `npm run build` | exact_scope | real |',
+    '| d | current | `npm run test` | exact_scope | real |',
+    '',
+    '## 5. 证据新鲜度失效矩阵',
+  ].join('\n');
+  const questions = buildSixQuestions({ evidenceText });
+  const q4 = questions.find((q) => q.key === 'real_vs_mock_coverage').answer;
+  assert.match(q4, /real=4 \//, `仅统计第 4 节 4 行，实际: ${q4}`);
+  assert.doesNotMatch(q4, /real=8/);
+});
