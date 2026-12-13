@@ -24,7 +24,15 @@ function setup(opts = {}) {
   const decision = opts.decision || 'APPROVED';
   const state = opts.state || 'OPEN';
   const reviews = opts.reviews || JSON.stringify(['pr-author', decision, draft, [{ author: { login: 'reviewer' }, commit: { oid: head }, state: 'APPROVED' }]]);
-  const comments = opts.comments || '[]';
+  // V1.1.2 KR1：Mode B 放行必须绑定 accepted_by 的真实 APPROVE review。
+  // 夹具默认提供该权威证据；需要验证缺失/拒绝路径的用例显式覆盖 comments。
+  const approvedReview = {
+    id: 1,
+    created_at: '2026-01-01T00:00:00Z',
+    body: '<!-- loopx-flow:review:1@' + head + ' -->\n\nEnglish verdict: APPROVE\n',
+    user: { login: RISK.accepted_by },
+  };
+  const comments = opts.comments || JSON.stringify([approvedReview]);
   const pullReviews = opts.pullReviews || JSON.stringify([{ state: 'COMMENT', commit_id: head }]);
   const readiness = opts.readiness || JSON.stringify({ ready: true, blocking_reasons: [] });
   const login = opts.login || 'owner';
@@ -80,6 +88,7 @@ function setup(opts = {}) {
     '  if [[ "$args" == *"state,mergedAt,reviewDecision,headRefOid,headRefName,baseRefName"* ]]; then echo "${GH_STATE}%%${GH_DECISION}%${GH_HEAD}%${GH_HEAD_REF}%main"; exit 0; fi',
     '  if [[ "$args" == *"body,files"* ]]; then cat "$_d/../impact.json"; exit 0; fi',
     '  if [[ "$args" == *"--json body"* ]]; then [[ "$GH_BODY_FAIL" == "1" ]] && exit 1; cat "$_d/../pr-body.txt"; exit 0; fi',
+    '  if [[ "$args" == *"--json comments"* ]]; then cat "$_d/../comments.json"; exit 0; fi',
     '  if [[ "$args" == *"--json files"* ]]; then [[ "$GH_FILES_FAIL" == "1" ]] && exit 1; cat "$_d/../impact-paths.txt"; exit 0; fi',
     '  if [[ "$args" == *"headRefOid,headRefName,isDraft"* ]]; then echo "${GH_HEAD}%${GH_HEAD_REF}%${GH_DRAFT}"; exit 0; fi',
     '  if [[ "$args" == *"isDraft"* ]]; then echo "$GH_DRAFT"; exit 0; fi',
@@ -110,7 +119,13 @@ function releaseComment(contractSha, opts = {}) {
   const head = opts.head || HEAD;
   const body = '<!-- loopx-flow:release-authorization:1@' + head + ' -->\n' +
     'gate=2;mode=single_owner;head=' + head + ';contract_sha=' + contractSha + ';principal=owner;approved_at=2026-11-12T00:00:00Z;risk_acceptance=owner@2026-11-12T00:00:00Z';
-  return JSON.stringify([{ body, user: { login: 'owner' } }]);
+  const review = {
+    id: 1,
+    created_at: '2026-01-01T00:00:00Z',
+    body: '<!-- loopx-flow:review:1@' + head + ' -->\n\nEnglish verdict: APPROVE\n',
+    user: { login: 'owner' },
+  };
+  return JSON.stringify([review, { id: 2, created_at: '2026-01-02T00:00:00Z', body, user: { login: 'owner' } }]);
 }
 
 function registerGoal(dir, gid) {

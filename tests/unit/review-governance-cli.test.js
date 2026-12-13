@@ -128,10 +128,18 @@ test('review --summary --ledger 透传账本并在正文标注账本裁决', () 
   const evidence = path.join(dir, 'evidence.txt');
   fs.writeFileSync(evidence, `head=${head}\nchange-quality verify ok=true\n`);
   const posted = path.join(dir, 'posted.md');
-  fs.writeFileSync(path.join(dir, 'comments.json'), '[]');
+  // V1.1.2 KR1：--reports-file 只能补充线上已存在的 review head；这里提供
+  // 该 head 的线上真实 review 评论（REQUEST_CHANGES 与账本一致）。
+  fs.writeFileSync(path.join(dir, 'comments.json'), JSON.stringify([{
+    id: 1,
+    user: { login: 'owner' },
+    created_at: '2026-01-03T00:00:00Z',
+    body: `<!-- loopx-flow:review:12@${head} -->\n\nEnglish verdict: REQUEST_CHANGES\n`,
+  }]));
   writeGh(dir, `
 if [[ "$1" == "--version" ]]; then echo "gh version 2.0.0"; exit 0; fi
 if [[ "$1" == "repo" ]]; then echo owner/repo; exit 0; fi
+if [[ "$1" == "api" ]]; then cat "${path.join(dir, 'comments.json')}"; exit 0; fi
 if [[ "$1" == "pr" && "$2" == "view" ]]; then
   case "$*" in
     *"--json isDraft"*) echo false ;;

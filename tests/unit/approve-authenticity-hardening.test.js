@@ -1,0 +1,521 @@
+'use strict';
+/**
+ * V1.1.2 KR1：防伪造 Approve 分层验证（先红后绿）。
+ *
+ * 覆盖 5 类真实绕过漏洞 + 1 类 ADR-0021 patch_id 复审继承：
+ *   1. Round 1 REQUEST_CHANGES / 无 verdict COMMENTED → fail-closed；
+ *   2. 无条件 review-summary 短路 / 伪造未闭环 P0–P2 → fail-closed；
+ *   3. --reports-file 离线注入线上不存在的 head / 篡改 verdict → 拒绝发布；
+ *   4. 同 head 多评论取最早、正文与 findings JSON 冲突 → fail-closed；
+ *   5. gate2_rebind=patch_id 纯零改动继承旧 head APPROVE；暗改内容 → fail-closed。
+ *
+ * 设计约束（ADR-0034）：这些反事实全部是 L1-Quick 纯离线单测，不触网。
+ */
+const { test, describe } = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync, spawnSync } = require('node:child_process');
+
+const { FlowContext } = require('../../lib/workflows/runtime');
+const auth = require('../../lib/workflows/auth-gate');
+const review = require('../../lib/workflows/review');
+const rg = require('../../lib/review-governance');
+
+const PR = 1;
+const HEAD = 'c'.repeat(40);
+const OLD = 'd'.repeat(40);
+const CONTRACT_SHA = 'a'.repeat(64);
+const RISK = { accepted_by: 'owner', accepted_at: '2026-11-12T00:00:00Z' };
+
+// ---------------------------------------------------------------- fixtures
+
+function git(dir, args) {
+  return execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+}
+
+function initRawRepo() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v112-auth-'));
+  git(dir, ['init', '-q', '-b', 'main']);
+  git(dir, ['config', 'user.email', 'v112@example.com']);
+  git(dir, ['config', 'user.name', 'v112']);
+  git(dir, ['config', 'commit.gpgsign', 'false']);
+  fs.writeFileSync(path.join(dir, 'base.txt'), 'base\n');
+  git(dir, ['add', '-A']);
+  git(dir, ['commit', '-qm', 'base']);
+  return dir;
+}
+
+function initRepo(extraConfig = {}) {
+  const dir = initRawRepo();
+  writeConfig(dir, extraConfig);
+  return dir;
+}
+
+function writeConfig(dir, extra = {}) {
+  fs.writeFileSync(path.join(dir, 'loopx-workflow.config.json'), JSON.stringify({
+    schema_version: 'loopx_workflow_config_v0',
+    authorization_mode: 'single_owner',
+    single_owner_risk_acceptance: RISK,
+    ...extra,
+  }, null, 2) + '\n');
+}
+
+function makeCtx(dir, {
+  head = HEAD,
+  comments = [],
+  reviews = [],
+  files = [{ path: 'lib/x.js' }],
+  issueComments,
+  pullReviews = [],
+  login = 'owner',
+  author = 'pr-author',
+  contractSha = CONTRACT_SHA,
+} = {}) {
+  const snap = {
+    ok: true,
+    pr: {
+      number: PR,
+      state: 'OPEN',
+      isDraft: false,
+      headRefOid: head,
+      headRefName: 'feature/demo',
+      baseRefName: 'main',
+      reviewDecision: '',
+      body: '',
+      author: { login: author },
+      files,
+      comments,
+      reviews,
+    },
+  };
+  const gh = {
+    getRepo: () => ({ ok: true, repo: 'owner/repo' }),
+    getViewer: () => ({ ok: true, login }),
+    getPrSnapshot: () => snap,
+    getIssueComments: () => ({ ok: true, comments: issueComments === undefined ? comments : issueComments }),
+    getPullReviews: () => ({ ok: true, reviews: pullReviews }),
+    getCommitCheckRuns: () => ({ ok: true, runs: [] }),
+    commentPr: () => ({ ok: true }),
+  };
+  const ctx = new FlowContext({
+    cwd: dir,
+    env: { ...process.env },
+    stdout: () => {},
+    stderr: () => {},
+    gh,
+  });
+  ctx.contractShaOverride = contractSha;
+  return ctx;
+}
+
+let seq = 0;
+function row(login, body, at = '') {
+  seq += 1;
+  return { id: `c${seq}`, author: { login }, createdAt: at || `2026-12-0${Math.min(9, seq)}T00:00:00Z`, body };
+}
+
+function reviewComment({
+  pr = PR, head = HEAD, author = 'owner', verdict = 'APPROVE',
+  findings = undefined, at = '',
+} = {}) {
+  let body = `<!-- loopx-flow:review:${pr}@${head} -->\n\n## 审查结论\n\nEnglish verdict: ${verdict}\n`;
+  if (findings) {
+    body += `\n${rg.buildFindingsMarker({ pr: Number(pr), head, verdict, findings })}`;
+  }
+  return row(author, body, at);
+}
+
+function summaryComment({
+  pr = PR, head = HEAD, author = 'owner', gate2 = '可进入 Gate2 人工授权',
+  blockers = 0, refs = [], at = '',
+} = {}) {
+  const referenced = refs.length ? refs : [head];
+  const table = referenced.map((h, i) => `| ${i + 1} | \`${h.slice(0, 10)}\` | APPROVE | 0 | 0 | 0 | 0 | 模型通过 |`).join('\n');
+  const body = [
+    '## 轮次总览', '', '| 轮 | head | 有效 verdict | 本轮新增 | 本轮关闭 | 遗留 P0–P2 | P3 | 本轮结论 |',
+    '|---|---|---|---|---|---|---|---|', table, '',
+    `- **审查 head**：\`${head}\``,
+    `- **遗留 P0–P2**：${blockers}`,
+    `- **Gate2 判定**：${gate2}（复审处置后无未闭环 P0–P2）`,
+    '', '## 结论', '',
+    blockers === 0 && !String(gate2).includes('不可进入')
+      ? '可进入 Gate2（复审处置后无未闭环 P0–P2）'
+      : `不可进入 Gate2：仍有 ${blockers} 条未闭环 P0–P2`,
+    '',
+    `<!-- loopx-flow:review-summary:${pr}@${head} -->`, '',
+  ].join('\n');
+  return row(author, body, at);
+}
+
+function verifyComment({
+  pr = PR, head = HEAD, author = 'owner', verdict = 'APPROVE', at = '',
+} = {}) {
+  return row(author,
+    `<!-- loopx-flow:review-verify:${pr}@${head} -->\n\nEnglish verdict: ${verdict}\n`, at);
+}
+
+function releaseComment(head = HEAD, contractSha = CONTRACT_SHA, author = 'owner') {  return {
+    author: { login: author },
+    body: `<!-- loopx-flow:release-authorization:${PR}@${head} -->\n`
+      + `gate=2;mode=single_owner;head=${head};contract_sha=${contractSha};principal=${author};risk_acceptance=owner@2026-11-12T00:00:00Z`,
+  };
+}
+
+function withRepo(extraConfig, fn) {
+  const dir = initRepo(extraConfig);
+  try { return fn(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+// ---------------------------------------------------------------- 漏洞 1
+
+describe('漏洞 1：Round 1 无真实 APPROVE 不得放行', () => {
+  test('Round 1 English verdict: REQUEST_CHANGES → resolveReviewGate / reviewGateOk fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [reviewComment({ verdict: 'REQUEST_CHANGES' })] });
+      const v = auth.resolveReviewGate(ctx, PR, HEAD);
+      assert.strictEqual(v.ok, false, JSON.stringify(v));
+      assert.strictEqual(v.code, 'verdict_not_approve');
+      assert.strictEqual(auth.reviewGateOk(ctx, PR, HEAD), false);
+    });
+  });
+
+  test('Round 1 仅普通 COMMENTED review（无 verdict）→ fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        comments: [row('owner', `<!-- loopx-flow:review:${PR}@${HEAD} -->\n\n普通评论，没有 verdict`)],
+        pullReviews: [{ state: 'COMMENTED', commit_id: HEAD }],
+      });
+      assert.strictEqual(auth.resolveReviewGate(ctx, PR, HEAD).ok, false);
+      assert.strictEqual(auth.reviewGateOk(ctx, PR, HEAD), false);
+    });
+  });
+});
+
+// ---------------------------------------------------------------- 漏洞 2/4
+
+describe('漏洞 2：review-summary 只能作为受控终局凭证', () => {
+  test('仅有 summary marker、无 Gate2 可进入/遗留 0 正文 → fail-closed（不再无条件短路）', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        comments: [
+          row('owner', `<!-- loopx-flow:review-summary:${PR}@${HEAD} -->\nverdict: APPROVE`),
+        ],
+      });
+      const v = auth.resolveReviewGate(ctx, PR, HEAD);
+      assert.strictEqual(v.ok, false, JSON.stringify(v));
+      assert.strictEqual(v.summaryCode, 'summary_no_gate2_admission');
+    });
+  });
+
+  test('summary 正文声明仍有未闭环 P0–P2 → fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        comments: [
+          verifyComment({ verdict: 'APPROVE' }),
+          row('owner', [
+            `<!-- loopx-flow:review-summary:${PR}@${HEAD} -->`,
+            `- **审查 head**：\`${HEAD}\``,
+            '- **遗留 P0–P2**：1',
+            '- **Gate2 判定**：可进入 Gate2',
+            '可进入 Gate2',
+          ].join('\n')),
+        ],
+      });
+      const v = auth.resolveReviewGate(ctx, PR, HEAD);
+      assert.strictEqual(v.ok, false, JSON.stringify(v));
+      assert.strictEqual(v.summaryCode, 'summary_blockers_not_zero');
+    });
+  });
+
+  test('summary 正文合格但线上不存在对应 review 评论 → fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [summaryComment({})] });
+      const v = auth.resolveReviewGate(ctx, PR, HEAD);
+      assert.strictEqual(v.ok, false, JSON.stringify(v));
+      assert.ok(/summary_/.test(v.code), v.code);
+    });
+  });
+
+  test('#133 兼容：正文合格 + 线上 review-verify APPROVE → verified_summary 放行', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        comments: [
+          verifyComment({ verdict: 'APPROVE' }),
+          summaryComment({}),
+        ],
+      });
+      const v = auth.resolveReviewGate(ctx, PR, HEAD);
+      assert.strictEqual(v.ok, true, JSON.stringify(v));
+      assert.strictEqual(v.source, 'verified_summary');
+      assert.strictEqual(v.reviewedHead, HEAD);
+    });
+  });
+
+  test('summary 引用了线上不存在的 review head → fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        comments: [
+          verifyComment({ verdict: 'APPROVE' }),
+          summaryComment({ refs: [HEAD, 'e'.repeat(40)] }),
+        ],
+      });
+      const v = auth.resolveReviewGate(ctx, PR, HEAD);
+      assert.strictEqual(v.ok, false, JSON.stringify(v));
+      assert.strictEqual(v.summaryCode, `summary_ref_head_unknown:${'e'.repeat(10)}`);
+    });
+  });
+});
+
+// ---------------------------------------------------------------- 漏洞 3
+
+describe('漏洞 3：--reports-file 不得离线伪造 head 或篡改 verdict', () => {
+  function runSummary(ctx, reportsFile) {
+    return review.emitSummary(ctx, { pr: String(PR), reportsFile, evidence: '', goalId: '', ledger: true }, HEAD, true);
+  }
+
+  test('注入线上不存在的新 head → 拒绝发布', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [reviewComment({ verdict: 'APPROVE' })] });
+      const file = path.join(dir, 'reports.json');
+      fs.writeFileSync(file, JSON.stringify({ reports: [{ head: 'f'.repeat(40), verdict: 'APPROVE', findings: [], p3: [] }] }));
+      assert.throws(() => runSummary(ctx, file), /FAIL-CLOSED|不存在|offline|online/i);
+    });
+  });
+
+  test('线上 REQUEST_CHANGES 被 --reports-file 篡改为 APPROVE → 拒绝发布', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        comments: [reviewComment({ verdict: 'REQUEST_CHANGES' })],
+      });
+      const file = path.join(dir, 'reports.json');
+      fs.writeFileSync(file, JSON.stringify({ reports: [{ head: HEAD, verdict: 'APPROVE', findings: [], p3: [] }] }));
+      assert.throws(() => runSummary(ctx, file), /FAIL-CLOSED|篡改|verdict/i);
+    });
+  });
+
+  test('合法补充：线上已存在 review head 且线上为 APPROVE → 允许发布', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [reviewComment({ verdict: 'APPROVE' })] });
+      const file = path.join(dir, 'reports.json');
+      fs.writeFileSync(file, JSON.stringify({
+        reports: [{ head: HEAD, verdict: 'APPROVE', findings: [], p3: [] }],
+      }));
+      assert.strictEqual(runSummary(ctx, file), 0);
+    });
+  });
+});
+
+// ---------------------------------------------------------------- 漏洞 5
+
+describe('漏洞 5：同 head 多评论与 findings JSON 冲突一律 fail-closed', () => {
+  test('先 APPROVE 后 REQUEST_CHANGES → 取最新，fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        comments: [
+          reviewComment({ verdict: 'APPROVE', at: '2026-12-01T00:00:00Z' }),
+          reviewComment({ verdict: 'REQUEST_CHANGES', at: '2026-12-02T00:00:00Z' }),
+        ],
+      });
+      assert.strictEqual(auth.prLatestVerdict(ctx, PR, HEAD), 'REQUEST_CHANGES');
+      assert.strictEqual(auth.resolveReviewGate(ctx, PR, HEAD).ok, false);
+    });
+  });
+
+  test('正文 APPROVE 但 findings JSON 仍留 P1 → fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        comments: [reviewComment({
+          verdict: 'APPROVE',
+          findings: [{ id: 'F1', severity: 'P1', file: 'a.js', line: 1, summary: '未修复', status: 'reproducible' }],
+        })],
+      });
+      const v = auth.resolveReviewGate(ctx, PR, HEAD);
+      assert.strictEqual(v.ok, false, JSON.stringify(v));
+      assert.match(v.code, /findings/);
+    });
+  });
+
+  test('正文 APPROVE 但 findings JSON verdict=head 冲突 → fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        comments: [reviewComment({
+          verdict: 'APPROVE',
+          findings: [],
+          at: '2026-12-01T00:00:00Z',
+        }), row('owner',
+          `<!-- loopx-flow:review:${PR}@${HEAD} -->\n\nEnglish verdict: APPROVE\n\n`
+          + rg.buildFindingsMarker({ pr: PR, head: HEAD, verdict: 'REQUEST_CHANGES', findings: [] }),
+          '2026-12-02T00:00:00Z')],
+      });
+      const v = auth.resolveReviewGate(ctx, PR, HEAD);
+      assert.strictEqual(v.ok, false, JSON.stringify(v));
+      assert.match(v.code, /findings/);
+    });
+  });
+
+  test('findings JSON head 不匹配当前 head → fail-closed', () => {
+    withRepo({}, (dir) => {
+      const marker = rg.buildFindingsMarker({ pr: PR, head: OLD, verdict: 'APPROVE', findings: [] });
+      const ctx = makeCtx(dir, {
+        comments: [row('owner', `<!-- loopx-flow:review:${PR}@${HEAD} -->\n\nEnglish verdict: APPROVE\n\n${marker}`)],
+      });
+      const v = auth.resolveReviewGate(ctx, PR, HEAD);
+      assert.strictEqual(v.ok, false, JSON.stringify(v));
+      assert.match(v.code, /findings_head/);
+    });
+  });
+
+  test('真实 APPROVE 且 findings 全闭环 → exact_review 放行', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        comments: [reviewComment({
+          verdict: 'APPROVE',
+          findings: [{ id: 'F1', severity: 'P1', file: 'a.js', line: 1, summary: '已修', status: 'fixed' }],
+        })],
+      });
+      const v = auth.resolveReviewGate(ctx, PR, HEAD);
+      assert.strictEqual(v.ok, true, JSON.stringify(v));
+      assert.strictEqual(v.source, 'exact_review');
+    });
+  });
+});
+
+// ---------------------------------------------------------------- patch_id rebind
+
+function commitFile(dir, file, content, message) {
+  fs.writeFileSync(path.join(dir, file), content);
+  git(dir, ['add', '-A']);
+  git(dir, ['commit', '-qm', message]);
+  return git(dir, ['rev-parse', 'HEAD']);
+}
+
+function initFeatureRepo() {
+  const dir = initRawRepo();
+  git(dir, ['checkout', '-q', '-b', 'feature']);
+  commitFile(dir, 'x.js', 'const s = `\n  hello\n`;\n', 'feature template');
+  const signedHead = commitFile(dir, 'feature.txt', 'feature v1\n', 'feature v1');
+  // 配置保持未跟踪，branches 来回切换时不会被 git 覆盖或误提交。
+  writeConfig(dir, { gate2_rebind: 'patch_id' });
+  return { dir, signedHead };
+}
+
+function advanceAndMerge(dir) {
+  git(dir, ['checkout', '-q', 'main']);
+  commitFile(dir, 'main-only.txt', 'main advance\n', 'main advance');
+  git(dir, ['checkout', '-q', 'feature']);
+  const merged = spawnSync('git', ['merge', '--no-ff', '-m', 'merge main', 'main'], { cwd: dir, encoding: 'utf8' });
+  assert.strictEqual(merged.status, 0, merged.stdout + merged.stderr);
+  return git(dir, ['rev-parse', 'HEAD']);
+}
+
+function advanceAndMergeWithEdit(dir) {
+  git(dir, ['checkout', '-q', 'main']);
+  commitFile(dir, 'main-only.txt', 'main advance\n', 'main advance');
+  git(dir, ['checkout', '-q', 'feature']);
+  const merged = spawnSync('git', ['merge', '--no-ff', '-m', 'merge main', 'main'], { cwd: dir, encoding: 'utf8' });
+  assert.strictEqual(merged.status, 0, merged.stdout + merged.stderr);
+  fs.writeFileSync(path.join(dir, 'feature.txt'), 'feature v1 EVIL\n');
+  git(dir, ['add', 'feature.txt']);
+  git(dir, ['commit', '--amend', '-qm', 'merge main (evil edit)']);
+  return git(dir, ['rev-parse', 'HEAD']);
+}
+
+describe('漏洞 5b：gate2_rebind=patch_id 纯 rebase 继承旧 head 真实 APPROVE', () => {
+  test('零代码/零空白语义变更 → source=patch_id_rebind 放行', () => {
+    const { dir, signedHead } = initFeatureRepo();
+    try {
+      const head = advanceAndMerge(dir);
+      const ctx = makeCtx(dir, {
+        head,
+        comments: [reviewComment({ head: signedHead, verdict: 'APPROVE', at: '2026-12-01T00:00:00Z' })],
+      });
+      const v = auth.resolveReviewGate(ctx, PR, head, { baseRef: 'main' });
+      assert.strictEqual(v.ok, true, JSON.stringify(v));
+      assert.strictEqual(v.source, 'patch_id_rebind');
+      assert.strictEqual(v.reviewedHead, signedHead);
+      assert.ok(v.patchId);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('rebase/merge 暗改 1 行 → fail-closed 要求新 head 重审', () => {
+    const { dir, signedHead } = initFeatureRepo();
+    try {
+      const head = advanceAndMergeWithEdit(dir);
+      const ctx = makeCtx(dir, {
+        head,
+        comments: [reviewComment({ head: signedHead, verdict: 'APPROVE', at: '2026-12-01T00:00:00Z' })],
+      });
+      const v = auth.resolveReviewGate(ctx, PR, head, { baseRef: 'main' });
+      assert.strictEqual(v.ok, false, JSON.stringify(v));
+      assert.match(v.code, /rebind/);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('关闭态（gate2_rebind 缺省）不得继承旧 head 的 APPROVE', () => {
+    const { dir: baseDir, signedHead } = initFeatureRepo();
+    const dir = baseDir;
+    try {
+      writeConfig(dir, {});
+      const head = advanceAndMerge(dir);
+      const ctx = makeCtx(dir, {
+        head,
+        comments: [reviewComment({ head: signedHead, verdict: 'APPROVE' })],
+      });
+      assert.strictEqual(auth.resolveReviewGate(ctx, PR, head, { baseRef: 'main' }).ok, false);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+// ---------------------------------------------------------------- inspectApprovalAuthenticity
+
+describe('inspectApprovalAuthenticity：只读结构化判定接口', () => {
+  test('VERIFIED_EXACT_APPROVE', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        comments: [reviewComment({ verdict: 'APPROVE' }), releaseComment()],
+      });
+      const out = auth.inspectApprovalAuthenticity(ctx, PR, HEAD, { contractSha: CONTRACT_SHA, baseRef: 'main' });
+      assert.strictEqual(out.status, 'VERIFIED_EXACT_APPROVE');
+      assert.strictEqual(out.ok, true);
+      assert.strictEqual(out.gate2.ok, true);
+    });
+  });
+
+  test('VERIFIED_SUMMARY', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        comments: [verifyComment({ verdict: 'APPROVE' }), summaryComment({}), releaseComment()],
+      });
+      const out = auth.inspectApprovalAuthenticity(ctx, PR, HEAD, { contractSha: CONTRACT_SHA, baseRef: 'main' });
+      assert.strictEqual(out.status, 'VERIFIED_SUMMARY');
+    });
+  });
+
+  test('INVALID_OR_UNVERIFIED：REQUEST_CHANGES', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        comments: [reviewComment({ verdict: 'REQUEST_CHANGES' })],
+      });
+      const out = auth.inspectApprovalAuthenticity(ctx, PR, HEAD, { contractSha: CONTRACT_SHA });
+      assert.strictEqual(out.status, 'INVALID_OR_UNVERIFIED');
+      assert.strictEqual(out.ok, false);
+    });
+  });
+
+  test('VERIFIED_PATCH_ID_REBIND', () => {
+    const { dir, signedHead } = initFeatureRepo();
+    try {
+      const head = advanceAndMerge(dir);
+      const ctx = makeCtx(dir, {
+        head,
+        issueComments: [releaseComment(signedHead)],
+        comments: [reviewComment({ head: signedHead, verdict: 'APPROVE', at: '2026-12-01T00:00:00Z' })],
+      });
+      const out = auth.inspectApprovalAuthenticity(ctx, PR, head, { contractSha: CONTRACT_SHA, baseRef: 'main' });
+      assert.strictEqual(out.status, 'VERIFIED_PATCH_ID_REBIND');
+      assert.strictEqual(out.review.source, 'patch_id_rebind');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});

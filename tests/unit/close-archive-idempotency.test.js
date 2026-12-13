@@ -96,10 +96,25 @@ function gate2Comment(number, head, contractSha, opts = {}) {
   return { user: { login: author }, body };
 }
 
+function reviewComment(number, head, author = 'owner') {
+  return {
+    user: { login: author },
+    body: `<!-- loopx-flow:review:${number}@${head} -->\n\n## 审查结论\n\nEnglish verdict: APPROVE\n`,
+  };
+}
+
 function reviewSummaryComment(number, head, author = 'owner') {
   return {
     user: { login: author },
-    body: `<!-- loopx-flow:review-summary:${number}@${head} -->\nverdict: APPROVE`,
+    body: [
+      `<!-- loopx-flow:review-summary:${number}@${head} -->`,
+      '',
+      `- **审查 head**：\`${head}\``,
+      '- **遗留 P0–P2**：0',
+      '- **Gate2 判定**：可进入 Gate2 人工授权',
+      '',
+      '可进入 Gate2（复审处置后无未闭环 P0–P2）',
+    ].join('\n'),
   };
 }
 
@@ -137,7 +152,7 @@ function setup({
   const number = Number(primary.number);
   const head = String(primary.head.sha);
   const gqlComments = [
-    ...(reviewSummary ? [reviewSummaryComment(number, head)] : []),
+    ...(reviewSummary ? [reviewComment(number, head), reviewSummaryComment(number, head)] : []),
     ...comments,
   ];
   const fixtures = path.join(dir, 'fixtures');

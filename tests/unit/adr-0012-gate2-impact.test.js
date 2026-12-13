@@ -25,22 +25,26 @@ test('authorization_mode 为空时 merge 非 0，不退回 reviewDecision', () =
   } finally { h.cleanup(dir); }
 });
 
-test('Mode B 接受 Agent review issue comment（当前发布通道）作为 head 证据', () => {
+test('Mode B 拒绝非 accepted_by 的 Agent review 评论作为 head 证据（V1.1.2 KR1）', () => {
   const { dir, contractSha } = setup({
     mode: 'single_owner',
     pullReviews: '[]',
     readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
-  const release = JSON.parse(releaseComment(contractSha));
+  const releaseOnly = JSON.parse(releaseComment(contractSha))
+    .filter((c) => !String(c.body).includes('loopx-flow:review:'));
   const agentReview = {
-    body: 'Reviewer: model_agent\n\n## 动机\n...\n\n<!-- loopx-flow:review:1@' + HEAD.toLowerCase() + ' -->',
+    id: 99,
+    created_at: '2026-01-03T00:00:00Z',
+    body: 'Reviewer: model_agent\n\n## 动机\n...\n\n<!-- loopx-flow:review:1@' + HEAD.toLowerCase() + ' -->\n\nEnglish verdict: APPROVE\n',
     user: { login: 'agent' }
   };
-  fs.writeFileSync(path.join(dir, 'comments.json'), JSON.stringify(release.concat([agentReview])));
+  fs.writeFileSync(path.join(dir, 'comments.json'), JSON.stringify(releaseOnly.concat([agentReview])));
   try {
     const r = h.run(dir, ['merge', '1', FEATURE], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
-    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
-    assert.match(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), /merged/);
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /缺少真实 APPROVE|review/i);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '');
   } finally { h.cleanup(dir); }
 });
 
@@ -52,7 +56,7 @@ test('Mode B 兼容 GitHub formal review COMMENTED 状态与多页 --paginate �
     pullReviews: paginatedReviews,
     readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
-  const paginatedComments = releaseComment(contractSha) + '\n' + JSON.stringify([]);
+  const paginatedComments = releaseComment(contractSha);
   fs.writeFileSync(path.join(dir, 'comments.json'), paginatedComments);
   try {
     const r = h.run(dir, ['merge', '1', FEATURE], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
@@ -328,7 +332,8 @@ test('本 PR 新增/修改的 ADR 不能自证：需 accepted_by 的 adr-accepte
   }, ['tests/unit/issues/issue-19.test.js', 'docs/adr/0023-x.md']);
   fs.writeFileSync(authed.dir + '/adr-content.md', '# ADR-0023\n\n- **状态**：Accepted\n');
   const comment = JSON.parse(releaseComment('none'));
-  comment[0].body += '\nadr-accepted: docs/adr/0023-x.md';
+  const releaseEntry = comment.find((c) => c.body.includes('loopx-flow:release-authorization:'));
+  releaseEntry.body += '\nadr-accepted: docs/adr/0023-x.md';
   fs.writeFileSync(path.join(authed.dir, 'comments.json'), JSON.stringify(comment));
   try {
     const r = h.run(authed.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
