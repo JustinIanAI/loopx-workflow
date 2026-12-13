@@ -2,6 +2,41 @@
 
 本文件记录 LoopX 应用编排层的对外交付。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [1.1.2] - 2026-12-13
+
+V1.1.2 是紧接 `v1.1.1`（`ef6363cb0ebdfa94e7e88452c1d37bb48e38fee0`）的管线 G 安全补丁版：一次性封死 Mode B 审批链上 5 处可让未审查 HEAD 合入主干的 Approve 绕过，并把「审批真实性」从散落的字符串判断收敛到 `auth-gate.js` 单一裁决权威，同时落入 L0 → L1-Quick → L1-Premerge 分层验证树。本版不含任何 ADR 变更。
+
+### 安全修复（PR #207，合并提交 `c72ef661c3523b534eed256b7a4a0ea3cecd22b0`，16 文件 `+1480 / −66`）
+
+- **取消 Round 1 单轮无条件放行**：`resolveReviewGate` 不再因 `rounds < 2` 就直接放行任意 HEAD；任何轮次都要求当前 HEAD 上存在 `accepted_by` 发布的真实 APPROVE。
+- **`review-summary` 从无条件短路转为受控终局凭证**：summary 不再一出现即放行，必须正文合格、遗留 P0–P2 为 0，且当前 HEAD 另有线上真实 APPROVE（或未来 V1.2 #133 的 `review-verify`）；保留向后兼容的 `verified_summary` 路径。
+- **`prLatestVerdict` 按时间序取最新并交叉核验 `findings_json`**：同一 HEAD 存在多条评论时不再取最早一条；评论正文 verdict 与 `loopx-review-findings` JSON 冲突、或存在未闭环 P0–P2 时一律 fail-closed。
+- **`emitSummary` 以线上评论为权威源**：`--reports-file` 只能补充线上已存在的 HEAD，禁止注入线上不存在的 HEAD 或把 `REQUEST_CHANGES` 篡改为 `APPROVE`。
+- **`resolveReviewGate` 打通 ADR-0021 `patch_id` 纯 rebase 复审继承**：`gate2_rebind=patch_id` 且 `verifyGate2Rebind` 验真通过时，可复用历史已审 HEAD 的真实 APPROVE；暗改内容、契约漂移或纪元漂移仍 fail-closed。
+
+### 分层验证（ADR-0034）
+
+- **L0（`npm run lint` 11/11 PASS）**：`scripts/arch-guard.js` 新增单一裁决权威守卫；`lib/infra/acceptance-rules.js` 与 `scripts/lint-runner.js` 新增禁短路反模式静态扫描与治理面 `drift_guard`；`lib/domain/acceptance-tree.js` 新增 L0 节点 `governance-invariants-lint`（`--governance-invariants`），`[10/11] 治理不变量` 与 `[11/11] 审批真实性结构化接口接线` 均纳入门禁。
+- **L1-Quick**：`tests/unit/approve-authenticity-hardening.test.js`（22 用例）与 `tests/unit/governance-invariants-lint.test.js`（14 用例）共 **36 条反事实红→绿单测**挂到 `gate-and-auth` / `review-governance` 节点，纯离线、不触网。
+- **L1-Premerge**：新增 `approval-authenticity-premerge` 节点与只读 `inspectApprovalAuthenticity`，`merge` / `close` 通过同一函数消费审批真实性结论，输出 `VERIFIED_EXACT_APPROVE` / `VERIFIED_SUMMARY` / `VERIFIED_PATCH_ID_REBIND` / `INVALID_OR_UNVERIFIED` 四态。
+
+### 反向实证（实测，非估算）
+
+- PR `#207` 在精确 HEAD `6507162dc736d940730ebaf55c90b5c7067e8d8c` 上经独立审查（`#issuecomment-7669351142`，正文 `English verdict: APPROVE`，findings JSON verdict=APPROVE）与 Owner Gate2（`#issuecomment-7669432524`，head 精确绑定）合入。
+- Gate2 签署时（`2026-12-13T09:04:10Z`）PR 上尚无任何 `review-summary`，放行依据为 `exact_review`；`2026-12-13T09:07:45Z` 由 review 流程补发的终局汇总（`#issuecomment-7669482189`）按路径优先级仅作后备凭证，合入时间 `09:08:36Z`。
+- 本工作区以只读 `inspectApprovalAuthenticity(ctx, 207, '6507162d…')` 实跑，返回 `status=VERIFIED_EXACT_APPROVE`、`review.source=exact_review`、`gate2.source=exact`（原始输出见 `docs/releases/v1.1.2.md`）。
+
+### 版本
+
+- `package.json` 与 `package-lock.json` 由 `1.1.1` 升为 `1.1.2`，共 3 处版本字段（`package.json` 1 处 + `package-lock.json` 顶层与 `packages[""]` 2 处），依赖解析不变。
+- `tests/unit/fail-closed-hardening.test.js` 的 ADR-005 版本断言同步至 `1.1.2`（先红后绿：改 `package.json` 后 0 pass / 1 fail，改断言后 1 pass / 0 fail）。
+- 本次发版 PR（`release/v1.1.2-prep`）仅含版本、CHANGELOG、Release Notes 与版本断言，**不含任何新 ADR 变更**，零 tracked `cli-surface-proof.*`；Gate2 签批、Tag 与 GitHub Release 由 Owner 执行，本 PR 不自批、不合并、不打 Tag、不发 Release。
+
+### 后续版本边界
+
+- **V1.2**：#133 `review-verify` 结构化 findings 交叉校验落地后，补齐 summary 之外的独立复审凭证。
+- **V1.3+**：待 LoopX 底座成熟后再对齐重型双树。
+
 ## [1.1.1] - 2026-12-13
 
 V1.1.1 是紧接 `v1.1.0`（`bd2396a4e0490c11398eb29b7298bf924edd96ce`）的收尾补丁版：打通 `loopx-flow close` 对单 PR 已合入 Feature 的自动归档链路，修复 `cmdArchive` 的幂等重入与 feature 名校验，并把 `specs/features/` 下 13 个历史滞留胶囊（76 个文件）字节无损归档。本版不含任何 ADR 变更。
