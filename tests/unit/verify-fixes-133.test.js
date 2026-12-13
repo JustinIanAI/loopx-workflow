@@ -18,6 +18,7 @@ const path = require('node:path');
 const vf = require('../../lib/review/verify-fixes');
 const rg = require('../../lib/review-governance');
 const review = require('../../lib/workflows/review');
+const pipelineSteps = require('../../lib/review/pipeline-steps');
 const hostDelegation = require('../../lib/review/host-delegation');
 
 const PR = 209;
@@ -454,7 +455,7 @@ function reviewComment(head, findings, verdict = 'REQUEST_CHANGES', extra = '') 
   return `Reviewer: model_agent\n\nEnglish verdict: ${verdict}\n\n${marker}\n\n<!-- loopx-flow:review:${PR}@${head} -->${extra}`;
 }
 
-function hostCtx({ comments = [], receipt } = {}) {
+function hostCtx({ comments = [], receipt, issueComments } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-host-'));
   fs.writeFileSync(path.join(dir, 'loopx-workflow.config.json'), JSON.stringify({
     schema_version: 'loopx_workflow_config_v0',
@@ -472,12 +473,14 @@ function hostCtx({ comments = [], receipt } = {}) {
   const patches = [];
   const outs = [];
   const errts = [];
+  let invalidations = 0;
   const snap = {
     headRefOid: HEAD1, isDraft: false,
     body: '<!-- loopx-meta: {"goal_id":"verification-harness-goal"} -->',
     files: [{ path: 'lib/x.js' }],
     comments: rows,
   };
+  const restComments = issueComments || rows.map((r) => ({ ...r, id: Number(r.id) }));
   const ctx = {
     projectRoot: dir,
     workflowRoot: path.resolve(__dirname, '../..'),
@@ -485,6 +488,8 @@ function hostCtx({ comments = [], receipt } = {}) {
     gh: {
       getRepo: () => ({ ok: true, repo: 'o/r' }),
       getPrSnapshot: () => ({ ok: true, pr: snap }),
+      getIssueComments: () => ({ ok: true, comments: restComments }),
+      invalidatePr: () => { invalidations += 1; },
       tryExec: () => ({ ok: false, status: 1, stdout: '', stderr: 'unexpected gh' }),
       commentPr: (pr, body) => { posts.push(body); return { ok: true, id: 900 + posts.length }; },
       patchComment: (id, body) => { patches.push({ id, body }); return { ok: true }; },
@@ -500,7 +505,7 @@ function hostCtx({ comments = [], receipt } = {}) {
     errt: (m) => errts.push(m),
     runNodeModule: () => { throw new Error('不得启动模型审查'); },
   };
-  return { ctx, dir, posts, patches, outs, errts, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  return { ctx, dir, posts, patches, outs, errts, invalidations: () => invalidations, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
 async function withPatchedHostDelegation(patches, fn) {
@@ -563,5 +568,160 @@ describe('#133 F1：薄宿主 --verify-fixes 先校验后发布', () => {
     const json = JSON.parse(s.outs.find((m) => m.trim().startsWith('{')) || '{}');
     assert.strictEqual(json.verify_fixes && json.verify_fixes.cycle, 1);
     assert.strictEqual(json.verify_fixes.receipt_id, 'cqr_test');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PR #210 Round 2（R2-F1 / R2-F2 / R2-F4）：真实 REST ID、轮次守卫、全量基线
+// ---------------------------------------------------------------------------
+
+function verifyMarkerBody(head = HEAD1) {
+  return [
+    `<!-- loopx-flow:review-verify:${PR}@${head} -->`,
+    vf.buildReviewVerifyMarker({
+      pr: PR, head, verify_cycle: 1, manifest_hash: vf.computeFindingsManifestHash([]),
+      receipt_id: 'cqr_test', verdict: 'APPROVE', items: [], new_p0_p1: [],
+    }),
+    '',
+    'English verdict: APPROVE',
+    '',
+  ].join('\n');
+}
+
+async function submitOk(s, draft) {
+  return withPatchedHostDelegation({
+    submitReview: async () => ({ ok: true, verdict: 'APPROVE', status: 'dry_run' }),
+  }, () => review.cmdReview(s.ctx, [String(PR), '--verify-fixes', '--submit', draft, '--json']));
+}
+
+describe('#133 R2-F1：同 HEAD review-verify upsert 只接受 REST 数字 ID', () => {
+  test('REST 数字 ID + accepted_by + 非围栏 marker → PATCH 并刷新缓存', async () => {
+    const s = hostCtx({
+      comments: ROUNDS,
+      issueComments: [{ id: 42, body: verifyMarkerBody(), author: { login: 'owner' }, createdAt: '2026-12-04T00:00:00Z' }],
+    });
+    const draft = path.join(s.dir, 'draft.json');
+    fs.writeFileSync(draft, JSON.stringify({ verdict: 'APPROVE', verify_items: [], findings: [] }));
+    try { assert.strictEqual(await submitOk(s, draft), 0); } finally { s.cleanup(); }
+    assert.strictEqual(s.patches.length, 1);
+    assert.strictEqual(s.patches[0].id, 42);
+    assert.strictEqual(s.posts.length, 0);
+    assert.strictEqual(s.invalidations(), 1, 'PATCH 后必须刷新 PR 缓存');
+  });
+
+  test('GraphQL Node ID（IC_...）绝不进入 REST PATCH', async () => {
+    const s = hostCtx({
+      comments: ROUNDS,
+      issueComments: [{ id: 'IC_kwDOVjmMNc8AAAAByWFqTg', body: verifyMarkerBody(), author: { login: 'owner' } }],
+    });
+    const draft = path.join(s.dir, 'draft.json');
+    fs.writeFileSync(draft, JSON.stringify({ verdict: 'APPROVE', verify_items: [], findings: [] }));
+    try { assert.strictEqual(await submitOk(s, draft), 0); } finally { s.cleanup(); }
+    assert.strictEqual(s.patches.length, 0);
+    assert.strictEqual(s.posts.length, 1);
+    for (const p of s.patches) assert.match(String(p.id), /^[0-9]+$/);
+  });
+
+  test('非 accepted_by 作者或围栏代码块内 marker 不得被劫持 upsert', async () => {
+    const s = hostCtx({
+      comments: ROUNDS,
+      issueComments: [
+        { id: 77, body: verifyMarkerBody(), author: { login: 'mallory' } },
+        { id: 78, body: '```\n' + verifyMarkerBody() + '\n```\n', author: { login: 'owner' } },
+      ],
+    });
+    const draft = path.join(s.dir, 'draft.json');
+    fs.writeFileSync(draft, JSON.stringify({ verdict: 'APPROVE', verify_items: [], findings: [] }));
+    try { assert.strictEqual(await submitOk(s, draft), 0); } finally { s.cleanup(); }
+    assert.strictEqual(s.patches.length, 0);
+    assert.strictEqual(s.posts.length, 1);
+  });
+});
+
+describe('#133 R2-F2：轮次守卫反转与跨轮全量核销基线', () => {
+  function guard(args) {
+    let code = null;
+    const logs = [];
+    const ok = pipelineSteps.enforceRoundLimit({
+      ...args,
+      log: (m) => logs.push(m),
+      exit: (c) => { code = c; },
+    });
+    return { ok, code, logs };
+  }
+
+  test('--verify-fixes 用满 3 轮放行；不足 3 轮 exit 2；普通模式 3 轮仍 exit 2', () => {
+    assert.strictEqual(guard({ verifyFixes: true, roundsBefore: 3, maxRounds: 3 }).ok, true);
+    assert.deepStrictEqual(
+      (() => { const r = guard({ verifyFixes: true, roundsBefore: 2, maxRounds: 3 }); return { ok: r.ok, code: r.code }; })(),
+      { ok: false, code: 2 },
+    );
+    assert.deepStrictEqual(
+      (() => { const r = guard({ verifyFixes: false, roundsBefore: 3, maxRounds: 3 }); return { ok: r.ok, code: r.code }; })(),
+      { ok: false, code: 2 },
+    );
+    assert.strictEqual(guard({ verifyFixes: false, roundsBefore: 2, maxRounds: 3 }).ok, true);
+  });
+
+  test('standalone verify 基线取跨轮全量未闭环 findings（不只末轮）', () => {
+    const older = { id: 'A', severity: 'P1', file: 'lib/a.js', line: 1, summary: 'older guard', status: 'reproducible' };
+    const newer = { id: 'B', severity: 'P1', file: 'lib/b.js', line: 2, summary: 'newer guard', status: 'reproducible' };
+    const bodies = [
+      reviewComment(HEAD1, [older]).split(`<!-- loopx-flow:review:${PR}@${HEAD1} -->`)[0],
+      reviewComment(HEAD2, [newer]).split(`<!-- loopx-flow:review:${PR}@${HEAD2} -->`)[0],
+    ];
+    // 仅末轮 priorFindings（模拟 packet.js 的 last-round 视图）
+    const priorFindings = [{ key: vf.normalizeFindingKey(newer), severity: 'P1', file: newer.file, line: newer.line, summary: newer.summary }];
+    let code = 0;
+    const out = vf.publishStandaloneVerifyMarker({
+      pr: PR, head: HEAD3, verdict: 'APPROVE', receiptId: 'cqr_test',
+      findings: [], priorFindings,
+      carryover: [{ finding_index: 1, status: 'fixed', evidence: 'node --test tests/unit/b.test.js', code_refs: ['lib/b.js:2'] }],
+      loadComments: () => bodies,
+      postComment: () => ({ ok: true }),
+      log: () => {},
+      exit: (c) => { code = c; },
+    });
+    assert.strictEqual(out.published, false);
+    assert.strictEqual(code, 1, '跨轮未闭环 A 必须使 standalone verify fail-closed');
+  });
+});
+
+describe('#133 R2-F4：check-run 同名重跑去重与 --json 失败一致性', () => {
+  test('同名 check-run 先 failure 后 success → 只保留最新 SUCCESS', () => {
+    const runs = [
+      { name: 'Four Gates', status: 'completed', conclusion: 'failure', head_sha: HEAD1, id: 1, completed_at: '2026-12-01T00:00:00Z' },
+      { name: 'Four Gates', status: 'completed', conclusion: 'success', head_sha: HEAD1, id: 2, completed_at: '2026-12-02T00:00:00Z' },
+    ];
+    const out = vf.classifyCheckRunsPayload({ status: 0, stdout: JSON.stringify([{ total_count: 2, check_runs: runs }]) }, HEAD1);
+    assert.deepStrictEqual(out.checks, [{ name: 'Four Gates', state: 'SUCCESS', bucket: 'pass' }]);
+  });
+
+  test('--verify-fixes --submit 核销失败：--json ok === false', async () => {
+    const s = hostCtx({
+      comments: [reviewComment(HEAD1, [{ id: 'F1', severity: 'P1', file: 'lib/a.js', line: 1, summary: 'guard', status: 'reproducible' }]), ...ROUNDS.slice(1)],
+    });
+    const draft = path.join(s.dir, 'draft.json');
+    fs.writeFileSync(draft, JSON.stringify({ verdict: 'APPROVE', verify_items: [], findings: [] }));
+    try { assert.strictEqual(await submitOk(s, draft), 1); } finally { s.cleanup(); }
+    const json = JSON.parse(s.outs.find((m) => m.trim().startsWith('{')) || '{}');
+    assert.strictEqual(json.ok, false, '失败时顶层 ok 必须为 false');
+    assert.strictEqual(json.verify_fixes.published, false);
+  });
+
+  test('--verify-fixes --submit 核销失败：文本模式不得输出绿色已发布行', async () => {
+    const s = hostCtx({
+      comments: [reviewComment(HEAD1, [{ id: 'F1', severity: 'P1', file: 'lib/a.js', line: 1, summary: 'guard', status: 'reproducible' }]), ...ROUNDS.slice(1)],
+    });
+    const draft = path.join(s.dir, 'draft.json');
+    fs.writeFileSync(draft, JSON.stringify({ verdict: 'APPROVE', verify_items: [], findings: [] }));
+    try {
+      const code = await withPatchedHostDelegation({
+        submitReview: async () => ({ ok: true, verdict: 'APPROVE', status: 'dry_run' }),
+      }, () => review.cmdReview(s.ctx, [String(PR), '--verify-fixes', '--submit', draft]));
+      assert.strictEqual(code, 1);
+    } finally { s.cleanup(); }
+    assert.strictEqual(s.outs.some((m) => m.includes('评审结论已发布')), false);
+    assert.ok(s.errts.some((m) => m.includes('NOT_VERIFIED')));
   });
 });

@@ -372,3 +372,23 @@ test('P3×2：Reviewer 行与宿主声明一致 → 不产生警告', () => {
   });
   assert.strictEqual(repairs.some((r) => r.action === 'reviewer_line_mismatch'), false);
 });
+
+// ---------------------------------------------------------------------------
+// PR #210 Round 2（P3×2）：宿主补全 reviewer 后仍须校验 Reviewer 行
+// ---------------------------------------------------------------------------
+
+test('P3×2：reviewer 缺省由宿主补全时，Reviewer 行不一致仍记录 repair', () => {
+  const input = {
+    verdict: 'APPROVE',
+    findings: [],
+    review_body: 'Reviewer: other-model · provider=other-provider\n\n## 动机\nx\n',
+  };
+  const { result: out, repairs } = normalizeResult(input, {
+    env: { LOOPX_REVIEW_MODEL: 'gpt-5.1-codex', LOOPX_REVIEW_PROVIDER: 'openai' },
+  });
+  assert.deepStrictEqual(out.reviewer, {
+    actor_kind: 'model_agent', declaration_source: 'self_reported',
+    declared_model: 'gpt-5.1-codex', declared_provider: 'openai',
+  });
+  assert.ok(repairs.some((r) => r.action === 'reviewer_line_mismatch'), JSON.stringify(repairs));
+});
