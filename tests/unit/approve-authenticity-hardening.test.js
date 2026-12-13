@@ -22,6 +22,7 @@ const { FlowContext } = require('../../lib/workflows/runtime');
 const auth = require('../../lib/workflows/auth-gate');
 const review = require('../../lib/workflows/review');
 const rg = require('../../lib/review-governance');
+const vf = require('../../lib/review/verify-fixes');
 
 const PR = 1;
 const HEAD = 'c'.repeat(40);
@@ -151,9 +152,19 @@ function summaryComment({
 
 function verifyComment({
   pr = PR, head = HEAD, author = 'owner', verdict = 'APPROVE', at = '',
+  manifestHash = vf.computeFindingsManifestHash([]), items = [], newP0P1 = [],
+  cycle = 1, json = true, rawJson = '',
 } = {}) {
-  return row(author,
-    `<!-- loopx-flow:review-verify:${pr}@${head} -->\n\nEnglish verdict: ${verdict}\n`, at);
+  let body = `<!-- loopx-flow:review-verify:${pr}@${head} -->\n`;
+  if (json) {
+    body += rawJson || vf.buildReviewVerifyMarker({
+      pr: Number(pr), head, verify_cycle: cycle, manifest_hash: manifestHash,
+      verdict, items, new_p0_p1: newP0P1,
+    });
+    body += '\n';
+  }
+  body += `\nEnglish verdict: ${verdict}\n`;
+  return row(author, body, at);
 }
 
 function releaseComment(head = HEAD, contractSha = CONTRACT_SHA, author = 'owner') {  return {
@@ -517,5 +528,107 @@ describe('inspectApprovalAuthenticity：只读结构化判定接口', () => {
       assert.strictEqual(out.status, 'VERIFIED_PATCH_ID_REBIND');
       assert.strictEqual(out.review.source, 'patch_id_rebind');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+// ---------------------------------------------------------------- Codex P3 (PR #207)
+// #133 review-verify 不再只看正文 APPROVE：必须交叉校验内嵌 JSON 与线上
+// findings manifest hash。JSON 损坏/缺失/冲突一律 fail-closed。
+
+describe('review-verify JSON 交叉校验（PR #207 Codex P3）', () => {
+  function verifyOk(ctx) {
+    return auth.reviewVerifyApproval(ctx, PR, HEAD, 'owner');
+  }
+
+  test('合法 JSON + 空 manifest → approved', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [verifyComment({})] });
+      const v = verifyOk(ctx);
+      assert.strictEqual(v.approved, true, JSON.stringify(v));
+    });
+  });
+
+  test('缺失内嵌 JSON（仅正文 APPROVE）→ fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [verifyComment({ json: false })] });
+      const v = verifyOk(ctx);
+      assert.strictEqual(v.approved, false);
+      assert.strictEqual(v.code, 'review_verify_json_missing');
+    });
+  });
+
+  test('JSON 损坏 → fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [verifyComment({
+        rawJson: `<!-- loopx-review-verify: {"schema_version":"${vf.VERIFY_FIXES_SCHEMA}",,,} -->`,
+        json: true,
+      })] });
+      const v = verifyOk(ctx);
+      assert.strictEqual(v.approved, false);
+      assert.strictEqual(v.code, 'review_verify_json_invalid');
+    });
+  });
+
+  test('JSON pr/head/verdict 与正文或当前 HEAD 冲突 → fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [verifyComment({ rawJson: vf.buildReviewVerifyMarker({
+        pr: PR, head: OLD, verify_cycle: 1, manifest_hash: vf.computeFindingsManifestHash([]), verdict: 'APPROVE', items: [], new_p0_p1: [],
+      }) })] });
+      const v = verifyOk(ctx);
+      assert.strictEqual(v.approved, false);
+      assert.strictEqual(v.code, 'review_verify_head_mismatch');
+    });
+  });
+
+  test('JSON verdict 非 APPROVE（正文却写 APPROVE）→ fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [verifyComment({
+        rawJson: vf.buildReviewVerifyMarker({
+          pr: PR, head: HEAD, verify_cycle: 1, manifest_hash: vf.computeFindingsManifestHash([]), verdict: 'REQUEST_CHANGES', items: [], new_p0_p1: [],
+        }),
+      })] });
+      const v = verifyOk(ctx);
+      assert.strictEqual(v.approved, false);
+      assert.strictEqual(v.code, 'review_verify_verdict_mismatch');
+    });
+  });
+
+  test('manifest_hash 与线上历史 findings 不一致 → fail-closed', () => {
+    withRepo({}, (dir) => {
+      // 无历史 findings 时权威 manifest 是空集合哈希；显式写 0 哈希即为不匹配。
+      const ctx = makeCtx(dir, { comments: [verifyComment({ manifestHash: '0'.repeat(64) })] });
+      const v = verifyOk(ctx);
+      assert.strictEqual(v.approved, false);
+      assert.strictEqual(v.code, 'review_verify_manifest_mismatch');
+
+      const findings = [{ id: 'F1', severity: 'P1', file: 'a.js', line: 1, summary: 'still broken', status: 'reproducible' }];
+      const reviewRow = reviewComment({ verdict: 'REQUEST_CHANGES', findings, at: '2026-12-01T00:00:00Z' });
+      const manifest = vf.computeFindingsManifestHash(rg.extractReports([reviewRow.body], PR));
+      const ctx2 = makeCtx(dir, { comments: [reviewRow, verifyComment({ manifestHash: '0'.repeat(64), at: '2026-12-02T00:00:00Z' })] });
+      const mismatch = verifyOk(ctx2);
+      assert.strictEqual(mismatch.approved, false);
+      assert.strictEqual(mismatch.code, 'review_verify_manifest_mismatch');
+
+      const ctx3 = makeCtx(dir, { comments: [reviewRow, verifyComment({
+        manifestHash: manifest,
+        at: '2026-12-02T00:00:00Z',
+        items: [{ key: vf.normalizeFindingKey(findings[0]), status: 'fixed', evidence: 'node --test tests/unit/a.test.js', code_refs: ['lib/a.js:1'] }],
+      })] });
+      assert.strictEqual(verifyOk(ctx3).approved, true);
+    });
+  });
+
+  test('items 仍有 reproducible 或 new_p0_p1 非空 → fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [verifyComment({
+        items: [{ key: 'a.js|1|x', status: 'reproducible', evidence: 'still fails' }],
+      })] });
+      assert.strictEqual(verifyOk(ctx).code, 'review_verify_reproducible');
+
+      const ctx2 = makeCtx(dir, { comments: [verifyComment({
+        newP0P1: [{ severity: 'P1', file: 'new.js', line: 1, summary: 'new regression' }],
+      })] });
+      assert.strictEqual(verifyOk(ctx2).code, 'review_verify_new_p0_p1');
+    });
   });
 });
