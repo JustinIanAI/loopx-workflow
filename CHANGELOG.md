@@ -2,6 +2,37 @@
 
 本文件记录 LoopX 应用编排层的对外交付。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [1.1.1] - 2026-12-13
+
+V1.1.1 是紧接 `v1.1.0`（`bd2396a4e0490c11398eb29b7298bf924edd96ce`）的收尾补丁版：打通 `loopx-flow close` 对单 PR 已合入 Feature 的自动归档链路，修复 `cmdArchive` 的幂等重入与 feature 名校验，并把 `specs/features/` 下 13 个历史滞留胶囊（76 个文件）字节无损归档。本版不含任何 ADR 变更。
+
+### 修复
+
+- **`close` 单 PR Feature 自动归档（PR #205，合并提交 `83ab323a0b11aad7af378363f4dacf741648f10c`）**：根治单 PR Feature 合入后 `loopx-flow close <feature>` 被 `[MISSING_PR_PROGRAM_SNAPSHOT]` 永久阻断的断层。`lib/adapters/gh.js` 新增 `listAllPulls()`，以 `gh api --paginate --slurp` 全量分页读取 PR（防 `--limit` 截断误判）并新增 `getCommitCheckRuns()` 读回真实 check-runs；`lib/pr-program.js` 新增归属判定（`feature/<feature>`、`feature/<feature>/<slice>` 分支或 `loopx-meta.feature`）、权威 `contract_sha` 提取与单 PR `loopx_pr_program_snapshot_v0` 构造；`lib/workflows/merge.js` 的 `cmdClose` 在无 `--snapshot` 且无 PR Program baseline 时自动读回。仅当归属 PR 有且仅有一个、已 `MERGED`、无多 slice 信号、契约绑定与当前 `04-contract.md` 一致、真实 checks 全通过且审查证据精确绑定当前 head 时才放行；多 PR / 未合入 / 契约漂移 / 缺证据一律 fail-closed，胶囊不动。
+- **`cmdArchive` 四态幂等重入（PR #205，`lib/workflows/core.js`）**：仅归档区存在 → 幂等 exit 0；活跃与归档同时存在 → fail-closed 非 0，拒绝嵌套覆盖；仅活跃目录存在 → 正常归档；两侧皆缺失 → fail-closed 非 0，不再以 exit 0 掩盖错误输入。`merge` 的归档分支同步收紧为同样的双边共存 fail-closed。
+- **feature 名路径穿越白名单（PR #205）**：`close` / `archive` 统一校验收紧为单一安全路径段，`../`、`/`、`\`、`.`、`..` 与空值退出码 2。
+
+### 安全硬化（PR #205，3 轮 Codex 对抗性复审）
+
+- **Round 1（head `1984c4cf6a10`，F1–F5）**：全量分页防 100 条截断；`contract_sha` 只采信 PR 权威绑定并与当前契约比对，守住 Contract v1→v2 保鲜；`checks` / `review` 改为真实 check-runs 与 review 读回；archive 双边皆缺失 fail-closed；feature 名白名单。
+- **Round 2（head `4c676bd5b7db`，F6/F7/P3）**：Gate2 校验完全收口到 `auth-gate.js` 的 `releaseAuthorizationOk`（身份 == `accepted_by`、marker 精确到 PR 与 head、`gate/mode/head/contract_sha/principal/risk_acceptance/authorization_mode_epoch` 全匹配、先剥离 fenced code block），`close` 不再解析任何评论文本作为契约绑定；审查证据复用 `merge` 同口径谓词（Mode B `reviewGateOk` + 有效 Gate2；Mode A `modeAReviewOk` 要求非作者、`commit_id === head`、最终 `reviewDecision === APPROVED`）；胶囊文件数按实测由 78 更正为 76。
+- **Round 3（head `a568c29c3b6b`）**：独立对抗性复审 APPROVE，零阻塞项；仅留两条非阻塞 P3 硬化建议（自动读回校验 PR base 是否为默认主干、PR 写域清单补全）。
+
+### 归档
+
+- 13 个历史滞留胶囊（`acceptable-tree-l0-l1`、`authentic-review-pipeline`、`change-quality-failclosed`、`cli-flow`、`core-gates-hardening`、`delivery-review-merge-lock`、`fail-closed-hardening`、`hard-guard`、`loopx-ecosystem-alignment`、`native-dispatch-deep-integration`、`review-pipeline-remediation`、`review-pipeline-throttle`、`thin-review-adapter`）共 **76 个文件 100% `git mv` 纯 rename** 至 `specs/archive/`，历史文件（含 `04-contract.md`）字节不变；归档后 `specs/features/` 仅余 `.gitkeep`（0 滞留胶囊）。
+- 新增 `tests/unit/close-archive-idempotency.test.js`（26 用例），覆盖单 PR 自动归档、OPEN / 零归属 / 多 PR fail-closed、archive 四态矩阵、归属与快照纯函数校验；`tests/unit/workflow.test.js` 同步更新。
+
+### 版本
+
+- `package.json` 与 `package-lock.json` 由 `1.1.0` 升为 `1.1.1`，共 3 处版本字段（`package.json` 1 处 + `package-lock.json` 顶层与 `packages[""]` 2 处），依赖解析不变；`tests/unit/fail-closed-hardening.test.js` 的 ADR-005 版本断言同步至 `1.1.1`（先红后绿：改 `package.json` 后 4 pass / 1 fail，改断言后 5 pass / 0 fail）。
+- 本次发版 PR（`release/v1.1.1-prep`）仅含版本、CHANGELOG、Release Notes 与版本断言，**不含任何新 ADR 变更**，零 tracked `cli-surface-proof.*`；Gate2 签批、Tag 与 GitHub Release 由 Owner 执行，本 PR 不自批、不合并、不打 Tag、不发 Release。
+
+### 后续版本边界
+
+- **V1.2**：30 秒可读证据与精准复审闭环。
+- **V1.3+**：待 LoopX 底座成熟后再对齐重型双树。
+
 ## [1.1.0] - 2026-12-13
 
 V1.1.0 的唯一主线是「治理与顺滑合入」：把 `v1.0.0` 遗留的 Gate2 fail-open、命名漂移与 ADR 状态漂移一次性收口。全部改动以默认关闭（byte-identical off）为前提，开启后 fail-closed 覆盖所有可解析 Goal 的 PR；本版不新增任何未在 `docs/adr` 落档的治理规则。
