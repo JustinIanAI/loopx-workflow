@@ -340,7 +340,10 @@ test('cmdArchive 四态矩阵：仅源归档 / 仅归档幂等 0 / 双边冲突 
 test('F5 feature 名路径段白名单：archive / close 拒绝 ../ 与 / 输入（exit 2）', () => {
   const dir = h.makeSandbox('feature-name-guard-');
   try {
-    for (const bad of ['../escape', 'a/b', '..', '.']) {
+    // Hermetic: without a loopx stub the capability probe (which runs before the
+    // handler on CI) would fail for a different reason than the name guard.
+    h.mockLoopx(dir, 'exit 0');
+    for (const bad of ['../escape', 'a/b', '..', '.', '']) {
       const ra = h.run(dir, ['archive', bad]);
       assert.strictEqual(ra.status, 2, `archive ${bad} 必须 exit 2: ${ra.stdout}${ra.stderr}`);
       const rc = h.run(dir, ['close', bad]);
