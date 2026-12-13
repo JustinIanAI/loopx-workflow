@@ -312,3 +312,83 @@ test('P2-5 边界 5：标量数组含对象元素时拒绝归一化，绝不产�
     (r) => r.path === 'evidence.problem_context.non_goals' && r.action === 'rejected_non_string_items',
   ));
 });
+
+// ---------------------------------------------------------------------------
+// PR #210 Round 1（F5 / P3×2）：p3 回灌 findings、Reviewer 行一致性
+// ---------------------------------------------------------------------------
+
+test('F5：p3 去重后同时回灌 result.findings（severity=P3）', () => {
+  const input = {
+    verdict: 'APPROVE',
+    findings: [],
+    p3: [
+      { file: 'a.js', line: 1, summary: 'nit' },
+      { id: 'X', severity: 'P3', file: 'a.js', line: 1, summary: 'nit' },
+      { file: 'b.js', line: 2, summary: 'other' },
+    ],
+  };
+  const { result: out, repairs } = normalizeResult(input, { env: {} });
+  assert.strictEqual(out.p3.length, 2);
+  assert.strictEqual(out.findings.length, 2);
+  assert.ok(out.findings.every((f) => f.severity === 'P3'));
+  assert.ok(repairs.some((r) => r.action === 'merged_p3_into_findings'));
+  assert.deepStrictEqual(out.findings.map((f) => `${f.file}:${f.line}`).sort(), ['a.js:1', 'b.js:2']);
+});
+
+test('F5：p3 与既有 findings 同键时不重复回灌', () => {
+  const input = {
+    verdict: 'APPROVE',
+    findings: [{ id: 'F9', severity: 'P3', file: 'a.js', line: 1, summary: 'nit' }],
+    p3: [{ file: 'a.js', line: 1, summary: 'nit' }],
+  };
+  const { result: out, repairs } = normalizeResult(input, { env: {} });
+  assert.strictEqual(out.findings.length, 1);
+  assert.strictEqual(repairs.some((r) => r.action === 'merged_p3_into_findings'), false);
+});
+
+test('P3×2：宿主覆盖型号后 review_body 顶部 Reviewer 行不一致 → 记录 repair 警告', () => {
+  const input = {
+    verdict: 'APPROVE',
+    findings: [],
+    reviewer: { actor_kind: 'model_agent', declaration_source: 'self_reported', declared_model: 'old-model', declared_provider: 'old-provider' },
+    review_body: 'Reviewer: old-model · provider=old-provider · source=self_reported\n\n## 动机\nx\n',
+  };
+  const { result: out, repairs } = normalizeResult(input, {
+    env: { LOOPX_REVIEW_MODEL: 'gpt-5.1-codex', LOOPX_REVIEW_PROVIDER: 'openai' },
+  });
+  assert.strictEqual(out.reviewer.declared_model, 'gpt-5.1-codex');
+  assert.ok(repairs.some((r) => r.action === 'reviewer_line_mismatch'));
+});
+
+test('P3×2：Reviewer 行与宿主声明一致 → 不产生警告', () => {
+  const input = {
+    verdict: 'APPROVE',
+    findings: [],
+    reviewer: { actor_kind: 'model_agent', declaration_source: 'self_reported', declared_model: 'gpt-5.1-codex', declared_provider: 'openai' },
+    review_body: 'Reviewer: gpt-5.1-codex · provider=openai · source=self_reported\n',
+  };
+  const { repairs } = normalizeResult(input, {
+    env: { LOOPX_REVIEW_MODEL: 'gpt-5.1-codex', LOOPX_REVIEW_PROVIDER: 'openai' },
+  });
+  assert.strictEqual(repairs.some((r) => r.action === 'reviewer_line_mismatch'), false);
+});
+
+// ---------------------------------------------------------------------------
+// PR #210 Round 2（P3×2）：宿主补全 reviewer 后仍须校验 Reviewer 行
+// ---------------------------------------------------------------------------
+
+test('P3×2：reviewer 缺省由宿主补全时，Reviewer 行不一致仍记录 repair', () => {
+  const input = {
+    verdict: 'APPROVE',
+    findings: [],
+    review_body: 'Reviewer: other-model · provider=other-provider\n\n## 动机\nx\n',
+  };
+  const { result: out, repairs } = normalizeResult(input, {
+    env: { LOOPX_REVIEW_MODEL: 'gpt-5.1-codex', LOOPX_REVIEW_PROVIDER: 'openai' },
+  });
+  assert.deepStrictEqual(out.reviewer, {
+    actor_kind: 'model_agent', declaration_source: 'self_reported',
+    declared_model: 'gpt-5.1-codex', declared_provider: 'openai',
+  });
+  assert.ok(repairs.some((r) => r.action === 'reviewer_line_mismatch'), JSON.stringify(repairs));
+});

@@ -22,6 +22,7 @@ const { FlowContext } = require('../../lib/workflows/runtime');
 const auth = require('../../lib/workflows/auth-gate');
 const review = require('../../lib/workflows/review');
 const rg = require('../../lib/review-governance');
+const vf = require('../../lib/review/verify-fixes');
 
 const PR = 1;
 const HEAD = 'c'.repeat(40);
@@ -151,9 +152,19 @@ function summaryComment({
 
 function verifyComment({
   pr = PR, head = HEAD, author = 'owner', verdict = 'APPROVE', at = '',
+  manifestHash = vf.computeFindingsManifestHash([]), items = [], newP0P1 = [],
+  cycle = 1, receiptId = 'cqr_test', json = true, rawJson = '',
 } = {}) {
-  return row(author,
-    `<!-- loopx-flow:review-verify:${pr}@${head} -->\n\nEnglish verdict: ${verdict}\n`, at);
+  let body = `<!-- loopx-flow:review-verify:${pr}@${head} -->\n`;
+  if (json) {
+    body += rawJson || vf.buildReviewVerifyMarker({
+      pr: Number(pr), head, verify_cycle: cycle, manifest_hash: manifestHash,
+      receipt_id: receiptId, verdict, items, new_p0_p1: newP0P1,
+    });
+    body += '\n';
+  }
+  body += `\nEnglish verdict: ${verdict}\n`;
+  return row(author, body, at);
 }
 
 function releaseComment(head = HEAD, contractSha = CONTRACT_SHA, author = 'owner') {  return {
@@ -517,5 +528,259 @@ describe('inspectApprovalAuthenticity：只读结构化判定接口', () => {
       assert.strictEqual(out.status, 'VERIFIED_PATCH_ID_REBIND');
       assert.strictEqual(out.review.source, 'patch_id_rebind');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+// ---------------------------------------------------------------- Codex P3 (PR #207)
+// #133 review-verify 不再只看正文 APPROVE：必须交叉校验内嵌 JSON 与线上
+// findings manifest hash。JSON 损坏/缺失/冲突一律 fail-closed。
+
+describe('review-verify JSON 交叉校验（PR #207 Codex P3）', () => {
+  function verifyOk(ctx) {
+    return auth.reviewVerifyApproval(ctx, PR, HEAD, 'owner');
+  }
+
+  test('合法 JSON + 空 manifest → approved', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [verifyComment({})] });
+      const v = verifyOk(ctx);
+      assert.strictEqual(v.approved, true, JSON.stringify(v));
+    });
+  });
+
+  test('缺失内嵌 JSON（仅正文 APPROVE）→ fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [verifyComment({ json: false })] });
+      const v = verifyOk(ctx);
+      assert.strictEqual(v.approved, false);
+      assert.strictEqual(v.code, 'review_verify_json_missing');
+    });
+  });
+
+  test('JSON 损坏 → fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [verifyComment({
+        rawJson: `<!-- loopx-review-verify: {"schema_version":"${vf.VERIFY_FIXES_SCHEMA}",,,} -->`,
+        json: true,
+      })] });
+      const v = verifyOk(ctx);
+      assert.strictEqual(v.approved, false);
+      assert.strictEqual(v.code, 'review_verify_json_invalid');
+    });
+  });
+
+  test('JSON pr/head/verdict 与正文或当前 HEAD 冲突 → fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [verifyComment({ rawJson: vf.buildReviewVerifyMarker({
+        pr: PR, head: OLD, verify_cycle: 1, manifest_hash: vf.computeFindingsManifestHash([]), verdict: 'APPROVE', items: [], new_p0_p1: [],
+      }) })] });
+      const v = verifyOk(ctx);
+      assert.strictEqual(v.approved, false);
+      assert.strictEqual(v.code, 'review_verify_head_mismatch');
+    });
+  });
+
+  test('JSON verdict 非 APPROVE（正文却写 APPROVE）→ fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [verifyComment({
+        rawJson: vf.buildReviewVerifyMarker({
+          pr: PR, head: HEAD, verify_cycle: 1, manifest_hash: vf.computeFindingsManifestHash([]), verdict: 'REQUEST_CHANGES', items: [], new_p0_p1: [],
+        }),
+      })] });
+      const v = verifyOk(ctx);
+      assert.strictEqual(v.approved, false);
+      assert.strictEqual(v.code, 'review_verify_verdict_mismatch');
+    });
+  });
+
+  test('manifest_hash 与线上历史 findings 不一致 → fail-closed', () => {
+    withRepo({}, (dir) => {
+      // 无历史 findings 时权威 manifest 是空集合哈希；显式写 0 哈希即为不匹配。
+      const ctx = makeCtx(dir, { comments: [verifyComment({ manifestHash: '0'.repeat(64) })] });
+      const v = verifyOk(ctx);
+      assert.strictEqual(v.approved, false);
+      assert.strictEqual(v.code, 'review_verify_manifest_mismatch');
+
+      const findings = [{ id: 'F1', severity: 'P1', file: 'a.js', line: 1, summary: 'still broken', status: 'reproducible' }];
+      const reviewRow = reviewComment({ verdict: 'REQUEST_CHANGES', findings, at: '2026-12-01T00:00:00Z' });
+      const manifest = vf.computeFindingsManifestHash(rg.extractReports([reviewRow.body], PR));
+      const ctx2 = makeCtx(dir, { comments: [reviewRow, verifyComment({ manifestHash: '0'.repeat(64), at: '2026-12-02T00:00:00Z' })] });
+      const mismatch = verifyOk(ctx2);
+      assert.strictEqual(mismatch.approved, false);
+      assert.strictEqual(mismatch.code, 'review_verify_manifest_mismatch');
+
+      const ctx3 = makeCtx(dir, { comments: [reviewRow, verifyComment({
+        manifestHash: manifest,
+        at: '2026-12-02T00:00:00Z',
+        items: [{ key: vf.normalizeFindingKey(findings[0]), status: 'fixed', evidence: 'node --test tests/unit/a.test.js', code_refs: ['lib/a.js:1'] }],
+      })] });
+      assert.strictEqual(verifyOk(ctx3).approved, true);
+    });
+  });
+
+  test('items 仍有 reproducible 或 new_p0_p1 非空 → fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [verifyComment({
+        items: [{ key: 'a.js|1|x', status: 'reproducible', evidence: 'still fails' }],
+      })] });
+      assert.strictEqual(verifyOk(ctx).code, 'review_verify_reproducible');
+
+      const ctx2 = makeCtx(dir, { comments: [verifyComment({
+        newP0P1: [{ severity: 'P1', file: 'new.js', line: 1, summary: 'new regression' }],
+      })] });
+      assert.strictEqual(verifyOk(ctx2).code, 'review_verify_new_p0_p1');
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PR #210 Round 1（F2）：review-verify 逐条覆盖、作者过滤与 summary 死锁修复
+// ---------------------------------------------------------------------------
+
+describe('review-verify F2：覆盖完整性 / accepted_by 过滤 / summary 不再死锁', () => {
+  const H1 = '1'.repeat(40);
+  const H2 = '2'.repeat(40);
+  const H3 = '3'.repeat(40);
+  const H4 = HEAD;
+
+  test('CF1：3×REQUEST_CHANGES + 同 HEAD 合法 review-verify + summary → approved', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        comments: [
+          reviewComment({ head: H1, verdict: 'REQUEST_CHANGES', at: '2026-12-01T00:00:00Z' }),
+          reviewComment({ head: H2, verdict: 'REQUEST_CHANGES', at: '2026-12-02T00:00:00Z' }),
+          reviewComment({ head: H3, verdict: 'REQUEST_CHANGES', at: '2026-12-03T00:00:00Z' }),
+          reviewComment({ head: H4, verdict: 'REQUEST_CHANGES', at: '2026-12-04T00:00:00Z' }),
+          verifyComment({ head: H4, at: '2026-12-05T00:00:00Z' }),
+          summaryComment({ head: H4, at: '2026-12-06T00:00:00Z' }),
+        ],
+      });
+      const v = auth.reviewVerifyApproval(ctx, PR, H4, 'owner');
+      assert.strictEqual(v.approved, true, JSON.stringify(v));
+      const s = auth.reviewSummaryApproval(ctx, PR, H4, 'owner');
+      assert.strictEqual(s.approved, true, JSON.stringify(s));
+    });
+  });
+
+  test('CF2：历史仍有未闭环 P1 但 items 为空 → fail-closed（不得空核销通过）', () => {
+    withRepo({}, (dir) => {
+      const findings = [{ id: 'F1', severity: 'P1', file: 'a.js', line: 1, summary: 'guard missing', status: 'reproducible' }];
+      const reviewRow = reviewComment({ verdict: 'REQUEST_CHANGES', findings, at: '2026-12-01T00:00:00Z' });
+      const manifest = vf.computeFindingsManifestHash(rg.extractReports([reviewRow.body], PR));
+      const ctx = makeCtx(dir, {
+        comments: [reviewRow, verifyComment({ manifestHash: manifest, items: [], at: '2026-12-02T00:00:00Z' })],
+      });
+      const v = auth.reviewVerifyApproval(ctx, PR, HEAD, 'owner');
+      assert.strictEqual(v.approved, false, JSON.stringify(v));
+      assert.strictEqual(v.code, 'review_verify_items_incomplete');
+    });
+  });
+
+  test('CF3：非 accepted_by 伪造 review-verify（含逐条 fixed）→ fail-closed', () => {
+    withRepo({}, (dir) => {
+      const findings = [{ id: 'F1', severity: 'P1', file: 'a.js', line: 1, summary: 'guard missing', status: 'reproducible' }];
+      const reviewRow = reviewComment({ verdict: 'REQUEST_CHANGES', findings, at: '2026-12-01T00:00:00Z' });
+      const manifest = vf.computeFindingsManifestHash(rg.extractReports([reviewRow.body], PR));
+      const ctx = makeCtx(dir, {
+        comments: [
+          reviewRow,
+          verifyComment({
+            author: 'mallory', manifestHash: manifest, at: '2026-12-02T00:00:00Z',
+            items: [{ key: vf.normalizeFindingKey(findings[0]), status: 'fixed', evidence: 'node --test tests/unit/a.test.js', code_refs: ['lib/a.js:1'] }],
+          }),
+        ],
+      });
+      const v = auth.reviewVerifyApproval(ctx, PR, HEAD, 'owner');
+      assert.strictEqual(v.approved, false);
+      assert.strictEqual(v.code, 'review_verify_missing');
+    });
+  });
+
+  test('verify_cycle 超限 / receipt_id 缺失 → fail-closed', () => {
+    withRepo({}, (dir) => {
+      const badCycle = makeCtx(dir, { comments: [verifyComment({ cycle: 3 })] });
+      assert.strictEqual(auth.reviewVerifyApproval(badCycle, PR, HEAD, 'owner').code, 'review_verify_cycle_invalid');
+      const noReceipt = makeCtx(dir, { comments: [verifyComment({ receiptId: '' })] });
+      assert.strictEqual(auth.reviewVerifyApproval(noReceipt, PR, HEAD, 'owner').code, 'review_verify_receipt_missing');
+    });
+  });
+
+  test('declined 条目不得作为 review-verify 通过依据', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, { comments: [verifyComment({ items: [{ key: 'a.js|1|x', status: 'declined', evidence: 'owner says so' }] })] });
+      const v = auth.reviewVerifyApproval(ctx, PR, HEAD, 'owner');
+      assert.strictEqual(v.approved, false);
+      assert.strictEqual(v.code, 'review_verify_item_status_invalid');
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PR #210 Round 2（F3）：review-verify 条目证据与分级证据信任根
+// ---------------------------------------------------------------------------
+
+describe('review-verify R2-F3：items evidence / 分级证据必须 fail-closed', () => {
+  const open = [{ id: 'F1', severity: 'P1', file: 'lib/a.js', line: 10, summary: 'missing guard', status: 'reproducible' }];
+
+  function ctxWithVerify(items) {
+    return (dir) => {
+      const reviewRow = reviewComment({ verdict: 'REQUEST_CHANGES', findings: open, at: '2026-12-01T00:00:00Z' });
+      const manifest = vf.computeFindingsManifestHash(rg.extractReports([reviewRow.body], PR));
+      return makeCtx(dir, {
+        comments: [reviewRow, verifyComment({ manifestHash: manifest, items, at: '2026-12-02T00:00:00Z' })],
+      });
+    };
+  }
+
+  test('fixed 空 evidence → review_verify_evidence_invalid', () => {
+    withRepo({}, (dir) => {
+      const ctx = ctxWithVerify([{ key: vf.normalizeFindingKey(open[0]), status: 'fixed', evidence: '' }])(dir);
+      const v = auth.reviewVerifyApproval(ctx, PR, HEAD, 'owner');
+      assert.strictEqual(v.approved, false, JSON.stringify(v));
+      assert.strictEqual(v.code, 'review_verify_evidence_invalid');
+    });
+  });
+
+  test('obsolete 缺 evidence → review_verify_evidence_invalid', () => {
+    withRepo({}, (dir) => {
+      const ctx = ctxWithVerify([{ key: vf.normalizeFindingKey(open[0]), status: 'obsolete' }])(dir);
+      const v = auth.reviewVerifyApproval(ctx, PR, HEAD, 'owner');
+      assert.strictEqual(v.approved, false);
+      assert.strictEqual(v.code, 'review_verify_evidence_invalid');
+    });
+  });
+
+  test('P1 fixed 缺代码引用/可复跑命令 → review_verify_evidence_invalid', () => {
+    withRepo({}, (dir) => {
+      const ctx = ctxWithVerify([{ key: vf.normalizeFindingKey(open[0]), status: 'fixed', evidence: 'looks fine now' }])(dir);
+      const v = auth.reviewVerifyApproval(ctx, PR, HEAD, 'owner');
+      assert.strictEqual(v.approved, false);
+      assert.strictEqual(v.code, 'review_verify_evidence_invalid');
+    });
+  });
+
+  test('evidence 齐全的 P1 fixed 仍可通过', () => {
+    withRepo({}, (dir) => {
+      const ctx = ctxWithVerify([{
+        key: vf.normalizeFindingKey(open[0]), status: 'fixed',
+        evidence: 'node --test tests/unit/a.test.js', code_refs: ['lib/a.js:10'],
+      }])(dir);
+      const v = auth.reviewVerifyApproval(ctx, PR, HEAD, 'owner');
+      assert.strictEqual(v.approved, true, JSON.stringify(v));
+    });
+  });
+
+  test('emitSummary 不消费证据不足的载荷，未闭环 P1 仍阻断', () => {
+    withRepo({}, (dir) => {
+      const reviewRow = reviewComment({ verdict: 'REQUEST_CHANGES', findings: open, at: '2026-12-01T00:00:00Z' });
+      const manifest = vf.computeFindingsManifestHash(rg.extractReports([reviewRow.body], PR));
+      const ctx = makeCtx(dir, {
+        comments: [reviewRow, verifyComment({
+          manifestHash: manifest, at: '2026-12-02T00:00:00Z',
+          items: [{ key: vf.normalizeFindingKey(open[0]), status: 'fixed', evidence: '' }],
+        })],
+      });
+      assert.throws(() => review.emitSummary(ctx, { pr: String(PR), evidence: '', goalId: '', ledger: false }, HEAD, true), /FAIL-CLOSED|未闭环/);
+    });
   });
 });

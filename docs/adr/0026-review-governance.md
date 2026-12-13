@@ -82,8 +82,27 @@ PR #129 曾试图用一行 `AGENTS.md` 规则解决第 4 点，但它在自述�
 - 不改变 Gate1/Gate2 的授权主体与 `authorization_mode`。
 - 不做语义级“文档是否说谎”的自动判定；由 summary 账本与人工 Gate2 承担。
 
+## Amendment（V1.2 / Refs #133）：`--verify-fixes` 独立验证周期
+
+**背景**：3 轮对抗复审上限后，唯一的出口是 `--summary` 人工账本。修复轮次与「证明修复真的生效」的验证轮次被混在一起，导致第 4 次普通 `review` 要么被硬拒、要么诱使模型把未验证的修复自评为 `fixed`。V1.2 增加独立的验证通道，把「修复」与「核销」解耦，同时保持 `review-summary` 为终局凭证。
+
+**决策**：
+
+1. **前置硬门槛（fail-closed）**：仅当常规对抗审查已用满 `review.max_rounds`（默认 3）且当前精确 HEAD 存在有效严格 `change-quality` 收据时，才允许 `loopx-flow review <pr> --verify-fixes --goal-id <gid>`。第 4 次普通 `review` 仍退出码 2，不得以验证通道绕过。
+2. **最多 2 个验证周期**：1 个验证周期 = 1 个新 HEAD + 1 次验证；同一 HEAD 重跑做幂等 upsert，不增加周期。超过 2 个验证周期，或第 2 周期仍有 `reproducible`，停止自动验证并明确升级人工。
+3. **findings manifest hash 与精确绑定**：从线上真实 `loopx-flow:review:<pr>@<head>` 评论计算「验证轮之前」历史未闭环 P0–P2 的稳定 `manifest_hash`（按稳定键 `file|line|normalized-summary` 去重排序，防删除/重排后复用旧验证）。验证产物绑定 `{pr, head, verify_cycle, manifest_hash, receipt_id}`，发布 `<!-- loopx-flow:review-verify:<pr>@<head> -->` 与 `<!-- loopx-review-verify: {...} -->`（`schema_version=loopx_review_verify_v1`）。
+4. **逐条核销与分级证据硬约束**：每条已知 P0–P2 必须显式给出 `fixed`（P0/P1 必须带可复跑测试/命令 + 代码引用；P2 必须带代码引用 + 可复核断言）、`reproducible` 或 `obsolete`（带证据）。模型**严禁自行宣布 `declined`**；`declined` 只能由人类 `accepted_by` 给出。
+5. **禁止压制新 P0/P1**：验证轮发现新 P0/P1 必须立即 `NOT_VERIFIED` 升级人工；新 P2 记为非阻塞 backlog，P3 只记录一次。
+6. **`review-summary` 终局消费**：`review-summary` 读取绑定当前 HEAD 的在线 `review-verify` 逐条核销结果，将其投影回 findings 账本后判定 Gate2。`review-verify` 本身不直接授权合入，`review-summary` 仍是终局凭证。
+7. **信任根交叉校验（PR #207 Codex P3）**：`auth-gate` 不再只看正文 `APPROVE`，必须解析并交叉校验内嵌 `loopx-review-verify` JSON（`pr`/`head`/`verdict`/`manifest_hash` 全等，无 `reproducible`，`new_p0_p1` 为空）；JSON 损坏/缺失/冲突一律 fail-closed。
+8. **R2 收敛（PR #210 Codex Round 2）**：验证的轮次/周期/manifest/核销基线只信任 `accepted_by` 本人评论；同 HEAD `review-verify` upsert 只接受 REST 数字评论 ID（GraphQL `IC_...` Node ID 不得进入 PATCH），匹配前剥离围栏代码块；跨轮基线取线上全部轮次未闭环 P0–P2 ∪ 调用方 `priorFindings`（不只末轮）；`auth-gate.reviewVerifyApproval` 与发布侧共用 `evaluateVerification` 的分级证据硬约束（重复 key、`fixed` 分级证据、`obsolete`/`declined` 非空 evidence），任一不满足返回 `review_verify_evidence_invalid`。
+
+**影响**：`lib/review/verify-fixes.js` 承载确定性状态机；`review`/`authentic-review` 接入 `--verify-fixes`；`auth-gate.reviewVerifyApproval` 强化为 JSON 交叉校验。状态保持 `Accepted`，由 Owner 在 PR Gate2 签批 `adr-accepted`。
+
 ## 修订记录
 
 | revision | 日期 | 原因 |
 |---|---|---|
 | r1 | 2026-12-02 | 补全 summary 账本投影：findings 表新增 `类型` 列（缺省 `未标注`）；末轮 verdict 在账本闭环后只作历史结论，正文不得与 Gate2 结论矛盾；明确第 3 轮后的修复裁决通道为 `--ledger`（须与 `--reports-file` 同用、覆盖全部 review head、`fixed`/`declined` 必须带 evidence）；账本裁决条目在「处置」列显式标注。决策主体与轮次上限不变。 |
+| r2 | 2026-12-13 | Amendment（V1.2 / Refs #133）：新增 `--verify-fixes` 独立验证周期（最多 2 周期）、findings manifest hash 精确绑定、逐条核销分级证据、`review-summary` 终局消费，以及 review-verify JSON 交叉校验（PR #207 Codex P3）。状态保持 Accepted。 |
+| r3 | 2026-12-13 | PR #210 Codex Round 2 收敛：accepted_by 信任根、REST 数字 ID upsert、跨轮全量核销基线、auth-gate 与发布侧共用证据硬约束。状态保持 Accepted。 |
