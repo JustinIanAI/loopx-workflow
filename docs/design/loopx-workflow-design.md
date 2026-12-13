@@ -254,7 +254,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 
 1. 未传 feature 时，用 `headRefName` 匹配 `feature/<name>`。
 2. 读取 `gh pr view --json state,mergedAt,reviewDecision,headRefOid`。
-3. 若 PR 未合并：读取 `headRefOid`；没有 `loopx` 则退出；按 `authorization_mode` 校验授权——**Mode A**：formal review `commit_id == headRefOid`、author ≠ PR author、`reviewDecision == APPROVED`；**Mode B**：当前 head 有 Agent 审查证据且 `release-approve` 评论的 `head`/`contract_sha` 与当前 PR 一致。**审查证据门（ADR-0026）**：纯文档 PR 接受 `docs-static:<pr>@<head>`；代码 PR 接受 `review` 或 `review-summary` 标记；复审 ≥2 轮时当前 head 还必须是 `English verdict: APPROVE` 或已有 summary。随后有 feature 时附加 `--goal-id <feature>-goal`；调用 `loopx pr-review --check-merge-readiness <pr>@<oid>`：Mode A 以 `ready` 字段为准；Mode B 解析 `blocking_reasons` 做三档判定（允许列表→非0；忽略列表→跳过；其余/缺失/解析失败→非0），不看退出码与 `ok`。再读 `headRefOid`，与前面不同则退出；`gh pr merge --squash --delete-branch`。
+3. 若 PR 未合并：读取 `headRefOid`；没有 `loopx` 则退出；按 `authorization_mode` 校验授权——**Mode A**：formal review `commit_id == headRefOid`、author ≠ PR author、`reviewDecision == APPROVED`；**Mode B**：`auth-gate.resolveReviewGate(ctx, pr, head, { baseRef })` 统一裁决，当前 head 必须命中以下之一（其余一律 fail-closed）：① `exact_review`——作者为 `accepted_by` 的 `<!-- loopx-flow:review:<pr>@<head> -->` 评论（时间序最新），正文 `English verdict: APPROVE`，且与 `<!-- loopx-review-findings: {...} -->` 的 pr/head/verdict 一致、未闭环 P0–P2 为 0；② `verified_summary`——受控终局 `review-summary`（正文「可进入 Gate2」且「遗留 P0–P2：0」，当前 head 有真实 APPROVE 或 #133 `review-verify` 标记，正文引用的每个 head 线上可证）；③ `patch_id_rebind`——`gate2_rebind=patch_id` 且 ADR-0021 `verifyGate2Rebind` 验真通过时复用历史已审 head 的 APPROVE，并打印 `review_rebind` 审计行。随后 `release-approve` 评论的 `head`/`contract_sha` 必须与当前 PR 一致。**审查证据门（ADR-0026）**：纯文档 PR 额外接受 `docs-static:<pr>@<head>`。随后有 feature 时附加 `--goal-id <feature>-goal`；调用 `loopx pr-review --check-merge-readiness <pr>@<oid>`：Mode A 以 `ready` 字段为准；Mode B 解析 `blocking_reasons` 做三档判定（允许列表→非0；忽略列表→跳过；其余/缺失/解析失败→非0），不看退出码与 `ok`。再读 `headRefOid`，与前面不同则退出；`gh pr merge --squash --delete-branch`。
 4. 若 PR 已 `MERGED`：跳过第 3 步的合并与 readiness，只进入补偿。
 5. 有 feature 且有 `loopx` 时执行 `goal-lifecycle --operation stop`。失败时检查 Goal 是否已停止；已停止视为成功，否则非 0。
 6. `retire-global-goal` 与 `sync-global`：失败时先判断是否已退役/已同步；未完成则非 0。
@@ -332,8 +332,8 @@ PR 正文的逐文件说明来自真实 diff hunk/符号或模型输出；无法
 - **carryover**：每份报告尾部写 `<!-- loopx-review-findings: {...} -->`；下一轮自动继承上一条不同 head 的 P0–P2，模型必须逐条裁决 `fixed`/`reproducible`/`obsolete`。轮次 ≥2 但取不到结构化 findings 时 fail-closed。
 - **P3**：不进入 carryover、不改变 verdict；P3-only 时 verdict 为 `APPROVE`，只在正文“非阻塞建议（仅记录一次）”出现。
 - **终局汇总**：第 3 轮修复后的唯一出口是 `review --summary`。summary 不产生新 finding，输出轮次总览、findings 账本（id/首见/最后/严重度/位置/问题/类型/处置/依据/对 main 风险）、修复核验与结论；`类型` 缺省写 `未标注`，不得猜测。末轮 verdict 在账本闭环后只作历史结论展示，正文不得同时出现「本轮要求修改」与「可进入 Gate2」。有未闭环 P0–P2 时非 0 且不发布；成功时发布 `<!-- loopx-flow:review-summary:<pr>@<head> -->` 并写 `结论: 可进入 Gate2`。
-- **合入门禁**：复审 ≥2 轮时，`merge` 要求当前 head 存在 `English verdict: APPROVE` 的 review 报告或 summary 标记。
-- **信任根**：`docs-static`/`review`/`review-summary` 标记只信任 PR 作者或 `accepted_by` 发布的评论；代码 PR 的 summary 必须通过 `loopx change-quality verify --goal-id` 严格收据，`--evidence` 只作补充。第 3 轮模型复审后的修复裁决通道是 `--ledger`（必须与 `--reports-file` 一起使用，覆盖全部 review head；`fixed` 与 `declined` 都必须带 evidence）；账本裁决条目在 findings 表「处置」列显式标注。非账本的模型 marker 沿用既有口径（`fixed` 自评可关闭，`declined` 必须带理由）。
+- **合入门禁**：Mode B 对**任意轮次（含 Round 1）**都要求当前 head 命中 `exact_review`/`verified_summary`/`patch_id_rebind` 之一；Round 1 的 `English verdict: REQUEST_CHANGES`、无 verdict 的普通 `COMMENTED` review、仅有 marker 而无正文终局判定的 summary 均 fail-closed。同 head 多条评论按 `createdAt`（同刻按评论 id）取最新；最新评论与 findings JSON 冲突时不放行。
+- **信任根**：`docs-static`/`review`/`review-summary` 标记只信任 PR 作者或 `accepted_by` 发布的评论；代码 PR 的 summary 必须通过 `loopx change-quality verify --goal-id` 严格收据，`--evidence` 只作补充。第 3 轮模型复审后的修复裁决通道是 `--ledger`（必须与 `--reports-file` 一起使用，覆盖全部 review head；`fixed` 与 `declined` 都必须带 evidence）；账本裁决条目在 findings 表「处置」列显式标注。非账本的模型 marker 沿用既有口径（`fixed` 自评可关闭，`declined` 必须带理由）。**`--reports-file` 只是补充**：emitSummary 始终读取线上真实评论，禁止注入线上不存在 review 评论的 head，也禁止把线上 `REQUEST_CHANGES` 篡改为 `APPROVE`。
 
 ### 8.2 证据契约与新鲜度 (ADR-0011)
 
@@ -395,7 +395,7 @@ INV2/INV4/INV5 不变量分别挂靠 `REQ-RESPOND-1`/`REQ-EVIDENCE-1`/`REQ-REVIE
 | `unavailable` | `checker`/必填 `input_refs` 不可读 | 立即阻断 |
 | `unverified` | 无回执 | 进入最低必跑层 |
 
-`pre-review-check.js` 是 L0/L1 聚合快退器（`<2s`）。**L0 五个节点（`syntax-and-hygiene`/`arch-layer-boundary`/`adr-and-context-index`/`write-scope-guard`/`pr-structured-consistency`）全部实时执行裁决**，不读取任何磁盘运行时回执：语法与 `tests/**` 隔离卫生、`arch-guard` 分层边界、`docs/adr` 双向索引、胶囊 `Allowed Write Scope` 结构与分支 diff 归位、PR 结构化标记生成器与正文标记闭合性均当场计算。因此 Gate1 后提交 `05-evidence.md` 不会因「L0 无回执生产者」重新锁死 review 入口。
+`pre-review-check.js` 是 L0/L1 聚合快退器（`<2s`）。**L0 六个节点（`syntax-and-hygiene`/`arch-layer-boundary`/`adr-and-context-index`/`write-scope-guard`/`pr-structured-consistency`/`governance-invariants-lint`）全部实时执行裁决**，不读取任何磁盘运行时回执：语法与 `tests/**` 隔离卫生、`arch-guard` 分层边界、`docs/adr` 双向索引、胶囊 `Allowed Write Scope` 结构与分支 diff 归位、PR 结构化标记生成器与正文标记闭合性均当场计算。`governance-invariants-lint` 额外强制：① 只有 `lib/workflows/auth-gate.js` 可定义 `reviewGateOk`/`resolveReviewGate`/`releaseAuthorizationOk` 或直接校验 summary/release-authorization 标记；② `auth-gate.js` 不得回退到 `rounds < 2 → true`、summary 无条件短路、`prLatestVerdict` 用 `.find(` 取最早评论；③ 核心治理源码被 L1-Quick 节点 `input_refs` 覆盖且测试引用不悬空。因此 Gate1 后提交 `05-evidence.md` 不会因「L0 无回执生产者」重新锁死 review 入口。
 
 L1 准入采用**双源等价放行**：受影响 L1 节点由以下任一来源担保——**源 A：** 本 worktree 或（经 `git --git-common-dir` 解析的）主 checkout 的 `.loopx/state/gate-results*.json`（非 Git 跟踪、四门禁全绿，且 `head === 当前 HEAD` **或** `acceptable_tree_source_digest === 当前源指纹`）；**源 B：** 远端 GitHub CI 在该精确 HEAD 上 `Four Gates` 与 `Proof Freshness` 均 `SUCCESS`。`stale`/`failed` 回执永远阻断；`--allow-unverified-gates` 只豁免 `unverified`/`unavailable`（缺失/不可用），绝不豁免 `stale`/`failed`。
 

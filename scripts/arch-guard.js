@@ -74,6 +74,12 @@ function main() {
     errors.push('lib/workflows/shell: retired shell workflow directory must not be recreated');
   }
 
+  // V1.1.2 KR1：单一裁决权威（Approve 真实性）。只有 auth-gate.js 可以定义
+  // reviewGateOk / resolveReviewGate 或直接校验 review-summary / release-authorization 标记。
+  const { checkSingleApprovalAuthority } = require('../lib/infra/acceptance-rules');
+  const authority = checkSingleApprovalAuthority(ROOT);
+  for (const violation of authority.violations) errors.push(`approval-authority: ${violation}`);
+
   if (errors.length) {
     process.stderr.write(errors.map((e) => `[arch-guard] ${e}`).join('\n') + '\n');
     process.exit(1);
