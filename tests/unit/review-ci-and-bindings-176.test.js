@@ -123,6 +123,14 @@ describe('#176 B3：assertReviewCiReady 注入式断言', () => {
     assert.strictEqual(ev.ok, true);
     assert.strictEqual(ev.skipped, 'check_runs_unavailable');
   });
+
+  test('F4：真实 GhClient 读取失败 → fail-closed（不再伪装成未核验）', () => {
+    const { GhClient } = require('../../lib/adapters/gh');
+    const gh = Object.create(GhClient.prototype);
+    gh.getRepo = () => ({ ok: true, repo: 'o/r' });
+    gh.tryExec = () => ({ ok: false, stdout: '', stderr: 'HTTP 500' });
+    assert.throws(() => review.assertReviewCiReady({ gh }, HEAD), (e) => e instanceof FlowFailure && /check-runs|HTTP 500/.test(e.message));
+  });
 });
 
 describe('#176 B3：authentic-review 独立启动的 CI 核验', () => {
@@ -139,11 +147,30 @@ describe('#176 B3：authentic-review 独立启动的 CI 核验', () => {
     );
   });
 
-  test('替身 gh 的空载荷 → 显式 waived（未核验），不静默通过也不误杀夹具', () => {
-    const ev = vf.checkStandaloneCi({ fetchChecks: () => ({ checks: [], error: null }) });
-    assert.strictEqual(ev.ok, true);
-    assert.strictEqual(ev.unavailable, true);
-    assert.strictEqual(ev.waived, true);
+  test('F4：只有显式 unavailable 才记为未核验；status=0 的 [] 必须阻断', () => {
+    const unavailable = vf.checkStandaloneCi({ fetchChecks: () => ({ checks: [], unavailable: 'empty_output' }) });
+    assert.strictEqual(unavailable.ok, true);
+    assert.strictEqual(unavailable.unavailable, true);
+
+    let code = 0;
+    vf.checkStandaloneCi({
+      fetchChecks: () => ({ checks: [], error: null }),
+      log: () => {},
+      exit: (c) => { code = c; },
+    });
+    assert.strictEqual(code, 1, '真实空 checks 不得静默通过');
+  });
+
+  test('F4：classifyCheckRunsPayload 按精确 head_sha 过滤并区分替身/真实失败', () => {
+    const green = JSON.stringify([{ total_count: 1, check_runs: [run('completed', 'success', 'Four Gates')] }]);
+    assert.deepStrictEqual(
+      vf.classifyCheckRunsPayload({ status: 0, stdout: green }, HEAD).checks,
+      [{ name: 'Four Gates', state: 'SUCCESS', bucket: 'pass' }],
+    );
+    for (const stdout of ['', '[]', 'Mock GH unknown', '[{"nope":1}]']) {
+      assert.ok(vf.classifyCheckRunsPayload({ status: 0, stdout }, HEAD).unavailable, stdout);
+    }
+    assert.match(vf.classifyCheckRunsPayload({ status: 1, stderr: 'HTTP 401' }, HEAD).error, /HTTP 401/);
   });
 
   test('真实空 checks（gh 非 0 退出带诊断）→ exit 非 0', () => {

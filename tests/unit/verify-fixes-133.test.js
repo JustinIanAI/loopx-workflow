@@ -11,9 +11,14 @@
  */
 const { test, describe } = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const vf = require('../../lib/review/verify-fixes');
 const rg = require('../../lib/review-governance');
+const review = require('../../lib/workflows/review');
+const hostDelegation = require('../../lib/review/host-delegation');
 
 const PR = 209;
 const HEAD1 = 'a'.repeat(40);
@@ -227,7 +232,7 @@ describe('#133 review-verify 标记：绑定与 JSON 往返自校验', () => {
   test('build/parse round-trip 保留全部绑定字段', () => {
     const payload = {
       pr: PR, head: HEAD1, verify_cycle: 1, manifest_hash: 'f'.repeat(64),
-      verdict: 'APPROVE', items: [{ key: 'a.js|1|x', status: 'fixed' }], new_p0_p1: [],
+      receipt_id: 'cqr_test', verdict: 'APPROVE', items: [{ key: 'a.js|1|x', status: 'fixed' }], new_p0_p1: [],
     };
     const text = vf.buildReviewVerifyMarker(payload);
     assert.match(text, /<!-- loopx-review-verify: \{/);
@@ -235,7 +240,7 @@ describe('#133 review-verify 标记：绑定与 JSON 往返自校验', () => {
     assert.deepStrictEqual(parsed, {
       schema_version: vf.VERIFY_FIXES_SCHEMA,
       pr: PR, head: HEAD1, verify_cycle: 1, manifest_hash: 'f'.repeat(64),
-      verdict: 'APPROVE', items: [{ key: 'a.js|1|x', status: 'fixed' }], new_p0_p1: [],
+      receipt_id: 'cqr_test', verdict: 'APPROVE', items: [{ key: 'a.js|1|x', status: 'fixed' }], new_p0_p1: [],
     });
   });
 
@@ -252,5 +257,311 @@ describe('#133 review-verify 标记：绑定与 JSON 往返自校验', () => {
       `<!-- loopx-flow:review-verify:999@${HEAD3} -->`,
     ];
     assert.deepStrictEqual(vf.parseVerifyFlowMarkers(bodies, PR), [HEAD1, HEAD2]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PR #210 Round 1（Codex F1/F3/F4/F5 + P3×2）：反事实回归
+// ---------------------------------------------------------------------------
+
+describe('#133 F5：标记安全编解码与证据收紧', () => {
+  test('CF9：含围栏代码块/反引号/花括号的 evidence 往返自校验通过', () => {
+    const payload = {
+      pr: PR, head: HEAD1, verify_cycle: 1, manifest_hash: 'a'.repeat(64), receipt_id: 'cqr_x',
+      verdict: 'APPROVE',
+      items: [{
+        key: 'lib/a.js|1|guard', status: 'fixed',
+        evidence: '```sh\nnpm test --> ok {x}\n```\n`inline` <!-- -->',
+      }],
+      new_p0_p1: [],
+    };
+    const text = vf.buildReviewVerifyMarker(payload);
+    assert.deepStrictEqual(vf.parseReviewVerifyMarker(text), {
+      schema_version: vf.VERIFY_FIXES_SCHEMA,
+      ...payload,
+    });
+  });
+
+  test('重复键 JSON 视为无效标记（fail-closed）', () => {
+    const text = `<!-- loopx-review-verify: {"schema_version":"${vf.VERIFY_FIXES_SCHEMA}","pr":${PR},"pr":210} -->`;
+    assert.strictEqual(vf.parseReviewVerifyMarker(text), null);
+  });
+
+  test('newFindings 小写 p1 必须立即 NOT_VERIFIED', () => {
+    const out = vf.evaluateVerification({
+      priorFindings: [], items: [],
+      newFindings: [{ severity: 'p1', file: 'lib/a.js', line: 1, summary: 'lowercase critical' }],
+    });
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.verdict, 'NOT_VERIFIED');
+    assert.strictEqual(out.new_p0_p1.length, 1);
+  });
+
+  test('同一 key 重复条目拒绝（后条不得覆盖 reproducible）', () => {
+    const prior = [{ key: 'lib/a.js|1|guard', severity: 'P1', file: 'lib/a.js', line: 1, summary: 'guard' }];
+    const fixed = { key: prior[0].key, status: 'fixed', evidence: 'lib/a.js:2 + node --test', code_refs: ['lib/a.js:2'], tests: ['node --test tests/unit/a.test.js'] };
+    const repro = { key: prior[0].key, status: 'reproducible', evidence: 'still fails' };
+    const out = vf.evaluateVerification({ priorFindings: prior, items: [fixed, repro], newFindings: [] });
+    assert.strictEqual(out.ok, false);
+    assert.ok(out.errors.some((e) => e.code === 'duplicate_item'));
+  });
+
+  test('CF4：输出 items 统一回填规范化稳定 key（投影不再断链）', () => {
+    const prior = [{ key: 'lib/a.js|1|guard', severity: 'P1', file: 'lib/a.js', line: 1, summary: 'guard' }];
+    const out = vf.evaluateVerification({
+      priorFindings: prior,
+      items: [{ finding_index: 1, status: 'fixed', evidence: 'lib/a.js:2 node --test', code_refs: ['lib/a.js:2'], tests: ['node --test tests/unit/a.test.js'] }],
+      newFindings: [],
+    });
+    assert.strictEqual(out.ok, true, JSON.stringify(out.errors));
+    assert.strictEqual(out.items[0].key, prior[0].key);
+    const projected = vf.applyVerifyItemsToReports([{ head: HEAD1, findings: [{ file: 'lib/a.js', line: 1, summary: 'guard', severity: 'P1', status: 'reproducible' }] }], out.items);
+    assert.strictEqual(projected[0].findings[0].status, 'fixed');
+  });
+
+  test('CF10：证据校验拒绝无意义单字符引用，接受 .sh/.yml/.md 且不把 tested 当断言', () => {
+    assert.strictEqual(vf.itemHasRequiredEvidence({ evidence: 'x', code_refs: ['x'], tests: ['node --test a'] }, 'P1'), false);
+    assert.strictEqual(vf.itemHasRequiredEvidence({ evidence: 'fix lib/a.sh', command: 'bash tests/a.sh' }, 'P1'), true);
+    assert.strictEqual(vf.itemHasRequiredEvidence({ evidence: 'fix lib/a.yml', code_refs: ['lib/a.yml'], assertion: ['status must be valid'] }, 'P2'), true);
+    assert.strictEqual(vf.itemHasRequiredEvidence({ evidence: 'this was tested manually' }, 'P2'), false);
+    assert.strictEqual(vf.itemHasRequiredEvidence({ evidence: 'fix lib/a.md', code_refs: ['lib/a.md'], assertion: ['expect tests to pass'] }, 'P2'), true);
+  });
+
+  test('P3×2：nextVerifyCycle 空 head → invalid_head', () => {
+    assert.deepStrictEqual(vf.nextVerifyCycle({ verifiedHeads: [], head: '' }), { ok: false, code: 'invalid_head' });
+  });
+});
+
+describe('#133 F3：严格收据解析与 receipt_id 绑定', () => {
+  const valid = {
+    ok: true, status: 'valid', enforcement_applied: true,
+    scope: { head_commit: HEAD1 }, receipt_id: 'cqr_abc',
+  };
+
+  test('ok+valid+精确 HEAD+receipt_id 才通过', () => {
+    assert.deepStrictEqual(vf.parseStrictReceiptPayload(valid, HEAD1), { ok: true, receiptId: 'cqr_abc' });
+  });
+
+  test('disabled / head 错位 / 缺 receipt_id 一律 fail-closed', () => {
+    assert.strictEqual(vf.parseStrictReceiptPayload({ ...valid, status: 'disabled' }, HEAD1).ok, false);
+    assert.strictEqual(vf.parseStrictReceiptPayload({ ...valid, scope: { head_commit: HEAD2 } }, HEAD1).ok, false);
+    assert.strictEqual(vf.parseStrictReceiptPayload({ ...valid, receipt_id: '' }, HEAD1).ok, false);
+    assert.strictEqual(vf.parseStrictReceiptPayload({ ...valid, ok: false }, HEAD1).ok, false);
+  });
+
+  test('发布载荷绑定 receipt_id', () => {
+    const body = vf.buildVerifyPublishBody({
+      pr: PR, head: HEAD1, cycle: 1, manifestHash: 'b'.repeat(64), receiptId: 'cqr_abc',
+      evaluation: { verdict: 'APPROVE', items: [], new_p0_p1: [] },
+    });
+    const parsed = vf.parseReviewVerifyMarker(body);
+    assert.strictEqual(parsed.receipt_id, 'cqr_abc');
+  });
+});
+
+describe('#133 F4：精确 HEAD CI 载荷与 fail-closed 边界', () => {
+  const row = (over = {}) => ({ name: 'Four Gates', status: 'completed', conclusion: 'success', head_sha: HEAD1, ...over });
+
+  test('check-runs 分页按精确 head_sha 过滤并映射为 check 行', () => {
+    const out = vf.classifyCheckRunsPayload({
+      status: 0,
+      stdout: JSON.stringify([{ total_count: 2, check_runs: [row(), row({ name: 'Other', head_sha: HEAD2 })] }]),
+    }, HEAD1);
+    assert.deepStrictEqual(out.checks, [{ name: 'Four Gates', state: 'SUCCESS', bucket: 'pass' }]);
+  });
+
+  test('替身载荷（空/非 JSON/零页/非 check-runs）→ unavailable，不按通过也不阻断夹具', () => {
+    for (const stdout of ['', 'Mock GH unknown', '[]', '[{"nope":1}]']) {
+      const out = vf.classifyCheckRunsPayload({ status: 0, stdout }, HEAD1);
+      assert.ok(out.unavailable, stdout);
+    }
+  });
+
+  test('真实读取失败（非 0 退出）→ error', () => {
+    const out = vf.classifyCheckRunsPayload({ status: 1, stderr: 'HTTP 500' }, HEAD1);
+    assert.match(out.error, /HTTP 500/);
+  });
+
+  test('CF6：error 单独 fail-closed，--allow-pending-ci 也不得豁免', () => {
+    let code = 0;
+    vf.checkStandaloneCi({
+      fetchChecks: () => ({ checks: [], error: 'HTTP 401 Unauthorized' }),
+      allowPendingCi: true,
+      log: () => {},
+      exit: (c) => { code = c; },
+    });
+    assert.strictEqual(code, 1);
+  });
+
+  test('CF6：status=0 的空数组 [] 按 ci_checks_empty 阻断（仅 --allow-pending-ci 可诊断降级）', () => {
+    let code = 0;
+    vf.checkStandaloneCi({ fetchChecks: () => ({ checks: [], error: null }), log: () => {}, exit: (c) => { code = c; } });
+    assert.strictEqual(code, 1);
+    const waived = vf.checkStandaloneCi({ fetchChecks: () => ({ checks: [], error: null }), allowPendingCi: true, log: () => {} });
+    assert.strictEqual(waived.waived, true);
+  });
+});
+
+describe('#133 F1：standalone review-verify 先校验后发布 + 同 HEAD upsert', () => {
+  test('核销失败 → exit 非 0 且零评论发布', () => {
+    let code = 0;
+    const posted = [];
+    const patched = [];
+    vf.publishStandaloneVerifyMarker({
+      pr: PR, head: HEAD1, verdict: 'APPROVE', receiptId: 'cqr_x',
+      findings: [], priorFindings: [{ key: 'lib/a.js|1|guard', severity: 'P1', file: 'lib/a.js', line: 1, summary: 'guard' }],
+      carryover: [{ finding_index: 1, status: 'reproducible', evidence: 'still fails' }],
+      loadComments: () => [],
+      postComment: (b) => { posted.push(b); return { ok: true }; },
+      findExistingComment: () => 7,
+      patchComment: (id, b) => { patched.push({ id, b }); return { ok: true }; },
+      log: () => {},
+      exit: (c) => { code = c; },
+    });
+    assert.strictEqual(code, 1);
+    assert.strictEqual(posted.length, 0);
+    assert.strictEqual(patched.length, 0);
+  });
+
+  test('同 HEAD 已有 review-verify 评论 → PATCH 更新而不是新增', () => {
+    const posted = [];
+    const patched = [];
+    const out = vf.publishStandaloneVerifyMarker({
+      pr: PR, head: HEAD1, verdict: 'APPROVE', receiptId: 'cqr_x',
+      findings: [], priorFindings: [], carryover: [],
+      loadComments: () => [],
+      postComment: (b) => { posted.push(b); return { ok: true }; },
+      findExistingComment: () => 42,
+      patchComment: (id, b) => { patched.push({ id, b }); return { ok: true }; },
+      log: () => {},
+      exit: () => { throw new Error('must not exit'); },
+    });
+    assert.strictEqual(out.published, true);
+    assert.strictEqual(posted.length, 0);
+    assert.strictEqual(patched.length, 1);
+    assert.strictEqual(patched[0].id, 42);
+    assert.doesNotMatch(patched[0].b, /loopx-flow:review:/);
+    assert.match(patched[0].b, /loopx-flow:review-verify:/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// F1 薄宿主集成：--verify-fixes --prepare/--submit（含 --json）不得发布普通 review
+// ---------------------------------------------------------------------------
+
+function reviewComment(head, findings, verdict = 'REQUEST_CHANGES', extra = '') {
+  const marker = rg.buildFindingsMarker({ pr: PR, head, verdict, findings });
+  return `Reviewer: model_agent\n\nEnglish verdict: ${verdict}\n\n${marker}\n\n<!-- loopx-flow:review:${PR}@${head} -->${extra}`;
+}
+
+function hostCtx({ comments = [], receipt } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-host-'));
+  fs.writeFileSync(path.join(dir, 'loopx-workflow.config.json'), JSON.stringify({
+    schema_version: 'loopx_workflow_config_v0',
+    authorization_mode: 'single_owner',
+    single_owner_risk_acceptance: { accepted_by: 'owner', accepted_at: '2026-12-01T00:00:00Z' },
+    review: { max_rounds: 3 },
+  }));
+  const rows = comments.map((c, i) => ({
+    id: 1000 + i,
+    body: typeof c === 'string' ? c : c.body,
+    author: { login: (typeof c === 'string' ? 'owner' : c.author) || 'owner' },
+    createdAt: (typeof c === 'string' ? '' : c.createdAt) || `2026-12-0${(i % 9) + 1}T0${i % 9}:00:00Z`,
+  }));
+  const posts = [];
+  const patches = [];
+  const outs = [];
+  const errts = [];
+  const snap = {
+    headRefOid: HEAD1, isDraft: false,
+    body: '<!-- loopx-meta: {"goal_id":"verification-harness-goal"} -->',
+    files: [{ path: 'lib/x.js' }],
+    comments: rows,
+  };
+  const ctx = {
+    projectRoot: dir,
+    workflowRoot: path.resolve(__dirname, '../..'),
+    env: {},
+    gh: {
+      getRepo: () => ({ ok: true, repo: 'o/r' }),
+      getPrSnapshot: () => ({ ok: true, pr: snap }),
+      tryExec: () => ({ ok: false, status: 1, stdout: '', stderr: 'unexpected gh' }),
+      commentPr: (pr, body) => { posts.push(body); return { ok: true, id: 900 + posts.length }; },
+      patchComment: (id, body) => { patches.push({ id, body }); return { ok: true }; },
+    },
+    git: () => ({ status: 0, stdout: `${HEAD1}\n`, stderr: '' }),
+    featureFromBranch: () => '',
+    loopxRun: () => ({ status: 0, stdout: '{}', stderr: '' }),
+    readLoopxJson: () => ({
+      status: 0,
+      payload: receipt || { ok: true, status: 'valid', enforcement_applied: true, scope: { head_commit: HEAD1 }, receipt_id: 'cqr_test' },
+    }),
+    out: (m) => outs.push(m),
+    errt: (m) => errts.push(m),
+    runNodeModule: () => { throw new Error('不得启动模型审查'); },
+  };
+  return { ctx, dir, posts, patches, outs, errts, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+async function withPatchedHostDelegation(patches, fn) {
+  const original = {};
+  for (const key of Object.keys(patches)) { original[key] = hostDelegation[key]; hostDelegation[key] = patches[key]; }
+  try { return await fn(); } finally { Object.assign(hostDelegation, original); }
+}
+
+const ROUNDS = [HEAD1, HEAD2, HEAD3].map((h) => reviewComment(h, []));
+
+describe('#133 F1：薄宿主 --verify-fixes 先校验后发布', () => {
+  test('--submit 核销失败：零普通 review 评论、零 review-verify 评论、退出非 0', async () => {
+    const s = hostCtx({
+      comments: [reviewComment(HEAD1, [{ id: 'F1', severity: 'P1', file: 'lib/a.js', line: 1, summary: 'guard', status: 'reproducible' }]), ...ROUNDS.slice(1)],
+    });
+    const draft = path.join(s.dir, 'draft.json');
+    fs.writeFileSync(draft, JSON.stringify({ verdict: 'APPROVE', verify_items: [], findings: [] }));
+    let called = null;
+    try {
+      const code = await withPatchedHostDelegation({
+        submitReview: async (args) => { called = args; return { ok: true, verdict: 'APPROVE', status: 'dry_run' }; },
+      }, () => review.cmdReview(s.ctx, [String(PR), '--verify-fixes', '--submit', draft]));
+      assert.strictEqual(code, 1);
+    } finally { s.cleanup(); }
+    assert.ok(called, '必须调用 submitReview');
+    assert.strictEqual(called.dryRun, true, 'verify 模式必须强制 dryRun，禁止普通发布');
+    assert.strictEqual(s.posts.length, 0, '核销失败时不得发布任何评论');
+    assert.strictEqual(s.patches.length, 0);
+  });
+
+  test('--submit --json 通过：只发 review-verify（upsert），JSON 载荷含 verify_fixes', async () => {
+    const s = hostCtx({ comments: ROUNDS });
+    const draft = path.join(s.dir, 'draft.json');
+    fs.writeFileSync(draft, JSON.stringify({ verdict: 'APPROVE', verify_items: [], findings: [] }));
+    try {
+      const code = await withPatchedHostDelegation({
+        submitReview: async () => ({ ok: true, verdict: 'APPROVE', status: 'dry_run' }),
+      }, () => review.cmdReview(s.ctx, [String(PR), '--verify-fixes', '--submit', draft, '--json']));
+      assert.strictEqual(code, 0);
+    } finally { s.cleanup(); }
+    assert.strictEqual(s.posts.length, 1, '仅发布一条 review-verify 评论');
+    assert.doesNotMatch(s.posts[0], /loopx-flow:review:/);
+    assert.match(s.posts[0], /loopx-flow:review-verify:/);
+    const json = JSON.parse(s.outs.find((m) => m.trim().startsWith('{')) || '{}');
+    assert.strictEqual(json.verify_fixes && json.verify_fixes.published, true);
+    assert.strictEqual(json.verify_fixes.manifest_hash.length, 64);
+  });
+
+  test('--prepare --json：仍写 verify-fixes-context.json 且 JSON 含 verify_fixes', async () => {
+    const s = hostCtx({ comments: ROUNDS });
+    const workDir = path.join(s.dir, 'work');
+    fs.mkdirSync(workDir, { recursive: true });
+    try {
+      const code = await withPatchedHostDelegation({
+        prepareReview: async () => ({ status: 'ok', workDir, submit_hint: 'loopx-flow review 209 --submit draft.json' }),
+      }, () => review.cmdReview(s.ctx, [String(PR), '--verify-fixes', '--prepare', '--json']));
+      assert.strictEqual(code, 0);
+      assert.ok(fs.existsSync(path.join(workDir, 'verify-fixes-context.json')), '--prepare --json 也必须写上下文');
+    } finally { s.cleanup(); }
+    const json = JSON.parse(s.outs.find((m) => m.trim().startsWith('{')) || '{}');
+    assert.strictEqual(json.verify_fixes && json.verify_fixes.cycle, 1);
+    assert.strictEqual(json.verify_fixes.receipt_id, 'cqr_test');
   });
 });
