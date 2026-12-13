@@ -2,6 +2,43 @@
 
 本文件记录 LoopX 应用编排层的对外交付。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [1.2.0] - 2026-12-14
+
+V1.2.0 是紧接 `v1.1.2`（`7a22723c0082ddc0d20db6a5c3704ece4330b3e6`）的「纯管线 R」正式版：一条主线把「30 秒可读证据」与「精准复审闭环」做成可机检的确定性链路——PR 正文固定六问 + `Real-vs-Mock` 验证矩阵、`05-evidence.md` 16 字段/六态证据、`--verify-fixes` 独立验证周期、精确 HEAD CI 就绪强门禁与 Mode A formal review 生产接线。基线为 `origin/main@bc3a1746c91795c159df7655d1ab402a3c7900a1`（PR #209 合并提交）。本发版 PR（`release/v1.2.0-prep`）严格 5 文件、零新 ADR、零依赖树变更；Gate2 签批、Tag 与 GitHub Release 由 Owner 执行。
+
+### 新增 · Wave 1A（PR #210，合并提交 `5c70447d7d737aab0cae38448e3680e22c96cc00`，精确 HEAD `00694a48309d11c91874f4f51d4de08f2a0d2776`，14 文件 `+2925 / −39`，Gate2 `#7676193442`）
+
+- **#133 独立验证周期 `--verify-fixes`（ADR-0026 V1.2 Amendment）**：新增 `lib/review/verify-fixes.js` 确定性状态机——仅在常规对抗审查用满 `review.max_rounds` 且当前精确 HEAD 存在严格 `change-quality` 收据时启动；最多 2 个验证周期（同 HEAD 幂等 upsert，只接受 REST 数字评论 ID，GraphQL `IC_...` Node ID 会 404）；`manifest_hash` 取自验证轮之前历史未闭环 P0–P2 的稳定键集合，防删除/重排复用；逐条 `fixed` / `reproducible` / `obsolete` 分级证据核销，`declined` 仅人类 `accepted_by` 可给；新 P0/P1 立即 `NOT_VERIFIED`；`review-verify` 标记经 `review-summary` 终局消费，`auth-gate.reviewVerifyApproval` 对内嵌 JSON 做 pr/head/verdict/manifest 交叉校验并对分级证据做终局侧同等校验。
+- **#176 CI 就绪强门禁与凭证语义（B1/B2/B3）**：`review` / `authentic-review` 启动前核验精确 HEAD `commits/<sha>/check-runs`，真实空 / `pending` / `in_progress` / `queued` 一律 fail-closed，同名重跑按最新去重（绿转红仍阻断，`--allow-pending-ci` 仅诊断降级、失败永不豁免）；`prompt-builder` 固定注入凭证绑定语义表与可复现只读命令清单；薄宿主 Reviewer 型号声明服从 `LOOPX_REVIEW_MODEL` / `LOOPX_REVIEW_PROVIDER`，缺失时宿主补齐并做 P3 归一化去重。
+
+### 新增 · Wave 1B（PR #209，合并提交 `bc3a1746c91795c159df7655d1ab402a3c7900a1`，精确 HEAD `6b10b7529927b7fbc54c7afd5fb1eabeab87b457`，19 文件 `+2228 / −77`，Gate2 `#7681908359`）
+
+- **#44（承接 superseded 旧 PR #181）PR 六问 + `Real-vs-Mock` 全链路闭环**：`lib/pr/body-generator.js` 零 I/O 纯渲染六问与含 `Real-vs-Mock` 列的验证矩阵，`evidence-builder.js` / `pr.js` 提供真实输入；L0 `pre-review-check.js` 的 `checkSixQuestionContract` 在整篇去代码块正文定位 `### 验证矩阵`，同时兼容生成器「矩阵在六问前」与模板「矩阵在六问内」两种顺序，形成生成器 ↔ L0 离线机检闭环；静态伪造「已通过」、缺矩阵段落或缺 `Real-vs-Mock` 列均 fail-closed。
+- **`05-evidence.md` 16 字段 / 六态结构化证据**：`quality-ingest.js` 输出 16 字段证据表与六态状态，5 触发源 Freshness 矩阵（stale 行 Freshness 同步标 stale）、`REQ-TRACE-3` WARN、运行态 `evidence_refs` 过滤；docs-only 判定对齐 ADR-0026，package-lock 漂移只比对门禁 head 之后的依赖 blob。
+- **Mode A Formal Review 生产接线**：`review.js → host-delegation.js` 端到端走 `POST pulls/<pr>/reviews`，以精确 `commit_id === head` 绑定并做严格远端 GET readback + `reviewMarker` 校验（远端正文截断或缺 marker 一律 fail-closed），自批 APPROVE 零 POST 拒退；`resolveActors` 由生产 `ctx.gh` 实现；删除无调用方的 `defaultSubmitDeps` 死代码；Mode B 默认路径与 Wave 1A `--verify-fixes` 零回归。
+- **`respond.js` 精确 head fail-closed**：缺精确 head 对应评审产物时拒绝回退旧 artifact。
+- **`AcceptanceTree` 新增 `review-evidence` L1-Quick 节点**，纳入离线机检。
+
+### 工程过程与反事实实证（如实记录）
+
+- PR #210 与 PR #209 均经历 **3 轮 Codex 独立对抗性审查**，每轮均拦截了高危缺陷：例如 GraphQL `IC_...` Node ID 直接传入 REST `PATCH` 导致 404、`review.js` Mode A formal review 未真正接线、生成器与 L0 矩阵段落顺序冲突、formal readback 回落本地草稿等。两 PR 最终均在精确 HEAD 上以**纯 `exact_review`**（0 条 `review-summary`、0 灰区）合入。
+- Wave 1B rebase 到 `5c70447d` 后，为同步补齐 P1-1 `review.js` 接线改变了 diff，因而**正当触发全新精确 HEAD 独立复审**（旧 APPROVE 不自动继承）；`v1.1.2` 的 `patch_id_rebind` 机制未受影响，仍由 `tests/unit/approve-authenticity-hardening.test.js` 全绿守护。
+
+### 已知边界（未验证项，不粉饰）
+
+- 真实 GitHub **双账号 Mode A `APPROVE`** 与分支保护切换到 `independent` 模式的端到端实测，留待后续切离 `single_owner` 时验证；本版 Mode A 路径由离线/替身单测与 GET readback 逻辑守护。
+
+### 版本
+
+- `package.json` 与 `package-lock.json` 由 `1.1.2` 升为 `1.2.0`，共 3 处版本字段（`package.json` 1 处 + `package-lock.json` 顶层与 `packages[""]` 2 处），依赖解析不变。
+- `tests/unit/fail-closed-hardening.test.js` 的 ADR-005 版本断言同步至 `1.2.0`（严格先红后绿：先改断言得 expected `1.2.0` / actual `1.1.2` 红灯，再升版变绿）。
+- 本发版 PR 仅含版本、CHANGELOG、Release Notes 与版本断言，**不含任何新 ADR 变更**，零 tracked `cli-surface-proof.*`。
+
+### 历史收口（附证据，PR 正文不使用 `Closes #`）
+
+- 旧 PR `#181`（`review-evidence-closure` 规格包，Gate1 pending）由 PR `#209` 规范重落地取代，作为 superseded 记录。
+- Issue `#133`、`#176` 由 PR `#210` 的精确 HEAD 独立 APPROVE 与 Gate2 `#7676193442` 实证闭环；Issue `#44` 由 PR `#209` 的精确 HEAD 独立 APPROVE 与 Gate2 `#7681908359` 实证闭环。收口动作由 Owner 执行。
+
 ## [1.1.2] - 2026-12-13
 
 V1.1.2 是紧接 `v1.1.1`（`ef6363cb0ebdfa94e7e88452c1d37bb48e38fee0`）的管线 G 安全补丁版：一次性封死 Mode B 审批链上 5 处可让未审查 HEAD 合入主干的 Approve 绕过，并把「审批真实性」从散落的字符串判断收敛到 `auth-gate.js` 单一裁决权威，同时落入 L0 → L1-Quick → L1-Premerge 分层验证树。本版不含任何 ADR 变更。
