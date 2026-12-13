@@ -1,6 +1,7 @@
 # ADR-0025：Gate1 决策落款不再作为 `approve` 的前置
 
-- **状态**：Proposed（实现与单测已落地；置 `Accepted` 需人类 Maintainer 在 PR 的 Gate2 签批）
+- **状态**：Accepted
+- **治理注记**：已于 v1.0.0 实现并验证，随 V1.1.0 Owner 统一签批转正（2026-12-12）。
 - **日期**：2026-11-28
 - **关联**：[ADR-0009](0009-specification-authorization.md)（Gate1 规格授权）、[ADR-0012](0012-delivery-authorization-and-recovery.md)（Gate2 交付授权）、[ADR-0018](0018-gate1-github-signed-authorization.md)（GitHub 签名的 gate=1 评论）、`REQ-CHECKPOINT-1`
 
