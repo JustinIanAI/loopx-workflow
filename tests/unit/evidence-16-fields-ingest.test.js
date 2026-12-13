@@ -234,3 +234,27 @@ test('8. packageLockChanged 只比较门禁 head 之后的依赖 blob，不误�
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('9. Freshness 列跟随 Status：stale 行不得标 current（P3-2）', () => {
+  const rows = buildStructuredEvidenceRows(evidenceContext({ packageLockChanged: true }));
+  const testRow = rows.find((row) => row.evidenceRef === 'REQ-GATE-1:test');
+  assert.strictEqual(testRow.status, 'stale');
+  assert.strictEqual(testRow.freshness, 'stale', 'Status=stale 时 Freshness 必须同为 stale');
+
+  const others = rows.filter((row) => row.evidenceRef !== 'REQ-GATE-1:test');
+  assert.strictEqual(others.length, 3);
+  for (const row of others) {
+    assert.strictEqual(row.status, 'current');
+    assert.strictEqual(row.freshness, 'current', `非 stale 行在有 head 时应为 current: ${row.evidenceRef}`);
+  }
+
+  const headless = buildStructuredEvidenceRows(evidenceContext({ headOid: '' }));
+  for (const row of headless) {
+    assert.strictEqual(row.freshness, 'unavailable', '无 head 时 Freshness 必须 unavailable');
+  }
+
+  const failed = buildStructuredEvidenceRows(evidenceContext({
+    gates: [gate('typecheck', 'failed'), gate('lint', 'passed'), gate('build', 'passed'), gate('test', 'passed')],
+  }));
+  assert.strictEqual(failed.find((row) => row.evidenceRef === 'REQ-GATE-1:typecheck').freshness, 'current');
+});

@@ -1013,6 +1013,30 @@ test('V1.2 Mode A：远端 readback 缺 body 时 fail-closed，绝不用本地�
   }
 });
 
+test('V1.2 Mode A：远端 readback 缺 review marker 时 fail-closed（P3-1）', async () => {
+  const s = sandbox();
+  try {
+    const { workDir, draftPath } = modeFixture(s);
+    const { deps, calls } = submitDeps(s);
+    deps.publish = (reviewBody, meta) => {
+      calls.publish.push({ body: reviewBody, meta });
+      // 模拟远端正文被截断：commit/state 正确，但尾部 reviewMarker 丢失。
+      return { ok: true, reviewId: 555, mode: 'formal', event: meta.event, state: 'CHANGES_REQUESTED', commitId: HEAD, body: 'truncated body without marker' };
+    };
+    const out = await submitReview({
+      repoRoot: s.dir, pr: 193, repo: 'o/r', headOid: HEAD, draftPath, workDir, deps,
+      authorizationMode: 'independent', caller: 'reviewer', prAuthor: 'author',
+    });
+    assert.strictEqual(out.ok, false);
+    assert.strictEqual(out.status, 'rejected');
+    assert.strictEqual(out.stage, 'readback');
+    assert.match(out.errors.join(' '), /marker/);
+    assert.strictEqual(calls.cache.length, 0, '缺 marker 不得写缓存');
+  } finally {
+    s.cleanup();
+  }
+});
+
 test('V1.2 Mode A：缺失 caller/prAuthor 时用 deps.resolveActors 补齐（production 接口）', async () => {
   const s = sandbox();
   try {

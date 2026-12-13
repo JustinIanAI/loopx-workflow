@@ -29,7 +29,8 @@ const {
   realVsMockForRow,
   summarizeValidationForSixQuestions,
 } = require('../../lib/workflows/evidence-builder');
-const { checkSixQuestionContract } = require('../../lib/workflows/pre-review-check');
+const { checkSixQuestionContract, runPrStructuredCheck } = require('../../lib/workflows/pre-review-check');
+const { buildBody } = require('../../lib/review/pr-body');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 
@@ -219,4 +220,57 @@ test('11. 05-evidence 回退只统计第 4 节，避免第 3 节重复计数（P
   const q4 = questions.find((q) => q.key === 'real_vs_mock_coverage').answer;
   assert.match(q4, /real=4 \//, `仅统计第 4 节 4 行，实际: ${q4}`);
   assert.doesNotMatch(q4, /real=8/);
+});
+
+test('12. 生成器输出与 L0 矩阵契约端到端闭环（P1-1 回归）', () => {
+  const matrixItems = [
+    { command_or_check: 'npm run typecheck', status: 'passed', result: 'exit 0', real_vs_mock: 'real' },
+    { command_or_check: 'GitHub formal review', status: 'passed', result: 'mocked', real_vs_mock: 'mock' },
+  ];
+  const rendered = renderPrBody({
+    diff: 'diff --git a/lib/a.js b/lib/a.js\n--- a/lib/a.js\n+++ b/lib/a.js\n+const a = 1;\n',
+    prdText: '## 1. 动机\n真实动机\n## 2. 决策\n- 决策',
+    decisionsText: '- id: ADR-X\n  question: "q"\n  recommendation: "r"\n  reason: "why"',
+    matrixItems,
+  });
+  assert.deepStrictEqual(
+    checkSixQuestionContract(PROJECT_ROOT, rendered),
+    [],
+    'renderPrBody 的矩阵位于六问之前，L0 必须接受',
+  );
+
+  const built = buildBody('', '', PROJECT_ROOT);
+  const structured = runPrStructuredCheck(PROJECT_ROOT, { prBody: built });
+  assert.strictEqual(structured.ok, true, structured.violations.join('; '));
+
+  // ensureSixQuestions 兼容“矩阵在前、六问在后”的既有正文。
+  const bodyWithMatrix = [
+    '## 动机 / Motivation',
+    '真实动机',
+    '',
+    '### 验证矩阵',
+    '',
+    '| Check | Result | Details | Real-vs-Mock |',
+    '|---|---|---|---|',
+    '| `npm run typecheck` | PASSED | exit 0 | real |',
+    '',
+  ].join('\n');
+  const ensured = ensureSixQuestions(bodyWithMatrix, { matrixItems });
+  assert.deepStrictEqual(
+    checkSixQuestionContract(PROJECT_ROOT, ensured),
+    [],
+    'ensureSixQuestions 追加六问后，矩阵仍在前也必须 0 违规',
+  );
+
+  const template = fs.readFileSync(path.join(PROJECT_ROOT, '.github', 'PULL_REQUEST_TEMPLATE.md'), 'utf8');
+  assert.deepStrictEqual(checkSixQuestionContract(PROJECT_ROOT, template), [], '官方模板仍须 0 违规');
+
+  const fakeInMatrix = rendered.replace(
+    '| `npm run typecheck` | PASSED | exit 0 | real |',
+    '| `npm run typecheck` | 已通过 | exit 0 | real |',
+  );
+  assert.ok(
+    checkSixQuestionContract(PROJECT_ROOT, fakeInMatrix).some((v) => v.includes('已通过')),
+    '验证矩阵单元格内的静态伪造“已通过”必须被拦截',
+  );
 });
