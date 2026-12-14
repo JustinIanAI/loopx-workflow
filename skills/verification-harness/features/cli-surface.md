@@ -34,8 +34,6 @@ Preconditions:
 
 ## Gotchas
 
-- `sync [--goal-id <gid>]` parses only native stdout as JSON and preserves stderr diagnostics. Reject invalid/duplicate synchronized IDs and non-skipped results missing the requested Goal; a valid skipped result with a warning must fail once without retry. `tests/unit/sync-command.test.js` drives these regressions through the real facade; environment tests read actual isolated target registry contents.
-
 - First-time `loopx-flow init` without an existing `loopx-workflow.config.json` intentionally fails closed when stdin is not a TTY (`REQ-AUTH-MODE-1`: never silently default `authorization_mode`). Headless automation must assert that negative guard first, then write an explicit `loopx-workflow.config.json` before exercising `init`.
 - `loopx-flow init` installs `.git/hooks/pre-commit`, which physically blocks direct commits on `main` or `master`. Subsequent test commits inside the sandbox must happen on `feature/<name>` after `loopx-flow feature <name>` switches branches.
 - Gate 1 `approve contract` authorization is the **GitHub comment signature** of `ADR-0019`, not a mandatory TTY: `single_owner` requires a `gate=1` PR comment authored by `single_owner_risk_acceptance.accepted_by` (`--prepare` prints the exact marker/body, zero writes), `independent` requires a different-account `gate=1` comment; `--interactive` is only an explicit local-TTY fallback and is not needed for headless/CI runs. `--yes` remains rejected, so automation must never imply self-approval. A comment with the wrong author, a missing marker, or a mismatched `contract_sha`/`spec_commit` fails closed.

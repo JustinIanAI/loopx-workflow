@@ -71,6 +71,6 @@ test('6. helper copies untracked production files into the clone', () => {
   assert.match(src, /ls-files[\s\S]*--others|untracked/, 'helper must copy non-ignored untracked files');
 });
 
-test('7. docs describe the hermetic harness boundary', () => {
-  assert.match(read('docs/agents/temp-artifacts.md'), /hermetic/i);
+test('7. gate-lint enforces the hermetic and temp-artifact boundary in code', () => {
+  assert.match(read('scripts/lint-runner.js'), /os\\\.tmpdir|LOOPX_TMP_DIR/);
 });

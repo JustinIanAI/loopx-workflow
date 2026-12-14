@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const h = require('./helpers/m0-sandbox');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
@@ -21,8 +21,7 @@ function setupMocks() {
   fs.mkdirSync(TEST_LOOPX_TMP, { recursive: true });
   fs.writeFileSync(TEST_REGISTRY, JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
 
-  fs.writeFileSync(path.join(MOCK_BIN_DIR, 'loopx'), `#!/usr/bin/env bash
-args="$*"
+  createFakeBin(MOCK_BIN_DIR, 'loopx', `args="$*"
 # 能力探针的第 1 层会真实调用 --version / --help：按 loopx 2.3.0 锚点帮助签名应答，再记录业务调用。
 if [[ "$args" == "--version" ]]; then echo "loopx 2.3.0"; exit 0; fi
 if [[ "$args" == *"--help"* ]]; then
@@ -112,10 +111,9 @@ fi
 
 echo "[Mock LoopX] $args"
 exit 0
-`, { mode: 0o755 });
+`);
 
-  fs.writeFileSync(path.join(MOCK_BIN_DIR, 'gh'), `#!/usr/bin/env bash
-cmd="$1"
+  createFakeBin(MOCK_BIN_DIR, 'gh', `cmd="$1"
 subcmd="\${2:-}"
 
 if [[ "$cmd" == "repo" && "$subcmd" == "view" ]]; then
@@ -130,7 +128,7 @@ fi
 
 echo "Mock GH unhandled: $*"
 exit 0
-`, { mode: 0o755 });
+`);
 }
 
 function cleanupMocks() {
@@ -140,9 +138,9 @@ function cleanupMocks() {
   fs.rmSync(TEST_LOOPX_TMP, { recursive: true, force: true });
 }
 
-function runFlow(args, extraEnv = {}, cwd = PROJECT_ROOT) {
+function runFlow(args, extraEnv = {}) {
   return spawnSync(LOOPX_FLOW, args, {
-    cwd,
+    cwd: PROJECT_ROOT,
     encoding: 'utf8',
     env: {
       ...process.env,
@@ -268,14 +266,9 @@ test('5. Issue feasibility routing: must consult loopx issue-fix feasibility and
     assert.strictEqual(res.stdout.includes('bounded_scope'), true, 'must print decision.reason_codes');
 
     fs.rmSync(CALLS_LOG, { force: true });
-    // Exercise the missing-Goal boundary in a clean Git fixture, independently of developer edits.
-    // The real workspace's dirty-tree guard must remain enabled and is tested separately.
-    const isolated = h.makeSandbox('native-dispatch-issue-');
-    try {
-      const noGoal = runFlow(['issue', '123', '--execute'], {}, isolated);
-      assert.strictEqual(noGoal.status, 1, '--execute without a Goal must fail closed');
-      assert.match(noGoal.stderr, /--execute 需要 --goal-id/);
-    } finally { h.cleanup(isolated); }
+    const noGoal = runFlow(['issue', '123', '--execute']);
+    assert.strictEqual(noGoal.status, 1, '--execute without a Goal must fail closed');
+    assert.match(noGoal.stderr, /--execute 需要 --goal-id/);
 
     fs.rmSync(CALLS_LOG, { force: true });
     const blocked = runFlow(['issue', '123'], { MOCK_FEASIBILITY_FAIL: '1' });
@@ -322,10 +315,9 @@ test('6. Integrate: preview by default, --execute only when explicit, --status p
 });
 
 test('7. Source invariants: todo claim/done never calls the low-level task-lease primitives', () => {
-  const flowCode = fs.readFileSync(LOOPX_FLOW, 'utf8');
-  assert.doesNotMatch(flowCode, /loopx[^\n]*task-lease\s+(acquire|release|renew)/);
+  const flowCode = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/todo.js'), 'utf8');
+  assert.doesNotMatch(flowCode, /task-lease\s+(acquire|release|renew)/);
   assert.doesNotMatch(flowCode, /loopx-flow:claim:/);
   assert.doesNotMatch(flowCode, /loopx-flow:release:/);
-  const claimDoneSection = flowCode.slice(flowCode.indexOf('cmd_todo_lease()'));
-  assert.doesNotMatch(claimDoneSection, /run_loopx[^\n]*\|\| true/, 'todo claim/done must not swallow native failures');
+  assert.doesNotMatch(flowCode, /loopxRun\([^\n]*\)\s*\|\|\s*true/, 'todo claim/done must not swallow native failures');
 });

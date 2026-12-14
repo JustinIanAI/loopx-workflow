@@ -14,6 +14,7 @@ const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const HELP_PRELUDE = require('./helpers/capability-stub').HELP_PRELUDE;
 const h = require('./helpers/m0-sandbox');
+const { createFakeBin, runFlow } = require('./helpers/fake-adapters');
 const LOOPX_AVAILABLE = spawnSync('loopx', ['--version'], { encoding: 'utf8' }).status === 0;
 
 function makeRepo(root) {
@@ -39,13 +40,11 @@ test('feature 在 linked worktree 中绑定主 checkout 项目 registry，且不
     fs.writeFileSync(mainReg, JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
     execFileSync('git', ['worktree', 'add', '-q', '-b', 'feature/wt-reg', wtRepo], { cwd: mainRepo });
 
-    fs.mkdirSync(mockBin, { recursive: true });
-    fs.writeFileSync(path.join(mockBin, 'loopx'), `#!/usr/bin/env bash
-set -u
+    createFakeBin(mockBin, 'loopx', `set -u
 ${HELP_PRELUDE}
 printf '%s\\n' "$*" >> ${JSON.stringify(calls)}
 exit 0
-`, { mode: 0o755 });
+`);
 
     const env = {
       ...process.env,
@@ -53,7 +52,7 @@ exit 0
       LOOPX_REGISTRY: '',
       HOME: path.join(root, 'home'),
     };
-    const result = spawnSync(LOOPX_FLOW, ['feature', 'wt-reg'], { cwd: wtRepo, env, encoding: 'utf8' });
+    const result = runFlow(LOOPX_FLOW, ['feature', 'wt-reg'], { cwd: wtRepo, env, encoding: 'utf8' });
     assert.strictEqual(result.status, 0, result.stdout + result.stderr);
 
     const log = fs.readFileSync(calls, 'utf8');
@@ -77,7 +76,7 @@ test('doctor 报告 linked worktree 的本地 registry 影子', () => {
       schema_version: '0.1',
       goals: []
     }, null, 2));
-    fs.writeFileSync(path.join(mainRepo, 'scripts/preflight-check.sh'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
+    createFakeBin(path.join(mainRepo, 'scripts'), 'preflight-check.sh', 'exit 0\n');
     h.mockLoopx(mainRepo, [
       'if [[ "$*" == *"--format json status"* ]]; then',
       `  printf '%s' '{"projection_envelope":{"schema_version":"loopx_projection_envelope_v0"},"registry":"${mainReg}","runtime_root":"${mainRepo}/.loopx-runtime"}'`,
@@ -144,23 +143,21 @@ test('linked worktree 主 registry 缺失时，只读 status 仍保留运行时�
   try {
     makeRepo(mainRepo);
     execFileSync('git', ['worktree', 'add', '-q', '-b', 'wt-status', wtRepo], { cwd: mainRepo });
-    fs.mkdirSync(mockBin, { recursive: true });
-    fs.writeFileSync(path.join(mockBin, 'loopx'), `#!/usr/bin/env bash
-set -u
+    createFakeBin(mockBin, 'loopx', `set -u
 if [[ "$*" == *"--registry"* ]]; then
   echo "must not pass a missing canonical registry to status" >&2
   exit 1
 fi
 if [[ "$1" == "status" ]]; then echo "STATUS_OK"; exit 0; fi
 exit 0
-`, { mode: 0o755 });
+`);
     const env = {
       ...process.env,
       PATH: `${mockBin}:${process.env.PATH || ''}`,
       HOME: path.join(root, 'home'),
       LOOPX_REGISTRY: '',
     };
-    const result = spawnSync(LOOPX_FLOW, ['status'], { cwd: wtRepo, env, encoding: 'utf8' });
+    const result = runFlow(LOOPX_FLOW, ['status'], { cwd: wtRepo, env, encoding: 'utf8' });
     assert.strictEqual(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout + result.stderr, /STATUS_OK/);
   } finally {
@@ -174,14 +171,12 @@ test('显式 registry 路径不存在时 feature 拒绝 bootstrap 创建孤儿 r
   try {
     makeRepo(mainRepo);
     const mockBin = path.join(root, 'mock-bin');
-    fs.mkdirSync(mockBin, { recursive: true });
-    fs.writeFileSync(path.join(mockBin, 'loopx'), `#!/usr/bin/env bash
-set -u
+    createFakeBin(mockBin, 'loopx', `set -u
 ${HELP_PRELUDE}
 exit 0
-`, { mode: 0o755 });
+`);
     const missing = path.join(root, 'missing', 'registry.json');
-    const result = spawnSync(LOOPX_FLOW, ['--registry', missing, 'feature', 'explicit-missing'], {
+    const result = runFlow(LOOPX_FLOW, ['--registry', missing, 'feature', 'explicit-missing'], {
       cwd: mainRepo,
       env: {
         ...process.env,

@@ -274,7 +274,10 @@ describe('E. 四门禁收据只按被审 head 投影', () => {
       head: repoHead,
       gates: [{ name: 'test', exit_code: 0, status: 'passed' }],
     }));
-    assert.deepStrictEqual(readReviewGateReceipt(dir, repoHead), { test: 'PASSED' });
+    assert.deepStrictEqual(readReviewGateReceipt(dir, repoHead), {
+      projected: { test: 'PASSED' },
+      source_file: path.join(state, 'gate-results.json'),
+    });
     fs.writeFileSync(path.join(state, 'gate-results.json'), JSON.stringify({
       schema_version: 'loopx_flow_gate_results_v0',
       head: 'd'.repeat(40),
@@ -287,7 +290,10 @@ describe('E. 四门禁收据只按被审 head 投影', () => {
     }));
     assert.deepStrictEqual(
       readReviewGateReceipt(dir, repoHead, 'status-next-readonly-goal'),
-      { lint: 'PASSED' },
+      {
+        projected: { lint: 'PASSED' },
+        source_file: path.join(state, 'gate-results-status-next-readonly-goal.json'),
+      },
     );
   });
 
@@ -339,7 +345,10 @@ describe('E. 四门禁收据只按被审 head 投影', () => {
     }));
     assert.deepStrictEqual(
       readReviewGateReceipt(dir, repoHead, 'scope-b'),
-      { typecheck: 'PASSED', lint: 'PASSED' },
+      {
+        projected: { typecheck: 'PASSED', lint: 'PASSED' },
+        source_file: path.join(state, 'gate-results-scope-b.json'),
+      },
     );
   });
 });

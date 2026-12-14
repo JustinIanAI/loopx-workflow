@@ -6,6 +6,7 @@ const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
+const { createFakeBin, runFlow } = require('./helpers/fake-adapters');
 
 const sandbox = createHermeticRepo({ prefix: 'guard-' });
 const PROJECT_ROOT = sandbox.root;
@@ -17,15 +18,11 @@ test.after(() => sandbox.cleanup());
 
 test('1. Stage Signature Gate: decisions check in specs/features/<feat>/01-decisions.md', () => {
   // Test non-existent feature
-  const resMissing = spawnSync(LOOPX_FLOW, ['gate', 'verify', 'decisions', 'non-existent-feature-xyz'], {
-    encoding: 'utf8'
-  });
+  const resMissing = runFlow(LOOPX_FLOW, ['gate', 'verify', 'decisions', 'non-existent-feature-xyz']);
   assert.strictEqual(resMissing.status, 1, 'Missing decision file must fail gate check');
 
   // Test feature with APPROVED marker in 01-decisions.md
-  const resApproved = spawnSync(LOOPX_FLOW, ['gate', 'verify', 'decisions', 'hard-guard'], {
-    encoding: 'utf8'
-  });
+  const resApproved = runFlow(LOOPX_FLOW, ['gate', 'verify', 'decisions', 'hard-guard']);
   assert.strictEqual(resApproved.status, 0, 'Approved decision file must pass gate check');
 });
 
@@ -64,10 +61,9 @@ test('2. Stage Signature Gate: contract check in specs/features/<feat>/04-contra
       evidence
     }]
   }));
-  fs.writeFileSync(path.join(mockBin, 'loopx'), `#!/usr/bin/env bash\nif [[ "$*" == *"todo list"* ]]; then cat "${todosFile}"; exit 0; fi\nexit 0\n`, { mode: 0o755 });
+  createFakeBin(mockBin, 'loopx', `if [[ "$*" == *"todo list"* ]]; then cat "${todosFile}"; exit 0; fi\nexit 0`);
 
-  const resApproved = spawnSync(LOOPX_FLOW, ['gate', 'verify', 'contract', 'hard-guard'], {
-    encoding: 'utf8',
+  const resApproved = runFlow(LOOPX_FLOW, ['gate', 'verify', 'contract', 'hard-guard'], {
     env: { ...process.env, PATH: `${mockBin}:${process.env.PATH}`, LOOPX_REGISTRY: regPath },
   });
   assert.strictEqual(resApproved.status, 0, `Approved contract file must pass gate check: ${resApproved.stderr}`);
@@ -77,7 +73,7 @@ test('3. Pre-commit hook: must reject commit if on main branch', () => {
   assert.strictEqual(fs.existsSync(HOOK_SCRIPT), true, 'Hook script must exist: scripts/git-hooks/pre-commit');
 
   // Execute hook pretending branch is main
-  const res = spawnSync(HOOK_SCRIPT, [], {
+  const res = spawnSync('bash', [HOOK_SCRIPT], {
     encoding: 'utf8',
     env: { ...process.env, TEST_GIT_BRANCH: 'main' }
   });
@@ -89,9 +85,7 @@ test('3. Pre-commit hook: must reject commit if on main branch', () => {
 });
 
 test('4. Merge Fail-Closed Gate: must exit 1 when PR is not approved', () => {
-  const res = spawnSync(LOOPX_FLOW, ['merge', '999999'], {
-    encoding: 'utf8'
-  });
+  const res = runFlow(LOOPX_FLOW, ['merge', '999999']);
   assert.strictEqual(res.status, 1, 'Merge must exit 1 when PR is not approved or not found');
   assert.strictEqual(res.stderr.includes('[FAIL-CLOSED]'), true, 'Must output FAIL-CLOSED error message');
 });

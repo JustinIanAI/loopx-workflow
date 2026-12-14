@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createFakeBin, runFlow } = require('./helpers/fake-adapters');
 const {
   matchScopes,
   checkSliceSubset,
@@ -109,7 +110,7 @@ fi
 printf 'unexpected fake loopx: %s\\n' "$*" >&2
 exit 1
 `;
-fs.writeFileSync(path.join(bin, 'loopx'), FAKE, { mode: 0o755 });
+createFakeBin(bin, 'loopx', FAKE.replace(/^#!\/usr\/bin\/env bash\n/, ''));
 
 after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
 
@@ -131,9 +132,8 @@ function writeCache(baseline) {
 
 function run(args, extraEnv = {}) {
   fs.rmSync(callsLog, { force: true });
-  return spawnSync(flow, ['--registry', registry, ...args], {
+  return runFlow(flow, ['--registry', registry, ...args], {
     cwd: repo,
-    encoding: 'utf8',
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LOOPX_TMP_DIR: tmpDir, SCOPE_CALLS: callsLog, ...extraEnv }
   });
 }

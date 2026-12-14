@@ -69,7 +69,8 @@ describe('#88/B 入口守卫确实接在 runEntry 上', () => {
   test('require.main 分支调用 runEntry(main)，不得退回裸 main()', () => {
     // 行为用例只证明 runEntry 的语义；这条锚点证明守卫真的用了它。
     // 否则删掉整个守卫块时 A/B 两组仍全绿，「收口被拆掉」会静默通过。
-    const src = fs.readFileSync(SRC, 'utf8');
+    const implSrc = path.join(__dirname, '../../lib/workflows/authentic-review.js');
+    const src = fs.readFileSync(implSrc, 'utf8');
     const guard = src.match(/if \(require\.main === module\) \{[\s\S]*?\n\}/);
     assert.ok(guard, '入口守卫块必须存在');
     assert.match(guard[0], /runEntry\(main\)/);

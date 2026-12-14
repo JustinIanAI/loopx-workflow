@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 const sandbox = createHermeticRepo({ prefix: 'fastpath-' });
 const PROJECT_ROOT = sandbox.root;
@@ -87,19 +88,16 @@ function createMockGh(protection) {
   const protectionFile = path.join(dir, 'protection.json');
   fs.writeFileSync(protectionFile, JSON.stringify(protection, null, 2) + '\n');
 
-  const mockGh = path.join(dir, 'gh');
   const script = [
-    '#!/usr/bin/env bash',
     'set -euo pipefail',
     'case "${1:-}" in',
     '  auth) exit 0 ;;',
     '  repo) echo "mock-owner/mock-repo" ;;',
     '  api) cat "${MOCK_PROTECTION_FILE:?}" ;;',
     '  *) echo "mock gh: unhandled: $*" >&2; exit 1 ;;',
-    'esac',
-    ''
+    'esac'
   ].join('\n');
-  fs.writeFileSync(mockGh, script, { mode: 0o755 });
+  createFakeBin(dir, 'gh', script);
   return { dir, protectionFile };
 }
 
@@ -128,7 +126,7 @@ function runCheck(options) {
   if (options.protectionFile) {
     env.MOCK_PROTECTION_FILE = options.protectionFile;
   }
-  return spawnSync(SETUP_SCRIPT, ['--check'], {
+  return spawnSync('bash', [SETUP_SCRIPT, '--check'], {
     cwd: PROJECT_ROOT,
     encoding: 'utf8',
     env
@@ -231,9 +229,7 @@ test('6. single_owner + Ruleset pull_request(count=0) 或 classic count=0 → --
     fs.writeFileSync(rulesFile, JSON.stringify([
       { type: 'pull_request', parameters: { required_approving_review_count: 0, require_code_owner_review: false } }
     ]));
-    const mockGh = path.join(dir, 'gh');
-    fs.writeFileSync(mockGh, `#!/usr/bin/env bash
-set -euo pipefail
+    createFakeBin(dir, 'gh', `set -euo pipefail
 case "\${1:-}" in
   auth) exit 0 ;;
   repo) echo "mock-owner/mock-repo" ;;
@@ -242,8 +238,7 @@ case "\${1:-}" in
     cat "${protectionFile}"
     ;;
   *) exit 1 ;;
-esac
-`, { mode: 0o755 });
+esac`);
     try {
       const okRes = runCheck({ mockDir: dir });
       assert.strictEqual(okRes.status, 0, 'Ruleset pull_request(count=0) must satisfy single_owner: ' + okRes.stderr + okRes.stdout);

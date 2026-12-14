@@ -1,6 +1,6 @@
 {
   "name": "loopx-workflow",
-  "version": "2.0.0",
+  "version": "1.2.0",
   "description": "LoopX AI-Native long-running task workflow for coding and automated delivery",
   "private": true,
   "engines": {
@@ -12,7 +12,11 @@
     "build": "./scripts/gate-build.sh",
     "test": "npm run test:unit",
     "test:unit": "node scripts/run-unit-tests.mjs",
-    "prove:freshness": "node scripts/prove-freshness.js"
+    "verify": "./scripts/verify.sh",
+    "prove:freshness": "node scripts/prove-freshness.js",
+    "test:quick": "node scripts/run-unit-tests.mjs --tier quick --from-git-diff",
+    "test:premerge": "node scripts/run-unit-tests.mjs --tier premerge",
+    "test:full": "node scripts/run-unit-tests.mjs --tier full"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

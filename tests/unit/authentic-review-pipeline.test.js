@@ -19,12 +19,16 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFile, execFileSync, spawnSync } = require('node:child_process');
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 const sandbox = createHermeticRepo({ prefix: 'auth-review-project-' });
 const PROJECT_ROOT = sandbox.root;
 const SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/authentic-review.js');
+const IMPL_SCRIPT = path.join(PROJECT_ROOT, 'lib/workflows/authentic-review.js');
+// Round 2 P1：创建评论统一走 `gh api -X POST .../issues/<pr>/comments`，仍兼容 `gh pr comment`。
+const PUBLISH_CALL_RE = /\/gh (?:pr comment|api -X POST \S*comments)/;
 
 const HEAD = '1111111111111111111111111111111111111111';
 
@@ -94,8 +98,7 @@ function makeSandbox(opts = {}) {
   }
 
   for (const name of Object.keys(legits)) {
-    fs.writeFileSync(path.join(bin, name), `#!/usr/bin/env bash
-echo "$0 $*" >> ${JSON.stringify(logs)}/calls.log
+    createFakeBin(bin, name, `echo "$0 $*" >> ${JSON.stringify(logs)}/calls.log
 args="$*"
 case "$0" in
   *gh)
@@ -197,11 +200,6 @@ esac
 exit 0
 `);
   }
-  fs.chmodSync(path.join(bin, 'gh'), 0o755);
-  if (fs.existsSync(path.join(bin, 'codex'))) fs.chmodSync(path.join(bin, 'codex'), 0o755);
-  fs.chmodSync(path.join(bin, 'loopx'), 0o755);
-  fs.chmodSync(path.join(bin, 'npm'), 0o755);
-  fs.chmodSync(path.join(bin, 'claude'), 0o755);
   const tmpDir = path.join(dir, 'tmp');
   fs.mkdirSync(tmpDir, { recursive: true });
   return { dir, bin, logs: path.join(logs, 'calls.log'), tmpDir };
@@ -226,7 +224,7 @@ function invokedBinaries(sbx) {
 
 function run(sbx, args, envExtra) {
   const env = {
-    ...process.env,
+    ...sandbox.env,
     PATH: `${sbx.bin}:${process.env.PATH}`,
     AUTHENTIC_REVIEW_HEAD_OID: HEAD,
     LOOPX_TMP_DIR: sbx.tmpDir,
@@ -240,18 +238,20 @@ function run(sbx, args, envExtra) {
   delete env.REVIEW_MODEL;
   delete env.REVIEW_REASONING_EFFORT;
   if (envExtra) Object.assign(env, envExtra);
-  // Capture expected fixture warnings; assertions retain full diagnostics on failure.
-  const r = spawnSync('node', [SCRIPT, ...args], { env, encoding: 'utf8', cwd: PROJECT_ROOT, timeout: 120000 });
-  return { code: r.status ?? 1,
-    out: `[TEST FIXTURE: mock PR SHA/CLIs; temporary cwd may have no Git HEAD]\n${r.stdout || ''}${r.stderr || ''}${r.error || ''}` };
+  return new Promise((resolve) => {
+    execFile(process.execPath, [SCRIPT, ...args], { env, encoding: 'utf8', cwd: PROJECT_ROOT, timeout: 120000, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (!err) resolve({ code: 0, out: String(stdout || '') });
+      else resolve({ code: typeof err.code === 'number' ? err.code : 1, out: `${stdout || ''}${stderr || ''}` });
+    });
+  });
 }
 
 const FEATURE = 'native-dispatch-deep-integration';
 
-describe('S1 invocation: codex exec with default model', () => {
-  test('prompt carries head oid, remote diff and JSON protocol; no model flag', () => {
+describe('S1 invocation: codex exec with default model', { concurrency: 6 }, () => {
+  test('prompt carries head oid, remote diff and JSON protocol; no model flag', async () => {
     const sbx = makeSandbox();
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
     assert.match(calls, /codex exec --sandbox read-only/);
@@ -262,9 +262,9 @@ describe('S1 invocation: codex exec with default model', () => {
     assert.doesNotMatch(calls, /model_reasoning_effort=/);
   });
 
-  test('REVIEW_MODEL and REVIEW_REASONING_EFFORT are forwarded, declared_model is the product family', () => {
+  test('REVIEW_MODEL and REVIEW_REASONING_EFFORT are forwarded, declared_model is the product family', async () => {
     const sbx = makeSandbox();
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], {
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], {
       REVIEW_MODEL: 'agy-cli/gemini-3.8-flash',
       REVIEW_REASONING_EFFORT: 'low',
     });
@@ -277,11 +277,11 @@ describe('S1 invocation: codex exec with default model', () => {
     assert.doesNotMatch(r.out, /model=agy-cli\//);
   });
 
-  test('explicit CLI model and effort outrank env and map onto claude flags', () => {
+  test('explicit CLI model and effort outrank env and map onto claude flags', async () => {
     const f = path.join(os.tmpdir(), 'claude-model-' + Date.now() + '.json');
     fs.writeFileSync(f, nativeModelOut({ verdict: 'request_changes', findings: [] }));
     const sbx = makeSandbox({ omitCodex: true, claudeStdoutFile: f, verdict: 'request_changes' });
-    const r = run(sbx, [
+    const r = await run(sbx, [
       '--pr', '7', '--repo', 'o/r', '--feature', FEATURE,
       '--agent-bin=claude', '--model=magpie/claude-sonnet', '--reasoning-effort=high',
     ], { REVIEW_MODEL: 'env-model', REVIEW_REASONING_EFFORT: 'low' });
@@ -295,30 +295,30 @@ describe('S1 invocation: codex exec with default model', () => {
   });
 });
 
-describe('S2 fail-closed: native review_template unavailable', () => {
-  test('no review_template -> NOT_VERIFIED, exit nonzero, no publish (禁止自造降级报告)', () => {
+describe('S2 fail-closed: native review_template unavailable', { concurrency: 6 }, () => {
+  test('no review_template -> NOT_VERIFIED, exit nonzero, no publish (禁止自造降级报告)', async () => {
     const sbx = makeSandbox({ reviewTemplate: 0 });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.notStrictEqual(r.code, 0);
     assert.match(r.out, /NOT_VERIFIED|review_template/i);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.doesNotMatch(calls, /\/gh pr comment/);
+    assert.doesNotMatch(calls, PUBLISH_CALL_RE);
   });
 
-  test('legacy model schema without review_body -> NOT_VERIFIED (不再降级渲染)', () => {
+  test('legacy model schema without review_body -> NOT_VERIFIED (不再降级渲染)', async () => {
     const legacy = path.join(os.tmpdir(), `codex-legacy-${Date.now()}.json`);
     fs.writeFileSync(legacy, '```json\n{"schemaVersion":"authentic_review_result_v1","verdict":"approve","findings":[],"declaration":{"reviewer":"codex","model":"codex-default","declaration":"self_reported"},"headOid":"' + HEAD + '"}\n```');
     const sbx = makeSandbox({ codexStdoutFile: legacy });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.notStrictEqual(r.code, 0);
     assert.match(r.out, /review_body|NOT_VERIFIED/i);
   });
 });
 
 describe('S2b native review_template drives the prompt (LoopX packet)', () => {
-  test('native agent_instruction / output_hint are passed through into the prompt', () => {
+  test('native agent_instruction / output_hint are passed through into the prompt', async () => {
     const sbx = makeSandbox();
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
     assert.match(calls, /NATIVE_AGENT_INSTRUCTION_XYZ/);
@@ -328,9 +328,9 @@ describe('S2b native review_template drives the prompt (LoopX packet)', () => {
     assert.match(r.out, /English verdict/i);
   });
 
-  test('native mode + model native schema -> exactly one Reviewer line and one English verdict line', () => {
+  test('native mode + model native schema -> exactly one Reviewer line and one English verdict line', async () => {
     const sbx = makeSandbox();
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
     const reviewerLines = (r.out.match(/^Reviewer:/gm) || []).length;
     assert.strictEqual(reviewerLines, 1, `expected exactly 1 Reviewer line, got ${reviewerLines}`);
@@ -344,9 +344,9 @@ describe('S2b native review_template drives the prompt (LoopX packet)', () => {
     assert.match(calls, /RESULT_DECLARATION_SELF_REPORTED/);
   });
 
-  test('review artifact is persisted for loopx-flow respond reuse', () => {
+  test('review artifact is persisted for loopx-flow respond reuse', async () => {
     const sbx = makeSandbox();
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
     const artifact = path.join(PROJECT_ROOT, '.loopx', 'cache', 'reviews', `7@${HEAD}.json`);
     assert.strictEqual(fs.existsSync(artifact), true, 'review artifact must be persisted under .loopx/cache/reviews');
@@ -359,10 +359,10 @@ describe('S2b native review_template drives the prompt (LoopX packet)', () => {
   });
 });
 
-describe('S3 PR body assembler', () => {
-  test('five sections present; missing capsule asset marked NOT_PROVIDED', () => {
+describe('S3 PR body assembler', { concurrency: 6 }, () => {
+  test('five sections present; missing capsule asset marked NOT_PROVIDED', async () => {
     const sbx = makeSandbox();
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', '__nonexistent_capsule__', '--rebuild-body']);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', '__nonexistent_capsule__', '--rebuild-body']);
     assert.strictEqual(r.code, 0, r.out);
     assert.match(r.out, /## 动机|## Motivation/i);
     assert.match(r.out, /NOT_PROVIDED/);
@@ -371,50 +371,50 @@ describe('S3 PR body assembler', () => {
   });
 });
 
-describe('INV1 fail-closed', () => {
-  test('unparseable codex output -> exit 1, NOT_VERIFIED, no comment', () => {
+describe('INV1 fail-closed', { concurrency: 6 }, () => {
+  test('unparseable codex output -> exit 1, NOT_VERIFIED, no comment', async () => {
     const f = path.join(os.tmpdir(), `codex-garbage-${Date.now()}.txt`);
     fs.writeFileSync(f, 'I could not review this PR, sorry.');
     const sbx = makeSandbox({ codexStdoutFile: f });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.notStrictEqual(r.code, 0);
     assert.match(r.out, /NOT_VERIFIED/);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.doesNotMatch(calls, /\/gh pr comment/);
+    assert.doesNotMatch(calls, PUBLISH_CALL_RE);
   });
 
-  test('missing model declaration -> rejected', () => {
+  test('missing model declaration -> rejected', async () => {
     const f = path.join(os.tmpdir(), `codex-nodecl-${Date.now()}.json`);
     fs.writeFileSync(f, '```json\n{"schemaVersion":"authentic_review_result_v1","verdict":"approve","findings":[],"headOid":"' + HEAD + '"}\n```');
     const sbx = makeSandbox({ codexStdoutFile: f });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.notStrictEqual(r.code, 0);
     assert.match(r.out, /declaration|DECLARATION/i);
   });
 });
 
-describe('INV2 head drift', () => {
-  test('model-reported head differs from current PR head -> exit 1', () => {
+describe('INV2 head drift', { concurrency: 6 }, () => {
+  test('model-reported head differs from current PR head -> exit 1', async () => {
     const f = path.join(os.tmpdir(), `codex-drift-${Date.now()}.json`);
     fs.writeFileSync(f, '```json\n{"schemaVersion":"authentic_review_result_v1","verdict":"approve","findings":[],"declaration":{"reviewer":"codex","model":"codex-default","declaration":"self_reported"},"headOid":"' + HEAD + '"}\n```');
     const sbx = makeSandbox({
       codexStdoutFile: f,
       mockHeadOid: '2222222222222222222222222222222222222222',
     });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.notStrictEqual(r.code, 0);
     assert.match(r.out, /drift|DRIFT|head/i);
   });
 });
 
-describe('S4 carryover verdict capping', () => {
-  test('unresolved reproducible finding caps verdict at request_changes', () => {
+describe('S4 carryover verdict capping', { concurrency: 6 }, () => {
+  test('unresolved reproducible finding caps verdict at request_changes', async () => {
     const f = path.join(os.tmpdir(), `codex-ok-${Date.now()}.json`);
     fs.writeFileSync(f, nativeModelOut({ verdict: 'approve', headOid: HEAD, findings: [], carryover: [{ finding_index: 1, status: 'reproducible', evidence: 'still present in diff' }] }));
     const sbx = makeSandbox({ codexStdoutFile: f, verdict: 'approve' });
     const carry = path.join(sbx.dir, 'carryover.json');
     fs.writeFileSync(carry, JSON.stringify({ findings: [{ file: 'src/app.js', line: 9, severity: 'blocker', summary: 'injected injection' }] }));
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--carryover-file', carry]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--carryover-file', carry]);
     assert.strictEqual(r.code, 0, r.out);
     assert.match(r.out, /request_changes/i);
     assert.match(r.out, /injected injection/);
@@ -422,22 +422,22 @@ describe('S4 carryover verdict capping', () => {
   });
 });
 
-describe('INV3 native check-result gate', () => {
-  test('native mode: check-result returns ok=false -> NOT_VERIFIED, no publish', () => {
+describe('INV3 native check-result gate', { concurrency: 6 }, () => {
+  test('native mode: check-result returns ok=false -> NOT_VERIFIED, no publish', async () => {
     const sbx = makeSandbox({ loopxCheckResult: 'fail' });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.notStrictEqual(r.code, 0);
     assert.match(r.out, /NOT_VERIFIED|check-result/i);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.doesNotMatch(calls, /\/gh pr comment/);
+    assert.doesNotMatch(calls, PUBLISH_CALL_RE);
     assert.match(calls, /RESULT_FILE_PRESENT_AT_CALL_TIME/);
   });
 });
 
-describe('INV3 verdict policy: contradictory APPROVE is capped, not published as approval', () => {
-  test('native approval_contradicts_evidence -> verdict capped to REQUEST_CHANGES and re-checked', () => {
+describe('INV3 verdict policy: contradictory APPROVE is capped, not published as approval', { concurrency: 6 }, () => {
+  test('native approval_contradicts_evidence -> verdict capped to REQUEST_CHANGES and re-checked', async () => {
     const sbx = makeSandbox({ loopxCheckResult: 'approval_gap', verdict: 'APPROVE' });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
     assert.match(r.out, /VERDICT CAPPED|approval_contradicts_evidence/);
     assert.match(r.out, /English verdict: REQUEST_CHANGES/);
@@ -446,18 +446,18 @@ describe('INV3 verdict policy: contradictory APPROVE is capped, not published as
   });
 });
 
-describe('INV3 native check-result protocol alignment', () => {
-  test('result file written BEFORE --check-result call (no timing inversion)', () => {
+describe('INV3 native check-result protocol alignment', { concurrency: 6 }, () => {
+  test('result file written BEFORE --check-result call (no timing inversion)', async () => {
     const sbx = makeSandbox();
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
     assert.match(calls, /RESULT_FILE_PRESENT_AT_CALL_TIME/);
     assert.doesNotMatch(calls, /RESULT_FILE_MISSING_AT_CALL_TIME/);
   });
-  test('packet is pull_request_review_packet_v0 with pull_requests; result binds pr@head', () => {
+  test('packet is pull_request_review_packet_v0 with pull_requests; result binds pr@head', async () => {
     const sbx = makeSandbox();
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
     assert.match(calls, /PACKET_HAS_PULL_REQUESTS/);
@@ -469,48 +469,48 @@ describe('INV3 native check-result protocol alignment', () => {
   });
 });
 
-describe('issue #19 dynamic loopx and policy_revision', () => {
-  test('a non-default packet revision is written through, not a hardcoded constant', () => {
+describe('issue #19 dynamic loopx and policy_revision', { concurrency: 6 }, () => {
+  test('a non-default packet revision is written through, not a hardcoded constant', async () => {
     const sbx = makeSandbox({ policyRevision: 31 });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
     assert.match(calls, /RESULT_POLICY_REVISION_31/);
     assert.doesNotMatch(calls, /RESULT_POLICY_REVISION_22/);
   });
 
-  test('result_template.review_policy_revision is accepted when the execution contract omits it', () => {
+  test('result_template.review_policy_revision is accepted when the execution contract omits it', async () => {
     const sbx = makeSandbox({ policyMode: 'result_template', policyRevision: 26 });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
     assert.match(calls, /RESULT_POLICY_REVISION_26/);
     assert.match(r.out, /result_template\.review_policy_revision/);
   });
 
-  test('runtime probe supplies policy_revision when the packet does not', () => {
+  test('runtime probe supplies policy_revision when the packet does not', async () => {
     const sbx = makeSandbox({ policyMode: 'probe', policyRevision: 26 });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
     assert.match(calls, /RESULT_POLICY_REVISION_26/);
     assert.match(r.out, /print-policy-revision|REVIEW_POLICY_REVISION/);
   });
 
-  test('missing policy_revision fails closed and does not publish', () => {
+  test('missing policy_revision fails closed and does not publish', async () => {
     const sbx = makeSandbox({ policyMode: 'none' });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.notStrictEqual(r.code, 0);
     assert.match(r.out, /policy_revision/);
     assert.match(r.out, /fail-closed/);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.doesNotMatch(calls, /\/gh pr comment/);
+    assert.doesNotMatch(calls, PUBLISH_CALL_RE);
   });
 
-  test('LOOPX_BIN pointing at a missing file fails closed before pr-review', () => {
+  test('LOOPX_BIN pointing at a missing file fails closed before pr-review', async () => {
     const sbx = makeSandbox();
     const missing = path.join(sbx.dir, 'missing-loopx');
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], { LOOPX_BIN: missing });
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], { LOOPX_BIN: missing });
     assert.notStrictEqual(r.code, 0);
     assert.match(r.out, /LOOPX_BIN/);
     assert.match(r.out, /fail-closed/);
@@ -518,15 +518,16 @@ describe('issue #19 dynamic loopx and policy_revision', () => {
     assert.doesNotMatch(calls, /pr-review/);
   });
 
-  test('an active CONDA_PREFIX is used when PATH and LOOPX_BIN do not provide loopx', () => {
+  test('an active CONDA_PREFIX is used when PATH and LOOPX_BIN do not provide loopx', async () => {
     const sbx = makeSandbox();
     const pathDir = path.join(sbx.dir, 'pathbin');
     fs.mkdirSync(pathDir);
     for (const name of ['gh', 'codex', 'claude', 'npm']) {
       fs.symlinkSync(path.join(sbx.bin, name), path.join(pathDir, name));
+      fs.symlinkSync(path.join(sbx.bin, `.${name}.body.sh`), path.join(pathDir, `.${name}.body.sh`));
     }
     fs.symlinkSync(process.execPath, path.join(pathDir, 'node'));
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], {
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], {
       LOOPX_BIN: '',
       PATH: `${pathDir}:/usr/bin:/bin`,
       CONDA_PREFIX: sbx.dir,
@@ -539,19 +540,19 @@ describe('issue #19 dynamic loopx and policy_revision', () => {
   });
 });
 
-describe('S5 cross validation', () => {
-  test('disputed findings annotated when claude disagrees', () => {
+describe('S5 cross validation', { concurrency: 6 }, () => {
+  test('disputed findings annotated when claude disagrees', async () => {
     const cf = path.join(os.tmpdir(), `claude-disagree-${Date.now()}.json`);
     fs.writeFileSync(cf, '```json\n{"schemaVersion":"authentic_review_result_v1","verdict":"approve","findings":[],"declaration":{"reviewer":"claude","model":"claude-default","declaration":"self_reported"}}\n```');
     const sbx = makeSandbox({ claudeStdoutFile: cf });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--cross-validate']);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--cross-validate']);
     assert.strictEqual(r.code, 0, r.out);
     assert.match(r.out, /DISPUTED|cross|CROSS/i);
   });
 
-  test('--cross-validate secondary agent does not inherit --model or --reasoning-effort', () => {
+  test('--cross-validate secondary agent does not inherit --model or --reasoning-effort', async () => {
     const sbx = makeSandbox();
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--cross-validate', '--model', 'magpie/only-primary', '--reasoning-effort', 'high']);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--cross-validate', '--model', 'magpie/only-primary', '--reasoning-effort', 'high']);
     assert.strictEqual(r.code, 0, r.out);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
     assert.match(calls, /\/codex .*-m magpie\/only-primary .*model_reasoning_effort=high/);
@@ -560,7 +561,7 @@ describe('S5 cross validation', () => {
   });
 });
 describe('R3 carryover adjudication', () => {
-  test('fixed/obsolete carryover allows APPROVE and publishes per-item status', () => {
+  test('fixed/obsolete carryover allows APPROVE and publishes per-item status', async () => {
     const f = path.join(os.tmpdir(), 'codex-carry-ok-' + Date.now() + '.json');
     fs.writeFileSync(f, nativeModelOut({ verdict: 'approve', findings: [], carryover: [
       { finding_index: 1, status: 'fixed', evidence: 'grep no longer matches' },
@@ -572,27 +573,27 @@ describe('R3 carryover adjudication', () => {
       { file: 'src/a.js', severity: 'P1', summary: 'first' },
       { file: 'src/b.js', severity: 'P2', summary: 'second' },
     ] }));
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--carryover-file', carry]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--carryover-file', carry]);
     assert.strictEqual(r.code, 0, r.out);
     assert.ok(r.out.includes('上轮 findings 裁决'));
     assert.ok(r.out.includes('fixed'));
     assert.ok(r.out.includes('obsolete'));
   });
 
-  test('missing carryover status with prior findings -> NOT_VERIFIED', () => {
+  test('missing carryover status with prior findings -> NOT_VERIFIED', async () => {
     const f = path.join(os.tmpdir(), 'codex-carry-missing-' + Date.now() + '.json');
     fs.writeFileSync(f, nativeModelOut({ verdict: 'approve', findings: [] }));
     const sbx = makeSandbox({ codexStdoutFile: f, verdict: 'approve' });
     const carry = path.join(sbx.dir, 'carryover.json');
     fs.writeFileSync(carry, JSON.stringify({ findings: [{ file: 'src/a.js', severity: 'P1', summary: 'still here' }] }));
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--carryover-file', carry]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--carryover-file', carry]);
     assert.notStrictEqual(r.code, 0);
     assert.ok(r.out.includes('NOT_VERIFIED') || r.out.includes('carryover status'));
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.ok(!calls.includes('gh pr comment'));
+    assert.ok(!PUBLISH_CALL_RE.test(calls));
   });
 
-  test('invalid carryover status -> NOT_VERIFIED', () => {
+  test('invalid carryover status -> NOT_VERIFIED', async () => {
     const f = path.join(os.tmpdir(), 'codex-carry-invalid-' + Date.now() + '.json');
     fs.writeFileSync(f, nativeModelOut({ verdict: 'request_changes', findings: [], carryover: [
       { finding_index: 1, status: 'wontfix', evidence: 'bad status' },
@@ -600,12 +601,12 @@ describe('R3 carryover adjudication', () => {
     const sbx = makeSandbox({ codexStdoutFile: f, verdict: 'request_changes' });
     const carry = path.join(sbx.dir, 'carryover.json');
     fs.writeFileSync(carry, JSON.stringify({ findings: [{ file: 'src/a.js', severity: 'P1', summary: 'still here' }] }));
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--carryover-file', carry]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--carryover-file', carry]);
     assert.notStrictEqual(r.code, 0);
     assert.ok(r.out.includes('NOT_VERIFIED') || r.out.includes('carryover status'));
   });
 
-  test('carryover section is present in the checked result body before English verdict', () => {
+  test('carryover section is present in the checked result body before English verdict', async () => {
     const f = path.join(os.tmpdir(), 'codex-carry-result-' + Date.now() + '.json');
     fs.writeFileSync(f, nativeModelOut({ verdict: 'request_changes', findings: [], carryover: [
       { finding_index: 1, status: 'reproducible', evidence: 'still present' },
@@ -613,7 +614,7 @@ describe('R3 carryover adjudication', () => {
     const sbx = makeSandbox({ codexStdoutFile: f, verdict: 'request_changes' });
     const carry = path.join(sbx.dir, 'carryover.json');
     fs.writeFileSync(carry, JSON.stringify({ findings: [{ file: 'src/a.js', severity: 'P1', summary: 'still here' }] }));
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--carryover-file', carry]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--carryover-file', carry]);
     assert.strictEqual(r.code, 0, r.out);
     const cacheFile = path.join(PROJECT_ROOT, '.loopx', 'cache', 'reviews', `7@${HEAD}.json`);
     const cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
@@ -624,16 +625,16 @@ describe('R3 carryover adjudication', () => {
     fs.rmSync(cacheFile, { force: true });
   });
 
-  test('no prior findings does not require carryover adjudication', () => {
+  test('no prior findings does not require carryover adjudication', async () => {
     const sbx = makeSandbox();
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
     assert.ok(!r.out.includes('上轮 findings 裁决'));
   });
 });
 
-describe('R3 agent policy and model declaration', () => {
-  test('codex unavailable does not fall back to claude', () => {
+describe('R3 agent policy and model declaration', { concurrency: 6 }, () => {
+  test('codex unavailable does not fall back to claude', async () => {
     const f = path.join(os.tmpdir(), 'codex-unused-' + Date.now() + '.json');
     fs.writeFileSync(f, nativeModelOut({ verdict: 'approve', findings: [] }));
     const sbx = makeSandbox({ omitCodex: true, codexStdoutFile: f, verdict: 'approve' });
@@ -643,14 +644,14 @@ describe('R3 agent policy and model declaration', () => {
     const nodeShim = path.join(sbx.dir, 'nodeshim');
     fs.mkdirSync(nodeShim);
     fs.symlinkSync(process.execPath, path.join(nodeShim, 'node'));
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], { PATH: `${sbx.bin}:${nodeShim}:/usr/bin:/bin` });
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], { PATH: `${sbx.bin}:${nodeShim}:/usr/bin:/bin` });
     assert.notStrictEqual(r.code, 0);
     assert.ok(r.out.includes('NOT_VERIFIED') || r.out.includes('codex CLI unavailable'));
     const invoked = invokedBinaries(sbx);
     assert.ok(!invoked.has('claude'), `codex 不可用时不得回退到 claude，实际调用：${[...invoked].join(', ') || '(none)'}`);
   });
 
-  test('sandbox path containing "claude" does not fake a claude invocation', () => {
+  test('sandbox path containing "claude" does not fake a claude invocation', async () => {
     // 回归：TMPDIR 形如 .../multica-claude-warm-.../tmp 时，calls.log 里的
     // 绝对路径会包含 "claude"，裸子串断言必然假红。
     const tmpParent = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-warm-'));
@@ -661,7 +662,7 @@ describe('R3 agent policy and model declaration', () => {
       const nodeShim = path.join(sbx.dir, 'nodeshim');
       fs.mkdirSync(nodeShim);
       fs.symlinkSync(process.execPath, path.join(nodeShim, 'node'));
-      const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], { PATH: `${sbx.bin}:${nodeShim}:/usr/bin:/bin` });
+      const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], { PATH: `${sbx.bin}:${nodeShim}:/usr/bin:/bin` });
       assert.notStrictEqual(r.code, 0);
       assert.ok(sbx.dir.includes('claude'), '前置条件：沙箱路径必须包含 "claude"');
       const invoked = invokedBinaries(sbx);
@@ -672,17 +673,17 @@ describe('R3 agent policy and model declaration', () => {
     }
   });
 
-  test('explicit --agent-bin claude is allowed', () => {
+  test('explicit --agent-bin claude is allowed', async () => {
     const f = path.join(os.tmpdir(), 'claude-explicit-' + Date.now() + '.json');
     fs.writeFileSync(f, nativeModelOut({ verdict: 'request_changes', findings: [] }));
     const sbx = makeSandbox({ omitCodex: true, claudeStdoutFile: f, verdict: 'request_changes' });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--agent-bin', 'claude']);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--agent-bin', 'claude']);
     assert.strictEqual(r.code, 0, r.out);
     const invoked = invokedBinaries(sbx);
     assert.ok(invoked.has('claude'), `显式 --agent-bin claude 必须实际调用 claude，实际调用：${[...invoked].join(', ') || '(none)'}`);
   });
 
-  test('Reviewer line records configured default model instead of codex', () => {
+  test('Reviewer line records configured default model instead of codex', async () => {
     const f = path.join(os.tmpdir(), 'model-decl-' + Date.now() + '.json');
     const payload = {
       review_body: nativeReviewBody('request_changes'),
@@ -693,22 +694,22 @@ describe('R3 agent policy and model declaration', () => {
     };
     fs.writeFileSync(f, '```json' + JSON.stringify(payload) + '```');
     const sbx = makeSandbox({ codexStdoutFile: f, verdict: 'request_changes' });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], { REVIEW_MODEL: 'gemini-3.8-flash-high' });
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], { REVIEW_MODEL: 'gemini-3.8-flash-high' });
     assert.strictEqual(r.code, 0, r.out);
     assert.ok(r.out.includes('model=gemini-3.8-flash-high'));
   });
 
-  test('3D evaluation is injected into the native prompt', () => {
+  test('3D evaluation is injected into the native prompt', async () => {
     const sbx = makeSandbox();
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
     assert.ok(calls.includes('delivery / long_horizon / user_experience'));
   });
 });
 
-describe('R3 carryover integrity', () => {
-  test('fixed/obsolete without evidence -> NOT_VERIFIED', () => {
+describe('R3 carryover integrity', { concurrency: 6 }, () => {
+  test('fixed/obsolete without evidence -> NOT_VERIFIED', async () => {
     const f = path.join(os.tmpdir(), 'codex-carry-noev-' + Date.now() + '.json');
     fs.writeFileSync(f, nativeModelOut({ verdict: 'approve', findings: [], carryover: [
       { finding_index: 1, status: 'fixed', evidence: '' },
@@ -716,23 +717,21 @@ describe('R3 carryover integrity', () => {
     const sbx = makeSandbox({ codexStdoutFile: f, verdict: 'approve' });
     const carry = path.join(sbx.dir, 'carryover.json');
     fs.writeFileSync(carry, JSON.stringify({ findings: [{ file: 'src/a.js', severity: 'P1', summary: 'still here' }] }));
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--carryover-file', carry]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--carryover-file', carry]);
     assert.notStrictEqual(r.code, 0);
     assert.ok(r.out.includes('NOT_VERIFIED') || r.out.includes('carryover status'));
   });
 });
 
 describe('P0-A1 gates env isolation', () => {
-  test('gates() strips cmd_review REVIEW_* throttle vars before spawning npm', () => {
+  test('gates() strips cmd_review REVIEW_* throttle vars before spawning npm', async () => {
     const { isolatedGateEnv, gates } = require(SCRIPT);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-gates-env-'));
     const dumpFile = path.join(dir, 'env.log');
-    const mockNpm = path.join(dir, 'npm');
-    fs.writeFileSync(mockNpm, [
-      '#!/usr/bin/env bash',
+    const mockNpm = createFakeBin(dir, 'npm', [
       'printf "%s:%s:%s:%s\\n" "${REVIEW_SHORTCIRCUIT:-UNSET}" "${REVIEW_DEBOUNCE_SECONDS:-UNSET}" "${REVIEW_UPSERT_PUBLISH:-UNSET}" "$*" >> ' + JSON.stringify(dumpFile),
       'exit 0',
-    ].join('\n'), { mode: 0o755 });
+    ].join('\n'));
 
     const prevBin = process.env.AUTHENTIC_REVIEW_GATES_BIN;
     process.env.AUTHENTIC_REVIEW_GATES_BIN = mockNpm;
@@ -751,7 +750,7 @@ describe('P0-A1 gates env isolation', () => {
       const res = gates({
         noCache: true,
         env: {
-          ...process.env,
+          ...sandbox.env,
           REVIEW_SHORTCIRCUIT: '1',
           REVIEW_DEBOUNCE_SECONDS: '60',
           REVIEW_UPSERT_PUBLISH: '1',
@@ -770,7 +769,7 @@ describe('P0-A1 gates env isolation', () => {
     }
   });
 
-  test('isolatedGateEnv strips LOOPX_TMP_DIR and LOOPX_KEEP_TMP before issue-8 runs', () => {
+  test('isolatedGateEnv strips LOOPX_TMP_DIR and LOOPX_KEEP_TMP before issue-8 runs', async () => {
     const { isolatedGateEnv } = require(SCRIPT);
     const clean = isolatedGateEnv({
       LOOPX_TMP_DIR: '/tmp/leak',
@@ -785,12 +784,15 @@ describe('P0-A1 gates env isolation', () => {
 
     const leaked = path.join(os.tmpdir(), 'loopx-gate-env-leak');
     const env = isolatedGateEnv({
-      ...process.env,
+      ...sandbox.env,
       LOOPX_TMP_DIR: leaked,
       LOOPX_KEEP_TMP: '1',
       REVIEW_SHORTCIRCUIT: '1',
     });
     delete env.NODE_TEST_CONTEXT;
+    // The nested issue-8 fixture resolves a linked worktree's main-checkout
+    // registry on its own; an inherited LOOPX_REGISTRY would mask that path.
+    delete env.LOOPX_REGISTRY;
     assert.strictEqual(env.LOOPX_TMP_DIR, undefined);
     assert.strictEqual(env.LOOPX_KEEP_TMP, undefined);
     assert.strictEqual(env.REVIEW_SHORTCIRCUIT, undefined);
@@ -811,8 +813,8 @@ describe('P0-A1 gates env isolation', () => {
     assert.match(res.stdout, /^# fail 0$/m);
   });
 
-  test('stage2 manifest includes priorEntries with the sandbox and stage2 files', () => {
-    const src = fs.readFileSync(SCRIPT, 'utf8');
+  test('stage2 manifest includes priorEntries with the sandbox and stage2 files', async () => {
+    const src = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/review/pipeline-steps.js'), 'utf8');
     assert.match(
       src,
       /const stage2Manifest = formatArtifactManifest\(\[\.\.\.sandboxEntries, \.\.\.priorEntries, \.\.\.stage2Entries\]\);/,
@@ -821,7 +823,7 @@ describe('P0-A1 gates env isolation', () => {
 });
 
 describe('ADR-0013 stdin streaming, sandbox prompt artifact, two-stage alignment & PATCH arg fix', () => {
-  test('two-stage alignment resolves missing evidence on APPROVE and stores prompt in LOOPX_TMP_DIR', () => {
+  test('two-stage alignment resolves missing evidence on APPROVE and stores prompt in LOOPX_TMP_DIR', async () => {
     const sbx = makeSandbox({ verdict: 'approve' });
     const stage1File = path.join(sbx.dir, 'stage1.json');
     const stage2File = path.join(sbx.dir, 'stage2.json');
@@ -829,8 +831,7 @@ describe('ADR-0013 stdin streaming, sandbox prompt artifact, two-stage alignment
     fs.writeFileSync(stage2File, '```json\n{"evidence":{"e1":{"status":"verified","summary":"aligned in stage 2"}}}\n```');
     // Override mock codex to emit stage1 on first call and stage2 on second call
     const counterFile = path.join(sbx.dir, 'codex-count');
-    fs.writeFileSync(path.join(sbx.bin, 'codex'), `#!/usr/bin/env bash
-echo "$0 $*" >> ${JSON.stringify(sbx.logs)}
+    createFakeBin(sbx.bin, 'codex', `echo "$0 $*" >> ${JSON.stringify(sbx.logs)}
 if [[ ! -t 0 ]]; then cat >> ${JSON.stringify(sbx.logs)}; printf '\\n' >> ${JSON.stringify(sbx.logs)}; fi
 n=0
 if [[ -f ${JSON.stringify(counterFile)} ]]; then n=$(cat ${JSON.stringify(counterFile)}); fi
@@ -838,8 +839,8 @@ n=$((n+1))
 echo "$n" > ${JSON.stringify(counterFile)}
 if [[ "$n" == "1" ]]; then cat ${JSON.stringify(stage1File)}; else cat ${JSON.stringify(stage2File)}; fi
 exit 0
-`, { mode: 0o755 });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], { REVIEW_KEEP_PROMPT: '1' });
+`);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE], { REVIEW_KEEP_PROMPT: '1' });
     assert.strictEqual(r.code, 0, r.out);
     assert.match(r.out, /阶段 2 证据对齐/);
     const runDirs = fs.readdirSync(sbx.tmpDir).filter((d) => d.startsWith('review-pr7-'));
@@ -856,7 +857,7 @@ exit 0
     assert.doesNotMatch(stage1Prompt, /const token = "placeholder"/);
     const resultJson = JSON.parse(fs.readFileSync(path.join(runPath, 'result.json'), 'utf8'));
     assert.strictEqual(resultJson.evidence.e1.status, 'verified');
-    fs.rmSync(path.join(PROJECT_ROOT, '.loopx', 'cache', 'reviews', `7@${HEAD}.json`), { force: true });
+    fs.rmSync(path.join(PROJECT_ROOT, '.loopx', 'cache', 'reviews', `7@${HEAD}.json`), { force: true }); // loopx-allow: legacy-real-root-cleanup
   });
 
   // ADR-0013 增补决策 2：阶段 2 的任何失败都必须 fail-closed。
@@ -866,8 +867,7 @@ exit 0
     const stage1File = path.join(sbx.dir, 'stage1.json');
     fs.writeFileSync(stage1File, nativeModelOut({ verdict: 'approve', findings: [] }));
     const counterFile = path.join(sbx.dir, 'codex-count');
-    fs.writeFileSync(path.join(sbx.bin, 'codex'), `#!/usr/bin/env bash
-echo "$0 $*" >> ${JSON.stringify(sbx.logs)}
+    createFakeBin(sbx.bin, 'codex', `echo "$0 $*" >> ${JSON.stringify(sbx.logs)}
 if [[ ! -t 0 ]]; then cat >> ${JSON.stringify(sbx.logs)}; printf '\\n' >> ${JSON.stringify(sbx.logs)}; fi
 n=0
 if [[ -f ${JSON.stringify(counterFile)} ]]; then n=$(cat ${JSON.stringify(counterFile)}); fi
@@ -875,34 +875,35 @@ n=$((n+1))
 echo "$n" > ${JSON.stringify(counterFile)}
 if [[ "$n" == "1" ]]; then cat ${JSON.stringify(stage1File)}; exit 0; fi
 ${stage2Script}
-`, { mode: 0o755 });
+`);
   }
 
-  test('stage2 非 0 退出 → [NOT_VERIFIED] + 退出码 1，且不发布', () => {
+  test('stage2 非 0 退出 → [NOT_VERIFIED] + 退出码 1，且不发布', async () => {
     const sbx = makeSandbox({ verdict: 'approve' });
     stage1ThenStage2Fails(sbx, 'echo "stage2 boom" >&2\nexit 3');
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 1, r.out);
     assert.match(r.out, /\[NOT_VERIFIED\] 阶段 2 拒绝发布/);
-    assert.doesNotMatch(fs.readFileSync(sbx.logs, 'utf8'), /pr comment/);
+    assert.doesNotMatch(fs.readFileSync(sbx.logs, 'utf8'), PUBLISH_CALL_RE);
   });
 
-  test('stage2 输出不可解析 → 以 OUTPUT_UNPARSABLE 拒绝发布，不再降级为封顶正文', () => {
+  test('stage2 输出不可解析 → 以 OUTPUT_UNPARSABLE 拒绝发布，不再降级为封顶正文', async () => {
     const sbx = makeSandbox({ verdict: 'approve' });
     stage1ThenStage2Fails(sbx, 'echo "阶段 2 没有 JSON，只有散文"');
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 1, r.out);
     assert.match(r.out, /\[NOT_VERIFIED\] 阶段 2 拒绝发布（OUTPUT_UNPARSABLE）/);
-    assert.doesNotMatch(fs.readFileSync(sbx.logs, 'utf8'), /pr comment/);
+    assert.doesNotMatch(fs.readFileSync(sbx.logs, 'utf8'), PUBLISH_CALL_RE);
   });
 
-  test('ghApiWithBackoff PATCH passes separate -X and PATCH tokens (no leading space method)', () => {
-    const src = fs.readFileSync(SCRIPT, 'utf8');
+  test('ghApiWithBackoff PATCH passes separate -X and PATCH tokens (no leading space method)', async () => {
+    // PATCH 现在由 host-delegation 的共享 upsert 底座发出（cache-store 只做退避适配）。
+    const src = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/review/host-delegation.js'), 'utf8');
     assert.strictEqual(src.includes("'-X', 'PATCH'"), true, 'must pass -X and PATCH as separate args');
     assert.strictEqual(src.includes('`-X PATCH`'), false, 'must not embed space in -X PATCH single arg');
   });
 
-  test('architecture_assessment boundary note is inserted before English verdict line', () => {
+  test('architecture_assessment boundary note is inserted before English verdict line', async () => {
     const sbx = makeSandbox({ verdict: 'approve' });
     const packetFile = path.join(sbx.dir, 'packet.json');
     fs.writeFileSync(packetFile, JSON.stringify({
@@ -970,16 +971,15 @@ ${stage2Script}
       },
     }) + '\n```');
     const counterFile = path.join(sbx.dir, 'codex-count-arch');
-    fs.writeFileSync(path.join(sbx.bin, 'codex'), `#!/usr/bin/env bash
-if [[ ! -t 0 ]]; then cat >/dev/null; fi
+    createFakeBin(sbx.bin, 'codex', `if [[ ! -t 0 ]]; then cat >/dev/null; fi
 n=0
 if [[ -f ${JSON.stringify(counterFile)} ]]; then n=$(cat ${JSON.stringify(counterFile)}); fi
 n=$((n+1))
 echo "$n" > ${JSON.stringify(counterFile)}
 if [[ "$n" == "1" ]]; then cat ${JSON.stringify(stage1File)}; else cat ${JSON.stringify(stage2File)}; fi
 exit 0
-`, { mode: 0o755 });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--packet-file', packetFile]);
+`);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--packet-file', packetFile]);
     assert.strictEqual(r.code, 0, r.out);
     const cacheFile = path.join(PROJECT_ROOT, '.loopx', 'cache', 'reviews', `7@${HEAD}.json`);
     const resultJson = JSON.parse(fs.readFileSync(cacheFile, 'utf8')).result_payload;
@@ -996,43 +996,43 @@ exit 0
   });
 });
 
-describe('host truncation fail-closed guard', () => {
-  test('bracketed bytes-omitted marker exits nonzero, prints NOT_VERIFIED, and does not publish', () => {
+describe('host truncation fail-closed guard', { concurrency: 6 }, () => {
+  test('bracketed bytes-omitted marker exits nonzero, prints NOT_VERIFIED, and does not publish', async () => {
     const pre = fs.mkdtempSync(path.join(os.tmpdir(), 'trunc-marker-'));
     const file = path.join(pre, 'out.json');
     fs.writeFileSync(file, nativeModelOut({ extra: '[... 44229 bytes omitted ...]' }));
     const sbx = makeSandbox({ codexStdoutFile: file });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.notStrictEqual(r.code, 0);
     assert.match(r.out, /\[NOT_VERIFIED\]/);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.doesNotMatch(calls, /pr comment/);
+    assert.doesNotMatch(calls, PUBLISH_CALL_RE);
     const runDirs = fs.readdirSync(sbx.tmpDir).filter((d) => d.startsWith('review-pr7-'));
     assert.strictEqual(runDirs.length, 1, 'failed run must keep the sandbox');
     fs.rmSync(pre, { recursive: true, force: true });
   });
 
-  test('quoting a pr.diff truncation literal is not a host truncation', () => {
+  test('quoting a pr.diff truncation literal is not a host truncation', async () => {
     const marker = '[... 44229 bytes omitted ...]';
     const pre = fs.mkdtempSync(path.join(os.tmpdir(), 'trunc-literal-'));
     const file = path.join(pre, 'out.json');
     fs.writeFileSync(file, nativeModelOut({ extra: `fixture quotes ${marker}` }));
     const sbx = makeSandbox({ codexStdoutFile: file, diffText: `+const fixture = "${marker}";\n` });
-    fs.writeFileSync(path.join(sbx.bin, 'codex'), `#!/bin/sh\nout=""; p=""\nfor a in "$@"; do [ "\$p" = "-o" ] && out="\$a"; p="\$a"; done\ncat >/dev/null\ncat ${JSON.stringify(file)} > "\$out"\necho ${JSON.stringify(marker)} >&2\nexit 0\n`, { mode: 0o755 });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    createFakeBin(sbx.bin, 'codex', `out=""; p=""\nfor a in "$@"; do [ "\$p" = "-o" ] && out="\$a"; p="\$a"; done\ncat >/dev/null\ncat ${JSON.stringify(file)} > "\$out"\necho ${JSON.stringify(marker)} >&2\nexit 0\n`);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
-    assert.match(fs.readFileSync(sbx.logs, 'utf8'), /pr comment/);
+    assert.match(fs.readFileSync(sbx.logs, 'utf8'), PUBLISH_CALL_RE);
     fs.rmSync(pre, { recursive: true, force: true });
   });
 
-  test('prose that discusses bytes omitted does not trip the guard', () => {
+  test('prose that discusses bytes omitted does not trip the guard', async () => {
     const pre = fs.mkdtempSync(path.join(os.tmpdir(), 'trunc-prose-'));
     const file = path.join(pre, 'out.json');
     fs.writeFileSync(file, nativeModelOut({ extra: 'This review discusses the bytes omitted mechanism without a host marker.' }));
     const sbx = makeSandbox({ codexStdoutFile: file });
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE]);
     assert.strictEqual(r.code, 0, r.out);
-    assert.match(fs.readFileSync(sbx.logs, 'utf8'), /pr comment/);
+    assert.match(fs.readFileSync(sbx.logs, 'utf8'), PUBLISH_CALL_RE);
     fs.rmSync(pre, { recursive: true, force: true });
   });
 });
@@ -1045,8 +1045,7 @@ describe('阶段 2 证据对齐沿用同一 head 锚定（#109 复审 P1 回归�
 
   function scriptedCodex(sbx, files) {
     const counter = path.join(sbx.dir, 'codex-seq');
-    fs.writeFileSync(path.join(sbx.bin, 'codex'), `#!/usr/bin/env bash
-echo "$0 $*" >> ${JSON.stringify(sbx.logs)}/calls.log
+    createFakeBin(sbx.bin, 'codex', `echo "$0 $*" >> ${JSON.stringify(sbx.logs)}/calls.log
 n=0
 [[ -f ${JSON.stringify(counter)} ]] && n=$(cat ${JSON.stringify(counter)})
 n=$((n+1)); echo "$n" > ${JSON.stringify(counter)}
@@ -1055,10 +1054,10 @@ case "$n" in
   *) cat ${JSON.stringify(files[1] || files[0])} ;;
 esac
 exit 0
-`, { mode: 0o755 });
+`);
   }
 
-  test('本地不在被审 head + 阶段 2 给出 test_path → 该行仍为 unverified，不在本地实测', () => {
+  test('本地不在被审 head + 阶段 2 给出 test_path → 该行仍为 unverified，不在本地实测', async () => {
     const sbx = makeSandbox();
     // 沙箱不是 git 仓库 → localGateAnchor 判 match=false（本地不在被审 head）。
 
@@ -1122,7 +1121,7 @@ exit 0
     // 用独立 PR 号避免与其它用例的 pr@head 产物互相覆盖。
     const artifactPath = path.join(PROJECT_ROOT, '.loopx', 'cache', 'reviews', `771@${HEAD.toLowerCase()}.json`);
     try {
-      const r = run(sbx, ['--pr', '771', '--repo', 'o/r', '--feature', FEATURE, '--packet-file', packetFile], { REVIEW_TWO_STAGE_ALIGNMENT: '1' });
+      const r = await run(sbx, ['--pr', '771', '--repo', 'o/r', '--feature', FEATURE, '--packet-file', packetFile], { REVIEW_TWO_STAGE_ALIGNMENT: '1' });
       assert.strictEqual(r.code, 0, r.out);
 
       const artifact = JSON.parse(fs.readFileSync(artifactPath, 'utf8'));
@@ -1144,10 +1143,10 @@ exit 0
 describe('ADR-0028 worker --job', () => {
   const jobFile = (sbx) => path.join(sbx.dir, 'review-7@job-handle.json');
 
-  test('完整管线：句柄 published + artifact 指向完成标记 + 唯一一次发布', () => {
+  test('完整管线：句柄 published + artifact 指向完成标记 + 唯一一次发布', async () => {
     const sbx = makeSandbox({ verdict: 'request_changes' });
     const handle = jobFile(sbx);
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--job', handle]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--job', handle]);
     assert.strictEqual(r.code, 0, r.out);
     const h = JSON.parse(fs.readFileSync(handle, 'utf8'));
     assert.strictEqual(h.schema_version, 'loopx_flow_review_job_v1');
@@ -1156,29 +1155,30 @@ describe('ADR-0028 worker --job', () => {
     assert.match(h.artifact, /\.loopx\/cache\/reviews\/7@[0-9a-f]+\.json$/);
     assert.strictEqual(fs.existsSync(h.artifact), true, 'artifact 必须指向真实完成标记');
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.strictEqual((calls.match(/\/gh pr comment/g) || []).length, 1, '成功路径只能发布一次');
+    // Round 2 P1：创建统一走 `gh api -X POST .../issues/<pr>/comments`（保留对 gh pr comment 的兼容）。
+    assert.strictEqual((calls.match(/\/gh (?:pr comment|api -X POST \S*comments)/g) || []).length, 1, '成功路径只能发布一次');
   });
 
-  test('模型阶段崩溃：句柄 failed + last_error，不发布评论', () => {
+  test('模型阶段崩溃：句柄 failed + last_error，不发布评论', async () => {
     const sbx = makeSandbox({ codexExit: 2 });
     const handle = jobFile(sbx);
-    const r = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--job', handle]);
+    const r = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--job', handle]);
     assert.notStrictEqual(r.code, 0);
     const h = JSON.parse(fs.readFileSync(handle, 'utf8'));
     assert.strictEqual(h.state, 'failed');
     assert.match(String(h.last_error), /code 1|exit/i);
     const calls = fs.readFileSync(sbx.logs, 'utf8');
-    assert.doesNotMatch(calls, /\/gh pr comment/, '崩溃路径不得发布评论');
+    assert.doesNotMatch(calls, PUBLISH_CALL_RE, '崩溃路径不得发布评论');
   });
 
-  test('退避/短路：同 head 已有 v1 缓存时短路也写 published（不被 exit 兜底误判 failed）', () => {
+  test('退避/短路：同 head 已有 v1 缓存时短路也写 published（不被 exit 兜底误判 failed）', async () => {
     const sbx = makeSandbox({ verdict: 'request_changes' });
     const handle = jobFile(sbx);
     const artifact = path.join(PROJECT_ROOT, '.loopx', 'cache', 'reviews', `7@${HEAD}.json`);
     try {
-      const first = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--job', handle]);
+      const first = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--job', handle]);
       assert.strictEqual(first.code, 0, first.out);
-      const second = run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--job', handle], { REVIEW_SHORTCIRCUIT: '1' });
+      const second = await run(sbx, ['--pr', '7', '--repo', 'o/r', '--feature', FEATURE, '--job', handle], { REVIEW_SHORTCIRCUIT: '1' });
       assert.strictEqual(second.code, 0, second.out);
       assert.match(second.out, /幂等短路|THROTTLE/);
       const h = JSON.parse(fs.readFileSync(handle, 'utf8'));

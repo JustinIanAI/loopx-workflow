@@ -107,3 +107,11 @@ export interface VerificationHarnessProofV1 {
 - **`--output-dir` 参数校验（L2）**：空值、以 `-` 开头的值、`--output-dir=--help` 形式一律 fail-closed（exit 2、不建目录、不写 Proof），不再把 `--help` 吞成目录名。
 - **Triage 真实语义（N2）**：`prove-cli-surface.js` 的每一步只会产出 `passed` 或 `verified_unreachable`；Doc Drift / Product Bug 一旦在 pass 中被观察到，断言即抛出并使 Prove fail-closed（exit 1）**不写 Proof**。因此自动 Proof 中 `overall_status` 只会是 `passed` / `partial`，`triage.outcome` 只会是 `clean` / `changed`，`triage.doc_drift` / `triage.product_bug` 恒为 `[]`；`failed` / `incomplete` / `blocked` 与 Doc Drift / Product Bug 的分类是**人工维护三分类**（`SKILL.md` "Maintenance Loop"、`references/loopx-adaptation.md` "Stage 7"）的登记槽，不由 runner 伪造。
 - **`approve contract` golden 字节耦合（N3）**：step 4 用实现之外算定的 `GOLDEN_LOCKED_CONTRACT_TEXT` / `GOLDEN_LOCKED_CONTRACT_SHA256` 作为独立 Oracle 锁定 `approve contract` 的落盘字节。若产品侧**合法变更** `approve contract` 的输出格式，该步会以 `independent Oracle mismatch` 整体 fail-closed（exit 1）且不产出 Proof —— 此时需同步更新 golden 常量后再复证。这是保留独立 Oracle（不自证）的必要代价，刻意不降级为语义校验以免放宽 fail-closed。
+
+## 6. 演进批注 (ADR-0034 · 2026-12-11，不改写以上冻结条款)
+
+> 本节只登记后续演进，不修改以上历史冻结条款原文。
+
+- **退役入库 Proof（ADR-0034 D2）**：本契约 t4 曾要求“冷启动运行 `prove-cli-surface.js` 产出持久化 Proof”。自 ADR-0034 起，`cli-surface-proof.{json,md}` 不再提交进 Git；`prove-cli-surface.js` 的输出目录仅限运行时 `.loopx/state/acceptable-tree/` 或 CI `$RUNNER_TEMP` 临时目录，`specs/**/proofs/` 仅作为历史路径保留在 `.gitignore` 防回流守卫中。
+- **CI 实时校验**：`Proof Freshness` Job 名保持不变（兼容 `main` 分支保护），内部改为隔离 venv 安装 `loopx==2.4.2` 后执行 `node scripts/prove-freshness.js --verify-live --output-dir "$RUNNER_TEMP/cli-surface-proof"`。
+- **新鲜度语义**：`REQ-EVIDENCE-FRESH-1` 的内容指纹语义不变；AcceptableTree 以 `checker + input_refs` 指纹投影 `current/stale`，`output_refs`（运行时回执）不参与指纹。

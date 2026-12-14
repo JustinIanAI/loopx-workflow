@@ -8,12 +8,16 @@
     "skipLibCheck": true,
     "esModuleInterop": true,
     "allowJs": true,
-    "checkJs": false,
+    "checkJs": true,
+    "noImplicitAny": false,
+    "strictNullChecks": false,
+    "useUnknownInCatchVariables": false,
     "types": ["node"]
   },
   "include": [
+    "types/**/*",
+    "lib/**/*",
     "skills/**/*",
-    "tests/**/*",
     "scripts/**/*"
   ],
   "exclude": [

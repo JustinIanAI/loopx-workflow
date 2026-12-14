@@ -4,10 +4,33 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const INGEST_SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/ingest-to-loopx-quality.js');
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
+const { scanDiffForDefects } = require('../../lib/workflows/quality-ingest');
+
+test('0. Scanner ignores its own split literals but still flags real injections', () => {
+  const selfDiff = [
+    '+++ b/lib/workflows/quality-ingest.js',
+    "+  const blockerToken = '[BLOCKER' + '_INJECTED]';",
+    "+  const secretToken = 'HARDCODED_FATAL' + '_SECRET_KEY';",
+  ].join('\n');
+  assert.deepStrictEqual(scanDiffForDefects(selfDiff), []);
+
+  const injectedInScanner = [
+    '+++ b/lib/workflows/quality-ingest.js',
+    "+const injected = '[BLOCKER_INJECTED]';",
+  ].join('\n');
+  assert.strictEqual(scanDiffForDefects(injectedInScanner).length, 1);
+
+  const realDiff = [
+    '+++ b/lib/domain/example.js',
+    "+const key = 'HARDCODED_FATAL_SECRET_KEY';",
+  ].join('\n');
+  assert.strictEqual(scanDiffForDefects(realDiff).length, 1);
+});
 
 test('1. Fail-Closed on Blocker: ingest-to-loopx-quality must exit 1 when defects are present', () => {
   // issue #8：测试临时工件隔离在 os.tmpdir()+mkdtemp，禁止共享 /tmp 固定文件名。
@@ -64,8 +87,7 @@ test('2. Diff SHA256 Binding: 05-evidence.md must contain exact diff fingerprint
   // Isolate from host loopx daemon / network using mock binary in temporary PATH
   const tmpBin = fs.mkdtempSync(path.join(os.tmpdir(), 'mock-loopx-bin-'));
   const tmpSandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-ingest-tmp-'));
-  const mockLoopx = path.join(tmpBin, 'loopx');
-  fs.writeFileSync(mockLoopx, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  createFakeBin(tmpBin, 'loopx', 'exit 0');
 
   const env = {
     ...process.env,
@@ -107,18 +129,15 @@ test('2. Diff SHA256 Binding: 05-evidence.md must contain exact diff fingerprint
 
 test('3. LoopX-Flow Check Fail-Closed: loopx-flow check must propagate non-zero exit codes', () => {
   // Read bin/loopx-flow to ensure no '|| true' exists on change-quality verify
-  const flowScript = fs.readFileSync(LOOPX_FLOW, 'utf8');
-  assert.strictEqual(
-    flowScript.includes('loopx change-quality verify --goal-id "${feature}-goal" --repo-path . || true'),
-    false,
-    'loopx-flow check must not use || true on change-quality verify'
-  );
+  const flowScript = fs.readFileSync(path.join(path.dirname(LOOPX_FLOW), '../lib/workflows/check.js'), 'utf8');
+  assert.doesNotMatch(flowScript, /change-quality['"],\s*verify[^\n]*\|\| true/,
+    'loopx-flow check must not use || true on change-quality verify');
 });
 
 test('#70 change-quality verify keeps stderr out of the --format json payload', () => {
-  const flow = fs.readFileSync(LOOPX_FLOW, 'utf8');
-  const line = flow.split('\n').find(l => l.includes('read_loopx_json change-quality.verify'));
+  const flow = fs.readFileSync(path.join(path.dirname(LOOPX_FLOW), '../lib/workflows/check.js'), 'utf8');
+  const line = flow.split('\n').find(l => l.includes("readLoopxJson('change-quality.verify'"));
   assert.ok(line, 'change-quality verify invocation must go through the unified JSON wrapper');
   assert.ok(!line.includes('2>&1'), 'stderr must not be merged into JSON stdout');
-  assert.ok(line.includes('--format json'), 'verify payload must still be requested as JSON');
+  assert.ok(line.includes('--format') && line.includes('json'), 'verify payload must still be requested as JSON');
 });

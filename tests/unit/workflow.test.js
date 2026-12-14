@@ -39,9 +39,13 @@ test('1. Feature Capsule & Directory skeleton integrity check', () => {
     );
   }
 
-  // Check that sample feature capsule exists and contains self-contained files
-  const hardGuardDir = path.join(PROJECT_ROOT, 'specs/features/hard-guard');
-  assert.strictEqual(fs.existsSync(hardGuardDir), true, 'Sample feature specs/features/hard-guard must exist');
+  // Check that a sample feature capsule exists and contains self-contained files.
+  // Delivered capsules are archived under specs/archive/<feature>/; fall back there
+  // so the skeleton guard survives `specs/features/` being intentionally empty.
+  const hardGuardActive = path.join(PROJECT_ROOT, 'specs/features/hard-guard');
+  const hardGuardArchived = path.join(PROJECT_ROOT, 'specs/archive/hard-guard');
+  const hardGuardDir = fs.existsSync(hardGuardActive) ? hardGuardActive : hardGuardArchived;
+  assert.strictEqual(fs.existsSync(hardGuardDir), true, 'Sample feature capsule hard-guard must exist (active or archived)');
   const capsuleFiles = ['00-INDEX.md', '01-decisions.md', '02-prd.md', '03-stories.md', '04-contract.md', '05-evidence.md'];
   for (const f of capsuleFiles) {
     assert.strictEqual(fs.existsSync(path.join(hardGuardDir, f)), true, `Capsule file ${f} must exist in hard-guard`);
@@ -50,17 +54,13 @@ test('1. Feature Capsule & Directory skeleton integrity check', () => {
 
 test('2. Core AI-Native Prompt & Review skills integrity check', () => {
   const coreSkills = [
-    'code-review',
-    'design-grill',
-    'create-prd',
-    'strategy-red-team',
-    'user-stories',
-    'prioritize-features',
-    'test-driven-development',
-    'open-code-review',
+    'workflow-conductor',
+    'spec-capsule',
+    'tdd-anti-entropy',
     'systematic-debugging',
-    'anti-entropy-governance',
-    'verification-harness'
+    'verification-harness',
+    'code-review',
+    'open-code-review'
   ];
 
   for (const skill of coreSkills) {
@@ -81,7 +81,7 @@ test('3. Pipeline scripts syntax and executable permissions', () => {
     'scripts/preflight-check.sh',
     'scripts/workflow-init.sh',
     'scripts/fast-fix-push.sh',
-    'skills/open-code-review/run-ocr.sh',
+    'skills/open-code-review/tools/run-ocr.sh',
     'bin/loopx-flow'
   ];
 
@@ -93,10 +93,11 @@ test('3. Pipeline scripts syntax and executable permissions', () => {
     const stats = fs.statSync(fullPath);
     assert.strictEqual(Boolean(stats.mode & 0o111), true, `Script must be executable: ${script}`);
     
-    // Check bash syntax
+    // Check syntax with the language the entry point actually uses.
     assert.doesNotThrow(() => {
-      execSync(`bash -n "${fullPath}"`);
-    }, `Bash script syntax must be valid: ${script}`);
+      if (script === 'bin/loopx-flow') execSync(`node --check "${fullPath}"`);
+      else execSync(`bash -n "${fullPath}"`);
+    }, `Script syntax must be valid: ${script}`);
   }
 
   // Check code review quality ingestion script

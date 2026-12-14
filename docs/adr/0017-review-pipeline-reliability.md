@@ -1,6 +1,7 @@
 # ADR-0017：审查管线可靠性、复用边界与原生能力消费
 
-- **状态**：Proposed
+- **状态**：Accepted
+- **治理注记**：已于 v1.0.0 实现并验证，随 V1.1.0 Owner 统一签批转正（2026-12-12）。
 - **日期**：2026-11-27
 - **关联**：Issue [#79](https://github.com/JustinIanAI/loopx-workflow/issues/79)（W13 专项）、[#78](https://github.com/JustinIanAI/loopx-workflow/issues/78)（超时硬编码）、PR [#80](https://github.com/JustinIanAI/loopx-workflow/pull/80)（第一批实现）、[ADR-0008](0008-application-orchestration-layer.md)（应用编排层权威边界）、[ADR-0011](0011-evidence-traceability-and-quality.md)（证据契约与新鲜度）、[ADR-0012](0012-delivery-authorization-and-recovery.md)（交付授权）、[ADR-0013](0013-align-review-architecture-with-loopx-philosophy.md)（审查架构与两阶段解耦）
 - **编号说明**：本编号由 Issue #79 预留；ADR-0018 已让位使用，不冲突。
