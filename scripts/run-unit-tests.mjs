@@ -173,7 +173,7 @@ export function expandOptionalTestGlobs(surfaces, repoRoot) {
 }
 
 /**
- * Map a changed-file set to the unit tests owned by the affected AcceptanceTree
+ * Map a changed-file set to the unit tests owned by the affected VerifyTree
  * surfaces, restricted to files that actually exist on disk.
  *
  * @param {string[]} changedFiles

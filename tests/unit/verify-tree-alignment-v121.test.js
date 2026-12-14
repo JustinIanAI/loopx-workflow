@@ -14,6 +14,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 
@@ -99,7 +100,7 @@ describe('1. VerifyTree 权威模块与薄兼容壳', () => {
   });
 });
 
-describe('2. 运行时回执平滑迁移（verify-tree 写 / legacy 双读）', () => {
+describe('2. 运行时回执平滑迁移（verify-tree 目录权威 / 未迁移时 legacy 回退）', () => {
   const gateCache = require('../../lib/workflows/gate-cache');
   const check = require('../../lib/workflows/check');
 
@@ -152,8 +153,8 @@ describe('2. 运行时回执平滑迁移（verify-tree 写 / legacy 双读）', 
 
   test('gate-cache 命中来源标记为 verify-tree-digest', () => {
     const src = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/gate-cache.js'), 'utf8');
-    assert.match(src, /source:\s*'verify-tree-digest'/);
-    assert.match(src, /source:\s*'acceptable-tree-digest'/);
+    assert.match(src, /'verify-tree-digest'/);
+    assert.match(src, /'acceptable-tree-digest'/);
   });
 });
 
@@ -388,5 +389,256 @@ describe('6. 反孤儿映射补齐：此前 0 单测模块的真实行为', () =
     assert.strictEqual(adapter.available, true);
     const res = adapter.run(['-e', 'process.exit(0)']);
     assert.strictEqual(res.status, 0);
+  });
+});
+
+describe('7. Codex Round 2：双读防陈旧 legacy 伪命中（P1/P2）', () => {
+  const gateCache = require('../../lib/workflows/gate-cache');
+  const check = require('../../lib/workflows/check');
+  const preReview = require('../../lib/workflows/pre-review-check');
+  const verify = require('../../lib/domain/verify-tree');
+
+  /** @param {string} root */
+  function ensureNewDir(root) {
+    fs.mkdirSync(gateCache.verifyTreeReceiptDir(root), { recursive: true });
+  }
+
+  /**
+   * @param {string} dir
+   * @param {string} nodeId
+   * @param {Record<string, any>} data
+   */
+  function writeReceipt(dir, nodeId, data) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${nodeId}.json`), JSON.stringify({ node_id: nodeId, ...data }));
+  }
+
+  /**
+   * @param {string} root
+   * @param {string} nodeId
+   * @param {Record<string, any>} data
+   */
+  function writeLegacy(root, nodeId, data) {
+    writeReceipt(gateCache.legacyVerifyTreeReceiptDir(root), nodeId, data);
+  }
+
+  /**
+   * Temp repo whose cli-surface-oracle refs are all materialised and tracked, so
+   * `computeNodeInputDigest` yields a real digest for the legacy fast path.
+   * @returns {string}
+   */
+  function cliSurfaceRepo() {
+    const root = tmpRepo();
+    write(root, '.gitignore', '.loopx/\n');
+    write(root, 'bin/loopx-flow', '#!/usr/bin/env node\n');
+    write(root, 'lib/placeholder.js', "'use strict';\nmodule.exports = {};\n");
+    write(root, 'skills/verification-harness/features/README.md', '# features\n');
+    write(root, 'skills/verification-harness/scripts/prove-cli-surface.js', "'use strict';\n");
+    const git = (args) => execFileSync('git', ['-C', root, ...args], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    git(['init', '-q']);
+    git(['config', 'user.email', 'test@example.com']);
+    git(['config', 'user.name', 'test']);
+    git(['add', '-A']);
+    git(['commit', '-qm', 'init']);
+    return root;
+  }
+
+  /** @param {string} root */
+  function cliSurfaceDigest(root) {
+    const node = verify.getNode('cli-surface-oracle');
+    return verify.computeNodeInputDigest(node, {
+      readDigest: (ref) => gateCache.readRefDigest(root, ref),
+    });
+  }
+
+  /**
+   * Clean temp git repo for the aggregate four-gate receipt (git ignored state).
+   * @returns {string}
+   */
+  function gateRepo() {
+    const root = tmpRepo();
+    write(root, '.gitignore', '.loopx/\n');
+    write(root, 'lib/placeholder.js', "'use strict';\nmodule.exports = {};\n");
+    const git = (args) => execFileSync('git', ['-C', root, ...args], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    git(['init', '-q']);
+    git(['config', 'user.email', 'test@example.com']);
+    git(['config', 'user.name', 'test']);
+    git(['add', '-A']);
+    git(['commit', '-qm', 'init']);
+    return root;
+  }
+
+  /**
+   * @param {string} root
+   * @param {Record<string, any>} extra
+   */
+  function writeGateReceipt(root, extra) {
+    const dir = path.join(root, '.loopx', 'state');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'gate-results.json'), JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head: 'a'.repeat(40),
+      tree_oid: 'b'.repeat(40),
+      gates: ['typecheck', 'lint', 'build', 'test'].map((name) => ({
+        name, status: 'passed', exit_code: 0,
+      })),
+      ...extra,
+    }));
+  }
+
+  test('新目录已存在但节点缺失：绝不回退 legacy 伪命中', () => {
+    const root = tmpRepo();
+    ensureNewDir(root);
+    writeLegacy(root, 'typecheck-all', { status: 'passed', source_digest: 'legacy' });
+    assert.deepStrictEqual(gateCache.readVerifyTreeReceipts(root), {});
+  });
+
+  test('新目录节点 failed：新目录权威，legacy passed 不得覆盖', () => {
+    const root = tmpRepo();
+    writeReceipt(gateCache.verifyTreeReceiptDir(root), 'typecheck-all', { status: 'failed', source_digest: 'new' });
+    writeLegacy(root, 'typecheck-all', { status: 'passed', source_digest: 'legacy' });
+    assert.strictEqual(gateCache.readVerifyTreeReceipts(root)['typecheck-all'].status, 'failed');
+  });
+
+  test('新目录节点 JSON 损坏：不得回退 legacy passed', () => {
+    const root = tmpRepo();
+    ensureNewDir(root);
+    fs.writeFileSync(path.join(gateCache.verifyTreeReceiptDir(root), 'typecheck-all.json'), '{broken');
+    writeLegacy(root, 'typecheck-all', { status: 'passed', source_digest: 'legacy' });
+    assert.deepStrictEqual(gateCache.readVerifyTreeReceipts(root), {});
+  });
+
+  test('cliSurfaceReceiptFresh：新目录已存在但节点缺失时，legacy fresh 回执不得伪命中', () => {
+    const root = cliSurfaceRepo();
+    const digest = cliSurfaceDigest(root);
+    ensureNewDir(root);
+    writeLegacy(root, 'cli-surface-oracle', { status: 'passed', source_digest: digest });
+    assert.strictEqual(check.cliSurfaceReceiptFresh({ projectRoot: root }), false);
+  });
+
+  test('cliSurfaceReceiptFresh：新目录 failed 时不得回退 legacy passed', () => {
+    const root = cliSurfaceRepo();
+    const digest = cliSurfaceDigest(root);
+    writeReceipt(gateCache.verifyTreeReceiptDir(root), 'cli-surface-oracle', { status: 'failed', source_digest: digest });
+    writeLegacy(root, 'cli-surface-oracle', { status: 'passed', source_digest: digest });
+    assert.strictEqual(check.cliSurfaceReceiptFresh({ projectRoot: root }), false);
+  });
+
+  test('cliSurfaceReceiptFresh：新目录 JSON 损坏时不得回退 legacy passed', () => {
+    const root = cliSurfaceRepo();
+    const digest = cliSurfaceDigest(root);
+    ensureNewDir(root);
+    fs.writeFileSync(path.join(gateCache.verifyTreeReceiptDir(root), 'cli-surface-oracle.json'), 'not-json');
+    writeLegacy(root, 'cli-surface-oracle', { status: 'passed', source_digest: digest });
+    assert.strictEqual(check.cliSurfaceReceiptFresh({ projectRoot: root }), false);
+  });
+
+  test('新旧同名回执冲突：严格新目录胜出', () => {
+    const root = tmpRepo();
+    writeReceipt(gateCache.verifyTreeReceiptDir(root), 'typecheck-all', { status: 'passed', source_digest: 'new' });
+    writeLegacy(root, 'typecheck-all', { status: 'failed', source_digest: 'legacy' });
+    assert.strictEqual(gateCache.readVerifyTreeReceipts(root)['typecheck-all'].status, 'passed');
+  });
+
+  test('未迁移仓库（新目录不存在）：legacy 匹配 digest 平滑命中', () => {
+    const root = cliSurfaceRepo();
+    const digest = cliSurfaceDigest(root);
+    writeLegacy(root, 'cli-surface-oracle', { status: 'passed', source_digest: digest });
+    assert.strictEqual(check.cliSurfaceReceiptFresh({ projectRoot: root }), true);
+  });
+
+  test('未迁移仓库：legacy 陈旧 digest 投影 stale 且不伪命中', () => {
+    const root = cliSurfaceRepo();
+    const digest = cliSurfaceDigest(root);
+    const node = verify.getNode('cli-surface-oracle');
+    const io = { readDigest: (ref) => gateCache.readRefDigest(root, ref) };
+    const stale = verify.observeVerifyTree({
+      nodes: [node],
+      io,
+      receipts: { 'cli-surface-oracle': { status: 'passed', source_digest: 'deadbeef' } },
+    });
+    assert.strictEqual(stale.nodes[0].state, 'stale');
+    const current = verify.observeVerifyTree({
+      nodes: [node],
+      io,
+      receipts: { 'cli-surface-oracle': { status: 'passed', source_digest: digest } },
+    });
+    assert.strictEqual(current.nodes[0].state, 'current');
+    writeLegacy(root, 'cli-surface-oracle', { status: 'passed', source_digest: 'deadbeef' });
+    assert.strictEqual(check.cliSurfaceReceiptFresh({ projectRoot: root }), false);
+  });
+
+  test('gate cache：verify 字段存在但不匹配 + legacy 字段匹配 → 严格不命中', () => {
+    const root = gateRepo();
+    const active = gateCache.computeVerifyTreeSourceDigest(root);
+    writeGateReceipt(root, {
+      verify_tree_source_digest: 'deadbeef',
+      acceptable_tree_source_digest: active,
+    });
+    assert.strictEqual(gateCache.readValidGateReceipt(root).hit, false);
+  });
+
+  test('gate cache：verify 字段为空 + legacy 字段匹配 → 严格不命中', () => {
+    const root = gateRepo();
+    const active = gateCache.computeVerifyTreeSourceDigest(root);
+    writeGateReceipt(root, {
+      verify_tree_source_digest: '',
+      acceptable_tree_source_digest: active,
+    });
+    assert.strictEqual(gateCache.readValidGateReceipt(root).hit, false);
+  });
+
+  test('gate cache：verify 字段缺失 + legacy 字段匹配 → 平滑命中 legacy digest', () => {
+    const root = gateRepo();
+    const active = gateCache.computeVerifyTreeSourceDigest(root);
+    writeGateReceipt(root, { acceptable_tree_source_digest: active });
+    const hit = gateCache.readValidGateReceipt(root);
+    assert.strictEqual(hit.hit, true);
+    assert.strictEqual(hit.source, 'acceptable-tree-digest');
+  });
+
+  test('gate cache：verify 字段匹配 → 命中 verify-tree-digest', () => {
+    const root = gateRepo();
+    const active = gateCache.computeVerifyTreeSourceDigest(root);
+    writeGateReceipt(root, {
+      verify_tree_source_digest: active,
+      acceptable_tree_source_digest: 'deadbeef',
+    });
+    const hit = gateCache.readValidGateReceipt(root);
+    assert.strictEqual(hit.hit, true);
+    assert.strictEqual(hit.source, 'verify-tree-digest');
+  });
+
+  test('pre-review readFourGateReceipt：verify 字段不匹配 + legacy 匹配 → 不通过', () => {
+    const root = gateRepo();
+    const active = gateCache.computeVerifyTreeSourceDigest(root);
+    writeGateReceipt(root, {
+      verify_tree_source_digest: 'deadbeef',
+      acceptable_tree_source_digest: active,
+    });
+    assert.strictEqual(preReview.readFourGateReceipt(root, 'f'.repeat(40)).passed, false);
+  });
+
+  test('pre-review readFourGateReceipt：verify 字段为空 + legacy 匹配 → 严格不通过', () => {
+    const root = gateRepo();
+    const active = gateCache.computeVerifyTreeSourceDigest(root);
+    writeGateReceipt(root, {
+      verify_tree_source_digest: '',
+      acceptable_tree_source_digest: active,
+    });
+    assert.strictEqual(preReview.readFourGateReceipt(root, 'f'.repeat(40)).passed, false);
+  });
+
+  test('pre-review readFourGateReceipt：verify 字段缺失 + legacy 匹配 → 平滑通过', () => {
+    const root = gateRepo();
+    const active = gateCache.computeVerifyTreeSourceDigest(root);
+    writeGateReceipt(root, { acceptable_tree_source_digest: active });
+    const gate = preReview.readFourGateReceipt(root, 'f'.repeat(40));
+    assert.strictEqual(gate.passed, true);
+    assert.strictEqual(gate.source, 'source-digest');
   });
 });
