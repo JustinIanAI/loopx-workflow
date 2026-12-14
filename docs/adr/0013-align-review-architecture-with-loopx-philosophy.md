@@ -3,7 +3,7 @@
 - **状态**：Accepted
 - **日期**：2026-11-18
 - **批准**：严君 · 2026-11-18（回归 LoopX 原生哲学，文件/流输入与两阶段解耦）
-- **关联**：[ADR-0001](0001-product-source-of-truth.md)、[ADR-0008](0008-application-orchestration-layer.md)、[ADR-0010](0010-command-contracts-and-execution-protocol.md)、[ADR-0011](0011-evidence-traceability-and-quality.md)
+- **关联**：[ADR-0001](0001-product-source-of-truth.md)、[ADR-0008](0008-application-orchestration-layer.md)、[ADR-0010](0010-command-contracts-and-execution-protocol.md)、[ADR-0011](./archive/0011-evidence-traceability-and-quality.md)
 - **依赖**：ADR-0008（应用编排层定位与权威边界）；ADR-0011（证据契约与真实性）。
 
 ## 背景

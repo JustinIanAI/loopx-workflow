@@ -1,9 +1,9 @@
 # ADR-0009：Gate 1 规格授权（Specification Authorization）
 
-- **状态**：Accepted
+- **状态**：Absorbed by ADR-0020
 - **日期**：2026-11-12
-- **批准**：严君 · 2026-11-12（决策已接受；正式 wrapper 实现后需用 T1–T9 复跑，见 [测试计划](../research/adr-0009-test-plan.md)）
-- **关联**：[state-evidence-boundary.md](../research/state-evidence-boundary.md) §10、讨论纪要 DB4、[ADR-0008](0008-application-orchestration-layer.md)
+- **批准**：严君 · 2026-11-12（决策已接受；正式 wrapper 实现后需用 T1–T9 复跑，见 [测试计划](../../research/adr-0009-test-plan.md)）
+- **关联**：[state-evidence-boundary.md](../../research/state-evidence-boundary.md) §10、讨论纪要 DB4、[ADR-0008](../0008-application-orchestration-layer.md)
 
 ## 背景
 
@@ -55,7 +55,7 @@
 8. **授权模式配置（Gate1 只校验本门所需）**：`authorization_mode ∈ {independent, single_owner}`，由 `init` 确认、`doctor` 校验；`single_owner` 必须有风险接受；`independent` 按 ADR-0012 决策 10 核验，缺有效评论才非 0。**Gate1 的 doctor 不校验 CI/分支保护**（那是 Gate2 前置，归 ADR-0012；仅显示 WARN，不 BLOCK）。
 9. **TTY 交互确认**：`approve` 在 `single_owner` 下必须要求 TTY 确认，拒绝非 TTY 与 `--yes`；记录 principal。**它只挡住脚本，不挡住拥有 TTY 且能回答确认的 Agent**——残余风险如实披露，不宣称「Agent 不能代批」。
 10. **Draft PR 的失败策略**：阶段 4 尝试 `pr create --draft` 呈现规格包；GitHub 不可用/失败 → WARN + `presentation=pending`；Gate1 授权不依赖 GitHub。`pr ready` / Gate2 必须有真实 PR。**Gate1 不用 PR Approve。**
-11. **实现验收（Verified 前必须；不是 Accepted 门槛）**：T1–T9 已由 [tests/research/adr-0009-reference.test.js](tests/research/adr-0009-reference.test.js) 在隔离临时目录跑通（10/10，2026-11-12）；参考实现不等于正式 wrapper，正式实现后必须在 `bin/loopx-flow approve` 上用同一组用例复跑，通过后才可从 Implemented 进入 Verified：
+11. **实现验收（Verified 前必须；不是 Accepted 门槛）**：T1–T9 已由 [tests/research/adr-0009-reference.test.js](../../../tests/research/adr-0009-reference.test.js) 在隔离临时目录跑通（10/10，2026-11-12）；参考实现不等于正式 wrapper，正式实现后必须在 `bin/loopx-flow approve` 上用同一组用例复跑，通过后才可从 Implemented 进入 Verified：
     - T1 非 TTY `approve` → 非 0 且不写 `FROZEN & APPROVED`
     - T2 `approve --yes` → 非 0
     - T3 缺 `loopx-workflow.config.json` → 非 0

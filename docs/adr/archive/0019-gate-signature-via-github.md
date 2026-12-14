@@ -1,6 +1,6 @@
 # ADR-0019：Gate 授权签名面迁移到 GitHub（以评论替代强制 TTY）
 
-- **状态**：Accepted
+- **状态**：Absorbed by ADR-0020
 - **日期**：2026-11-27
 - **批准**：JustinIanAI（按维护者 2026-11-27 会话指令实施 Issue #82）
 - **关联**：[ADR-0009](0009-specification-authorization.md)（Gate1 规格授权）、[ADR-0012](0012-delivery-authorization-and-recovery.md)（Gate2 发布授权）、Issue #82

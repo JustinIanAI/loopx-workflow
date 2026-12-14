@@ -36,9 +36,9 @@
 
 ## 3. Scope
 
-- **In scope**：`docs/**`、`specs/features/slimming-hardening/**`、`slimming-baseline.json`、`lib/**`、`scripts/**`、`bin/loopx-flow`、`package.json`、`tests/**`、`skills/**`、`.github/workflows/**`。
+- **In scope**：`docs/**`、`specs/features/slimming-hardening/**`、`slimming-baseline.json`、`lib/**`、`scripts/**`、`bin/loopx-flow`、`package.json`、`tests/**`、`skills/**`、`.github/workflows/**`、`README.md`。
 - **Out of scope**：任何外部产品功能；Gate1/Gate2 授权主体与签名方式；LoopX 原生状态权威；Wave 4–6 的具体范围。
-- **Allowed Write Scope**: `docs/**`, `specs/features/slimming-hardening/**`, `slimming-baseline.json`, `lib/**`, `scripts/**`, `bin/loopx-flow`, `package.json`, `tests/**`, `skills/**`, `.github/workflows/**`
+- **Allowed Write Scope**: `docs/**`, `specs/features/slimming-hardening/**`, `slimming-baseline.json`, `lib/**`, `scripts/**`, `bin/loopx-flow`, `package.json`, `tests/**`, `skills/**`, `.github/workflows/**`, `README.md`
 - **Spec Anchor PR 例外**：本 PR 只改 `docs/**` 与 `specs/features/slimming-hardening/**`；不改 `lib/`、`scripts/`、`tests/`，不移动现有 ADR 文件。
 
 ## 4. Verification Plan

@@ -1,7 +1,7 @@
 # ADR-0018：Gate1 授权通道与 GitHub 评论签名（已被 ADR-0019 取代）
 
 - **状态**：Superseded by [ADR-0019](0019-gate-signature-via-github.md)
-- **日期**：2026-11-27（起草）/ 2026-11-28（标记取代）
+- **日期**：2026-11-27
 - **关联**：[ADR-0019](0019-gate-signature-via-github.md)（Accepted，已实现）、[ADR-0009](0009-specification-authorization.md)、[ADR-0012](0012-delivery-authorization-and-recovery.md)、Issue #82
 
 ## 取代说明

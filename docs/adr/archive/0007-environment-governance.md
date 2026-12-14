@@ -1,6 +1,6 @@
 # ADR-0007：控制面路由统一、运行时工件隔离与 GitHub API 预算基线
 
-- **状态**：Accepted
+- **状态**：Absorbed by ADR-0010
 - **日期**：2026-11-05
 - **关联**：`REQ-ENV-1`、`REQ-ENV-2`、`REQ-ENV-3`、`REQ-QUALITY-2`、ADR-0003、ADR-0004
 

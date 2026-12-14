@@ -1,6 +1,6 @@
 # Architecture Decisions: slimming-hardening
 
-- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-14 12:01:20)
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-14 16:34:38)
 - **Feature**: slimming-hardening
 - **Product decisions**: 见 [ADR-0035](../../../docs/adr/0035-slimming-guardrails-and-retirement.md)（Accepted）；本文件只记录该胶囊“怎么实现”。
 - **Delivery model**: 见 [ADR-0030](../../../docs/adr/0030-feature-object-model-and-multi-pr-delivery.md)（Spec Anchor + Slice PR）。

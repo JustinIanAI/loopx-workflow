@@ -1,9 +1,9 @@
 # ADR-0012：交付授权、决策面与跨系统恢复
 
-- **状态**：Accepted
+- **状态**：Absorbed by ADR-0030
 - **日期**：2026-11-12
 - **批准**：严君 · 2026-11-12（Mode B 三档判定；实现验收 T1–T9 在 Verified 前跑）
-- **关联**：[ADR-0006](0006-document-code-change-governance.md)、[ADR-0008](0008-application-orchestration-layer.md)、[ADR-0009](0009-specification-authorization.md)、[ADR-0010](0010-command-contracts-and-execution-protocol.md)、讨论纪要 DB5-R
+- **关联**：[ADR-0006](0006-document-code-change-governance.md)、[ADR-0008](../0008-application-orchestration-layer.md)、[ADR-0009](0009-specification-authorization.md)、[ADR-0010](../0010-command-contracts-and-execution-protocol.md)、讨论纪要 DB5-R
 - **依赖**：ADR-0008 Accepted；ADR-0009/0010（authorization_mode 与命令契约）；Gate2 实现前必须先补 CI/分支保护（M0）。
 
 ## 背景
