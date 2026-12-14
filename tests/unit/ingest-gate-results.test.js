@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execSync } = require('node:child_process');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const INGEST_SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/ingest-to-loopx-quality.js');
@@ -37,8 +38,7 @@ function makeSandbox() {
 
   const tmpBin = fs.mkdtempSync(path.join(os.tmpdir(), 'ingest-gates-bin-'));
   const callsLog = path.join(tmpBin, 'loopx-calls.log');
-  const mockLoopx = '#!/usr/bin/env bash\necho "$*" >> ' + JSON.stringify(callsLog) + '\nexit 0\n';
-  fs.writeFileSync(path.join(tmpBin, 'loopx'), mockLoopx, { mode: 0o755 });
+  createFakeBin(tmpBin, 'loopx', 'echo "$*" >> ' + JSON.stringify(callsLog) + '\nexit 0');
 
   const gateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ingest-gates-json-'));
   return { feature: feature, capsuleDir: capsuleDir, tmpBin: tmpBin, callsLog: callsLog, gateDir: gateDir };
@@ -194,14 +194,13 @@ test('6. 已跟踪的 05-evidence 再 ingest 一次不得改字节', () => {
     const base = execSync('git rev-parse HEAD', { cwd: dir, encoding: 'utf8' }).trim();
     execSync('git update-ref refs/remotes/origin/main HEAD', { cwd: dir });
     const mock = [
-      '#!/usr/bin/env bash',
       'if [[ "$*" == *prepare* ]]; then',
       '  printf \'%s\\n\' \'{"scope":{"scope_fingerprint":"fixture","base_commit":"' + base + '","base_ref":"HEAD"}}\'',
       '  exit 0',
       'fi',
       'exit 0'
     ].join('\n');
-    fs.writeFileSync(path.join(tmpBin, 'loopx'), mock, { mode: 0o755 });
+    createFakeBin(tmpBin, 'loopx', mock);
     gateFile = path.join(os.tmpdir(), 'ingest-stable-gates-' + process.pid + '.json');
     fs.writeFileSync(gateFile, JSON.stringify({ schema_version: GATE_RESULTS_SCHEMA, gates: allPassGates() }));
     const run = () => spawnSync(process.execPath, [

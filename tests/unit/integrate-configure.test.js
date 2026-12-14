@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createFakeBin, runFlow } = require('./helpers/fake-adapters');
 
 const flow = path.resolve(__dirname, '../../bin/loopx-flow');
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-integrate-configure-'));
@@ -18,8 +19,7 @@ assert.equal(spawnSync('git', ['init', repo]).status, 0);
 fs.writeFileSync(registry, JSON.stringify({ schema_version: '0.1', goals: [] }));
 // 能力探针（require_loopx_capabilities integrate）会先跑 `loopx --version` 与
 // `loopx integration-branch --help`；这两类探测不写入 argv 日志，断言只覆盖真实委派。
-fs.writeFileSync(path.join(bin, 'loopx'), `#!/usr/bin/env bash
-# 每次调用（含能力探针）都记入 ALL 日志，供「零调用」用例真正证明未触达 LoopX。
+createFakeBin(bin, 'loopx', `# 每次调用（含能力探针）都记入 ALL 日志，供「零调用」用例真正证明未触达 LoopX。
 printf '%s\\0' "$@" >> "$CONFIGURE_ALL_CALLS"
 if [[ "\${1:-}" == "--version" ]]; then
   printf 'loopx 2.3.0\\n'
@@ -34,16 +34,15 @@ printf 'native output\\n'
 if [[ "\${CONFIGURE_EXIT:-0}" != 0 ]]; then
   printf 'native configure diagnostic\\n' >&2
 fi
-exit "\${CONFIGURE_EXIT:-0}"
-`, { mode: 0o755 });
+exit "\${CONFIGURE_EXIT:-0}"`);
 after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
 
 const required = ['--base-ref', 'main', '--integration-branch', 'integration/x', '--source-branch', 'feat/x'];
 function run(args = required, extraEnv = {}, cliPrefix = []) {
   fs.rmSync(log, { force: true });
   fs.rmSync(allLog, { force: true });
-  return spawnSync(flow, [...cliPrefix, 'integrate', 'configure', ...args], {
-    cwd: path.join(repo, 'nested'), encoding: 'utf8',
+  return runFlow(flow, [...cliPrefix, 'integrate', 'configure', ...args], {
+    cwd: path.join(repo, 'nested'),
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LOOPX_REGISTRY: registry,
       LOOPX_TMP_DIR: path.join(sandbox, 'tmp'), CONFIGURE_CALLS: log,
       CONFIGURE_ALL_CALLS: allLog, CONFIGURE_EXIT: '0', ...extraEnv }
@@ -162,7 +161,7 @@ test('AC3: bare configure refuses to run sync or configure', () => {
 test('AC5: missing loopx fails closed', () => {
   const noLoopx = path.join(sandbox, 'no-loopx-bin');
   fs.mkdirSync(noLoopx);
-  for (const command of ['bash', 'dirname', 'git']) {
+  for (const command of ['bash', 'dirname', 'git', 'node']) {
     const located = spawnSync('/bin/sh', ['-c', `command -v ${command}`], { encoding: 'utf8' });
     assert.equal(located.status, 0);
     fs.symlinkSync(located.stdout.trim(), path.join(noLoopx, command));

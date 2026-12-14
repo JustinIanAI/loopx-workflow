@@ -12,6 +12,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
+const { fastCopyDir } = require('./fake-adapters');
 
 const REAL_PROJECT_ROOT = path.resolve(__dirname, '../../..');
 const TRACKED_SNAPSHOT_FILES = [
@@ -23,10 +24,14 @@ const TRACKED_SNAPSHOT_FILES = [
 ];
 let sequence = 0;
 const activeRoots = new Set();
+let templateRepo = null;
 
 process.on('exit', () => {
   for (const root of activeRoots) {
     try { fs.rmSync(root, { recursive: true, force: true }); } catch (_) {}
+  }
+  if (templateRepo && templateRepo.root) {
+    try { fs.rmSync(templateRepo.root, { recursive: true, force: true }); } catch (_) {}
   }
 });
 
@@ -104,11 +109,9 @@ function assertRealProjectUnchanged(before) {
   }
 }
 
-function createHermeticRepo(options = {}) {
-  sequence += 1;
-  const prefix = options.prefix || 'loopx-hermetic-';
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}${process.pid}-${sequence}-`));
-  activeRoots.add(root);
+function getHermeticTemplate() {
+  if (templateRepo && fs.existsSync(templateRepo.root)) return templateRepo;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `loopx-hermetic-tpl-${process.pid}-`));
   try {
     const head = execFileSync('git', ['-C', REAL_PROJECT_ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     execFileSync('git', ['clone', '--no-hardlinks', '--quiet', REAL_PROJECT_ROOT, root], { stdio: 'ignore' });
@@ -123,26 +126,59 @@ function createHermeticRepo(options = {}) {
     execFileSync('git', [
       '-C', root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main',
     ], { stdio: 'ignore' });
-    const branch = options.branch || `test/hermetic-${process.pid}-${sequence}`;
-    execFileSync('git', ['-C', root, 'checkout', '-q', '-B', branch, head], { stdio: 'ignore' });
     execFileSync('git', ['-C', root, 'config', 'user.email', 'hermetic@example.com'], { stdio: 'ignore' });
     execFileSync('git', ['-C', root, 'config', 'user.name', 'hermetic'], { stdio: 'ignore' });
 
     // Keep local uncommitted production changes visible without touching the real tree.
-    const diff = execFileSync('git', ['-C', REAL_PROJECT_ROOT, 'diff', '--binary', 'HEAD'], { encoding: 'utf8' });
-    if (diff.trim()) {
-      execFileSync('git', ['-C', root, 'apply', '--binary', '-'], { input: diff, stdio: ['pipe', 'ignore', 'pipe'] });
+    // ADR-0034: write the diff to a temp patch file and pass the PATH to `git apply`
+    // instead of piping it through stdin. A >256KB binary+text diff over a synchronous
+    // stdin pipe can deadlock (observed 601s) because the child fills its stdout pipe
+    // while the parent is still writing stdin. A file argument has no such coupling.
+    const patchPath = path.join(root, '.git', `hermetic-wt-${process.pid}.patch`);
+    try {
+      const diffBuf = execFileSync('git', ['-C', REAL_PROJECT_ROOT, 'diff', '--binary', 'HEAD'], {
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      if (diffBuf.length > 0) {
+        fs.writeFileSync(patchPath, diffBuf);
+        execFileSync('git', ['-C', root, 'apply', '--binary', patchPath], { stdio: ['ignore', 'ignore', 'pipe'] });
+      }
+    } finally {
+      try { fs.rmSync(patchPath, { force: true }); } catch (_) {}
     }
     copyUntrackedProductionFiles(root);
+
+    fs.mkdirSync(path.join(root, '.loopx-runtime'), { recursive: true });
+    fs.mkdirSync(path.join(root, '.home'), { recursive: true });
+    fs.mkdirSync(path.join(root, '.loopx/tmp'), { recursive: true });
+    fs.mkdirSync(path.join(root, '.loopx/cache/reviews'), { recursive: true });
+    templateRepo = { root, head, bareOrigin };
+    return templateRepo;
+  } catch (error) {
+    try { fs.rmSync(root, { recursive: true, force: true }); } catch (_) {}
+    throw error;
+  }
+}
+
+function createHermeticRepo(options = {}) {
+  sequence += 1;
+  const prefix = options.prefix || 'loopx-hermetic-';
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}${process.pid}-${sequence}-`));
+  activeRoots.add(root);
+  try {
+    const tpl = getHermeticTemplate();
+    fastCopyDir(tpl.root, root);
+    const bareOrigin = path.join(root, '.git', 'hermetic-origin.git');
+    const gitConfigPath = path.join(root, '.git', 'config');
+    const gitCfg = fs.readFileSync(gitConfigPath, 'utf8');
+    fs.writeFileSync(gitConfigPath, gitCfg.split(tpl.bareOrigin).join(bareOrigin));
+    const branch = options.branch || `test/hermetic-${process.pid}-${sequence}`;
+    execFileSync('git', ['-C', root, 'checkout', '-q', '-B', branch, tpl.head], { stdio: 'ignore' });
 
     const runtime = path.join(root, '.loopx-runtime');
     const home = path.join(root, '.home');
     const tmp = path.join(root, '.loopx/tmp');
     const registry = path.join(root, '.loopx/registry.json');
-    fs.mkdirSync(runtime, { recursive: true });
-    fs.mkdirSync(home, { recursive: true });
-    fs.mkdirSync(tmp, { recursive: true });
-    fs.mkdirSync(path.join(root, '.loopx/cache/reviews'), { recursive: true });
     fs.writeFileSync(registry, JSON.stringify({
       schema_version: '0.1',
       common_runtime_root: runtime,
@@ -154,6 +190,7 @@ function createHermeticRepo(options = {}) {
       fs.rmSync(configPath, { force: true });
     }
 
+    /** @type {Record<string, string | undefined>} */
     const env = {
       ...process.env,
       HOME: home,

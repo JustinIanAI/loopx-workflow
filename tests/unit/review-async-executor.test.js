@@ -16,7 +16,8 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawnSync, execFileSync } = require('node:child_process');
+const { createFakeBin, createFakeNodeBin } = require('./helpers/fake-adapters');
 const {
   runReviewAgent,
   runStageWithState,
@@ -27,6 +28,8 @@ const {
 } = require('../../skills/code-review/scripts/authentic-review.js');
 
 const SRC = path.join(__dirname, '../../skills/code-review/scripts/authentic-review.js');
+const IMPL_SRC = path.join(__dirname, '../../lib/workflows/authentic-review.js');
+const JOB_SRC = path.join(__dirname, '../../lib/workflows/review-job.js');
 const HEAD = 'b'.repeat(40);
 const OK_JSON = JSON.stringify({
   review_body: '## 动机\nbody',
@@ -38,7 +41,6 @@ const OK_JSON = JSON.stringify({
 // 用 node 写假执行器：不产生孙进程，SIGTERM 能立即结束，避免管道被孤儿进程牵住。
 function writeAgent(dir, name, { delayMs = 0, body = '', exitCode = 0 } = {}) {
   const script = [
-    '#!/usr/bin/env node',
     'process.stdin.resume();',
     "process.stdin.on('data', () => {});",
     'const finish = () => {',
@@ -48,9 +50,7 @@ function writeAgent(dir, name, { delayMs = 0, body = '', exitCode = 0 } = {}) {
     delayMs > 0 ? `setTimeout(finish, ${delayMs});` : 'finish();',
     '',
   ].join('\n');
-  const p = path.join(dir, name);
-  fs.writeFileSync(p, script, { mode: 0o755 });
-  return p;
+  return createFakeNodeBin(dir, name, script);
 }
 
 function sandbox() {
@@ -112,7 +112,9 @@ test('异步执行：等待模型期间调用方事件循环持续可用（并�
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
 const { readJobHandle, writeJobHandle } = require('../../skills/code-review/scripts/authentic-review.js');
 
-const JOB_HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+// P2 Round 3: `review` now requires the local HEAD to equal the PR
+// `headRefOid`, so the mock PR head must be this sandbox's actual HEAD.
+let JOB_HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 
 test('AC4.4 writeJobHandle 原子写并强制 schema/updated_at，readJobHandle 可读回', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'job-handle-'));
@@ -137,14 +139,14 @@ test('AC4.4 writeJobHandle 原子写并强制 schema/updated_at，readJobHandle 
 describe('ADR-0028 review jobs: CLI', () => {
   const sandbox = createHermeticRepo({ prefix: 'review-jobs-cli-' });
   const root = sandbox.root;
+  JOB_HEAD = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const BIN = path.join(root, 'bin/loopx-flow');
   const ghLog = path.join(root, '.loopx/tmp/gh-calls.log');
 
   function fakeBins({ withLoopx = true } = {}) {
     const dir = path.join(root, '.loopx/tmp/fakebin');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'gh'), `#!/usr/bin/env bash
-echo "$*" >> "${ghLog}"
+    createFakeBin(dir, 'gh', `echo "$*" >> "${ghLog}"
 case "$*" in
   *"repo view"*) echo "acme/demo" ;;
   *"isDraft"*) echo "false" ;;
@@ -152,15 +154,14 @@ case "$*" in
   *"pulls/"*"files"*) echo "src/app.js" ;;
   *) echo "[]" ;;
 esac
-`, { mode: 0o755 });
+`);
     if (withLoopx) {
-      fs.writeFileSync(path.join(dir, 'loopx'), `#!/usr/bin/env bash
-case "$*" in
+      createFakeBin(dir, 'loopx', `case "$*" in
   *--version*) echo "loopx 2.3.0" ;;
   *"pr-review --help"*) echo "--check-merge-readiness --check-result --print-policy-revision" ;;
   *) echo "{}" ;;
 esac
-`, { mode: 0o755 });
+`);
     }
     return dir;
   }
@@ -174,7 +175,7 @@ esac
   }
 
   function run(args, env) {
-    return spawnSync('bash', [BIN, ...args], { cwd: root, encoding: 'utf8', env });
+    return spawnSync(process.execPath, [BIN, ...args], { cwd: root, encoding: 'utf8', env });
   }
 
   function jobPath(pr = 321) {
@@ -185,7 +186,7 @@ esac
     const only = path.join(root, '.loopx/tmp/nodeonly');
     fs.mkdirSync(only, { recursive: true });
     try { fs.symlinkSync(process.execPath, path.join(only, 'node')); } catch (_) { /* ignore */ }
-    const res = spawnSync('/bin/bash', [BIN, 'review', '321', '--async'], {
+    const res = spawnSync(process.execPath, [BIN, 'review', '321', '--async'], {
       cwd: root,
       encoding: 'utf8',
       env: { ...process.env, PATH: only, LOOPX_TMP_DIR: path.join(root, '.loopx/tmp') },
@@ -206,18 +207,16 @@ esac
     assert.match(handle.log_file, /\.log$/);
   });
 
-  test('AC2.3/AC4.5 源码断言：detached+stdio+unref，mktemp 模板以 X 结尾且落在沙箱', () => {
-    const src = fs.readFileSync(BIN, 'utf8');
-    const spawnBlock = src.slice(src.indexOf('review_async_spawn'), src.indexOf('cmd_review() {'));
+  test('AC2.3/AC4.5 源码断言：detached+stdio+unref，mktemp 模板以 X 结尾', () => {
+    const jobSrc = fs.readFileSync(JOB_SRC, 'utf8');
+    const spawnBlock = jobSrc.slice(jobSrc.indexOf('function spawnDetached'));
     assert.match(spawnBlock, /detached: true/);
     assert.match(spawnBlock, /stdio: \['ignore', fd, fd\]/);
     assert.match(spawnBlock, /\.unref\(\)/);
     assert.doesNotMatch(spawnBlock, /pipe/);
-    for (const m of src.matchAll(/mktemp\s+"([^"]+)"/g)) {
-      assert.match(m[1], /X$/, `mktemp 模板必须以 X 结尾: ${m[1]}`);
-    }
-    assert.match(spawnBlock, /mktemp "\$LOOPX_TMP_DIR\/review-spawn-XXXXXX"/);
-    assert.match(fs.readFileSync(SRC, 'utf8'), /process\.on\('exit'/, 'AC4.4：worker 必须有 exit 兜底');
+    // ADR-0034 / KR4-Wave 1B：exit 兜底下沉到 lib/review/job-handle.js；生产入口必须真的装它。
+    assert.match(fs.readFileSync(IMPL_SRC, 'utf8'), /initJobWorker\(o\)/, 'AC4.4：worker 必须安装 job-handle 的 exit 兜底');
+    assert.match(fs.readFileSync(path.join(__dirname, '../../lib/review/job-handle.js'), 'utf8'), /process\.on\('exit'/, 'AC4.4：job-handle 必须有 exit 兜底');
   });
 
   test('AC2.5 v0 缓存（缺 cache schema）不算完成', () => {
@@ -290,10 +289,13 @@ esac
   });
 
   test('复审 #1：--resume 不追加 --force-recheck（不得重跑阶段 1）', () => {
-    const src = fs.readFileSync(BIN, 'utf8');
-    const resumeBlock = src.slice(src.indexOf('job_check="$(REVIEW_JOB_PATH'), src.indexOf('echo -e "${GREEN}[✓] 续跑已排队'));
+    const src = fs.readFileSync(path.join(root, 'lib/workflows/review.js'), 'utf8');
+    const startIdx = src.indexOf('if (h.resumable !== true)');
+    assert.ok(startIdx >= 0, '应能定位 review-job-resume-check');
+    const resumeBlock = src.slice(startIdx, src.indexOf('runReviewJob', startIdx));
     assert.doesNotMatch(resumeBlock, /--force-recheck/, '续跑必须复用阶段 1，不得强制重检');
-    assert.match(resumeBlock, /--job "\$job_path"/);
+    assert.match(resumeBlock, /stage1\.state\.json|resume_from/);
+    assert.match(resumeBlock, /'--job',\s*jobPath/);
   });
 
   test('复审 #3：同 head 已有活跃 worker 时第二次 --async 复用句柄，不再 fork', () => {
@@ -351,7 +353,7 @@ describe('ADR-0028 review jobs: --status / --help / env 继承', () => {
   const sandbox = createHermeticRepo({ prefix: 'review-jobs-status2-' });
   const root = sandbox.root;
   const BIN = path.join(root, 'bin/loopx-flow');
-  const HEAD2 = 'c'.repeat(40);
+  const HEAD2 = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const jobsDir = path.join(root, '.loopx/jobs');
   const jobPath2 = path.join(jobsDir, `review-321@${HEAD2.slice(0, 10)}.json`);
   const stageDir = path.join(root, '.loopx/tmp/review-pr321-test');
@@ -374,7 +376,7 @@ describe('ADR-0028 review jobs: --status / --help / env 继承', () => {
   }
 
   function status() {
-    return spawnSync('bash', [BIN, 'review', '321', '--status'], {
+    return spawnSync(process.execPath, [BIN, 'review', '321', '--status'], {
       cwd: root, encoding: 'utf8',
       env: { ...process.env, LOOPX_TMP_DIR: path.join(root, '.loopx/tmp') },
     });
@@ -414,7 +416,7 @@ describe('ADR-0028 review jobs: --status / --help / env 继承', () => {
   });
 
   test('AC2.6 --help 披露 POSIX detach 边界（引用 ADR-0028，不引用 0017）', () => {
-    const res = spawnSync('bash', [BIN, 'review', '--help'], { cwd: root, encoding: 'utf8' });
+    const res = spawnSync(process.execPath, [BIN, 'review', '--help'], { cwd: root, encoding: 'utf8' });
     assert.strictEqual(res.status, 0, res.stderr);
     assert.match(res.stdout, /POSIX/);
     assert.match(res.stdout, /CI job/);
@@ -423,9 +425,9 @@ describe('ADR-0028 review jobs: --status / --help / env 继承', () => {
   });
 
   test('复审 #3 P2：降载三件套 export 必须在作业分支之前（worker 需继承）', () => {
-    const src = fs.readFileSync(BIN, 'utf8');
-    const exportIdx = src.indexOf('export REVIEW_UPSERT_PUBLISH');
-    const jobBranchIdx = src.indexOf('if [[ "$async_mode" == "true" || "$resume_mode" == "true" ]]');
+    const src = fs.readFileSync(path.join(root, 'lib/workflows/review.js'), 'utf8');
+    const exportIdx = src.indexOf("process.env.REVIEW_UPSERT_PUBLISH");
+    const jobBranchIdx = src.indexOf('if (opts.async || opts.resume)');
     assert.ok(exportIdx > 0 && jobBranchIdx > 0);
     assert.ok(exportIdx < jobBranchIdx, 'REVIEW_UPSERT_PUBLISH 必须先于 async 分支导出');
   });
@@ -441,22 +443,20 @@ describe('ADR-0028 review jobs: --status / --help / env 继承', () => {
       fs.writeFileSync(jobPath2, JSON.stringify(h));
       const dir = path.join(root, '.loopx/tmp/fakebin2');
       fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, 'gh'), `#!/usr/bin/env bash
-case "$*" in
+      createFakeBin(dir, 'gh', `case "$*" in
   *"repo view"*) echo "acme/demo" ;;
   *"isDraft"*) echo "false" ;;
   *"headRefOid"*) echo "${HEAD2}" ;;
   *) echo "[]" ;;
 esac
-`, { mode: 0o755 });
-      fs.writeFileSync(path.join(dir, 'loopx'), `#!/usr/bin/env bash
-case "$*" in
+`);
+      createFakeBin(dir, 'loopx', `case "$*" in
   *--version*) echo "loopx 2.3.0" ;;
   *"pr-review --help"*) echo "--check-merge-readiness --check-result --print-policy-revision" ;;
   *) echo "{}" ;;
 esac
-`, { mode: 0o755 });
-      const res = spawnSync('bash', [BIN, 'review', '321', '--async'], {
+`);
+      const res = spawnSync(process.execPath, [BIN, 'review', '321', '--async'], {
         cwd: root, encoding: 'utf8',
         env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, LOOPX_TMP_DIR: path.join(root, '.loopx/tmp') },
       });

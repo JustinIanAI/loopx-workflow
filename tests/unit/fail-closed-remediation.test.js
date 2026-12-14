@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const { spawnSync, execSync } = require('node:child_process');
 const h = require('./helpers/m0-sandbox');
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
+const { createFakeBin, runFlow: runFlowScript } = require('./helpers/fake-adapters');
 
 const sandbox = createHermeticRepo({ prefix: 'fc-remediation-', config: 'none' });
 const PROJECT_ROOT = sandbox.root;
@@ -22,13 +23,11 @@ function resetMock() {
 }
 
 function writeScript(name, content) {
-  const p = path.join(MOCK_BIN, name);
-  fs.writeFileSync(p, content, { mode: 0o755 });
-  return p;
+  return createFakeBin(MOCK_BIN, name, content);
 }
 
 function runFlow(args, envExtra = {}, cwd = PROJECT_ROOT) {
-  return spawnSync(LOOPX_FLOW, args, {
+  return runFlowScript(LOOPX_FLOW, args, {
     cwd,
     encoding: 'utf8',
     timeout: 60000,
@@ -48,7 +47,7 @@ function makeCapsule(feature) {
 }
 
 function cleanupCapsule(feature) {
-  fs.rmSync(path.join(PROJECT_ROOT, 'specs/features', feature), { recursive: true, force: true });
+  fs.rmSync(path.join(PROJECT_ROOT, 'specs/features', feature), { recursive: true, force: true }); // loopx-allow: legacy-real-root-cleanup
   fs.rmSync(MOCK_BIN, { recursive: true, force: true });
 }
 
@@ -84,7 +83,7 @@ exit 0
   } finally {
     try { execSync(`git checkout ${originalBranch}`, { cwd: PROJECT_ROOT, stdio: 'ignore' }); } catch (_) {}
     try { execSync(`git branch -D feature/${feature}`, { cwd: PROJECT_ROOT, stdio: 'ignore' }); } catch (_) {}
-    fs.rmSync(path.join(PROJECT_ROOT, '.loopx/goals', `${feature}-goal`), { recursive: true, force: true });
+    fs.rmSync(path.join(PROJECT_ROOT, '.loopx/goals', `${feature}-goal`), { recursive: true, force: true }); // loopx-allow: legacy-real-root-cleanup
     cleanupCapsule(feature);
   }
 });

@@ -5,29 +5,24 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execFileSync } = require('node:child_process');
 
+const { createFakeBin } = require('./helpers/fake-adapters');
+
 const ROOT = path.resolve(__dirname, '../..');
 
 function makeSandbox() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-gov-cli-'));
-  fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
-  fs.mkdirSync(path.join(dir, 'lib'), { recursive: true });
+  const { copyWorkflowRuntime } = require('./helpers/copy-workflow-runtime');
   fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
   fs.mkdirSync(path.join(dir, '.mockbin'), { recursive: true });
   fs.mkdirSync(path.join(dir, '.loopx/tmp'), { recursive: true });
-  for (const rel of ['bin/loopx-flow', 'lib/paths.sh', 'lib/paths.js', 'lib/capability-probe.js', 'lib/review-governance.js', 'scripts/docs-static-check.js']) {
-    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
-    fs.copyFileSync(path.join(ROOT, rel), path.join(dir, rel));
-  }
-  fs.chmodSync(path.join(dir, 'bin/loopx-flow'), 0o755);
+  copyWorkflowRuntime(ROOT, dir, { extraFiles: ['scripts/docs-static-check.js'] });
   // CI 没有 loopx：提供满足 review 能力探针的替身（--version + pr-review --help）。
-  fs.writeFileSync(path.join(dir, '.mockbin/loopx'), `#!/usr/bin/env bash
-if [[ "$1" == "--version" ]]; then echo "loopx 2.3.0"; exit 0; fi
+  createFakeBin(path.join(dir, '.mockbin'), 'loopx', `if [[ "$1" == "--version" ]]; then echo "loopx 2.3.0"; exit 0; fi
 if [[ "$1" == "pr-review" && "$2" == "--help" ]]; then
   echo "usage: loopx pr-review --check-merge-readiness --check-result --format json"
   exit 0
 fi
-exit 0
-`, { mode: 0o755 });
+exit 0`);
   fs.writeFileSync(path.join(dir, 'loopx-workflow.config.json'), JSON.stringify({
     schema_version: 'loopx_workflow_config_v0',
     authorization_mode: 'single_owner',
@@ -41,13 +36,11 @@ exit 0
 }
 
 function writeGh(dir, body) {
-  const p = path.join(dir, '.mockbin/gh');
-  fs.writeFileSync(p, `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
-  return p;
+  return createFakeBin(path.join(dir, '.mockbin'), 'gh', body);
 }
 
 function run(dir, args, env = {}) {
-  return spawnSync('bash', [path.join(dir, 'bin/loopx-flow'), ...args], {
+  return spawnSync(process.execPath, [path.join(dir, 'bin/loopx-flow'), ...args], {
     cwd: dir,
     encoding: 'utf8',
     env: { ...process.env, PATH: `${path.join(dir, '.mockbin')}:${process.env.PATH}`, ...env },
@@ -65,13 +58,16 @@ test('第 4 轮 review 直接拒绝并提示 --summary', () => {
     '<!-- loopx-flow:review:12@ccccccc -->',
   ]);
   fs.writeFileSync(path.join(dir, 'comments.json'), comments);
+  // P2 Round 3: PR headRefOid must equal the local HEAD for `review` to reach
+  // the round-limit check instead of failing the HEAD-binding guard.
+  const head = git(['rev-parse', 'HEAD']);
   writeGh(dir, `
 if [[ "$1" == "--version" ]]; then echo "gh version 2.0.0"; exit 0; fi
 if [[ "$1" == "repo" ]]; then echo owner/repo; exit 0; fi
 if [[ "$1" == "pr" && "$2" == "view" ]]; then
   case "$*" in
     *"--json isDraft"*) echo false ;;
-    *"--json headRefOid"*) echo ccccccc ;;
+    *"--json headRefOid"*) echo ${head} ;;
     *"--json comments"*) cat "${path.join(dir, 'comments.json')}" ;;
   esac
   exit 0
@@ -90,13 +86,16 @@ test('--docs 用于含代码的 PR 时非 0', () => {
   fs.writeFileSync(path.join(dir, 'bin/code.js'), 'x\n');
   git(['add', '-A']);
   git(['commit', '-qm', 'code']);
+  // P2 Round 3: keep the mock PR head equal to the local HEAD so `review`
+  // reaches the `--docs` applicability check (not the HEAD-binding guard).
+  const head = git(['rev-parse', 'HEAD']);
   writeGh(dir, `
 if [[ "$1" == "--version" ]]; then echo "gh version 2.0.0"; exit 0; fi
 if [[ "$1" == "repo" ]]; then echo owner/repo; exit 0; fi
 if [[ "$1" == "pr" && "$2" == "view" ]]; then
   case "$*" in
     *"--json isDraft"*) echo false ;;
-    *"--json headRefOid"*) echo aaaaaaa ;;
+    *"--json headRefOid"*) echo ${head} ;;
     *"--json files"*) echo "bin/code.js" ;;
   esac
   exit 0
@@ -129,10 +128,18 @@ test('review --summary --ledger 透传账本并在正文标注账本裁决', () 
   const evidence = path.join(dir, 'evidence.txt');
   fs.writeFileSync(evidence, `head=${head}\nchange-quality verify ok=true\n`);
   const posted = path.join(dir, 'posted.md');
-  fs.writeFileSync(path.join(dir, 'comments.json'), '[]');
+  // V1.1.2 KR1：--reports-file 只能补充线上已存在的 review head；这里提供
+  // 该 head 的线上真实 review 评论（REQUEST_CHANGES 与账本一致）。
+  fs.writeFileSync(path.join(dir, 'comments.json'), JSON.stringify([{
+    id: 1,
+    user: { login: 'owner' },
+    created_at: '2026-01-03T00:00:00Z',
+    body: `<!-- loopx-flow:review:12@${head} -->\n\nEnglish verdict: REQUEST_CHANGES\n`,
+  }]));
   writeGh(dir, `
 if [[ "$1" == "--version" ]]; then echo "gh version 2.0.0"; exit 0; fi
 if [[ "$1" == "repo" ]]; then echo owner/repo; exit 0; fi
+if [[ "$1" == "api" ]]; then cat "${path.join(dir, 'comments.json')}"; exit 0; fi
 if [[ "$1" == "pr" && "$2" == "view" ]]; then
   case "$*" in
     *"--json isDraft"*) echo false ;;

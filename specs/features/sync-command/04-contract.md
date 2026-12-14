@@ -1,10 +1,10 @@
 # sync-command 契约
 
-- **Contract-Status**: FROZEN & APPROVED
-- 历史授权保留：Owner 的 gate=1 绑定 `c221adc0028a9f8671ad230c2861d4f454c0b304` / `d80a1e64e97730f058ecf867b50d92332d0d1ba21671d2858beadd4e42676fb6`；`7ae9c19` 落盘旧审批。本次新修订未获授权，不清除旧评论或 user_gate。
+- **Contract-Status**: DRAFT
+- 授权追溯：既有 Owner 签批与 user_gate 作为历史保留；本次 Node 架构适配更新契约字节，当前状态仅以上方 Contract-Status 及最终 HEAD 的新 Gate1 签署为准。
 - 引用：REQ-FACADE-1、REQ-FACADE-2、REQ-FAILCLOSED-1、REQ-CONTRACT-LOCK-1；ADR-0003、ADR-0007、ADR-0009、ADR-0024、ADR-0027。
 
-## 2026-12-01 修订：linked worktree registry 对齐主干（待 Owner 重签）
+## 2026-12-01 修订：linked worktree registry 对齐主干（历史修订）
 
 本胶囊原 AC-4 / T4 断言「linked worktree 缺本地 registry 即 exit 1」，那是 Gate1 签署（2026-12-01T06:30Z）时的正确行为。此后 `REQ-CONTRACT-LOCK-1` 与 [ADR-0027](../../../docs/adr/0027-canonical-project-registry-for-linked-worktrees.md)（决策 2/5）已随 PR #134 于 2026-12-01T07:12Z 合入 `main`，把 registry 求值固化为四级顺序，并点名 linked worktree 使用 canonical 主 checkout 的项目 registry、canonical 缺失才 fail-closed。主干产品需求晚于签署时间，故本契约随之修订：`sync` 与其它命令同源，不设例外。
 
@@ -15,7 +15,7 @@
 
 ## 拟冻结 TypeScript 签名与断言不变量
 
-以下为 CLI 行为规格类型，实施仍为 Bash，不新增运行时 TypeScript 模块。
+以下为 CLI 行为规格类型。运行时使用主干 Node 编排器：bin/loopx-flow 为薄入口，lib/workflows/pipeline.js 声明路由，lib/workflows/sync.js 的 cmdSync 执行本契约。
 
 ```ts
 type SyncOptions = Readonly<{ goalId?: string }>;
@@ -26,27 +26,25 @@ interface SyncCommandContract {
 }
 ```
 
-不变量：无 goalId 时不发送 --goal-id；显式值以单个 argv 元素传递；不自行验证 Goal 存在性；只同步所选 registry；cmd_sync 验证原生 JSON 的 ok、skipped、synced_goal_ids，skipped=true 明确“未执行同步”并 exit 1、不重试；synced_goal_ids 必须为无重复且元素为非空白字符串的数组；无参允许空数组；指定 Goal 的非 skipped 结果必须包含请求 ID（精确匹配）。仅 stdout 参与 JSON 解析，stderr 原样保留；带警告的成功或 skipped 也使用同一判定。实际同步成功才 exit 0。最多三次同步尝试，失败间等待 1 秒；耗尽失败 exit 1。错误参数在任何原生调用之前退出。无新 schema、审批、Goal、租约或生命周期副作用。
+不变量：无 goalId 时不发送 --goal-id；显式值以单个 argv 元素传递；不自行验证 Goal 存在性；只同步所选 registry；cmdSync 验证原生 JSON 的 ok、skipped、synced_goal_ids，skipped=true 明确“未执行同步”并 exit 1、不重试；synced_goal_ids 必须为无重复且元素为非空白字符串的数组；无参允许空数组；指定 Goal 的非 skipped 结果必须包含请求 ID（精确匹配）。仅 stdout 参与 JSON 解析，stderr 原样保留；带警告的成功或 skipped 也使用同一判定。实际同步成功才 exit 0。最多三次同步尝试，失败间等待 1 秒；耗尽失败 exit 1。错误参数在任何原生调用之前退出。无新 schema、审批、Goal、租约或生命周期副作用。
 
 ## Scope / 文件清单
 
 | 文件 | 实施时改动 |
 | --- | --- |
-| `bin/loopx-flow` | usage、cmd_sync、sync 路由；解析成功后检查 loopx、调用 wf_require_registry，在 cmd_sync 内调用 run_loopx 并判定原生结果；仅非 skipped 成功打印完成 |
+| `bin/loopx-flow` | 保留主干 Node 薄入口，不恢复 Bash 实现 |
+| `lib/workflows/pipeline.js` | sync 帮助、声明式路由及严格 help 参数边界 |
+| `lib/workflows/sync.js` | cmdSync 解析、结果校验与重试；通过 FlowContext.requireRegistry / loopxRun 复用 canonical registry 与原生适配器 |
 | `tests/unit/sync-command.test.js`（新增） | 真实入口的隔离行为测试，argv 与尝试次数断言，复用 m0-sandbox 模式 |
 | `tests/unit/sync-command-environments.test.js`（新增） | Mock/真实 LoopX、linked worktree/非 Git、全部/指定 Goal 目标内容与指纹 |
-| `skills/code-review/scripts/authentic-review.js` | 既有诊断仅显示实际 HTTP 429/503 状态码，不改变重试策略 |
-| `tests/unit/authentic-review-pipeline.test.js`、`tests/unit/respond-report.test.js` | 既有日志夹具成功时捕获输出，失败保留完整诊断 |
-| `tests/unit/review-pipeline-throttle.test.js` | 429/503 注入断言与新增 503 测试的 repo/sandbox 清理 |
-| `tests/unit/native-dispatch.test.js` | 缺 Goal 子场景隔离至 clean Git 夹具，保留原失败断言 |
 | `skills/verification-harness/features/cli-surface.md` | sync 结果边界与反例维护说明 |
-| `specs/archive/verification-harness/proofs/cli-surface-proof.json`、同目录 `.md` | 按官方 prove-cli-surface 重新生成，匹配新增源码范围 |
+| 实时 Proof | 按 ADR-0034 运行 prove:freshness --verify-live，生成于运行态目录，不纳入 Git 跟踪 |
 | `README.md` | 新入口示例、失败及重跑指引 |
 | `docs/prd/loopx-workflow.md` | REQ-FACADE-1 命令表加入 sync，REQ-FAILCLOSED-1 明确新入口同等失败语义 |
 | `docs/design/loopx-workflow-design.md` | 命令表、依赖、输出及失败矩阵与追溯 |
 | `specs/features/sync-command/*` | 授权状态、实际证据；05-evidence 的实施结果由 ingest 生成 |
 
-不修改 lib/paths.sh、原生 LoopX、feature/approve/merge 的现有调用，不开放 --replace-state/--dry-run，不处理 Issue #6 其他条目。共享 sync_global_required 保持不变（feature/approve 仍复用它）；cmd_sync 独立处理原生结果与相同的有界重试，不复制同步算法。本入口只给完成摘要或完整失败/跳过诊断，不承诺转发成功 JSON。
+不修改 lib/paths.js、原生 LoopX、feature/approve/merge 的现有调用，不开放 --replace-state/--dry-run，不处理 Issue #6 其他条目。共享 lib/workflows/core.js 的 syncGlobalRequired 保持不变（feature/approve 仍复用它）；cmdSync 独立处理原生结果与相同的有界重试，不复制同步算法。本入口只给完成摘要或完整失败/跳过诊断，不承诺转发成功 JSON。
 
 ## 参数与错误边界
 
@@ -55,10 +53,10 @@ interface SyncCommandContract {
 - 独立 `sync --help` 或 `sync -h`：exit 0，不要求 registry/loopx，不调用底层。与其他参数混用视为错误。
 - 缺值、空值、重复 --goal-id、未知参数（含 --goal-id=...）、位置参数、多余参数：stderr 给原因和 usage，exit 2，不同步。
 - 缺 loopx、非 Git 目录、显式 registry 不存在、linked worktree 的 canonical registry 缺失：exit 1，无同步或 bootstrap。registry 求值遵循 REQ-CONTRACT-LOCK-1 的四级顺序（ADR-0024 / ADR-0027）：① 显式 `--registry` / `LOOPX_REGISTRY` 最优先（路径不存在即非 0，不再回退）；② linked worktree 绑定 canonical 主 checkout 的 `<main>/.loopx/registry.json`，与其它命令同源，`sync` 不允许存在例外，canonical 存在即正常同步、缺失直接 fail-closed；③ 本地 `.loopx/registry.json`；④ 非 linked worktree 本地缺失时保留 ADR-0024 原生运行时回退，回退不可用则 exit 1。
-- `--registry <path>` / LOOPX_REGISTRY 遵循已有优先级，经 run_loopx 数组传递；含空格路径保持一个参数。
+- `--registry <path>` / LOOPX_REGISTRY 遵循已有优先级，经 FlowContext.loopxRun / lib/adapters/loopx.js 数组传递；含空格路径保持一个参数。
 - 原生 skipped=true：exit 1，stderr 明确未执行同步并保留原生原因，无完成摘要，不重试、不回滚。
 - 原生 exit 0 但结果无效（含 ok=false、非数组目标列表、非字符串/空白 ID、重复 ID，或指定 Goal 未出现在列表）：按失败处理；不允许空输出假成功。
-- 持续失败（含未知 Goal、锁或路由冲突）：cmd_sync 最多三次尝试后 FAIL-CLOSED，保留各次输出，exit 1；不打印完成。给 `loopx-flow [--registry <path>] sync [--goal-id <gid>]` 重跑说明。不能把 source/global 文件已部分变化解释为未发生副作用，不回滚原生写入。
+- 持续失败（含未知 Goal、锁或路由冲突）：cmdSync 最多三次尝试后 FAIL-CLOSED，保留各次输出，exit 1；不打印完成。给 `loopx-flow [--registry <path>] sync [--goal-id <gid>]` 重跑说明。不能把 source/global 文件已部分变化解释为未发生副作用，不回滚原生写入。
 
 ## AC 矩阵 / Acceptance Criteria
 

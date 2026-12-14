@@ -15,10 +15,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const h = require('./helpers/m0-sandbox');
 const closeout = require('../../lib/feature-closeout');
+const statusNext = require('../../lib/workflows/status-next');
 
 const FEATURE = 'multi-pay';
 const GOAL_ID = `${FEATURE}-goal`;
@@ -404,6 +406,130 @@ test('T19: 终验补偿中断后重跑 close 幂等续跑完成闭环', () => {
     assert.ok(fs.existsSync(path.join(dir, `specs/archive/${FEATURE}/04-contract.md`)));
   } finally {
     h.cleanup(dir);
+  }
+});
+
+test('T06-closeOpenTodos: completed / closed / 已 approve 的 user_gate 视为已闭环，open / pending 继续阻断', () => {
+  // 终验判据必须与 status-next.js 同口径：status=completed|closed 与已批准 user_gate 不再阻断
+  const closedTodos = [
+    { todo_id: 't-completed', status: 'completed', role: 'agent' },
+    { todo_id: 't-closed', status: 'closed', task_class: 'blocker' },
+    { todo_id: 't-gate', status: 'open', task_class: 'user_gate', decision_outcome: 'approve' },
+    { todo_id: 't-done', status: 'done', role: 'agent' },
+    { todo_id: 't-archived', status: 'open', role: 'agent', archive_state: 'archived' },
+    { todo_id: 't-superseded', status: 'open', role: 'agent', superseded_by: 't-new' },
+  ];
+  const closedVerdict = closeout.checkOpenTodos(closedTodos);
+  assert.strictEqual(closedVerdict.ok, true, `不应阻断: ${JSON.stringify(closedVerdict.open_todos)}`);
+  assert.deepStrictEqual(closedVerdict.open_todos, []);
+
+  const blockingTodos = [
+    { todo_id: 't-open', status: 'open', role: 'agent' },
+    { todo_id: 't-pending', status: 'pending', task_class: 'blocker' },
+    { todo_id: 't-gate-pending', status: 'open', task_class: 'user_gate' },
+    { todo_id: 't-gate-rejected', status: 'open', task_class: 'user_gate', decision_outcome: 'reject' },
+    { todo_id: 't-advance', status: 'open', task_class: 'advancement_task' },
+  ];
+  const blockingVerdict = closeout.checkOpenTodos(blockingTodos);
+  assert.strictEqual(blockingVerdict.ok, false, '未闭环必需工作项必须继续阻断');
+  assert.deepStrictEqual(
+    blockingVerdict.open_todos.map((t) => t.todo_id).sort(),
+    ['t-advance', 't-gate-pending', 't-gate-rejected', 't-open', 't-pending'],
+  );
+});
+
+test('T06b-shared-terminal: checkOpenTodos 与 status --next 对同一 Todo 终态样本逐状态同口径', () => {
+  // 同一组样本同时驱动 close 终验与 status --next 活跃统计，逐状态断言两处一致。
+  const samples = [
+    { todo_id: 't-done', status: 'done', role: 'agent' },
+    { todo_id: 't-completed', status: 'completed', role: 'agent' },
+    { todo_id: 't-closed', status: 'closed', task_class: 'blocker' },
+    { todo_id: 't-cancelled', status: 'cancelled', role: 'agent' },
+    { todo_id: 't-canceled', status: 'canceled', role: 'agent' },
+    { todo_id: 't-archived-status', status: 'archived', role: 'agent' },
+    { todo_id: 't-deferred', status: 'deferred', role: 'agent' },
+    { todo_id: 't-gate-approve', status: 'open', task_class: 'user_gate', decision_outcome: 'approve' },
+    { todo_id: 't-gate-cancel', status: 'open', task_class: 'user_gate', decision_outcome: 'cancel' },
+    { todo_id: 't-superseded', status: 'open', role: 'agent', superseded_by: 't-new' },
+    { todo_id: 't-archive-state', status: 'open', role: 'agent', archive_state: 'archived' },
+    { todo_id: 't-gate-reject', status: 'open', task_class: 'user_gate', decision_outcome: 'reject' },
+    { todo_id: 't-gate-revise', status: 'open', task_class: 'user_gate', decision_outcome: 'revise' },
+    { todo_id: 't-gate-pending', status: 'open', task_class: 'user_gate', decision_outcome: 'pending' },
+    { todo_id: 't-open', status: 'open', role: 'agent' },
+    { todo_id: 't-pending', status: 'pending', role: 'agent' },
+    { todo_id: 't-in-progress', status: 'in_progress', role: 'agent' },
+    { todo_id: 't-rejected', status: 'rejected', role: 'agent' },
+    { todo_id: 't-revise', status: 'revise', role: 'agent' },
+    { todo_id: 't-blocked', status: 'blocked', role: 'agent' },
+  ];
+  const expectedTerminal = new Set([
+    't-done', 't-completed', 't-closed', 't-cancelled', 't-canceled',
+    't-archived-status', 't-deferred', 't-gate-approve', 't-gate-cancel',
+    't-superseded', 't-archive-state',
+  ]);
+
+  const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'adr30-todo-terminal-'));
+  const buildProjection = (todos) => {
+    const env = {
+      STATUS_NEXT_CONTEXT: FEATURE,
+      STATUS_NEXT_GOAL: GOAL_ID,
+      STATUS_NEXT_TERMINAL: 'active',
+      STATUS_NEXT_MODE: 'single_owner',
+      STATUS_NEXT_CONTRACT_PRESENT: 'true',
+      STATUS_NEXT_CONTRACT_FROZEN: 'true',
+      STATUS_NEXT_CONTRACT_SHA: 'a'.repeat(64),
+      STATUS_NEXT_GATE_RC: '0',
+      STATUS_NEXT_LOOPX_RC: '0',
+      STATUS_NEXT_LOOPX_OUT: JSON.stringify({
+        projection_envelope: { schema_version: 'loopx_projection_envelope_v0' },
+        run_history: { goals: [{ goal_id: GOAL_ID, status: 'active' }] },
+        attention_queue: { items: [{ goal_id: GOAL_ID, goal_channel_projection: { user_todos: [], agent_todos: todos, active_leases: [], next_action: null } }] },
+        goal_channel_projection: { user_todos: [], agent_todos: todos, active_leases: [], next_action: null },
+      }),
+      STATUS_NEXT_CQ_RC: '1',
+      STATUS_NEXT_GH_RC: '1',
+      STATUS_NEXT_PR_RC: '1',
+      STATUS_NEXT_PROJECT_ROOT: projectRoot,
+      STATUS_NEXT_FORMAT: 'json',
+    };
+    const origWrite = process.stdout.write;
+    let buf = '';
+    process.stdout.write = (chunk) => { buf += chunk; return true; };
+    try {
+      statusNext.buildStatusNextProjection(env);
+    } finally {
+      process.stdout.write = origWrite;
+    }
+    return JSON.parse(buf);
+  };
+
+  try {
+    const projection = buildProjection(samples);
+    const completedIds = new Set(projection.segments.completed.map((x) => x.id));
+    const pendingIds = new Set(projection.segments.pending.map((x) => x.id));
+    const blockedIds = new Set(projection.segments.blocked.map((x) => x.id));
+
+    for (const s of samples) {
+      const isTerminal = expectedTerminal.has(s.todo_id);
+      // close 终验：仅终态放行，其余必需项继续阻断
+      assert.strictEqual(closeout.checkOpenTodos([s]).ok, isTerminal, `checkOpenTodos(${s.todo_id}) 口径错误`);
+      // status --next 活跃统计：终态进 completed，活跃进 pending / blocked
+      assert.strictEqual(completedIds.has(s.todo_id), isTerminal, `status --next(${s.todo_id}) 终态口径错误`);
+      assert.strictEqual(
+        pendingIds.has(s.todo_id) || blockedIds.has(s.todo_id), !isTerminal,
+        `status --next(${s.todo_id}) 活跃口径错误`,
+      );
+      // 共享纯函数谓词：唯一判据
+      assert.strictEqual(closeout.isTodoTerminal(s), isTerminal, `isTodoTerminal(${s.todo_id}) 口径错误`);
+    }
+
+    // hasActiveTodo 驱动 stage：全活跃 -> Executing，全终态 -> Gate1 Authorized
+    const activeOnly = samples.filter((s) => !expectedTerminal.has(s.todo_id));
+    const terminalOnly = samples.filter((s) => expectedTerminal.has(s.todo_id));
+    assert.strictEqual(buildProjection(activeOnly).segments.stage.feature_stage, 'Executing');
+    assert.strictEqual(buildProjection(terminalOnly).segments.stage.feature_stage, 'Gate1 Authorized');
+  } finally {
+    fs.rmSync(projectRoot, { recursive: true, force: true });
   }
 });
 

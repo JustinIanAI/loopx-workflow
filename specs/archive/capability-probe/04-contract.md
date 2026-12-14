@@ -150,3 +150,40 @@ node --test tests/unit/capability-probe.test.js tests/unit/capability-gate-dispa
 ## 依赖顺序
 
 `Story-1`（探针核心）→ `Story-2`（矩阵投影）→ `Story-3`（dispatch 门）→ `Story-4`（负向与金丝雀）
+
+---
+
+## 交付后修订（Post-Delivery Amendment — Issue #84）
+
+- **修订状态**：`Proposed`（Owner 重新 Gate1 之前不改变已冻结断言的效力）
+- **关联**：Issue #84；取代 Draft PR #101 的方案；实现位于 `lib/capability-probe.js#extractSignature`
+- **历史文本**：上方「断言不变量」第 6 条原文一字未改，本节仅追加新口径。
+
+### 归属口径修订
+
+原断言 6 要求 choices 绑定到「同一行内它前面的 flag」。实测 argparse 在 80 列终端会把
+`--operation` 与 `{stop,resume}` 折到两行：
+
+```text
+usage: loopx goal-lifecycle [-h] --goal-id GOAL_ID --operation
+                            {stop,resume} [--reason REASON]
+```
+
+按行归属时该 choices 无主，`probeCapability` 记为「`--operation` 缺少取值」，`merge` /
+`review` 在真正调用 `gh pr merge` 之前被误阻断（Issue #84）。
+
+新口径（自本修订起适用）：
+
+1. choices 的归属单位是**同一 usage 段落**；段落以空行（含仅空白行）为界。
+2. 段内仍归属它前面**最近的** Flag；跨空行不得回溯归属，不得退化为全文词表匹配。
+3. 段落内 choices 之前没有 Flag 时保持无主，只进 `words`，与原行为一致。
+
+### 验证
+
+`tests/unit/capability-probe.test.js` 新增 4 条 Issue #84 用例：折行归属、跨空行不归属、
+同段多 Flag 就近归属、异常输入不越界；既有 14 条用例（含 P2 false-pass 回归）保持全绿。
+
+### Gate 影响
+
+断言 6 属 `FROZEN & APPROVED` 内容，放宽归属边界严格讲需要 Owner 重新 Gate1。在重新
+Gate1 之前本节保持 `Proposed`，不视为已批准契约。

@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execSync } = require('node:child_process');
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
+const { createFakeBin } = require('./helpers/fake-adapters');
 
 const sandbox = createHermeticRepo({ prefix: 'review-lock-' });
 const PROJECT_ROOT = sandbox.root;
@@ -13,6 +14,7 @@ const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
 const TEST_TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-review-lock-'));
 const MOCK_BIN_DIR = path.join(TEST_TMP_DIR, 'mock-bin');
 const MOCK_COMMENT_LOG = path.join(TEST_TMP_DIR, 'last-mock-pr-comment.txt');
+const SANDBOX_HEAD = execSync('git -C ' + JSON.stringify(PROJECT_ROOT) + ' rev-parse HEAD', { encoding: 'utf8' }).trim();
 after(() => { fs.rmSync(TEST_TMP_DIR, { recursive: true, force: true }); sandbox.cleanup(); });
 
 function setupMockGh(options = {}) {
@@ -37,7 +39,7 @@ if [[ "$cmd" == "pr" && "$subcmd" == "view" ]]; then
   "number": 123,
   "title": "feat: harden delivery review and merge lock",
   "headRefName": "feature/delivery-review-merge-lock",
-  "headRefOid": "abcd1234ef567890",
+  "headRefOid": "${SANDBOX_HEAD}",
   "additions": 45,
   "deletions": 12,
   "changedFiles": 3,
@@ -58,6 +60,14 @@ if [[ "$cmd" == "pr" && "$subcmd" == "comment" ]]; then
   exit 0
 fi
 
+# Round 2 P1：创建评论走 gh api -X POST .../issues/<pr>/comments（正文经 stdin 传入）。
+if [[ "$cmd" == "api" && "$2" == "-X" && "$3" == "POST" ]]; then
+  echo "$*" > ${JSON.stringify(MOCK_COMMENT_LOG)}
+  cat >> ${JSON.stringify(MOCK_COMMENT_LOG)}
+  echo '{"id":123456,"html_url":"https://github.com/JustinIanAI/loopx-workflow/pull/123#issuecomment-123456"}'
+  exit 0
+fi
+
 if [[ "$cmd" == "pr" && "$subcmd" == "merge" ]]; then
   echo "[Mock GH] Merged"
   exit 0
@@ -66,21 +76,19 @@ fi
 exit 0
 `;
 
-  fs.writeFileSync(mockGhPath, mockGhScript, { mode: 0o755 });
+  createFakeBin(MOCK_BIN_DIR, 'gh', mockGhScript);
 
   // Feature 5: authentic review pipeline requires codex (default model), loopx check-result, npm gates stubs
-  const codexStub = `#!/usr/bin/env bash
-cat <<'JSON'
+  const codexStub = `cat <<'JSON'
 \`\`\`json
-{"review_body":"Reviewer: model_agent\\n## 动机\\nPR #123 · 分支 feature/delivery-review-merge-lock · 3 files changed。动机段落说明本次交付审查的必要性与动态元数据来源。\\n## 改动思路\\n按 LoopX 原生 review_template 五段式组织审查证据，说明实现路径与取舍，并覆盖动态证据来源。\\n## 具体改动\\n### 关键代码讲解\\n- bin/loopx-flow — dynamic review verified by mock agent\\n## 对主干的风险\\n风险段落说明触发条件与最小修复方向，并要求精确 head 复核。\\n## 我的整体评价\\n评价段落给出交付、长程与体验判断，并说明复审所需证据。\\nEnglish verdict: APPROVE","verdict":"APPROVE","findings":[{"file":"bin/loopx-flow","line":3,"severity":"minor","summary":"dynamic review verified by mock agent"}],"reviewer":{"actor_kind":"model_agent","declaration_source":"self_reported","declared_model":"codex","declared_provider":"openai"},"headOid":"abcd1234ef567890"}
+{"review_body":"Reviewer: model_agent\\n## 动机\\nPR #123 · 分支 feature/delivery-review-merge-lock · 3 files changed。动机段落说明本次交付审查的必要性与动态元数据来源。\\n## 改动思路\\n按 LoopX 原生 review_template 五段式组织审查证据，说明实现路径与取舍，并覆盖动态证据来源。\\n## 具体改动\\n### 关键代码讲解\\n- bin/loopx-flow — dynamic review verified by mock agent\\n## 对主干的风险\\n风险段落说明触发条件与最小修复方向，并要求精确 head 复核。\\n## 我的整体评价\\n评价段落给出交付、长程与体验判断，并说明复审所需证据。\\nEnglish verdict: APPROVE","verdict":"APPROVE","findings":[{"file":"bin/loopx-flow","line":3,"severity":"minor","summary":"dynamic review verified by mock agent"}],"reviewer":{"actor_kind":"model_agent","declaration_source":"self_reported","declared_model":"codex","declared_provider":"openai"},"headOid":"${SANDBOX_HEAD}"}
 \`\`\`
 JSON
 exit 0
 `;
-  fs.writeFileSync(path.join(MOCK_BIN_DIR, 'codex'), codexStub, { mode: 0o755 });
+  createFakeBin(MOCK_BIN_DIR, 'codex', codexStub);
 
-  const loopxStub = `#!/usr/bin/env bash
-${require('./helpers/capability-stub').HELP_PRELUDE}
+  const loopxStub = `${require('./helpers/capability-stub').HELP_PRELUDE}
 args="$*"
 if [[ "$args" == *"--check-result"* ]]; then
   echo '{"ok": true, "review_body_check": {"valid": true}, "errors": [], "approval_consistent": true}'
@@ -88,7 +96,7 @@ if [[ "$args" == *"--check-result"* ]]; then
 fi
 if [[ "$args" == *"pr-review"* && "$args" == *"--format json"* ]]; then
   cat <<JSON
-{"schema_version":"pull_request_review_packet_v0","repository":"local/sim","reviewer_execution":{"status":"unavailable","reason":"session_not_bound"},"agent_response_contract":{"review_execution_contract":{"policy_revision":26}},"pull_requests":[{"number":123,"head_oid":"abcd1234ef567890","headRefOid":"abcd1234ef567890","headRefName":"feature/delivery-review-merge-lock","title":"t","review_action_kind":"review","review_template":{"schema":"pr_review_five_block_template_v0","sections":[{"label":"动机","minimum_prose_characters":40,"agent_instruction":"x"},{"label":"改动思路","minimum_prose_characters":80,"agent_instruction":"x"},{"label":"具体改动","minimum_prose_characters":180,"agent_instruction":"x"},{"label":"对主干的风险","minimum_prose_characters":120,"agent_instruction":"x"},{"label":"我的整体评价","minimum_prose_characters":60,"agent_instruction":"x"}],"output_hint":"x"},"review_plan":{"required_evidence_ids":[],"applicability":{"behavior_bearing_change":true}},"evidence_commands":[],"motivation":"m1。m2。m3。m4。"}]}
+{"schema_version":"pull_request_review_packet_v0","repository":"local/sim","reviewer_execution":{"status":"unavailable","reason":"session_not_bound"},"agent_response_contract":{"review_execution_contract":{"policy_revision":26}},"pull_requests":[{"number":123,"head_oid":"${SANDBOX_HEAD}","headRefOid":"${SANDBOX_HEAD}","headRefName":"feature/delivery-review-merge-lock","title":"t","review_action_kind":"review","review_template":{"schema":"pr_review_five_block_template_v0","sections":[{"label":"动机","minimum_prose_characters":40,"agent_instruction":"x"},{"label":"改动思路","minimum_prose_characters":80,"agent_instruction":"x"},{"label":"具体改动","minimum_prose_characters":180,"agent_instruction":"x"},{"label":"对主干的风险","minimum_prose_characters":120,"agent_instruction":"x"},{"label":"我的整体评价","minimum_prose_characters":60,"agent_instruction":"x"}],"output_hint":"x"},"review_plan":{"required_evidence_ids":[],"applicability":{"behavior_bearing_change":true}},"evidence_commands":[],"motivation":"m1。m2。m3。m4。"}]}
 JSON
   exit 0
 fi
@@ -98,13 +106,9 @@ if [[ "$args" == *"--check-merge-readiness"* ]]; then
 fi
 exit 0
 `;
-  fs.writeFileSync(path.join(MOCK_BIN_DIR, 'loopx'), loopxStub, { mode: 0o755 });
+  createFakeBin(MOCK_BIN_DIR, 'loopx', loopxStub);
 
-  const npmStub = `#!/usr/bin/env bash
-echo "mock gate OK"
-exit 0
-`;
-  fs.writeFileSync(path.join(MOCK_BIN_DIR, 'npm'), npmStub, { mode: 0o755 });
+  createFakeBin(MOCK_BIN_DIR, 'npm', 'echo "mock gate OK"\nexit 0\n');
 
   return mockGhPath;
 }
@@ -116,7 +120,7 @@ function cleanupMock() {
   if (fs.existsSync(MOCK_COMMENT_LOG)) {
     fs.unlinkSync(MOCK_COMMENT_LOG);
   }
-  const reviewCache = path.join(PROJECT_ROOT, '.loopx/cache/reviews/123@abcd1234ef567890.json');
+  const reviewCache = path.join(PROJECT_ROOT, `.loopx/cache/reviews/123@${SANDBOX_HEAD}.json`);
   if (fs.existsSync(reviewCache)) {
     fs.unlinkSync(reviewCache);
   }
@@ -164,15 +168,7 @@ test('2. Merge Readiness Fail-Closed: loopx-flow merge must fail when check-merg
   setupMockGh({ reviewDecision: 'APPROVED' });
 
   // In this test, we verify that bin/loopx-flow source code does not contain '2>/dev/null || true' on check-merge-readiness
-  const flowCode = fs.readFileSync(LOOPX_FLOW, 'utf8');
-  assert.strictEqual(
-    flowCode.includes('--check-merge-readiness "${pr_id}@${head_oid}" 2>/dev/null || true'),
-    false,
-    'loopx-flow merge must not ignore check-merge-readiness failures with 2>/dev/null || true'
-  );
-  assert.strictEqual(
-    flowCode.includes('LoopX 合入就绪度核验失败'),
-    true,
-    'loopx-flow merge must include explicit fail-closed message on readiness failure'
-  );
+  const flowCode = fs.readFileSync(path.join(path.dirname(LOOPX_FLOW), '../lib/workflows/merge.js'), 'utf8');
+  assert.doesNotMatch(flowCode, /check-merge-readiness[^\n]*2>\/dev\/null\s*\|\| true/, 'merge must not ignore readiness failures');
+  assert.match(flowCode, /LoopX 合入就绪度核验失败/, 'merge must include explicit fail-closed message on readiness failure');
 });

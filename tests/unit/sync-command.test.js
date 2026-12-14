@@ -56,7 +56,8 @@ test('sync rejects malformed arguments before invoking loopx', () => fixture(({ 
   for (const args of [
     ['--goal-id'], ['--goal-id', ''], ['--goal-id', '  '], ['--goal-id', '--unknown'],
     ['--unknown'], ['extra'], ['--goal-id=gid'], ['--goal-id', 'a', '--goal-id', 'a'],
-    ['--goal-id', 'a', '--goal-id', 'b'], ['--goal-id', 'a', 'extra'], ['--help', 'extra']
+    ['--goal-id', 'a', '--goal-id', 'b'], ['--goal-id', 'a', 'extra'], ['--help', 'extra'],
+    ['extra', '--help'], ['--goal-id', 'a', '-h'], ['--unknown', '--help']
   ]) {
     const r = run(['sync', ...args]);
     assert.equal(r.status, 2, JSON.stringify(args) + r.stdout + r.stderr);
@@ -86,7 +87,7 @@ test('sync missing registry fails without synchronization or bootstrap', () => f
 test('sync missing loopx fails with repair instructions', () => fixture(({ dir, run, calls }) => {
   const tools = path.join(dir, 'tools');
   fs.mkdirSync(tools);
-  for (const name of ['bash', 'git', 'dirname']) {
+  for (const name of ['node', 'bash', 'git', 'dirname']) {
     const location = execFileSync('/bin/sh', ['-c', 'command -v ' + name], { encoding: 'utf8' }).trim();
     fs.symlinkSync(location, path.join(tools, name));
   }

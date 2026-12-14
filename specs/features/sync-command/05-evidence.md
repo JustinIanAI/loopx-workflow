@@ -1,3 +1,9 @@
+# 当前状态：NOT_VERIFIED（等待新 Gate1）
+
+2026-12-14：同步主干 v1.2.0 并迁移 sync 到 Node 编排器；04-contract.md 字节已更新为 DRAFT。以下为此前版本的历史 Receipt 快照，不证明本次提交通过严格 Receipt。当前本地门禁、实时 Proof 与远端 CI 结果以 PR #135 最终 HEAD 的新准备材料为准；Owner 重签并正式落盘后须重新生成 Receipt。
+
+## 历史快照（非当前 HEAD）
+
 # Quality & Verification Evidence: sync-command
 
 ## 1. LoopX 质量凭据 (Change Quality Receipt)

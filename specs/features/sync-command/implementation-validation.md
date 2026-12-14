@@ -1,4 +1,6 @@
-# sync-command 实现验证记录
+# sync-command 初版实现验证快照（2026-11-26）
+
+本文件仅记录初版 Bash 实现及当时测试数字，不代表当前 Node 实现、最新 HEAD 或正式 Receipt。
 
 范围：GitHub Issue #6 第 4 项，独立 `loopx-flow sync [--goal-id <gid>]` 入口。基线 `main@e17200a`，实施前规格提交 `dbbb820`。按本卡最新指令交付差异与测试供查看，未创建 PR、未合并。
 

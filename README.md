@@ -16,7 +16,7 @@
 - 设计：[docs/design/loopx-workflow-design.md](docs/design/loopx-workflow-design.md)
 - 增量：[docs/adr/README.md](docs/adr/README.md)
 
-README 不再重复管线细则。`docs/guides/loopx-workflow-architecture.html` 是展示页。
+README 不再重复管线细则。
 
 ## 📚 文档分层管理与生命周期治理
 
@@ -108,10 +108,10 @@ README 不再重复管线细则。`docs/guides/loopx-workflow-architecture.html`
 ```bash
 ./bin/loopx-flow sync                       # 同步所选源 registry 的全部 Goal
 ./bin/loopx-flow sync --goal-id order-pay-goal
-./bin/loopx-flow --registry "path with spaces/registry.json" sync
+LOOPX_REGISTRY="path with spaces/registry.json" ./bin/loopx-flow sync
 ```
 
-未指定 Goal 时不从当前分支推断。入口复用现有 `sync-global` 同步与三次尝试；成功退出 0，缺少 LoopX/registry 或持续同步失败退出 1，并给出修复与重跑指引。参数缺值、重复或未知参数退出 2，不发起同步。`sync --help` 无需 LoopX 或 registry。此命令不执行 feature、审批或合入流程。
+实现由 `lib/workflows/pipeline.js` 路由至 `lib/workflows/sync.js` 的 `cmdSync`；`bin/loopx-flow` 保持主干 Node 薄入口。未指定 Goal 时不从当前分支推断。入口复用现有 `sync-global` 同步与三次尝试；成功退出 0，缺少 LoopX/registry 或持续同步失败退出 1，并给出修复与重跑指引。参数缺值、重复或未知参数退出 2，不发起同步。`sync --help` 无需 LoopX 或 registry。此命令不执行 feature、审批或合入流程。
 
 ## 📂 Feature 资产胶囊结构与审阅看板
 
