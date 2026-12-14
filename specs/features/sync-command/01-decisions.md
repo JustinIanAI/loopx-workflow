@@ -18,4 +18,4 @@
 
 ## 修订历史
 
-2026-11-30 的 skipped 边界、2026-12-01 的结果列表校验与 canonical registry 对齐已纳入 AC-1～AC-8，不再作为当前未决小节重复展示。2026-12-14 按主干 v1.2.0 Node 架构迁移；保留原同步语义，移除旧 Bash 实现，并清理与既有审批冲突的历史草稿措辞。本次契约保持 DRAFT，只有 Owner 对新 contract_sha/spec_commit 签署并正式落盘后才能进入严格 Receipt 流程。
+2026-11-30 的 skipped 边界、2026-12-01 的结果列表校验与 canonical registry 对齐已纳入 AC-1～AC-8，不再作为当前未决小节重复展示。2026-12-14 按主干 v1.2.0 Node 架构迁移；保留原同步语义，移除旧 Bash 实现，并清理与既有审批冲突的历史草稿措辞。严格 Receipt 的前提是 Owner 对对应 contract_sha/spec_commit 签署并正式落盘；审批状态仅以上方 Status、契约状态与有效锁为准，不在历史正文重复维护。
