@@ -2,7 +2,7 @@
 
 - **状态**：Accepted
 - **日期**：2026-12-12
-- **关联**：[ADR-0009](0009-specification-authorization.md)（Gate1 规格授权）、[ADR-0012](0012-delivery-authorization-and-recovery.md)（交付授权）、[ADR-0019](0019-gate-signature-via-github.md)（GitHub 评论签名）、[ADR-0021](0021-gate2-rebind-patch-id.md)（Gate2 rebind）、Issue [#126](https://github.com/JustinIanAI/loopx-workflow/issues/126)、旧 PR [#99](https://github.com/JustinIanAI/loopx-workflow/pull/99)（仅作需求参考）
+- **关联**：[ADR-0009](./archive/0009-specification-authorization.md)（Gate1 规格授权）、[ADR-0012](./archive/0012-delivery-authorization-and-recovery.md)（交付授权）、[ADR-0019](./archive/0019-gate-signature-via-github.md)（GitHub 评论签名）、[ADR-0021](0021-gate2-rebind-patch-id.md)（Gate2 rebind）、Issue [#126](https://github.com/JustinIanAI/loopx-workflow/issues/126)、旧 PR [#99](https://github.com/JustinIanAI/loopx-workflow/pull/99)（仅作需求参考）
 - **编号说明**：`0020`/`0021` 为 V1.1.0 Wave 2 保留编号。
 
 ## 背景

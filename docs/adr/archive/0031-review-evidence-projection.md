@@ -1,8 +1,8 @@
 # ADR-0031：审查四门禁改为投影同一 head 的收据
 
-- **状态**：Accepted
+- **状态**：Absorbed by ADR-0013
 - **日期**：2026-12-06
-- **关联**：[ADR-0013](0013-align-review-architecture-with-loopx-philosophy.md)（两阶段解耦；本 ADR 修订其决策 2 中「审查主机实测四门禁」）、[ADR-0008](0008-application-orchestration-layer.md)（编排层不另建权威）、[ADR-0011](0011-evidence-traceability-and-quality.md)（证据与 head 绑定）、[ADR-0028](0028-async-review-execution.md)（异步作业；本 ADR 不改模型超时）
+- **关联**：[ADR-0013](../0013-align-review-architecture-with-loopx-philosophy.md)（两阶段解耦；本 ADR 修订其决策 2 中「审查主机实测四门禁」）、[ADR-0008](../0008-application-orchestration-layer.md)（编排层不另建权威）、[ADR-0011](0011-evidence-traceability-and-quality.md)（证据与 head 绑定）、[ADR-0028](../0028-async-review-execution.md)（异步作业；本 ADR 不改模型超时）
 
 ## 背景
 

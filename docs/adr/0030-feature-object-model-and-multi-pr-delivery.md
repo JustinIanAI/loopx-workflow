@@ -3,24 +3,24 @@
 - **状态**：Accepted（生效以 Owner `accepted_by=JustinIanAI` 在本 PR 精确 head 发布 `adr-accepted: docs/adr/0030-feature-object-model-and-multi-pr-delivery.md` 授权评论为准）
 - **日期**：2026-12-04
 - **编号说明**：编号 `0029` 已由远端分支 `origin/fix/issue-192`（PR `#150` / `TRE-192`）的 `docs/adr/0029-proof-field-list-additive.md` 占用；参照 [ADR-0028](0028-async-review-execution.md) 避让惯例，本 ADR 使用递增编号 `0030` 避免合入撞号。
-- **审批与生效条件**：本文件只陈述目标态决策；生效条件是 Owner（`accepted_by=JustinIanAI`）在本 PR 的精确 head 上发布 `adr-accepted: docs/adr/0030-feature-object-model-and-multi-pr-delivery.md` 与 `head=<40hex>` 授权评论（按 [ADR-0023](0023-issue-impact-levels-and-fix-delivery.md) 与 [ADR-0026](0026-review-governance.md)，作者自写 `Accepted` 不构成授权）。
+- **审批与生效条件**：本文件只陈述目标态决策；生效条件是 Owner（`accepted_by=JustinIanAI`）在本 PR 的精确 head 上发布 `adr-accepted: docs/adr/0030-feature-object-model-and-multi-pr-delivery.md` 与 `head=<40hex>` 授权评论（按 [ADR-0023](./archive/0023-issue-impact-levels-and-fix-delivery.md) 与 [ADR-0026](0026-review-governance.md)，作者自写 `Accepted` 不构成授权）。
 - **关联**：
   - [ADR-0001](0001-product-source-of-truth.md)（产品正文唯一）
-  - [ADR-0002](0002-merge-compensation.md)（合入后幂等前向补偿）
-  - [ADR-0006](0006-document-code-change-governance.md)（文档分级与五态生命周期）
+  - [ADR-0002](./archive/0002-merge-compensation.md)（合入后幂等前向补偿）
+  - [ADR-0006](./archive/0006-document-code-change-governance.md)（文档分级与五态生命周期）
   - [ADR-0008](0008-application-orchestration-layer.md)（应用编排层定位与对象模型）
-  - [ADR-0009](0009-specification-authorization.md)（Gate1 规格授权与 Contract Revision）
+  - [ADR-0009](./archive/0009-specification-authorization.md)（Gate1 规格授权与 Contract Revision）
   - [ADR-0010](0010-command-contracts-and-execution-protocol.md)（L0 命令契约与执行协议）
-  - [ADR-0011](0011-evidence-traceability-and-quality.md)（证据契约、追溯与新鲜度）
-  - [ADR-0012](0012-delivery-authorization-and-recovery.md)（Gate2 交付授权与跨系统恢复）
-  - [ADR-0014](0014-temp-artifact-path-remediation-and-history-sanitization.md)（沙箱与路径锚定）
-  - [ADR-0015](0015-todo-managed-execution-and-capability-probe.md)（受管 Todo 执行与三层能力探针）
-  - [ADR-0016](0016-todo-sync-and-write-scope-boundary.md)（Todo Sync 与双层写范围边界）
-  - [ADR-0019](0019-gate-signature-via-github.md)（Gate 评论签名面）
-  - [ADR-0023](0023-issue-impact-levels-and-fix-delivery.md)（Issue 影响分级与交付边界）
-  - [ADR-0025](0025-gate1-decisions-checkpoint-not-a-precondition.md)（Gate1 决策核验口径）
+  - [ADR-0011](./archive/0011-evidence-traceability-and-quality.md)（证据契约、追溯与新鲜度）
+  - [ADR-0012](./archive/0012-delivery-authorization-and-recovery.md)（Gate2 交付授权与跨系统恢复）
+  - [ADR-0014](./archive/0014-temp-artifact-path-remediation-and-history-sanitization.md)（沙箱与路径锚定）
+  - [ADR-0015](./archive/0015-todo-managed-execution-and-capability-probe.md)（受管 Todo 执行与三层能力探针）
+  - [ADR-0016](./archive/0016-todo-sync-and-write-scope-boundary.md)（Todo Sync 与双层写范围边界）
+  - [ADR-0019](./archive/0019-gate-signature-via-github.md)（Gate 评论签名面）
+  - [ADR-0023](./archive/0023-issue-impact-levels-and-fix-delivery.md)（Issue 影响分级与交付边界）
+  - [ADR-0025](./archive/0025-gate1-decisions-checkpoint-not-a-precondition.md)（Gate1 决策核验口径）
   - [ADR-0026](0026-review-governance.md)（审查治理、单在途主题与三轮上限）
-  - [ADR-0027](0027-canonical-project-registry-for-linked-worktrees.md)（linked worktree canonical registry）
+  - [ADR-0027](./archive/0027-canonical-project-registry-for-linked-worktrees.md)（linked worktree canonical registry）
 - **需求锚点**：`REQ-GOAL-1`、`REQ-CHECKPOINT-1`、`REQ-CHECKPOINT-2`、`REQ-CONTRACT-LOCK-1`、`REQ-TRACE-3`、`REQ-TODO-SYNC-1`、`REQ-QUALITY-1`、`REQ-EVIDENCE-1`、`REQ-EVIDENCE-FRESH-1`、`REQ-PR-TOPIC-1`、`REQ-CAPABILITY-1`、`REQ-FACADE-1`、`REQ-FEATURE-GOAL-BINDING-1`、`REQ-FEATURE-REQUIREMENT-1`、`REQ-FEATURE-AC-1`、`REQ-GOAL-PLANNING-1`、`REQ-TODO-TRACE-1`、`REQ-FEATURE-MULTI-PR-1`、`REQ-PR-GATE2-1`、`REQ-FEATURE-FINAL-ACCEPTANCE-1`、`REQ-PR-PROGRAM-1`、`REQ-PR-SLICE-CONFLICT-1`
 - **决策目的**：在彻底贯彻 `1 Feature : 1 Goal` 与不引入第二控制面的前提下，统一 Feature、Goal、Requirement、Story、AC、Todo、PR、Evidence 的对象定义、权威边界、并发隔离、追溯关系与生命周期，支持一个 Feature 由多个 PR 完成交付，并完全复用 LoopX 原生 Goal / Todo / Acceptance / Lease / PR Program 能力。
 
@@ -42,18 +42,18 @@ Workflow 只负责跨来源绑定、校验和投影，不得创建第二套权�
 
 ### 1.1 Story 与 Todo 已被耦合为固定生成关系（且已落地实现）
 
-[ADR-0016](0016-todo-sync-and-write-scope-boundary.md) 已于 PR `#164` / `#166` 落地至 `main`：`04-contract.md` 通过四列 Story Execution Table 描述执行任务，`bin/loopx-flow#cmd_todo_sync` 与 `lib/todo-sync.js` 将每个 Story 按 `operation_id = wf-sync:<feature>:<sha12>:<story>` 一一注入为 LoopX Todo，`cmd_check` 也通过 `todo_check_scope_guard` 读取该表计算 Feature 写范围并集。
+[ADR-0016](./archive/0016-todo-sync-and-write-scope-boundary.md) 已于 PR `#164` / `#166` 落地至 `main`：`04-contract.md` 通过四列 Story Execution Table 描述执行任务，`bin/loopx-flow#cmd_todo_sync` 与 `lib/todo-sync.js` 将每个 Story 按 `operation_id = wf-sync:<feature>:<sha12>:<story>` 一一注入为 LoopX Todo，`cmd_check` 也通过 `todo_check_scope_guard` 读取该表计算 Feature 写范围并集。
 
 这把需求建模单元（Story）变成了执行任务模板（Todo）。但 LoopX 的原生执行模型是：
 
 - Goal 是执行控制边界；
 - Todo 是 Goal 内可被 Agent 规划、拆分、认领、执行、交接或替代的工作单元；
 - LoopX 原生 `todo plan` 是**只读规划检查点**，返回当前 frontier、typed result schema 与 execution handoff，由 Agent 消费后通过原生 Todo CLI 完成实际任务写入；
-- `cmd_check` 的双层写范围守卫（[ADR-0016](0016-todo-sync-and-write-scope-boundary.md) 决策 6）需要从「Story 执行表并集」重锚到 Feature 契约自身的边界声明，避免退役 Story 表后写范围守卫出现真空。
+- `cmd_check` 的双层写范围守卫（[ADR-0016](./archive/0016-todo-sync-and-write-scope-boundary.md) 决策 6）需要从「Story 执行表并集」重锚到 Feature 契约自身的边界声明，避免退役 Story 表后写范围守卫出现真空。
 
 ### 1.2 一个 Feature 的代码交付被强制绑定为单个 PR
 
-[ADR-0012](0012-delivery-authorization-and-recovery.md) 与 `bin/loopx-flow#cmd_merge` 当前默认：
+[ADR-0012](./archive/0012-delivery-authorization-and-recovery.md) 与 `bin/loopx-flow#cmd_merge` 当前默认：
 
 `pr create --draft → Gate1 → 同一 PR 内实现与验证 → pr ready → Gate2 → merge → goal-lifecycle stop → retire → sync-global → archive`
 
@@ -62,7 +62,7 @@ Workflow 只负责跨来源绑定、校验和投影，不得创建第二套权�
 - 单个复杂 Feature 常包含多个独立可审查的交付切片（顺序、堆叠或并行），强制塞进单 PR 会放大审查风险、阻塞并行开发；
 - 硬编码 `^feature/(.+)` 分支推导 `goal_id="${feature}-goal"`、单 PR 承载 Gate1 评论、所有 PR 共享同一份 `05-evidence.md` 等现码假设，在多 PR 与多 linked worktree 并行场景下会直接产生写冲突与身份解析失败；
 - LoopX 已提供 `loopx-pr-program` Skill（含 `loopx_pr_program_snapshot_v0`、需求覆盖追踪、依赖排序、grouped `continuous_monitor` 与 `integration-branch` 组合能力），但编排层尚未在 `1 Feature : 1 Goal` 下将其与单 PR `merge`、Feature 最终关闭拆开；
-- 当前 `main` 已落地可选 `goal-acceptance verify --execute`（PR `#130` / [ADR-0015](0015-todo-managed-execution-and-capability-probe.md) r1），但挂在单 PR `merge` 阶段难以适用于「局部切片合入、整 Feature 终验」的多 PR 交付模型。
+- 当前 `main` 已落地可选 `goal-acceptance verify --execute`（PR `#130` / [ADR-0015](./archive/0015-todo-managed-execution-and-capability-probe.md) r1），但挂在单 PR `merge` 阶段难以适用于「局部切片合入、整 Feature 终验」的多 PR 交付模型。
 
 ### 1.3 对象关系、并发边界与终验生命周期缺少统一定义
 
@@ -70,7 +70,7 @@ Workflow 只负责跨来源绑定、校验和投影，不得创建第二套权�
 
 1. 多 PR / 多 worktree 模式下，如何严格贯彻 `1 Feature : 1 Goal` 而不引发 registry 分裂或 `01~05` 文件抢写？
 2. Story 是否必须存在？0 Story 时如何保证结构化需求与 AC 门禁不降级？
-3. 退役 `todo sync` 机械注入后，如何守住 [ADR-0016](0016-todo-sync-and-write-scope-boundary.md) 的双层写范围防越界与隔离三元组？
+3. 退役 `todo sync` 机械注入后，如何守住 [ADR-0016](./archive/0016-todo-sync-and-write-scope-boundary.md) 的双层写范围防越界与隔离三元组？
 4. 多 PR 模式下 Gate1 评论挂在何处？Stacked / Parallel PR 的 `change-quality` 收据如何锚定？
 5. 单 PR `merge` 与 Feature 最终关闭如何通过明确 L0 命令边界解耦，并防止改名绕过 `Delivery Slice` 冲突检查？
 
@@ -123,7 +123,7 @@ Feature 是 Workflow 的研发交付对象，Goal 是其在 LoopX 中的唯一�
    - ② PR body 中的机器标记 `<!-- loopx-meta: {...} -->`；
    - ③ 当前分支名匹配 `feature/<feature>` 或 `feature/<feature>/<slice>`（多 PR 切片分支）；
    - ④ 无法唯一解析或互相冲突时立即 **Fail-Closed 非 0**，禁止回退猜测。
-7. **多 Worktree 并发共享单一 Goal（对齐 [ADR-0027](0027-canonical-project-registry-for-linked-worktrees.md)）**：同一 Feature 的多个并行 Slice PR 可在不同 linked worktree（如 `feature/<f>/slice-a`、`feature/<f>/slice-b`）同时开发，但必须共享主 checkout canonical registry（`<main>/.loopx/registry.json`）中的**同一个 `goal_id`**；并发隔离通过 LoopX 为不同 Agent 注册独立 `agent_id` 与原生 `write_workspace` / `required_write_scopes` 实现，严禁在 worktree 本地建影子 registry。
+7. **多 Worktree 并发共享单一 Goal（对齐 [ADR-0027](./archive/0027-canonical-project-registry-for-linked-worktrees.md)）**：同一 Feature 的多个并行 Slice PR 可在不同 linked worktree（如 `feature/<f>/slice-a`、`feature/<f>/slice-b`）同时开发，但必须共享主 checkout canonical registry（`<main>/.loopx/registry.json`）中的**同一个 `goal_id`**；并发隔离通过 LoopX 为不同 Agent 注册独立 `agent_id` 与原生 `write_workspace` / `required_write_scopes` 实现，严禁在 worktree 本地建影子 registry。
 
 ### 决策 3：Feature 是完整交付边界，Story 是可选的需求建模单元
 
@@ -150,8 +150,8 @@ Story 定义为：Feature 内部的需求建模单元，用于表达一个具有
 
 Todo 是 LoopX Goal 内具有稳定身份、依赖关系、执行权限和生命周期的结构化工作单元，必须由 Agent 根据 Goal Objective、Goal Acceptance、冻结 Contract、当前 Goal frontier、已有 Todo/Evidence 与阻塞约束在 Goal 上下文中动态规划产生。
 
-- **明确裁决（`delete-first`，取代 [ADR-0016](0016-todo-sync-and-write-scope-boundary.md) 的 Story 机械注入）**：
-  - 正式 `Superseded` [ADR-0016](0016-todo-sync-and-write-scope-boundary.md) 决策 1、2、3、5、7、8 中「把 `04-contract.md` 四列 Story 执行表按 `wf-sync:<feature>:<sha12>:<story>` 机械注入为 1:1 Todo」的设计；
+- **明确裁决（`delete-first`，取代 [ADR-0016](./archive/0016-todo-sync-and-write-scope-boundary.md) 的 Story 机械注入）**：
+  - 正式 `Superseded` [ADR-0016](./archive/0016-todo-sync-and-write-scope-boundary.md) 决策 1、2、3、5、7、8 中「把 `04-contract.md` 四列 Story 执行表按 `wf-sync:<feature>:<sha12>:<story>` 机械注入为 1:1 Todo」的设计；
   - 在 M2 迁移中执行 `delete-first` **退役 `loopx-flow todo sync` 子命令与 `lib/todo-sync.js` 的 Story 执行表注入路径**，不保留半退化或模棱两可的兜底注入器；
   - 替换为只读规划检查点入口 **`loopx-flow todo plan <feature> [--goal-id <gid>] [--agent-id <aid>] [--text <input>]`**：内部校验 Gate1 契约未篡改后，调用：
     ```bash
@@ -161,7 +161,7 @@ Todo 是 LoopX Goal 内具有稳定身份、依赖关系、执行权限和生命
       --text '<task or follow-up input>'
     ```
     并将冻结 `04-contract.md` 的 Requirements / AC / Allowed Write Scope 摘要作为只读输入呈现给 Agent（**零 Todo 写入**）；Agent 消费规划结果后，按 LoopX 原生 `plan-before-todo-write` 行为使用 `loopx todo add` 写入实际 Todo 并读回 `todo_id`。
-- **完整继承保留的 [ADR-0015](0015-todo-managed-execution-and-capability-probe.md) / [ADR-0016](0016-todo-sync-and-write-scope-boundary.md) 原生资产**：
+- **完整继承保留的 [ADR-0015](./archive/0015-todo-managed-execution-and-capability-probe.md) / [ADR-0016](./archive/0016-todo-sync-and-write-scope-boundary.md) 原生资产**：
   - `todo claim` / `todo done` 继续委托受管事务（`manage_execution=True`、`claim_operation_id` 五元组缓存、Q1 双分流停机恢复、已注册 Agent 分页解析）；
   - Agent 写入代码类 Todo 时必须透传隔离三元组（`task_domain=code`、取自真实 remote 的 `task_repository`、非空 `--required-write-scope`）；
   - `operation_id` 幂等键与 `loopx todo supersede` 原生审计继续使用，Todo 身份、状态、依赖、claim、lease、successor、validation 与 Evidence 均以 LoopX 为唯一权威；
@@ -173,9 +173,9 @@ Todo 是 LoopX Goal 内具有稳定身份、依赖关系、执行权限和生命
    - 有 Story 时：`Requirement → Story → AC → Goal Acceptance → Todo → Test → Diff → Evidence → PR`
    - 无 Story 时：`Technical Requirement → AC → Goal Acceptance → Todo → Test → Diff → Evidence → PR`
    - 继续复用既有编号（`REQ-*` / `Story-*` / `AC-*` / Test / `todo_id` / Receipt / PR），**不新建独立 Trace Registry**。
-   - 允许 Todo 在实现过程中动态服务多个 Story 或补充技术债修复，但必须能追溯到当前 Goal 下的某个 Requirement、AC 或用户明确追加的工作指令；无明确追溯来源的 Todo 在 `check` 阶段按 [ADR-0011](0011-evidence-traceability-and-quality.md) 输出 WARN（不静默放行）。
+   - 允许 Todo 在实现过程中动态服务多个 Story 或补充技术债修复，但必须能追溯到当前 Goal 下的某个 Requirement、AC 或用户明确追加的工作指令；无明确追溯来源的 Todo 在 `check` 阶段按 [ADR-0011](./archive/0011-evidence-traceability-and-quality.md) 输出 WARN（不静默放行）。
 2. **双层写范围守卫重锚（填补退役 Story 执行表后的控制空缺）**：
-   保留 [ADR-0016](0016-todo-sync-and-write-scope-boundary.md) 决策 6「禁止单任务增量与全分支校验复用同一把尺子」的核心原则，将权威边界从 Story 执行表迁移至 Contract + Todo 原生字段：
+   保留 [ADR-0016](./archive/0016-todo-sync-and-write-scope-boundary.md) 决策 6「禁止单任务增量与全分支校验复用同一把尺子」的核心原则，将权威边界从 Story 执行表迁移至 Contract + Todo 原生字段：
 
    | 核验点 | diff 基准 | 允许范围（新权威来源） | 失败语义 |
    |---|---|---|---|
@@ -183,7 +183,7 @@ Todo 是 LoopX Goal 内具有稳定身份、依赖关系、执行权限和生命
    | `check`（单 PR） | `merge-base(base_ref, HEAD)` 到**已提交 HEAD**（干净工作区，`.loopx/` 除外） | `PR Declared Slice Scope`（且必须满足 `Slice Scope ⊆ Contract Allowed Write Scope`）∪ 合法胶囊/文档/Proof/ADR 白名单 | 越界 `FAILED`（非 0），不写收据 |
 
    - `04-contract.md` 冻结 **Feature 级 `Allowed Write Scope`**（glob 列表，空值在 Gate1 即 Fail-Closed），`approve contract` 同步核验/写入 LoopX `configure-goal --write-scope`；
-   - 文档/证据白名单延续 [ADR-0016](0016-todo-sync-and-write-scope-boundary.md) 边界：仅当本 PR 变更 `04-contract.md` 时放行 `docs/prd/loopx-workflow.md` 与 `docs/design/loopx-workflow-design.md`；并行 Slice PR 默认**禁止**修改 `01~04` 或共用同一个 `05-evidence.md`（见决策 7）。
+   - 文档/证据白名单延续 [ADR-0016](./archive/0016-todo-sync-and-write-scope-boundary.md) 边界：仅当本 PR 变更 `04-contract.md` 时放行 `docs/prd/loopx-workflow.md` 与 `docs/design/loopx-workflow-design.md`；并行 Slice PR 默认**禁止**修改 `01~04` 或共用同一个 `05-evidence.md`（见决策 7）。
 
 ### 决策 7：Feature 与 PR 采用 1:N 关系，并界定多 PR 并发载体边界
 
@@ -200,7 +200,7 @@ Todo 是 LoopX Goal 内具有稳定身份、依赖关系、执行权限和生命
 为解决 `1 Feature : N PR` 下的真实 Git / GitHub / LoopX 并发冲突，确立以下三条硬约束：
 
 1. **Gate1 载体：Spec Anchor PR（兼容单 PR）**：
-   - **单 PR 模式**：沿用 [ADR-0012](0012-delivery-authorization-and-recovery.md)，唯一 PR（`pr_role=full`）携带胶囊与实现并承接 `gate=1` 与 `gate=2`。
+   - **单 PR 模式**：沿用 [ADR-0012](./archive/0012-delivery-authorization-and-recovery.md)，唯一 PR（`pr_role=full`）携带胶囊与实现并承接 `gate=1` 与 `gate=2`。
    - **多 PR 模式**：必须先存在一个 **Spec Anchor PR**（`pr_role=spec_anchor`，可为纯规格 Docs-only PR 或「规格包 + 首个切片」PR），承载 `specs/features/<f>/00~04`、Gate1 `gate=1` 评论并与冻结版本一同合入 `main`。Spec Anchor PR 合入主干后，后续 Slice PR（`pr_role=slice`）均基于含已冻结契约的 `main`（或栈父 PR）切出，**不再修改 `01~04`**，从根源消除多 PR 抢改契约文件冲突。
 2. **`05-evidence.md` 防冲突落盘**：
    - 多 PR 并行开发期间，单 PR 证据以 **LoopX `change-quality` Receipt + GitHub PR Body / Review / CI** 为权威；若需在 Git 内落盘单 PR 切片证据，写入独立路径 `specs/features/<f>/evidence/pr-<n>.md`（或 `<slice_id>.md`），禁止多个并行 PR 争写同一份 `specs/features/<f>/05-evidence.md`；
@@ -215,7 +215,7 @@ Todo 是 LoopX Goal 内具有稳定身份、依赖关系、执行权限和生命
 彻底分离「**规格授权（Gate1）**」「**单 PR 发布授权（Gate2）**」与「**Feature 最终验收与关闭（Final Acceptance & Closeout）**」：
 
 1. **Gate1（Feature Contract Authorization）**：授权对象是整个 Feature Specification Package（Problem Statement / Requirements / Story / Feature & Story AC / Allowed Write Scope / Non-goals / Verification Plan / 冻结 Contract + `goal_id` 绑定）。沿用 `contract_revision`（observer pin）+ `user_gate` + 固定 evidence 串 + GitHub `gate=1` 评论（按 `authorization_mode`）。契约发生实质修订必须重跑 `approve contract`。
-2. **Gate2（PR Release Authorization）**：每个 PR 独立执行 Gate2，绑定精确 `pr_id`、`headRefOid`、`contract_sha`、Review（含 `docs-static` / `review` / `review-summary`）/ CI / LoopX readiness 证据；Mode A / Mode B 规则完全遵循 [ADR-0012](0012-delivery-authorization-and-recovery.md) 与 [ADR-0019](0019-gate-signature-via-github.md)，绝不跨 PR 或跨 HEAD 继承。
+2. **Gate2（PR Release Authorization）**：每个 PR 独立执行 Gate2，绑定精确 `pr_id`、`headRefOid`、`contract_sha`、Review（含 `docs-static` / `review` / `review-summary`）/ CI / LoopX readiness 证据；Mode A / Mode B 规则完全遵循 [ADR-0012](./archive/0012-delivery-authorization-and-recovery.md) 与 [ADR-0019](./archive/0019-gate-signature-via-github.md)，绝不跨 PR 或跨 HEAD 继承。
 3. **`merge` 减负与新增 L0 命令 `loopx-flow close <feature>`**：
    - **`loopx-flow merge <pr>`（单 PR 交付）**：完成 Gate2 校验 → LoopX readiness → 二次 HEAD 核对 → `gh pr merge --squash --delete-branch` → 更新本地 PR Program 状态投影与单 PR 证据索引；**默认不再自动执行 `goal-lifecycle stop`、`retire-global-goal`、`sync-global` 与 `specs/archive/` 迁移**（单 PR Feature 可显式传 `--close-feature` 或在 `pr_role=full` 且通过终验门禁时连带触发 `close`）。
    - **`loopx-flow close <feature> [--goal-id <gid>]`（新增 L0 终验收口命令）**：唯一负责 Feature Final Acceptance + Goal Closeout + Capsule Archive，必须同时核验以下 8 项全部成立（任一不满足即 Fail-Closed 非 0）：
@@ -223,11 +223,11 @@ Todo 是 LoopX Goal 内具有稳定身份、依赖关系、执行权限和生命
      2. Feature-level AC 全部满足；
      3. 每条 Requirement / Story 的必要 AC 均有绑定精确版本（合入 commit / 收据 / CI）的验证证据；
      4. LoopX `requirements[].coverage` 在 PR Program 中全部为 `complete`；
-     5. **`loopx goal-acceptance verify --goal-id <gid> --execute --format json` 通过**（将 [ADR-0015](0015-todo-managed-execution-and-capability-probe.md) r1 真实字段结构契约的主战场从单 PR `merge` 迁移至 `close`，校验 `executed === true && checks_passed === true && acceptance_ready === true`）；
+     5. **`loopx goal-acceptance verify --goal-id <gid> --execute --format json` 通过**（将 [ADR-0015](./archive/0015-todo-managed-execution-and-capability-probe.md) r1 真实字段结构契约的主战场从单 PR `merge` 迁移至 `close`，校验 `executed === true && checks_passed === true && acceptance_ready === true`）；
      6. Goal 下不存在未关闭/阻塞的必需工作项或未解决 Blocker；
      7. 汇总生成并核验完整的 `specs/features/<feature>/05-evidence.md`；
      8. 满足 LoopX 原生关闭条件。
-     终验通过后，`close` 按 [ADR-0002](0002-merge-compensation.md) 幂等前向补偿顺序执行：`goal-lifecycle stop` → `retire-global-goal` → `sync-global` → 归档迁移至 `specs/archive/<feature>/`（写入 `ACTIVE_STATE.snapshot.md` 标记 `historical_snapshot: true`）→ 提交推送归档 PR/分支；任一步失败非 0 并打印已完成/未完成步骤与可重跑命令。
+     终验通过后，`close` 按 [ADR-0002](./archive/0002-merge-compensation.md) 幂等前向补偿顺序执行：`goal-lifecycle stop` → `retire-global-goal` → `sync-global` → 归档迁移至 `specs/archive/<feature>/`（写入 `ACTIVE_STATE.snapshot.md` 标记 `historical_snapshot: true`）→ 提交推送归档 PR/分支；任一步失败非 0 并打印已完成/未完成步骤与可重跑命令。
 4. **对齐 LoopX 原生交付结算语义**：
    - Spec Anchor PR（纯规格入主干）合入 → `delivery_outcome = surface_only`；
    - 中间 Slice PR 合入 → `delivery_outcome = outcome_progress`；
@@ -240,7 +240,7 @@ Todo 是 LoopX Goal 内具有稳定身份、依赖关系、执行权限和生命
 
 1. **同一 Goal 复用原则**：Feature 的 PR Program 绑定该 Feature 唯一的 `goal_id`，不为每个 PR 新建 Goal。
 2. **集中式 Todo 约束**：整个 PR Program 在 Goal 内最多使用一个 advancement Todo 管理当前多 PR 对账；用户显式要求持续监控时，使用单个 `continuous_monitor` Todo（`task_class=continuous_monitor`、`action_kind=pr_program_reconcile`、`target_key=pr-program-<feature>`），**严禁为每条 PR 单独创建 Monitor Todo**。
-3. **快照契约与存储隔离（对齐 [ADR-0014](0014-temp-artifact-path-remediation-and-history-sanitization.md)）**：
+3. **快照契约与存储隔离（对齐 [ADR-0014](./archive/0014-temp-artifact-path-remediation-and-history-sanitization.md)）**：
    - 归一化快照严格遵循 `loopx_pr_program_snapshot_v0`；
    - 本地快照与 delta 工件必须落入已被单行 `.gitignore: .loopx/` 覆盖的 `$REPO_ROOT/.loopx/cache/pr-program/<feature>/`（禁止另建 `.local/` 目录污染仓库）；
    - **完整性硬门禁**：只有当 `result_completeness.complete === true` 且前后 `result_completeness.scope` 指纹一致时，才允许更新基线、推进监控 `result_hash` 或判定「无缺失/无 OPEN PR」；不完整快照禁止触发删除转移或用于 `close <feature>` 放行。
@@ -298,7 +298,7 @@ Todo 是 LoopX Goal 内具有稳定身份、依赖关系、执行权限和生命
    - 修订 `04-contract.md` 时必须显式标注本次变更**受影响的 `REQ / AC` 集合**：
      - 未受影响的 `REQ / AC`：其已合入 PR（绑定 `sha1` + `merge_commit` + 当时收据与 CI）继续视为有效历史证据（仅需在 `close` 终验中通过最新主干回归门禁确认未被后续改动破坏）；
      - 受影响的 `REQ / AC`：其在 PR Program 中的 `coverage` 自动降级为 `partial`（stale），必须由绑定 `sha2` 的新 PR 重新覆盖、执行 `check` / Gate2 合入并通过终验，才允许关闭 Feature。
-3. **与 Issue 管线（[ADR-0023](0023-issue-impact-levels-and-fix-delivery.md)）的边界**：
+3. **与 Issue 管线（[ADR-0023](./archive/0023-issue-impact-levels-and-fix-delivery.md)）的边界**：
    - 本 ADR 的 `1 Feature : N PR` 与 `loopx-pr-program` **仅适用于管线 A（Feature 交付）**；
    - 管线 B（Issue `R0 / R1 / R2`）保持单一修复分支与单一 PR 轻量闭环，不建 Feature 胶囊；若某 Issue 修复范围膨胀为需要规格包与多 PR 协同交付，必须显式转为创建 Feature 胶囊（按 Feature 管线走 Gate1），**严禁将每 Issue Goal 演变为长期 Program Goal**。
 
@@ -314,7 +314,7 @@ Proposed → Goal Bound → Specified → Gate1 Authorized → Executing → Par
 Planned → Draft → Ready for Review → Reviewed → Gate2 Authorized → Merged
 ```
 
-**跨来源只读推导谓词与 [ADR-0006](0006-document-code-change-governance.md) 五态映射（Workflow 严禁持久化自建状态机）**：
+**跨来源只读推导谓词与 [ADR-0006](./archive/0006-document-code-change-governance.md) 五态映射（Workflow 严禁持久化自建状态机）**：
 
 | Feature 投影阶段 | 跨来源只读判定条件（Git + LoopX + GitHub） | 对应 ADR-0006 五态 |
 |---|---|---|
@@ -371,7 +371,7 @@ Planned → Draft → Ready for Review → Reviewed → Gate2 Authorized → Mer
 | PR Program 快照与 delta | **Workflow 本地缓存** | 存于 `$REPO_ROOT/.loopx/cache/pr-program/<feature>/`（受 `.gitignore: .loopx/` 忽略，非权威状态） |
 | `loopx-meta`、`loopx_topic_v2`、`docs-static`、`review`、`review-summary`、`gate=1` / `gate=2` / `adr-accepted` | **GitHub 元数据与评论标记** | 存于 GitHub PR body / formal review / issue comment，绑定精确 `headRefOid` |
 
-### 4.3 三层能力探针增量（对齐 [ADR-0015](0015-todo-managed-execution-and-capability-probe.md)）
+### 4.3 三层能力探针增量（对齐 [ADR-0015](./archive/0015-todo-managed-execution-and-capability-probe.md)）
 
 | 能力标识 | 档位 | 探测入口（第 1 层 `--help` / 第 2 层 JSON 契约） | 影响命令与处置 |
 |---|---|---|---|
@@ -385,17 +385,17 @@ Planned → Draft → Ready for Review → Reviewed → Gate2 Authorized → Mer
 
 | 既有 ADR | 保留内容 | 修订 / 替代边界 |
 |---|---|---|
-| [ADR-0006](0006-document-code-change-governance.md) | 文档三层分级、五态模型、Docs-only 静态路径 | 补充 Spec Anchor PR 走 Docs-only 静态路径时的 Gate1 兼容性；将 9 态只读投影映射回五态模型 |
+| [ADR-0006](./archive/0006-document-code-change-governance.md) | 文档三层分级、五态模型、Docs-only 静态路径 | 补充 Spec Anchor PR 走 Docs-only 静态路径时的 Gate1 兼容性；将 9 态只读投影映射回五态模型 |
 | [ADR-0008](0008-application-orchestration-layer.md) | 应用编排层定位、三类权威边界、`1 Feature : 1 Goal`、禁建第二控制面 | 明确 `1 Feature : N PR`、Feature 投影只读推导、多 worktree 共享单一 Goal |
-| [ADR-0009](0009-specification-authorization.md) | Gate1 规格包审批、`contract_revision` observer pin、`user_gate` 审计记录 | 取消“每个 Story 必须在 AC 矩阵占一行”的强 Story 假设，改为「每个 Requirement / Story 须关联 AC」；Contract 必须含 `goal_id` 与 `Allowed Write Scope`；Gate1 不创建 Todo |
+| [ADR-0009](./archive/0009-specification-authorization.md) | Gate1 规格包审批、`contract_revision` observer pin、`user_gate` 审计记录 | 取消“每个 Story 必须在 AC 矩阵占一行”的强 Story 假设，改为「每个 Requirement / Story 须关联 AC」；Contract 必须含 `goal_id` 与 `Allowed Write Scope`；Gate1 不创建 Todo |
 | [ADR-0010](0010-command-contracts-and-execution-protocol.md) | L0/L1/L2 分层、7 步协议、六结果语义、受控降级披露 | L0 命令新增 `todo plan`（M2 取代 `todo sync`）与 `close <feature>`；升级 `merge` 为单 PR 语义 |
-| [ADR-0011](0011-evidence-traceability-and-quality.md) | 六状态证据、`ingest` 消费退出码、Freshness 指纹矩阵、不建 Trace Registry | 支持无 Story 时的 `Technical Requirement → AC` 追溯；多 PR 证据支持分切片/PR 索引并于 `close` 聚合 `05-evidence.md`；增加 `Contract v1 → v2` 按 AC 影响面保鲜规则 |
-| [ADR-0012](0012-delivery-authorization-and-recovery.md) | Mode A/B Gate2、精确 HEAD 绑定、前向幂等补偿、禁止假审批 | 拆分单 PR `merge` 与 Feature Closeout；新增 Spec Anchor PR + Slice PR 模式；`merge` 默认不停止 Goal/归档（保留 `--close-feature` 兼容单 PR） |
-| [ADR-0015](0015-todo-managed-execution-and-capability-probe.md) | 受管 `todo claim/complete`、五元组缓存、Q1 双分流、三层能力探针、Canary 边界 | 新增 `todo.plan` 探针、`pr-program` 快照契约校验；`goal-acceptance verify --execute` 主战场移至 `close <feature>` |
-| [ADR-0016](0016-todo-sync-and-write-scope-boundary.md) | 保留决策 4（隔离三元组）、决策 6（双层写范围原则）、决策 9（`todo done` 前置守卫）与 `operation_id`/`todo supersede` | **Superseded 决策 1/2/3/5/7/8**：M2 `delete-first` 退役 `todo sync` 与 Story 执行表 Todo 注入；`check` 写范围守卫重锚至 `Contract Allowed Write Scope` + `PR Declared Slice Scope` |
-| [ADR-0023](0023-issue-impact-levels-and-fix-delivery.md) | Issue `R0 / R1 / R2` 分级、每 Issue Goal、`adr-accepted` 授权规则 | 明确不将多 PR / PR Program 引入管线 B；Issue 膨胀须显式升级为 Feature 胶囊 |
+| [ADR-0011](./archive/0011-evidence-traceability-and-quality.md) | 六状态证据、`ingest` 消费退出码、Freshness 指纹矩阵、不建 Trace Registry | 支持无 Story 时的 `Technical Requirement → AC` 追溯；多 PR 证据支持分切片/PR 索引并于 `close` 聚合 `05-evidence.md`；增加 `Contract v1 → v2` 按 AC 影响面保鲜规则 |
+| [ADR-0012](./archive/0012-delivery-authorization-and-recovery.md) | Mode A/B Gate2、精确 HEAD 绑定、前向幂等补偿、禁止假审批 | 拆分单 PR `merge` 与 Feature Closeout；新增 Spec Anchor PR + Slice PR 模式；`merge` 默认不停止 Goal/归档（保留 `--close-feature` 兼容单 PR） |
+| [ADR-0015](./archive/0015-todo-managed-execution-and-capability-probe.md) | 受管 `todo claim/complete`、五元组缓存、Q1 双分流、三层能力探针、Canary 边界 | 新增 `todo.plan` 探针、`pr-program` 快照契约校验；`goal-acceptance verify --execute` 主战场移至 `close <feature>` |
+| [ADR-0016](./archive/0016-todo-sync-and-write-scope-boundary.md) | 保留决策 4（隔离三元组）、决策 6（双层写范围原则）、决策 9（`todo done` 前置守卫）与 `operation_id`/`todo supersede` | **Superseded 决策 1/2/3/5/7/8**：M2 `delete-first` 退役 `todo sync` 与 Story 执行表 Todo 注入；`check` 写范围守卫重锚至 `Contract Allowed Write Scope` + `PR Declared Slice Scope` |
+| [ADR-0023](./archive/0023-issue-impact-levels-and-fix-delivery.md) | Issue `R0 / R1 / R2` 分级、每 Issue Goal、`adr-accepted` 授权规则 | 明确不将多 PR / PR Program 引入管线 B；Issue 膨胀须显式升级为 Feature 胶囊 |
 | [ADR-0026](0026-review-governance.md) | 文档静态分流、carryover、3 轮上限、`--summary`、显式 `supersede` | 主题键由 `capsule:<f>` 升级为 `loopx_topic_v2`（`feature:<f>:slice:<slice_id>` + 契约独占锁 + AC/写范围防绕过冲突检查） |
-| [ADR-0027](0027-canonical-project-registry-for-linked-worktrees.md) | 主 checkout canonical project registry、linked worktree 禁止影子 registry | 明确同一 Feature 的多个并行 Slice worktree 共享主 checkout 同一 `goal_id` |
+| [ADR-0027](./archive/0027-canonical-project-registry-for-linked-worktrees.md) | 主 checkout canonical project registry、linked worktree 禁止影子 registry | 明确同一 Feature 的多个并行 Slice worktree 共享主 checkout 同一 `goal_id` |
 
 ---
 
@@ -462,7 +462,7 @@ Planned → Draft → Ready for Review → Reviewed → Gate2 Authorized → Mer
 
 ## 8. 实现验收门（`Implemented → Verified` 门槛，非 `Accepted` 门槛）
 
-以下 T01–T20 必须在对应实现波次（M1–M5）合入 `Verified` 前真实跑通；本地 `loopx` 主路径必须使用 **Real Isolated CLI Canary**（真实 `loopx` 二进制 + 临时 `--registry` 与 `--runtime-root`，主仓 `.loopx/registry.json` 与 `~/.loopx` 0 残留），外部 GitHub 交互与故障注入使用严格校验 `argv` / `stdin` 的 **Contract Fake CLI**（[ADR-0015](0015-todo-managed-execution-and-capability-probe.md) §5）：
+以下 T01–T20 必须在对应实现波次（M1–M5）合入 `Verified` 前真实跑通；本地 `loopx` 主路径必须使用 **Real Isolated CLI Canary**（真实 `loopx` 二进制 + 临时 `--registry` 与 `--runtime-root`，主仓 `.loopx/registry.json` 与 `~/.loopx` 0 残留），外部 GitHub 交互与故障注入使用严格校验 `argv` / `stdin` 的 **Contract Fake CLI**（[ADR-0015](./archive/0015-todo-managed-execution-and-capability-probe.md) §5）：
 
 | 编号 | 场景 | 验证类型 | 预期结果 |
 |---|---|---|---|
@@ -525,9 +525,9 @@ Planned → Draft → Ready for Review → Reviewed → Gate2 Authorized → Mer
 ### 核验时的源码基线说明（2026-12-04，基于 `main@ee8fea1`）
 
 1. **LoopX-workflow 现码与 ADR 基线**：
-   - [ADR-0008](0008-application-orchestration-layer.md)、[ADR-0009](0009-specification-authorization.md)、[ADR-0010](0010-command-contracts-and-execution-protocol.md)、[ADR-0011](0011-evidence-traceability-and-quality.md)、[ADR-0012](0012-delivery-authorization-and-recovery.md)、[ADR-0015](0015-todo-managed-execution-and-capability-probe.md)（含 r1）、[ADR-0016](0016-todo-sync-and-write-scope-boundary.md)、[ADR-0019](0019-gate-signature-via-github.md)、[ADR-0023](0023-issue-impact-levels-and-fix-delivery.md) 均为 `Accepted`；
-   - [ADR-0025](0025-gate1-decisions-checkpoint-not-a-precondition.md)、[ADR-0026](0026-review-governance.md)、[ADR-0027](0027-canonical-project-registry-for-linked-worktrees.md)（PR 已落地机制与单测，`Accepted` 待签批）及 [ADR-0028](0028-async-review-execution.md)（Stage 1 已合入，Stage 2 在 PR `#137`）；
-   - **`todo sync` 现状**：[bin/loopx-flow](../../bin/loopx-flow)（`cmd_todo_sync` / `todo_check_scope_guard`）与 [lib/todo-sync.js](../../lib/todo-sync.js) 已于 PR `#164` / `#166` 合入 `main`，因此本 ADR 的 M2 是对既成实现的正式退役演进；
+   - [ADR-0008](0008-application-orchestration-layer.md)、[ADR-0009](./archive/0009-specification-authorization.md)、[ADR-0010](0010-command-contracts-and-execution-protocol.md)、[ADR-0011](./archive/0011-evidence-traceability-and-quality.md)、[ADR-0012](./archive/0012-delivery-authorization-and-recovery.md)、[ADR-0015](./archive/0015-todo-managed-execution-and-capability-probe.md)（含 r1）、[ADR-0016](./archive/0016-todo-sync-and-write-scope-boundary.md)、[ADR-0019](./archive/0019-gate-signature-via-github.md)、[ADR-0023](./archive/0023-issue-impact-levels-and-fix-delivery.md) 均为 `Accepted`；
+   - [ADR-0025](./archive/0025-gate1-decisions-checkpoint-not-a-precondition.md)、[ADR-0026](0026-review-governance.md)、[ADR-0027](./archive/0027-canonical-project-registry-for-linked-worktrees.md)（PR 已落地机制与单测，`Accepted` 待签批）及 [ADR-0028](0028-async-review-execution.md)（Stage 1 已合入，Stage 2 在 PR `#137`）；
+   - **`todo sync` 现状**：[bin/loopx-flow](../../bin/loopx-flow)（`cmd_todo_sync` / `todo_check_scope_guard`）与 `lib/todo-sync.js`（M2 已按本 ADR 退役删除）已于 PR `#164` / `#166` 合入 `main`，因此本 ADR 的 M2 是对既成实现的正式退役演进；
    - **`goal-acceptance` 现状**：[bin/loopx-flow](../../bin/loopx-flow)（`merge_goal_acceptance_verify`）与 [lib/capability-probe.js](../../lib/capability-probe.js)（`PAYLOAD_CONTRACTS['goal-acceptance.verify']`）已于 PR `#130` 落地 `main`，采用无 `schema_version` 的真实字段结构契约，本 ADR 将其主战场迁移至 `close <feature>`；
    - **编号避让**：`docs/adr/0029-proof-field-list-additive.md` 已在远端 `origin/fix/issue-192`（PR `#150`）占用，故本 ADR 编号 `0030`。
 2. **LoopX 原生能力基线（本机 `loopx 2.3.0` / 安装技能实测）**：

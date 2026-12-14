@@ -2,7 +2,7 @@
 
 - **状态**：Accepted
 - **日期**：2026-12-12
-- **关联**：[ADR-0012](0012-delivery-authorization-and-recovery.md)（交付授权与 Gate2）、[ADR-0019](0019-gate-signature-via-github.md)（GitHub 评论签名）、[ADR-0020](0020-authorization-mode-switch.md)（授权模式切换与授权纪元）、[ADR-0022](0022-merge-verify-change-quality-receipt.md)（合入前收据门禁）、Issue [#126](https://github.com/JustinIanAI/loopx-workflow/issues/126) / [#81](https://github.com/JustinIanAI/loopx-workflow/issues/81)、旧 PR [#110](https://github.com/JustinIanAI/loopx-workflow/pull/110) / [#99](https://github.com/JustinIanAI/loopx-workflow/pull/99)（仅作需求参考，未 cherry-pick）
+- **关联**：[ADR-0012](./archive/0012-delivery-authorization-and-recovery.md)（交付授权与 Gate2）、[ADR-0019](./archive/0019-gate-signature-via-github.md)（GitHub 评论签名）、[ADR-0020](0020-authorization-mode-switch.md)（授权模式切换与授权纪元）、[ADR-0022](0022-merge-verify-change-quality-receipt.md)（合入前收据门禁）、Issue [#126](https://github.com/JustinIanAI/loopx-workflow/issues/126) / [#81](https://github.com/JustinIanAI/loopx-workflow/issues/81)、旧 PR [#110](https://github.com/JustinIanAI/loopx-workflow/pull/110) / [#99](https://github.com/JustinIanAI/loopx-workflow/pull/99)（仅作需求参考，未 cherry-pick）
 - **编号说明**：`0020`/`0021` 为 V1.1.0 Wave 2 保留编号；本 ADR 与 ADR-0020 同一波次落地。
 
 ## 背景

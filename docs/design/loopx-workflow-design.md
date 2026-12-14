@@ -2,7 +2,7 @@
 
 - **产品需求**：[docs/prd/loopx-workflow.md](../prd/loopx-workflow.md)
 - **增量决策**：[docs/adr/README.md](../adr/README.md)
-- **状态**：目标设计（ADR-0008~[ADR-0015](../adr/0015-todo-managed-execution-and-capability-probe.md) 已 Accepted；现有实现差异由 M0~M5 跟踪）
+- **状态**：目标设计（ADR-0008~[ADR-0015](../adr/archive/0015-todo-managed-execution-and-capability-probe.md) 已 Accepted；现有实现差异由 M0~M5 跟踪）
 
 本文是命令、阶段、资产和失败条件的唯一设计正文。`docs/guides/loopx-workflow-architecture.html` 是展示页，不参与需求或设计裁决。原 `docs/design/coding-workflow-tools-spec.md` 已删除，管线内容在这里。
 
@@ -43,7 +43,7 @@ flowchart LR
   loopx == route_lease_receipt_lock ==> flow
 ```
 
-编排器以 `bin/loopx-flow`（纯 `#!/usr/bin/env node` 薄入口，约 10 行）为入口，逻辑下沉至带类型的 `lib/{workflows,domain,adapters,infra}/*` 分层模块。`lib/workflows/pipeline.js` 用声明式 `COMMANDS` 表 + `node:util` `parseArgs` + `runL0Pipeline(argv, deps)` 统一执行顺序（全局 registry → help → 本地参数校验 → 能力门 → registry 门 → handler），旧 Shell 工作流目录与命令桥接层已 delete-first 退役，且由 arch-guard 禁止复生。零 I/O 纯领域层、单向依赖、workflow 禁止直接 spawn `gh`/`loopx`、禁止 `process.exit()` 以及 shell 目录复生均由 `scripts/arch-guard.js` 在 `npm run lint` 强制。GitHub 读取统一经 `lib/adapters/gh.js` 的 GraphQL Single-Flight（一次 `gh api graphql` 拉取 PR/评论/文件/评审，正向游标翻页，进程内缓存与写后失效，受限环境受控降级 REST）；LoopX 调用统一经 `lib/adapters/loopx.js`（含进程内 schema 校验）。原生技能拓扑遵循 [ADR-0032](../adr/0032-empirical-context-governance-and-skill-topology.md) 收敛为 7 个原生技能（`workflow-conductor`、`spec-capsule`、`tdd-anti-entropy`、`systematic-debugging`、`verification-harness`、`code-review`、`open-code-review`），由 `scripts/agent-context-audit.mjs --check` 强制零漂移。Conductor 只读回状态、计算下一步、路由领域 Skill、校验产物并在 Gate 停，不拥有权威状态。编排器解析项目 registry：linked worktree 通过 `git-common-dir` 绑定主 checkout 的 `<main>/.loopx/registry.json`（[ADR-0027](../adr/0027-canonical-project-registry-for-linked-worktrees.md)）；单独 checkout 存在本地 `.loopx/registry.json` 时直接使用；非 linked worktree 本地缺失时向 LoopX 探询其运行时 registry（`loopx --format json status` 的 `registry` 字段）再传 `--registry`，探询失败保持 fail-closed（[ADR-0024](../adr/0024-resolve-runtime-registry-from-loopx.md)）。Goal 创建绑定 canonical 项目根，worktree 不生成第二份 registry。事实来源分三类：Git（规格/决策）、LoopX（执行控制）、GitHub/CI（交付/审批）。`review` 与 PR 正文底层由 `lib/pr/body-generator.js` 与 `lib/workflows/authentic-review.js` 驱动，`respond` 与质量收据适配由 `lib/workflows/{respond,quality-ingest}.js` 驱动，技能目录仅保留轻量渐进式入口脚本。
+编排器以 `bin/loopx-flow`（纯 `#!/usr/bin/env node` 薄入口，约 10 行）为入口，逻辑下沉至带类型的 `lib/{workflows,domain,adapters,infra}/*` 分层模块。`lib/workflows/pipeline.js` 用声明式 `COMMANDS` 表 + `node:util` `parseArgs` + `runL0Pipeline(argv, deps)` 统一执行顺序（全局 registry → help → 本地参数校验 → 能力门 → registry 门 → handler），旧 Shell 工作流目录与命令桥接层已 delete-first 退役，且由 arch-guard 禁止复生。零 I/O 纯领域层、单向依赖、workflow 禁止直接 spawn `gh`/`loopx`、禁止 `process.exit()` 以及 shell 目录复生均由 `scripts/arch-guard.js` 在 `npm run lint` 强制。GitHub 读取统一经 `lib/adapters/gh.js` 的 GraphQL Single-Flight（一次 `gh api graphql` 拉取 PR/评论/文件/评审，正向游标翻页，进程内缓存与写后失效，受限环境受控降级 REST）；LoopX 调用统一经 `lib/adapters/loopx.js`（含进程内 schema 校验）。原生技能拓扑遵循 [ADR-0032](../adr/archive/0032-empirical-context-governance-and-skill-topology.md) 收敛为 7 个原生技能（`workflow-conductor`、`spec-capsule`、`tdd-anti-entropy`、`systematic-debugging`、`verification-harness`、`code-review`、`open-code-review`），由 `scripts/agent-context-audit.mjs --check` 强制零漂移。Conductor 只读回状态、计算下一步、路由领域 Skill、校验产物并在 Gate 停，不拥有权威状态。编排器解析项目 registry：linked worktree 通过 `git-common-dir` 绑定主 checkout 的 `<main>/.loopx/registry.json`（[ADR-0027](../adr/archive/0027-canonical-project-registry-for-linked-worktrees.md)）；单独 checkout 存在本地 `.loopx/registry.json` 时直接使用；非 linked worktree 本地缺失时向 LoopX 探询其运行时 registry（`loopx --format json status` 的 `registry` 字段）再传 `--registry`，探询失败保持 fail-closed（[ADR-0024](../adr/archive/0024-resolve-runtime-registry-from-loopx.md)）。Goal 创建绑定 canonical 项目根，worktree 不生成第二份 registry。事实来源分三类：Git（规格/决策）、LoopX（执行控制）、GitHub/CI（交付/审批）。`review` 与 PR 正文底层由 `lib/pr/body-generator.js` 与 `lib/workflows/authentic-review.js` 驱动，`respond` 与质量收据适配由 `lib/workflows/{respond,quality-ingest}.js` 驱动，技能目录仅保留轻量渐进式入口脚本。
 
 ## 3. 命令与需求
 
@@ -74,7 +74,7 @@ flowchart LR
 | `archive <feature>` | `cmd_archive` | 手动归档 | 有目录则移动；合入由 `merge` 移动；重复移动前判重 |
 ### 3.1 L0 命令契约与能力矩阵
 
-L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](../adr/0010-command-contracts-and-execution-protocol.md) `REQ-CMD-CONTRACT-1` 与 [ADR-0015](../adr/0015-todo-managed-execution-and-capability-probe.md)）。下表完整覆盖全部 L0 命令的 5 项必填契约维度（**原生能力映射 / Workflow 增强约束 / 前置与后置条件 / 失败与恢复策略 / 证据契约**，正式关闭 ADR-0010 项 1）：
+L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](../adr/0010-command-contracts-and-execution-protocol.md) `REQ-CMD-CONTRACT-1` 与 [ADR-0015](../adr/archive/0015-todo-managed-execution-and-capability-probe.md)）。下表完整覆盖全部 L0 命令的 5 项必填契约维度（**原生能力映射 / Workflow 增强约束 / 前置与后置条件 / 失败与恢复策略 / 证据契约**，正式关闭 ADR-0010 项 1）：
 
 | 命令 | 原生能力映射（LoopX/GitHub） | Workflow 增强约束 | 前置与后置条件 | 失败与恢复策略 | 证据契约 |
 |---|---|---|---|---|---|
@@ -96,7 +96,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 | `archive` | 本地 `git mv` + Git commit / push | 将已完成特性胶囊从 `specs/features/<feature>/` 移至 `specs/archive/<feature>/`；归档快照仅允许独立命名 `ACTIVE_STATE.snapshot.md`（`historical_snapshot: true`），其 `generated_at` 取胶囊来源提交时间（稳定值）而非运行时钟，重复归档不产生新 diff；`goal_status` 优先读 `activation.state` 停机态 | **前置**：目标特性目录存在（或已归档用于幂等判重）；`<feature>` 是单一安全路径段；工作区可安全提交推送。<br>**后置**：胶囊位于 `specs/archive/<feature>/` 且已提交推送至远端 | 移动前判重（源不存在且归档已存在 → 幂等 exit 0；源与归档同时存在 → Fail-Closed 非 0，拒绝嵌套覆盖；两侧皆不存在 → Fail-Closed 非 0，不得假成功）；`<feature>` 含 `../`、`/`、`\`、`.`、`..` → 退出码 2；commit 或 push 失败返回 `PARTIAL`/`FAILED`（非 0） | Git 归档提交与 `specs/archive/<feature>/` 不可变目录快照 |
 | `release-approve` | `gh api user` + `gh api` 发布结构化 PR 评论（stdin 传输） | Mode B（`single_owner`）专用 Gate2 人工发布授权；默认校验 `accepted_by` 的 GitHub `gate=2` 评论（`--prepare` 打印模板，`--interactive` 走 TTY 并写评论）；拒绝 `--yes`；不宣称 `separation_of_duties` | **前置**：`gh` 可用；配置 `authorization_mode == single_owner` 且风险接受有效；存在 `accepted_by` 的合法 `gate=2` 评论（或 `--interactive` TTY 确认通过）；当前 PR 非 Draft 且存在合法 `headRefOid` 与 `contract_sha`。<br>**后置**：PR 上存在绑定当前 `head` 与 `contract_sha` 的结构化 `gate=2` 评论（评论路径复用不重复写；`--interactive` 写入） | 无 `accepted_by` 合法评论且未加 `--interactive`、传入 `--yes`、配置模式非 `single_owner`（或 `--interactive` 下 `principal != accepted_by`）均返回 `BLOCKED`/`NEEDS_HUMAN`（非 0），不写授权评论 | GitHub PR 结构化评论（标记 `<!-- loopx-flow:release-authorization:<pr>@<head> -->` 与固定键值串 `gate=2;mode=single_owner;head=...;contract_sha=...;principal=...;risk_acceptance=...（`approved_at` 为 `--interactive` 写入的可选字段，评论路径不要求）`） |
 
-**上游契约锚点与三层能力探针矩阵（`REQ-CAPABILITY-1` / [ADR-0015](../adr/0015-todo-managed-execution-and-capability-probe.md)）**：
+**上游契约锚点与三层能力探针矩阵（`REQ-CAPABILITY-1` / [ADR-0015](../adr/archive/0015-todo-managed-execution-and-capability-probe.md)）**：
 
 - **上游锚点**：主锚点 `loopx-project/loopx@v2.4.2`（本机实测 `loopx 2.4.2`，过渡期兼容已验证集合仅 `2.3.0` / `2.4.2`；`2.4.0` / `2.4.1` 未实测，按未验证版本走第 3 层软提示）。不 Pin 单一版本号，通过集中式 `probe_loopx_capabilities` 执行三层校验：
   1. **第 1 层（`--help` 子命令与必填 Flag 签名探针 · Fail-Closed）**：按子命令实际帮助入口探测，不依赖顶层 `--help` 粗匹配；
@@ -154,7 +154,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 | 步骤 | 职责与边界 | 失败时的处置要求 |
 |---|---|---|
 | **1. Resolve Context** | 通过 `lib/paths.sh` / `lib/paths.js` 锚定 `REPO_ROOT`、`GOAL_PROJECT_ROOT` 与 `WORKFLOW_ROOT`；解析 `--registry` / `LOOPX_REGISTRY`（linked worktree 使用主 checkout 项目 registry，缺失时 Fail-Closed；独立 clone 保持 ADR-0024 回落）；加载 `loopx-workflow.config.json` 与目标 `feature` / `goal_id` / `pr` / `headRefOid` | 上下文不可解析或配置 JSON 非法 → `BLOCKED` / `FAILED`（非 0），不触发任何写入 |
-| **2. Validate Preconditions** | 执行集中式三层能力与 `schema_version` 探针（[ADR-0015](../adr/0015-todo-managed-execution-and-capability-probe.md)）；校验分支/工作区、契约双重锁定、审批主体、Goal 资格、已注册 Agent 身份或租约状态 | 任一前置不满足 → `BLOCKED` / `NEEDS_HUMAN` / `NOT_VERIFIED`（非 0），零业务副作用 |
+| **2. Validate Preconditions** | 执行集中式三层能力与 `schema_version` 探针（[ADR-0015](../adr/archive/0015-todo-managed-execution-and-capability-probe.md)）；校验分支/工作区、契约双重锁定、审批主体、Goal 资格、已注册 Agent 身份或租约状态 | 任一前置不满足 → `BLOCKED` / `NEEDS_HUMAN` / `NOT_VERIFIED`（非 0），零业务副作用 |
 | **3. Execute** | 委托 LoopX 原生高层事务入口（如 `todo claim/complete`、`change-quality`、`pr-review`、`goal-lifecycle`）或 Git / `gh` 命令；严禁自造第二控制面或改写 LoopX 结论 | 执行失败且未产生不可逆远端副作用 → `FAILED`；若跨系统副作用已部分发生 → 进入 `PARTIAL` 诊断路径 |
 | **4. Validate Postconditions** | 校验 LoopX JSON 载荷的 `schema_version` 白名单与权威结论（如收据 `ok=true`、`check-result` 通过、`merge` 二次读取 `headRefOid` 一致） | 后置不成立或上游载荷不可解析 → `NOT_VERIFIED` / `FAILED`（非 0），不得宣称成功 |
 | **5. Persist Evidence** | 写入或刷新该命令对应的证据工件（`05-evidence.md`、评审缓存 `loopx_flow_review_cache_v1`、PR 评论/结构化授权记录、或 `$LOOPX_TMP_DIR/claims/<gid>--<tid>.json` 凭证缓存） | 证据持久化失败 → 阻断完成上报（`FAILED` / `PARTIAL`，非 0） |
@@ -181,7 +181,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
   - `feature`：重入先检查 Goal 与胶囊是否已存在，避免重复注册；
   - `archive`：移动前判重，已归档则不嵌套；
   - `approve contract`：重跑以新 SHA 与新 `user_gate` 记录取代旧授权；
-  - `todo done`：按 [ADR-0015](../adr/0015-todo-managed-execution-and-capability-probe.md) Q1 双分流契约处理（有效同 Owner 补领 receipt；过期/释放/转让/`deferred` 一律 Fail-Closed 停机并原样透出 `recovery`）。
+  - `todo done`：按 [ADR-0015](../adr/archive/0015-todo-managed-execution-and-capability-probe.md) Q1 双分流契约处理（有效同 Owner 补领 receipt；过期/释放/转让/`deferred` 一律 Fail-Closed 停机并原样透出 `recovery`）。
 
 ### 3.3 环境治理与 API 预算前置检查 (ADR-0007)
 
@@ -477,7 +477,7 @@ Goal 标识：`cmd_feature` 使用 `<feature>-goal`。契约核验同时接受 `
 
 ## 10. 失败矩阵
 
-> 下表按 §3.2 六结果语义（`SUCCESS / FAILED / BLOCKED / PARTIAL / NEEDS_HUMAN / NOT_VERIFIED`）标注每项条件的语义归类与退出处置；除 `SUCCESS` 返回退出码 `0` 外，其余 5 种语义一律返回非 `0`（详见 [ADR-0010](../adr/0010-command-contracts-and-execution-protocol.md) 与 [ADR-0015](../adr/0015-todo-managed-execution-and-capability-probe.md)）。
+> 下表按 §3.2 六结果语义（`SUCCESS / FAILED / BLOCKED / PARTIAL / NEEDS_HUMAN / NOT_VERIFIED`）标注每项条件的语义归类与退出处置；除 `SUCCESS` 返回退出码 `0` 外，其余 5 种语义一律返回非 `0`（详见 [ADR-0010](../adr/0010-command-contracts-and-execution-protocol.md) 与 [ADR-0015](../adr/archive/0015-todo-managed-execution-and-capability-probe.md)）。
 
 | 条件 | 命令 | 结果语义 | 结果与处置 |
 |---|---|---|---|
@@ -567,7 +567,7 @@ Goal 标识：`cmd_feature` 使用 `<feature>-goal`。契约核验同时接受 `
 | `REQ-QUALITY-1` | `change-quality-failclosed` | `ingest-to-loopx-quality.js`、`change-quality verify` |
 | `REQ-REVIEW-1` `REQ-REVIEW-2` `REQ-PR-BODY-1` `REQ-RESPOND-1` | `authentic-review-pipeline`、`loopx-ecosystem-alignment` | `authentic-review.js`、`respond-report.js`、`cmd_pr`、`cmd_respond` |
 | `REQ-NATIVE-1` | `native-dispatch-deep-integration` | `cmd_todo`、`cmd_issue`、`cmd_integrate` |
-| `REQ-LEASE-1` | 历史修复 GitHub #12（手工 `task-lease` 已由 [ADR-0015](../adr/0015-todo-managed-execution-and-capability-probe.md) 取代，待 W3 `#41` 实施受管委托） | `resolve_claim_owner`、`cmd_todo`（受管 `todo claim/complete` 与五元组缓存迁移目标见 ADR-0015） |
+| `REQ-LEASE-1` | 历史修复 GitHub #12（手工 `task-lease` 已由 [ADR-0015](../adr/archive/0015-todo-managed-execution-and-capability-probe.md) 取代，待 W3 `#41` 实施受管委托） | `resolve_claim_owner`、`cmd_todo`（受管 `todo claim/complete` 与五元组缓存迁移目标见 ADR-0015） |
 | `REQ-SKILL-READY-1` | 本次修复 GitHub #11，无新胶囊 | `scripts/preflight-check.sh`、`scripts/loopx-skill-readiness.js`、`scripts/workflow-init.sh` |
 | `REQ-GOAL-1` | `loopx-ecosystem-alignment`、`fail-closed-hardening` | `cmd_merge` 的 goal stop/retire/sync/archive 补偿 |
 | `REQ-CHECK-IDENTITY-1` | `fail-closed-hardening` | `cmd_check`、`ingest-to-loopx-quality.js` |

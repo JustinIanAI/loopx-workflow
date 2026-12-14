@@ -1,11 +1,11 @@
 # ADR-0015：受管 Todo 执行委托与三层能力探针
 
-- **状态**：Accepted
+- **状态**：Absorbed by ADR-0030
 - **日期**：2026-11-23
-- **审批**：已于 2026-11-23 经人类 Maintainer（JustinIan）在 Multica TRE-88（评论 `01a206ee-882e-71e4-a936-91e0836b31a0`）签批由 `Proposed` 置为 `Accepted`（依据 [ADR-0006](0006-document-code-change-governance.md) 与 [ADR-0008](0008-application-orchestration-layer.md) 决策 6），正式解冻下游 `W3`（`#41`）与 `W4`（`#42`）契约
-- **关联**：[ADR-0006](0006-document-code-change-governance.md)、[ADR-0008](0008-application-orchestration-layer.md)、[ADR-0010](0010-command-contracts-and-execution-protocol.md)、[ADR-0014](0014-temp-artifact-path-remediation-and-history-sanitization.md)、[2026-11-19 Pstack / Magpie / LoopX 整合调研报告](../research/2026-11-19-pstack-magpie-loopx-integration-validation.md)、[ADR 收口实施计划](../plans/2026-11-20-pstack-loopx-adr-closure-implementation-plan.md)
+- **审批**：已于 2026-11-23 经人类 Maintainer（JustinIan）在 Multica TRE-88（评论 `01a206ee-882e-71e4-a936-91e0836b31a0`）签批由 `Proposed` 置为 `Accepted`（依据 [ADR-0006](0006-document-code-change-governance.md) 与 [ADR-0008](../0008-application-orchestration-layer.md) 决策 6），正式解冻下游 `W3`（`#41`）与 `W4`（`#42`）契约
+- **关联**：[ADR-0006](0006-document-code-change-governance.md)、[ADR-0008](../0008-application-orchestration-layer.md)、[ADR-0010](../0010-command-contracts-and-execution-protocol.md)、[ADR-0014](0014-temp-artifact-path-remediation-and-history-sanitization.md)、[2026-11-19 Pstack / Magpie / LoopX 整合调研报告](../../research/2026-11-19-pstack-magpie-loopx-integration-validation.md)、[ADR 收口实施计划](../../plans/2026-11-20-pstack-loopx-adr-closure-implementation-plan.md)
 - **上游锚点**：`loopx-project/loopx@f4c5d6d7`（完整 SHA `f4c5d6d70c4c88ee4dae705c0ea7b5a8ea87e5ff`，与本机实测 `loopx 2.3.0` 全部 1,824 个源文件字节一致）
-- **取代**：[ADR-0010](0010-command-contracts-and-execution-protocol.md) 末尾增补节中的旧 `REQ-LEASE-1`（手工 `task-lease inspect/acquire/release` 与 SHA-256 幂等键拼接方案）
+- **取代**：[ADR-0010](../0010-command-contracts-and-execution-protocol.md) 末尾增补节中的旧 `REQ-LEASE-1`（手工 `task-lease inspect/acquire/release` 与 SHA-256 幂等键拼接方案）
 
 ## 背景
 
@@ -17,9 +17,9 @@
    - **未感知 `handoff_mode`**：当 Goal 配置为 `soft_claim` 时，直接调用 `loopx task-lease acquire` 会被 LoopX 拒绝并返回 `handoff_mode_forbids_lease`。
    - **根因**：`loopx commands` 明确将 `task-lease` 定位为宿主/适配器底层原语，要求普通任务流转走高层受管事务入口 `loopx todo claim` / `loopx todo complete`（`manage_execution=True`）。在编排层手搓底层原语不仅破坏原子性，而且每次 LoopX 升级内部租约模型都会击穿 `loopx-workflow`。
 2. **`REQ-CAPABILITY-1` 缺少可执行的三层探针与 `schema_version` Fail-Closed 契约**：
-   - [ADR-0010](0010-command-contracts-and-execution-protocol.md) 确立了 Required Capability Set（BLOCK / WARN 两档）与“不 Pin 版本”原则，但现码仍停留在零散的顶层 `--help | grep`，未按 LoopX 真实子命令帮助结构（`action_help` / 共享 `todo_parser` / 二级子命令树）校验必填参数签名，也未对 LoopX JSON 输出执行 `schema_version` 白名单 Fail-Closed 校验，面对上游破坏性变更存在 fail-open 静默误判风险。
+   - [ADR-0010](../0010-command-contracts-and-execution-protocol.md) 确立了 Required Capability Set（BLOCK / WARN 两档）与“不 Pin 版本”原则，但现码仍停留在零散的顶层 `--help | grep`，未按 LoopX 真实子命令帮助结构（`action_help` / 共享 `todo_parser` / 二级子命令树）校验必填参数签名，也未对 LoopX JSON 输出执行 `schema_version` 白名单 Fail-Closed 校验，面对上游破坏性变更存在 fail-open 静默误判风险。
 3. **详细设计 §3.1 / §3.2 存在 ADR-0010 历史挂账**：
-   - [docs/design/loopx-workflow-design.md](../design/loopx-workflow-design.md) §3.1 L0 命令契约表长期缺失「前置与后置条件」「证据契约」2 列，且缺少 ADR-0010 要求的 §3.2「L0 7 步执行协议及六结果语义」正文。
+   - [docs/design/loopx-workflow-design.md](../../design/loopx-workflow-design.md) §3.1 L0 命令契约表长期缺失「前置与后置条件」「证据契约」2 列，且缺少 ADR-0010 要求的 §3.2「L0 7 步执行协议及六结果语义」正文。
 
 本 ADR 确立受管 Todo 执行委托、跨进程凭证缓存与 Q1 双分流停机恢复、上游锚点与三层能力/`schema_version` Fail-Closed 探针，以及隔离 Registry Real-CLI Canary 验证边界，并同步关闭上述设计文档挂账。
 
@@ -79,7 +79,7 @@
 
 1. **上游锚点与非 Pin 原则**：
    - 契约基线锚定 **`loopx-project/loopx@f4c5d6d7`**（本机实测 `loopx 2.3.0`）。
-   - 继续坚持 [ADR-0010](0010-command-contracts-and-execution-protocol.md)“不 Pin 精确版本号”原则，避免日常 `pip install --upgrade loopx` 小版本升级被无故阻断；以集中式能力探针（`probe_loopx_capabilities`）承接全部能力与契约兼容性核验。
+   - 继续坚持 [ADR-0010](../0010-command-contracts-and-execution-protocol.md)“不 Pin 精确版本号”原则，避免日常 `pip install --upgrade loopx` 小版本升级被无故阻断；以集中式能力探针（`probe_loopx_capabilities`）承接全部能力与契约兼容性核验。
 2. **三层探针契约**：
    - **第 1 层：`--help` 子命令与必填 Flag 签名探针（Fail-Closed）**
      - 按 LoopX 真实子命令帮助入口探测（不得依赖顶层 `--help` 推断）：
@@ -91,7 +91,7 @@
        - `loopx integration-branch --help`：探测 `configure` / `status` / `sync`（仅对 `integrate` 为 BLOCK，`doctor` 查其他命令仅 WARN）；
        - `loopx issue-fix --help`：探测 `feasibility`（仅对 `issue` 为 BLOCK，`doctor` 查其他命令仅 WARN）；
        - `loopx goal-acceptance --help`（默认 WARN 档；仅当显式启用可选 `goal-acceptance` 校验时按契约核验）。
-     - 保留 [ADR-0010](0010-command-contracts-and-execution-protocol.md) 的 BLOCK / WARN 两档 Required Capability Set 成员划分，并将 `todo.lease` 的底层探测口径升级为受管 Todo 执行签名（`todo claim` / `todo complete` 必填 Flag，不再探测 `task-lease acquire/release`）。任一 BLOCK 能力缺失或探测为 `UNKNOWN` → 相关 L0 命令立即非 0 阻断；WARN 能力缺失或 `UNKNOWN` → 输出 WARN 并披露降级。
+     - 保留 [ADR-0010](../0010-command-contracts-and-execution-protocol.md) 的 BLOCK / WARN 两档 Required Capability Set 成员划分，并将 `todo.lease` 的底层探测口径升级为受管 Todo 执行签名（`todo claim` / `todo complete` 必填 Flag，不再探测 `task-lease acquire/release`）。任一 BLOCK 能力缺失或探测为 `UNKNOWN` → 相关 L0 命令立即非 0 阻断；WARN 能力缺失或 `UNKNOWN` → 输出 WARN 并披露降级。
    - **第 2 层：JSON 载荷 `schema_version` 白名单探针（Fail-Closed）**
      - 编排层消费任何 LoopX `--format json` 载荷前，必须校验其 `schema_version` 位于受支持白名单内：
        - **Todo 事务**：`loopx_coordination_todo_claim_result_v0`、`loopx_coordination_todo_update_result_v0`、`loopx_coordination_todo_terminal_lifecycle_result_v0`；
@@ -134,15 +134,15 @@
 
 ## 修订
 
-- **PRD（[docs/prd/loopx-workflow.md](../prd/loopx-workflow.md)）**：
+- **PRD（[docs/prd/loopx-workflow.md](../../prd/loopx-workflow.md)）**：
   - 修订 `REQ-LEASE-1`：删除旧手工 `task-lease inspect/acquire/release` 与代际 SHA-256 幂等键描述，替换为受管 `loopx todo claim/complete` 委托、`$LOOPX_TMP_DIR/claims/<gid>--<tid>.json` 五元组凭证缓存及 Q1 双分流停机恢复契约，并引用 `ADR-0015`。
   - 修订 `REQ-CAPABILITY-1`：补充上游锚点 `loopx-project/loopx@f4c5d6d7`、三层能力探针（`--help` 子命令签名 + `schema_version` 白名单 Fail-Closed + 版本号软提示 + 《LoopX 升级契约差异诊断卡》）、受管 Todo 能力口径对齐与隔离 Registry Real-CLI Canary 边界，并引用 `ADR-0015`。
-- **设计（[docs/design/loopx-workflow-design.md](../design/loopx-workflow-design.md)）**：
+- **设计（[docs/design/loopx-workflow-design.md](../../design/loopx-workflow-design.md)）**：
   - 修订 §3 命令总表：`doctor` 与 `todo list|claim|done` 行同步 ADR-0015 口径；
   - 修订 §3.1「L0 命令契约与能力矩阵」：补齐缺失的「前置与后置条件」「证据契约」2 列（覆盖全部 13 条 L0 命令，正式关闭 ADR-0010 项 1），更新 `todo` 契约与三层探针/`schema_version` 白名单能力矩阵；
   - 新增 §3.2「L0 7 步执行协议及六结果语义」（补齐 ADR-0010 `REQ-L0-PROTOCOL-1` 正文，原 §3.2 环境治理节顺延为 §3.3）；
   - 修订 §10「失败矩阵」：按六结果语义补充结果列，退役旧手工 `task-lease` 条目，新增受管 Todo 五元组缓存、Q1 双分流停机恢复与三层能力/`schema_version` Fail-Closed 条目。
-- **既有 ADR（[docs/adr/0010-command-contracts-and-execution-protocol.md](0010-command-contracts-and-execution-protocol.md)）**：
+- **既有 ADR（[docs/adr/0010-command-contracts-and-execution-protocol.md](../0010-command-contracts-and-execution-protocol.md)）**：
   - 在末尾「增补决策：`REQ-LEASE-1`」节显式标注 `Superseded by ADR-0015` 并附交叉引用链接（保留历史决策上下文不删）。
 - **退役**：
   - 退役 `bin/loopx-flow` 手工 `task-lease inspect/acquire/release`、SHA-256 幂等键派生及无子命令 `loopx todo --status done` 的旧设计口径（对应代码删除在下游 `W3` `#41` 执行）。

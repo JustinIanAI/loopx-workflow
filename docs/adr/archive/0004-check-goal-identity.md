@@ -1,6 +1,6 @@
 # ADR-0004：check 的 Goal 身份与契约门禁
 
-- **状态**：Accepted
+- **状态**：Absorbed by ADR-0022
 - **日期**：2026-11-04
 
 ## 背景

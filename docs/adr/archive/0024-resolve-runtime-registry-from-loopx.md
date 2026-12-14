@@ -1,6 +1,6 @@
 # ADR-0024：本地 registry 缺失时向 LoopX 解析运行时 registry
 
-- **状态**：Accepted
+- **状态**：Absorbed by ADR-0010
 - **治理注记**：已于 v1.0.0 实现并验证，随 V1.1.0 Owner 统一签批转正（2026-12-12）。
 - **日期**：2026-11-28
 - **关联**：[ADR-0007](0007-environment-governance.md)（双根唯一真相模块、D1 worktree fail-closed、「不做第二套 registry 兜底」）、[ADR-0012](0012-delivery-authorization-and-recovery.md)（Gate2 交付授权）、`REQ-FAILCLOSED-1`

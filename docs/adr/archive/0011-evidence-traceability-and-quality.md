@@ -1,9 +1,9 @@
 # ADR-0011：证据契约、追溯与质量裁决
 
-- **状态**：Accepted
+- **状态**：Absorbed by ADR-0034
 - **日期**：2026-11-12
 - **批准**：严君 · 2026-11-12（实现验收 T1–T6 在 Verified 前跑）
-- **关联**：[ADR-0005](0005-quality-scan-pr-body.md)、[ADR-0007](0007-environment-governance.md)、[ADR-0009](0009-specification-authorization.md)、[state-evidence-boundary.md](../research/state-evidence-boundary.md) §9、讨论纪要 A4/A5/B3
+- **关联**：[ADR-0005](0005-quality-scan-pr-body.md)、[ADR-0007](0007-environment-governance.md)、[ADR-0009](0009-specification-authorization.md)、[state-evidence-boundary.md](../../research/state-evidence-boundary.md) §9、讨论纪要 A4/A5/B3
 - **依赖**：ADR-0009（Gate1 规格完整性）；ADR-0010（命令/协议）。本 ADR 的完整追溯在 Gate1 子集之后落地。
 
 ## 背景
