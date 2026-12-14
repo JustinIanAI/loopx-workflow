@@ -1,6 +1,9 @@
 {
   "schema_version": 1,
-  "baseline_commit": "2211723",
+  "reference_baseline_commit": "2211723",
+  "reference_baseline_total_lines": 32457,
+  "ratchet_initialized_wave": "wave-0",
+  "baseline_note": "modules 为 Wave 0 棘轮初始化时的生产面快照（含 Wave 0 新增 scripts/l0-ratchet.js），非提交 2211723 的逐模块测量；2211723 仅作为 AC-1 历史基线锚点（32,457 原始行）。",
   "current_wave": 0,
   "scope": [
     "lib/**",

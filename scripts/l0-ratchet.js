@@ -201,7 +201,7 @@ function runRatchet(root = ROOT, opts = {}) {
   if (opts.update && !violations.length && !skipped) {
     fs.writeFileSync(path.join(root, BASELINE), `${JSON.stringify({
       schema_version: 1,
-      baseline_commit: (baseline && baseline.baseline_commit) || gitOut(root, ['rev-parse', '--short', 'HEAD']) || 'unknown',
+      reference_baseline_commit: (baseline && baseline.reference_baseline_commit) || '2211723', reference_baseline_total_lines: (baseline && baseline.reference_baseline_total_lines) || 32457, ratchet_initialized_wave: baseline ? baseline.ratchet_initialized_wave || `wave-${baseline.current_wave || 0}` : 'wave-0', baseline_note: (baseline && baseline.baseline_note) || 'modules 为 Wave 0 棘轮初始化时的生产面快照（含 Wave 0 新增 scripts/l0-ratchet.js），非提交 2211723 的逐模块测量；2211723 仅作为 AC-1 历史基线锚点（32,457 原始行）。',
       current_wave: baseline ? baseline.current_wave : 0,
       scope: ['lib/**', 'bin/loopx-flow', 'scripts/**'],
       modules: current,

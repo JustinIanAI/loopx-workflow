@@ -7,7 +7,7 @@
 ## 1. 交付面
 
 - 新增 L0 棘轮 `scripts/l0-ratchet.js`，接入 `scripts/lint-runner.js` 第 13 步与 VerifyTree L0 `slimming-ratchet` 节点。
-- 新增 `slimming-baseline.json`：85 个生产模块、26,950 代码行，`baseline_commit=2211723`、`current_wave=0`。
+- 新增 `slimming-baseline.json`：85 个生产模块、26,950 代码行，为 Wave 0 棘轮初始化快照（`ratchet_initialized_wave=wave-0`、`current_wave=0`）；`reference_baseline_commit=2211723` 仅作 AC-1 历史基线锚点（`reference_baseline_total_lines=32457`），逐模块值并非取自 `2211723`。
 - 22 份 ADR `git mv` 至 `docs/adr/archive/`（20 份 `Absorbed` + `0016`/`0018` `Superseded`）；Active 12 份，`0028` 保持 `Accepted`，`0033` 仍为空号。
 - `docs/adr/README.md` 拆为 Active（12）与 Archive（22）两张表；`docs-static-check.js`、`acceptance-rules.js`、`doctor.js` 同步收敛生命周期判定。
 - `README.md` 仅第 23 行去掉 ADR-0006 链接（Owner 规范：使用手册不链接架构决策）。
