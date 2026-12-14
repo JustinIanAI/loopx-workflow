@@ -1,6 +1,6 @@
 ---
 name: verification-harness
-description: "VerifyTree L1 CLI harness & Proof freshness guard."
+description: "VerifyTree CLI harness & live Proof freshness guard."
 ---
 
 # verification-harness

@@ -103,7 +103,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
   2. **第 2 层（JSON `schema_version` 白名单探针 · Fail-Closed）**：所有经 `read_loopx_json` 统一入口消费的载荷都按其登记路径校验，当前 9 个 `schema_version` 白名单消费方（锚点 `loopx 2.3.0` 实测）：`status` / `todo.list` 读 `projection_envelope.schema_version=loopx_projection_envelope_v0`；`agent-directory=peer_agent_directory_v0`、`task-lease.inspect=task_lease_v0`、`todo.add=loopx_coordination_todo_create_result_v0`、`todo.claim=loopx_coordination_todo_claim_result_v0`、`todo.complete=loopx_coordination_todo_terminal_lifecycle_result_v0`、`change-quality.prepare=change_quality_prepare_packet_v2`、`change-quality.verify=change_quality_receipt_verification_v2` 读顶层 `schema_version`。另有 1 个无 `schema_version` 的结构契约消费方：`goal-acceptance.verify`（启用可选验收时）按 `ok` / `status` / `executed` / `checks_passed` / `acceptance_ready` 真实字段校验，契约失配同样 Fail-Closed。L0 命令消费路径遇到白名单外或缺失 `schema_version` 立即 Fail-Closed 非 0 并输出《LoopX 升级契约差异诊断卡》（`doctor` 的 `status` 视图按 ADR 降级为 WARN）；**覆盖边界**：`pr-review --check-merge-readiness` 与 `issue-fix feasibility` 因成功包/错误包 schema 不同，仍由调用点判定 `ok` 与业务字段，不经过本 wrapper，也不登记在白名单内；
   3. **第 3 层（版本号软提示 · 非阻断）**：`loopx --version` 偏离已验证兼容锚点集合（`2.3.0` / `2.4.2`）但第 1、2 层全通过时，仅输出 `WARN` 软提示而不阻断。
 - **PR 审查声明行契约（LoopX 2.3/2.4 双向兼容）**：`authentic-review.js` 产出的 `Reviewer:` 行严格限定在 `model`、`provider`、`source`（`self_reported` / `runtime_reported`）与可选 `reasoning_effort` 四个键内（满足 LoopX `2.4.0+` `parse_model_reviewer_line` 校验，且不破坏 `2.3.0`），精确 `head` OID 独立发布于正文 `Reviewed head:` 行，禁止拼接未知键。
-- **Proof Freshness 只读投影核验边界（ADR-0034 D2）**：机器生成的 `cli-surface-proof.{json,md}` 已退役、不再入库；CI `Proof Freshness` Job 在 `$RUNNER_TEMP` 通过 `node scripts/prove-freshness.js --verify-live --output-dir "$RUNNER_TEMP/cli-surface-proof"` 实时生成，并在校验同 `HEAD` `scope_fingerprint` 与 `contract_revision` 的同时只读核验叶节点裁决（`overall_status === 'passed'`，显式区分 `failed`、`unavailable` 与带条件 `not_applicable`，任一失败或不可用均 Fail-Closed exit 2）；本地回执只写 `.loopx/state/acceptable-tree/`，零状态写入、不建平行账本，LoopX 始终是唯一状态控制面。
+- **Proof Freshness 只读投影核验边界（ADR-0034 D2）**：机器生成的 `cli-surface-proof.{json,md}` 已退役、不再入库；CI `Proof Freshness` Job 在 `$RUNNER_TEMP` 通过 `node scripts/prove-freshness.js --verify-live --output-dir "$RUNNER_TEMP/cli-surface-proof"` 实时生成，并在校验同 `HEAD` `scope_fingerprint` 与 `contract_revision` 的同时只读核验叶节点裁决（`overall_status === 'passed'`，显式区分 `failed`、`unavailable` 与带条件 `not_applicable`，任一失败或不可用均 Fail-Closed exit 2）；本地回执只写 `.loopx/state/verify-tree/`，零状态写入、不建平行账本，LoopX 始终是唯一状态控制面。
 - **隔离 Registry Real-CLI Canary 边界**：本地 `loopx` 主路径与边界验证须在 `$LOOPX_TMP_DIR` / 测试临时目录创建的独立 `--registry` 与 `--runtime-root` 中运行真实 `loopx` 二进制并在结束时清理，主仓 `.loopx/registry.json` 与宿主机 `~/.loopx` 保持 **0 残留**；Contract Fake CLI 仅用于隔离 `gh` 外部网络与负向能力/Schema 故障注入（ADR-0010 T2/T3）。
 
 `doctor` 输出「能力 → 探测信号 → PASS / WARN / BLOCK」矩阵：
@@ -287,7 +287,7 @@ AGENTS 管线 B 的规程必须在 `REQ-ISSUE-PIPELINE-1` 内执行，不能把 
 
 ## 8. 审查
 
-**薄宿主协议（ADR-0034 D3 / REQ-REVIEW-6，Wave 1B）**：`loopx-flow review <pr> --prepare` 完成确定性预审、原生 packet 获取与只读工作包物化（`.loopx/tmp/review-pr<pr>-<head10>/`，`review_action_kind === null` 时零模型秒退）；当前宿主会话据此直接撰写 `draft-result.json`；`review <pr> --submit <draft.json>` 完成无损归一化（`lib/review/result-normalizer.js`）、本地预检、原生 `check-result`、HEAD 零漂移、按 `<!-- loopx-flow:review:<pr>@<head> -->` 幂等 Upsert 发布、Readback 二次校验并写 `.loopx/cache/reviews/<pr>@<head>.json`。两者均零 LLM 子进程；本地确定性装配目标 `<2s`，但端到端包含 GitHub/LoopX packet 拉取与发布，实测通常 5–30s（不承诺端到端 `<2s`）。失败保留工作包并返回精确 key；`--dry-run` 只校验不发布；`--prepare`/`--submit` 与 `--async`/`--status`/`--resume`/`--summary` 互斥，且均不启动模型。大 diff 由 `lib/review/bundled-runner.js` 按 AcceptableTree 表面拆 2–4 包并发，`REVIEW_IDLE_TIMEOUT_MS`（默认 180000ms）空闲看门狗兜底，`CHECK_RESULT_REJECTED` 允许最多 1 轮 `low` effort 微修。`authentic-review.js` 仍保留为同步/异步兜底执行器。
+**薄宿主协议（ADR-0034 D3 / REQ-REVIEW-6，Wave 1B）**：`loopx-flow review <pr> --prepare` 完成确定性预审、原生 packet 获取与只读工作包物化（`.loopx/tmp/review-pr<pr>-<head10>/`，`review_action_kind === null` 时零模型秒退）；当前宿主会话据此直接撰写 `draft-result.json`；`review <pr> --submit <draft.json>` 完成无损归一化（`lib/review/result-normalizer.js`）、本地预检、原生 `check-result`、HEAD 零漂移、按 `<!-- loopx-flow:review:<pr>@<head> -->` 幂等 Upsert 发布、Readback 二次校验并写 `.loopx/cache/reviews/<pr>@<head>.json`。两者均零 LLM 子进程；本地确定性装配目标 `<2s`，但端到端包含 GitHub/LoopX packet 拉取与发布，实测通常 5–30s（不承诺端到端 `<2s`）。失败保留工作包并返回精确 key；`--dry-run` 只校验不发布；`--prepare`/`--submit` 与 `--async`/`--status`/`--resume`/`--summary` 互斥，且均不启动模型。大 diff 由 `lib/review/bundled-runner.js` 按 VerifyTree 表面拆 2–4 包并发，`REVIEW_IDLE_TIMEOUT_MS`（默认 180000ms）空闲看门狗兜底，`CHECK_RESULT_REJECTED` 允许最多 1 轮 `low` effort 微修。`authentic-review.js` 仍保留为同步/异步兜底执行器。
 
 `skills/code-review/scripts/authentic-review.js` 的发布条件：
 
@@ -341,7 +341,7 @@ PR 正文的逐文件说明来自真实 diff hunk/符号或模型输出；无法
 
 `05-evidence.md` 由 `ingest` 生成：Evidence Ref 用既有 REQ/Story/AC/Test 拼接，不新开编号；六状态 `passed/failed/blocked/not_run/not_applicable/deferred`；四门禁不得标 `not_applicable`。`ingest` 只消费 `check` 的退出码，缺结果拒绝写 `passed`。
 
-LoopX `validation.status` 只映射 `passed/failed/skipped`：`not_run/blocked/deferred → skipped + required:true`（check 非 0）；`not_applicable` 只留 05-evidence。Freshness 对齐 `scope_fingerprint` / `headRefOid` / `contract_revision`。**ADR-0034 D2 之后**：机器生成的 `cli-surface-proof.{json,md}` 不再入库；本地回执只写 `.loopx/state/acceptable-tree/`，CI `Proof Freshness` Job 在 `$RUNNER_TEMP` 通过 `node scripts/prove-freshness.js --verify-live --output-dir "$RUNNER_TEMP/cli-surface-proof"` 实时生成并做只读叶节点裁决（`overall_status === 'passed'`、无 `failed`/`unavailable` 叶、`not_applicable` 必带理由，见 ADR-0011 决策 5 的 2026-12-08 增补）；纯 docs（全部在 `docs/**` 与非契约 `*.md`）不使代码证据失效；`package.json`/`package-lock.json` blob 变化使全部 Test 行失效。
+LoopX `validation.status` 只映射 `passed/failed/skipped`：`not_run/blocked/deferred → skipped + required:true`（check 非 0）；`not_applicable` 只留 05-evidence。Freshness 对齐 `scope_fingerprint` / `headRefOid` / `contract_revision`。**ADR-0034 D2 之后**：机器生成的 `cli-surface-proof.{json,md}` 不再入库；本地回执只写 `.loopx/state/verify-tree/`，CI `Proof Freshness` Job 在 `$RUNNER_TEMP` 通过 `node scripts/prove-freshness.js --verify-live --output-dir "$RUNNER_TEMP/cli-surface-proof"` 实时生成并做只读叶节点裁决（`overall_status === 'passed'`、无 `failed`/`unavailable` 叶、`not_applicable` 必带理由，见 ADR-0011 决策 5 的 2026-12-08 增补）；纯 docs（全部在 `docs/**` 与非契约 `*.md`）不使代码证据失效；`package.json`/`package-lock.json` blob 变化使全部 Test 行失效。
 
 #### 8.2.1 证据核验清单投影与 Stage 2 Fail-Closed（ADR-0013 2026-11-25 增补）
 
@@ -384,9 +384,9 @@ INV2/INV4/INV5 不变量分别挂靠 `REQ-RESPOND-1`/`REQ-EVIDENCE-1`/`REQ-REVIE
 
 > 关系说明：本节只约束可靠性语义（阶段状态、预算、salvage、并发与续跑），异步作业面（句柄、四态、`stalled`、完成判据、detach）由 [ADR-0028](../adr/0028-async-review-execution.md) 与其 §8.4 承接；两者互不覆盖。
 
-#### 8.2.3 AcceptableTree L0→L1 聚合快退（ADR-0034 D1）
+#### 8.2.3 VerifyTree L0→L1 聚合快退（ADR-0034 D1）
 
-`lib/domain/acceptable-tree.js` 是零外部写入的纯函数验收树，声明 `L0` / `L1-Quick` / `L1-Premerge` 节点。每个节点严格隔离三角色：`checker`（校验器与参数）、`input_refs`（受检源码/契约）、`output_refs`（运行时回执）；构造期硬校验三者**两两无路径交集**，交集即抛协议错误。`computeNodeInputDigest` 只覆盖 `checker + input_refs`，显式排除 `output_refs`，因此刷新回执、修改纯 `docs/**` 都不会使代码节点失效。`observeAcceptableTree` 返回六态只读投影：
+`lib/domain/verify-tree.js` 是零外部写入的纯函数验证树，声明 `L0` / `L1-Quick` / `L1-Premerge` 节点。每个节点严格隔离三角色：`checker`（校验器与参数）、`input_refs`（受检源码/契约）、`output_refs`（运行时回执）；构造期硬校验三者**两两无路径交集**，交集即抛协议错误。`computeNodeInputDigest` 只覆盖 `checker + input_refs`，显式排除 `output_refs`，因此刷新回执、修改纯 `docs/**` 都不会使代码节点失效。`observeVerifyTree` 返回六态只读投影：
 
 | 状态 | 条件 | 处置 |
 |---|---|---|
@@ -484,7 +484,7 @@ Goal 标识：`cmd_feature` 使用 `<feature>-goal`。契约核验同时接受 `
 | 注册表或锁定指纹缺失（含附属 worktree 缺 registry） | `gate verify contract` | `BLOCKED` | 非 0，Fail-Closed 停机 |
 | 任一 npm 门禁失败 | `check` | `FAILED` | 非 0，不进入后续门禁 |
 | `typecheck`/`lint`/`build` 任一并行门禁失败 | `check` | `FAILED` | 非 0，短路跳过 `test`，一次性输出错误 |
-| AcceptableTree 节点 `checker`/`input_refs`/`output_refs` 路径交集 | 构造/加载 | `FAILED` | 抛协议错误，拒绝构建验收树 |
+| VerifyTree 节点 `checker`/`input_refs`/`output_refs` 路径交集 | 构造/加载 | `FAILED` | 抛协议错误，拒绝构建验证树 |
 | 节点回执 digest 漂移 | `check` / `review --prepare` | `FAILED` / 重跑 | 仅对 `stale` 节点重跑最低必跑层 |
 | PR 结构化标记重复键/未闭合，或结构化文件表与 diff 不一致 | `pr create/update/ready` / `review` | `BLOCKED` | 非 0，一次聚合全部违规，不派发模型 |
 | 同 head 无本机收据且远端 CI 未全绿 | `review` | `BLOCKED` | `<2s` 非 0 快退；`--allow-unverified-gates` 仅供离线诊断 |

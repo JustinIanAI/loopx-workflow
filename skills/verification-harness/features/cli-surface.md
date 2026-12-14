@@ -15,7 +15,7 @@
 - Run `bin/loopx-flow --help` from the repository root or any tracked subdirectory inside a target Git worktree.
 - Run `bin/loopx-flow init`, `bin/loopx-flow feature <name>`, `bin/loopx-flow approve contract <name>`, and `bin/loopx-flow gate verify <decisions|contract> <name>` during Stages 0~4.
 - Run `bin/loopx-flow todo plan <feature>` for the read-only Stage 5 Goal planning checkpoint (zero writes), then author Todos via native `loopx todo add` and run `bin/loopx-flow todo claim <todo-id> --goal-id <goal-id>` and `bin/loopx-flow todo done <todo-id> --goal-id <goal-id>` during Stage 5 managed task execution.
-- Run `LC_ALL=en_US.UTF-8 node skills/verification-harness/scripts/prove-cli-surface.js --output-dir <proof-dir>` to execute the complete cold-start live Prove pass.
+- Run `LC_ALL=en_US.UTF-8 node skills/verification-harness/scripts/prove-cli-surface.js --output-dir .loopx/state/verify-tree/cli-surface` (or `--output-dir "$RUNNER_TEMP/cli-surface-proof"` in CI) to execute the complete cold-start live Prove pass.
 
 ## Driving it with prove-cli-surface
 
@@ -23,7 +23,7 @@ Preconditions:
 
 - **Surface & Run**: `bin/loopx-flow`, `lib/paths.sh`, and `lib/paths.js` exist. (`./scripts/preflight-check.sh` is a Stage 0 environment precondition run by CI / the operator; `prove-cli-surface` does not drive it.) The harness source worktree must be clean and committed — Prove fails closed on a dirty workspace and records a content-addressed `scope_fingerprint` plus `contract_revision` (stable across squash/merge, `ADR-0011` decision 5).
 - **Isolate**: `prove-cli-surface.js` allocates a disposable run directory via `lib/paths.js#createRunDir('prove-cli-surface')` under `LOOPX_TMP_DIR` and sets isolated `HOME`, `LOOPX_TMP_DIR`, and `LOOPX_REGISTRY` for every spawned `bin/loopx-flow` child process.
-- **Drive & Observe**: Output directory `--output-dir <proof-dir>` points outside the disposable sandbox so Proof JSON and Markdown survive teardown.
+- **Drive & Observe**: Output directory `--output-dir <proof-dir>` points outside the disposable sandbox (runtime `.loopx/state/verify-tree/` or CI `$RUNNER_TEMP`) so Proof JSON and Markdown survive teardown without ever being committed to Git (ADR-0034 D2).
 
 - **Check help surface (`cli-help-surface`).** Invoke `bin/loopx-flow --help` inside the isolated Git workspace. Exit code is `0`, and `stdout` contains `LoopX AI-Native Flow Orchestrator`, `approve contract`, `gate verify`, `todo plan`, `todo claim`, and `todo done`.
 - **Verify `init` non-TTY guard, `init` scaffolding, and subdirectory root anchoring (`cli-init-and-subdir-anchor`).** First run `bin/loopx-flow init` without `loopx-workflow.config.json` on non-TTY stdin and confirm it exits non-zero (`REQ-AUTH-MODE-1` refuses silent default). Next write `loopx-workflow.config.json` (`authorization_mode: "independent"`), run `bin/loopx-flow init` with Contract Fake `loopx`/`gh`, create `subdir/nested`, and run `bin/loopx-flow status --next demo-slice` from `subdir/nested`. `init` and `status --next` exit `0`, `.loopx/tmp` and `.git/hooks/pre-commit` exist at the repo root (never under `subdir/nested/.loopx`), and `stdout` reports `Feature: demo-slice` with `Read-only projection`.

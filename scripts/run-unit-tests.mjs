@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const hermetic = require('../tests/unit/helpers/hermetic-repo.js');
-const { testsForChangedFiles, globMatches, ACCEPTANCE_TREE_NODES } = require('../lib/domain/acceptance-tree.js');
+const { testsForChangedFiles, globMatches, VERIFY_TREE_NODES } = require('../lib/domain/verify-tree.js');
 const { isDocOnlyRef } = require('../lib/workflows/gate-cache.js');
 
 export const TIERS = Object.freeze(['quick', 'premerge', 'full']);
@@ -156,7 +156,7 @@ export function expandOptionalTestGlobs(surfaces, repoRoot) {
   const selected = new Set(surfaces || []);
   const out = [];
   const seen = new Set();
-  for (const node of ACCEPTANCE_TREE_NODES) {
+  for (const node of VERIFY_TREE_NODES) {
     if (!selected.has(node.id)) continue;
     for (const pattern of node.optional_unit_test_globs || []) {
       for (const name of names) {
@@ -181,7 +181,7 @@ export function expandOptionalTestGlobs(surfaces, repoRoot) {
  * @returns {{ files: string[], surfaces: string[] }}
  */
 export function selectTestsForChanges(changedFiles, repoRoot) {
-  const mapped = testsForChangedFiles(changedFiles, ACCEPTANCE_TREE_NODES);
+  const mapped = testsForChangedFiles(changedFiles, VERIFY_TREE_NODES);
   const files = mapped.tests
     .map((rel) => path.join(repoRoot, ...rel.split('/')))
     .filter((abs) => fs.existsSync(abs));
