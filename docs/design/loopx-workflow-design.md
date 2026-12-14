@@ -341,7 +341,7 @@ PR 正文的逐文件说明来自真实 diff hunk/符号或模型输出；无法
 
 `05-evidence.md` 由 `ingest` 生成：Evidence Ref 用既有 REQ/Story/AC/Test 拼接，不新开编号；六状态 `passed/failed/blocked/not_run/not_applicable/deferred`；四门禁不得标 `not_applicable`。`ingest` 只消费 `check` 的退出码，缺结果拒绝写 `passed`。
 
-LoopX `validation.status` 只映射 `passed/failed/skipped`：`not_run/blocked/deferred → skipped + required:true`（check 非 0）；`not_applicable` 只留 05-evidence。Freshness 对齐 `scope_fingerprint` / `headRefOid` / `contract_revision`。**ADR-0034 D2 之后**：机器生成的 `cli-surface-proof.{json,md}` 不再入库；本地回执只写 `.loopx/state/verify-tree/`，CI `Proof Freshness` Job 在 `$RUNNER_TEMP` 通过 `node scripts/prove-freshness.js --verify-live --output-dir "$RUNNER_TEMP/cli-surface-proof"` 实时生成并做只读叶节点裁决（`overall_status === 'passed'`、无 `failed`/`unavailable` 叶、`not_applicable` 必带理由，见 ADR-0011 决策 5 的 2026-12-08 增补）；纯 docs（全部在 `docs/**` 与非契约 `*.md`）不使代码证据失效；`package.json`/`package-lock.json` blob 变化使全部 Test 行失效。
+LoopX `validation.status` 只映射 `passed/failed/skipped`：`not_run/blocked/deferred → skipped + required:true`（check 非 0）；`not_applicable` 只留 05-evidence。Freshness 对齐 `scope_fingerprint` / `headRefOid` / `contract_revision`。**ADR-0034 D2 之后**：机器生成的 `cli-surface-proof.{json,md}` 不再入库；本地回执只写 `.loopx/state/verify-tree/`，CI `Proof Freshness` Job 在 `$RUNNER_TEMP` 通过 `node scripts/prove-freshness.js --verify-live --output-dir "$RUNNER_TEMP/cli-surface-proof"` 实时生成并做只读叶节点裁决（`overall_status === 'passed'`、无 `failed`/`unavailable` 叶、`not_applicable` 必带理由，见 ADR-0011 决策 5 的 2026-12-08 增补）；纯 docs（全部在 `docs/**` 与非契约 `*.md`）不使代码证据失效；`package.json`/`package-lock.json` blob 变化使全部 Test 行失效。**ADR-0035（Proposed，Wave 2）**：`prove:freshness` 只保留 `--verify-live`；legacy 读取入库 Proof 的入口 fail-closed 退出 2，`npm run prove:freshness` 等价于 `--verify-live`，未给 `--output-dir` 时落 `$LOOPX_TMP_DIR/cli-surface-proof`。
 
 #### 8.2.1 证据核验清单投影与 Stage 2 Fail-Closed（ADR-0013 2026-11-25 增补）
 
@@ -439,6 +439,8 @@ L1 准入采用**双源等价放行**：受影响 L1 节点由以下任一来源
 **完成判据**：`.loopx/cache/reviews/<pr>@<head>.json` 存在且 `cache.schema_version === "loopx_flow_review_cache_v1"`、`native_check.ok === true`、`result_payload.schema_version === "pull_request_review_result_v1"` 同时成立；`published` 只在持久化成功后写入。句柄 `artifact` 在 `published` 时指向该路径，未完成时为 `null`，但句柄状态不构成完成依据。
 
 **detach 边界**：基线为 POSIX 本机 `spawn(detached: true, stdio: ["ignore", logFd, logFd])` + `unref()`，全输出落 `log_file`，禁止 pipe。容器/沙箱/受管进程组可能回收 detached 子进程，这些环境应把审查当作 CI job；该边界必须在 `review --help` 披露。`--resume` 仅在 `resumable === true`、阶段 1 产物已落盘且远端 head 与句柄 `head_oid` 大小写不敏感相等时续跑，否则 fail-closed（含 `HEAD DRIFT`）。
+
+**退役计划（ADR-0035 Proposed，Wave 3）**：ADR-0034 D3 的宿主委派 `review --prepare`/`--submit` 与同步 `review` 已覆盖长/短审查；Wave 3 删除 `--async`/`--status`/`--resume`、`lib/workflows/review-job.js` 与 `lib/review/job-handle.js`，并把 ADR-0028 归档为 `Superseded by ADR-0035`。删除前后必须用原生 `loopx pr-review` 契约黄金测试与 Real-CLI Canary 证明 packet、`--check-result`、`pull_request_review_result_v1` 归一化、失败退出码与五段式发布零退化。删除后旧参数以退出码 2 引导到 `--prepare/--submit` 或同步 `review`。
 
 ## 9. 资产
 
@@ -578,3 +580,44 @@ Goal 标识：`cmd_feature` 使用 `<feature>-goal`。契约核验同时接受 `
 - 退役一条命令：从 `usage()`、本文第 3 节和 PRD `REQ-FACADE-1` 一起删。
 - 不要把产品需求写回某个 `02-prd.md` 来“补充正文”。那个文件只加编号。
 - 仍暴露的 LoopX 原生命令封装按 issue #6 的清单逐步收敛；每关闭一条，同步更新本节、PRD `REQ-FACADE-*` 与 usage。
+
+## 13. 精简与硬化护栏（ADR-0035，Proposed）
+
+本节描述 Gate 1 通过后的 Wave 0–3 目标态；当前分支只交付规格，未实现任何代码。
+
+### 13.1 生产面预算与单调棘轮（REQ-SLIMMING-1）
+
+- **统计口径**：与 `scripts/bench-baseline.mjs` 对齐，覆盖 `lib/**`、`bin/loopx-flow`、`scripts/**` 的代码文件；行数去掉纯空行与纯注释行，另以 AST 统计顶层/函数节点数。基线提交 `2211723` 为 32,457 行。
+- **基线文件**：`slimming-baseline.json` 记录逐模块行数与 AST 计数、基线提交、更新时间与到期波次。任一模块高于基线即 L0 失败；低于基线时在 PR 中写回新值。
+- **硬目标**：最终 ≤16,330 行（约 -50%）；Wave 0–3 结束 ≤23,000 行（约 -30%）为中期 Gate 复核点。中期 Gate 只在四门禁、Real-CLI Canary、墙钟基准与安全断言均零退化时放行。
+- **拆分规则**：行数只是预算，**严禁按行数硬切文件**；拆分必须按职责与调用边界，并用差分测试证明行为不变。
+
+### 13.2 `// shortcut:` 与 worktree/分支守卫（REQ-SHORTCUT-1）
+
+- **shortcut 格式**：`// shortcut: <reason>; target=ADR-NNNN; remove-by=Wave-N`。L0 要求 `target` 与 `remove-by` 同时存在；到期波次后仍存在即失败。禁止用无到期日的 TODO 保留新旧双轨。
+- **worktree/分支泄漏守卫**：L0 只用本地 Git 事实——已合入 base 的本地分支、指向已删除分支或未注册的 worktree、超过保留期的 `loopx-workbench/*`。命中在 `verify` 严格模式阻断；远端 squash-merged 判定由 `doctor` 做非阻断告警，避免把 GitHub API 引入 L0。
+- **回流阻断**：已退役脚本（如 `scripts/fast-fix-push.sh`）不得以同名或等价参数组装重新出现；由 shortcut/退役路径守卫覆盖。
+
+### 13.3 harness 并发抖动根治
+
+`tests/unit/helpers/verification-harness-helper.js` 的 `buildSourceTemplate()` 改为从 `git archive HEAD` 解包到独立临时目录，不再从活动工作树 `fastCopyDir` 后提交可变快照。shell 计时/门禁脚本统一 `set -euo pipefail`；Node 计时脚本显式传播子进程退出码，禁止管道吞错。
+
+### 13.4 ADR 生命周期与归档（REQ-ADR-LIFECYCLE-1）
+
+- **终态**：`Absorbed` 与 `Superseded` 并列。归档文件状态行写 `Absorbed by ADR-NNNN` 或 `Superseded by ADR-NNNN`。
+- **目录与索引**：归档固定 `docs/adr/archive/`；`docs/adr/README.md` 拆为 Active 热读索引（≤12）与 Archive 索引。
+- **检查器**：`scripts/docs-static-check.js` 接受 `Absorbed`，归档的 `Absorbed`/`Superseded` 不要求 `adr-accepted` 评论，`ADR-NNNN` 引用完整性同时扫描顶层与 archive；`lib/infra/acceptance-rules.js` 的双向索引覆盖 archive；`lib/workflows/doctor.js` 将 `Absorbed` 视为 settled。
+- **名单**：Active 11 份为 `0001`、`0008`、`0010`、`0013`、`0020`、`0021`、`0022`、`0026`、`0030`、`0034`、`0035`；最终归档 23 份（20 份 `Absorbed` + `0016`/`0018`/`0028` 三份 `Superseded`）。`0033` 为保留空号。
+- **波次**：Wave 0 归档 20 份 `Absorbed` + `0016`/`0018`，Active 为 12（含仍在现行的 `0028`，≤12）；Wave 3 退役 `--async` 后 `0028` 归档，Active 稳定为 11。
+
+### 13.5 三条退役边界
+
+| 对象 | 波次 | 删除内容 | 替代路径 | 退役后行为 |
+|---|---|---|---|---|
+| `scripts/prove-freshness.js` legacy 分支 | Wave 2 | 读取入库 Proof 的无 `--verify-live` 入口 | `--verify-live --output-dir <dir>` | 退出 2 并引导到 `--verify-live` |
+| `scripts/fast-fix-push.sh` | Wave 1 | 建分支 + `git add -A` + push + `gh pr create` | `loopx-flow issue <id> --execute` + `loopx-flow pr create --issue <id>` | 脚本不存在；同名回流由守卫阻断 |
+| `review --async/--status/--resume` | Wave 3 | 后台句柄、worker、`.loopx/jobs/` 轮询轨 | `review --prepare`/`--submit` 与同步 `review` | 旧参数退出 2 并引导到宿主委派 |
+
+### 13.6 切片与验收铁律
+
+Wave 3 的 C1/C2/C3 拆为 3 个独立 Slice PR，各自绑定同一 Feature/Goal/Contract 并独立 Gate 2。每个 Slice PR 必须同时满足：`deletions > insertions`、四门禁全绿、Real-CLI Canary、墙钟基准不退化、原生 `loopx pr-review` 契约黄金测试与差分测试通过、安全断言无删除。四门禁与 Real-CLI Canary 的命令面写入 `04-contract.md` 的 Verification Plan。
