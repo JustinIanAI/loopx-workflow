@@ -2,6 +2,32 @@
 
 本文件记录 LoopX 应用编排层的对外交付。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [1.2.1] - 2026-12-14
+
+### 本次发版的主要目的
+
+这是一次 `v1.2.*` 的精准修补版（**不是 `v1.3` 大版本，不引入新能力面**），只解决一类长期债务：**验证树的命名与边界已经说不清了**。
+
+- **三名混用造成语义倒挂**：仓库自己的三层静态/单测验证树曾先后被叫作 `AcceptableTree` 与 `AcceptanceTree`，而 LoopX 上游的 Goal 级动态验收树同样叫 `AcceptanceTree`。同一个词既指“我们仓库里的 L0/L1 验证树”，又指“上游的 Goal 验收能力”，读者与自动化都难以判断在说哪一层，甚至出现“仓库树反过来代表上游能力”的倒挂。
+- **退役入库 Proof 文案自相矛盾**：`specs/archive/verification-harness/proofs/cli-surface-proof.*` 早已按 ADR-0034 D2 退役（改为 CI/runtime `--verify-live` 只读裁决），但 Skills 与报错文案仍在要求“读取入库 Proof”，把已退役的路径当成权威来源。
+- **底座边界混淆**：仓库级 VerifyTree 与 LoopX base / Goal 级 AcceptanceTree 的状态长期混在同一段输出里，一方的状态可能掩盖另一方。
+
+本版因此在**零破坏兼容**前提下完成三件事：把仓库级验证树权威正名为 `VerifyTree` 并保留全部旧名过渡；把运行时回执平滑迁移到 `.loopx/state/verify-tree/` 且严防陈旧 legacy 回执伪命中；把 4 类确定性防漂移守卫沉入 L0 Lint、把 13 处此前无单测的核心模块补进 VerifyTree L1-Quick。目标是为未来对接 LoopX 上游双树底座清零术语债与覆盖债，而不是现在就造一套重型双树运行时引擎。
+
+### 基于上述目的，本版做了以下改动
+
+1. **目的：让“仓库验证树”只有一个权威名字，同时不破坏任何既有导入** — 新增零 I/O 纯领域模块 `lib/domain/verify-tree.js`（`VERIFY_TREE_NODES` / `buildVerifyTree` / `observeVerifyTree` / `VerifyTreeProtocolError` / `testsForChangedFiles`）作为唯一权威实现；`lib/domain/acceptance-tree.js` 与 `lib/domain/acceptable-tree.js` 降级为 `@deprecated` 薄重导出壳，保留 `ACCEPTANCE_TREE_NODES`、`ACCEPTABLE_TREE_NODES` 等全部历史别名且与权威导出指向同一对象；ADR-0034 追加 V1.2.1 修订正式废止 `AcceptableTree` 术语（仅归档、发布说明、CHANGELOG、历史 ADR 与兼容壳豁免），PRD / 设计文档 / Skills / 报错文案同步改为 `VerifyTree`。（PR #212）
+2. **目的：回执目录改名时既不丢历史回执，也不让陈旧 legacy 回执伪命中** — 新回执写入 `.loopx/state/verify-tree/<node>.json`（`schema_version: loopx_verify_tree_receipt_v1`）并携带 `verify_tree_source_digest`；读取端采用**目录级权威**（新目录一旦存在就只读新目录，节点缺失/失败/损坏绝不回退 legacy）与**字段级单向优先**（`verify_tree_source_digest` 键存在即唯一校验，只有键缺失的旧回执才回退 `acceptable_tree_source_digest`）；写入端镜像 legacy 字段一个版本周期。Round 1 对抗审查拦截了初版双读的陈旧 legacy 伪命中缺口，修复提交新增反事实回归用例逐条锁死该行为。（PR #212）
+3. **目的：让读者与自动化一眼分清“仓库级 VerifyTree”和“LoopX Goal 级 AcceptanceTree”** — `doctor` 新增「验证面分栏」，以两个独立标签分别披露仓库级 VerifyTree（声明的静态/单测验证树节点数）与 LoopX base 2.4.2 + Goal 级 AcceptanceTree（`loopx goal-acceptance` 探针），二者不再合并状态或互相代表；`capability-probe` 锚点同步为 2.4.2（兼容 2.3.0 / 2.4.2），`merge` / `pre-review` 的读取口径一并收敛到同一套命名。
+4. **目的：把“术语回流 / 读退役 Proof / ADR 引用悬空 / 模块无测试”变成机器可拦的确定性失败** — `lib/infra/acceptance-rules.js` 新增 4 类 L0 守卫（`AcceptableTree` 术语回流、读取已退役入库 Proof、`ADR-NNNN` 引用完整性、VerifyTree 反孤儿覆盖），由 `scripts/lint-runner.js --verify-tree-guards` 与 L0 节点 `verify-tree-drift-guards` 执行；VerifyTree 由 22 个节点扩为 26 个（L0 7 / L1-Quick 15 / L1-Premerge 4），新增 `workflow-aux`、`domain-aux`、`infra-and-adapters` 三个 L1-Quick 面，为 13 处此前零单测的核心模块补上覆盖映射与真实行为用例。
+
+### 兼容性与已知边界
+
+- **完全向后兼容**：既有 `require('lib/domain/acceptance-tree')` / `acceptable-tree` 导入、旧回执目录与旧摘要字段全部继续可用；升级到 `1.2.1` 无需迁移脚本，旧回执在新目录出现前仍按严格 digest 校验读取，陈旧 digest 只会投影 `stale`，不会伪命中。
+- **零依赖树变更**：本次发版 PR 严格 5 个文件（`package.json`、`package-lock.json`、`tests/unit/fail-closed-hardening.test.js`、`CHANGELOG.md`、`docs/releases/v1.2.1.md`），不含任何新 ADR 或运行时代码改动；`package-lock.json` 仅改 3 处版本字段，依赖解析不变。
+- **不造重型双树运行时引擎**：本版只做术语正名、边界披露、回执迁移与防漂移守卫；真正的仓库树 ↔ LoopX 上游双树协同仍等待上游演进，留待后续版本。
+- 详细技术事实、对抗审查过程与 6 项真实 E2E 实测数据见 `docs/releases/v1.2.1.md`。
+
 ## [1.2.0] - 2026-12-14
 
 ### 本次发版的主要目的
