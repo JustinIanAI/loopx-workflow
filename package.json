@@ -1,6 +1,6 @@
 {
   "name": "loopx-workflow",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "description": "LoopX AI-Native long-running task workflow for coding and automated delivery",
   "private": true,
   "engines": {
