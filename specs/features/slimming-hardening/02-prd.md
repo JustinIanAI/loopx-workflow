@@ -15,7 +15,7 @@
 
 ## 决策来源
 
-- [ADR-0035](../../../docs/adr/0035-slimming-guardrails-and-retirement.md)（Proposed）：护栏、ADR 生命周期、三条退役边界、Never Cut 与硬目标。
+- [ADR-0035](../../../docs/adr/0035-slimming-guardrails-and-retirement.md)（Accepted）：护栏、ADR 生命周期、三条退役边界、Never Cut 与硬目标。
 - [ADR-0030](../../../docs/adr/0030-feature-object-model-and-multi-pr-delivery.md)（Accepted）：单 Feature 多 PR 与 Spec Anchor/Slice 边界。
 
 ## 不覆盖

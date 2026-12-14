@@ -1,6 +1,6 @@
 # Feature Contract & Tasks: slimming-hardening
 
-- **Contract-Status**: DRAFT (Pending Gate 1)
+- **Contract-Status**: FROZEN & APPROVED
 - **Feature Branch**: `feature/slimming-hardening`
 - **LoopX Goal**: `slimming-hardening-goal`
 - **Primary ADR**: `ADR-0035`（Proposed）

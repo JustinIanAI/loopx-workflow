@@ -341,7 +341,7 @@ PR 正文的逐文件说明来自真实 diff hunk/符号或模型输出；无法
 
 `05-evidence.md` 由 `ingest` 生成：Evidence Ref 用既有 REQ/Story/AC/Test 拼接，不新开编号；六状态 `passed/failed/blocked/not_run/not_applicable/deferred`；四门禁不得标 `not_applicable`。`ingest` 只消费 `check` 的退出码，缺结果拒绝写 `passed`。
 
-LoopX `validation.status` 只映射 `passed/failed/skipped`：`not_run/blocked/deferred → skipped + required:true`（check 非 0）；`not_applicable` 只留 05-evidence。Freshness 对齐 `scope_fingerprint` / `headRefOid` / `contract_revision`。**ADR-0034 D2 之后**：机器生成的 `cli-surface-proof.{json,md}` 不再入库；本地回执只写 `.loopx/state/verify-tree/`，CI `Proof Freshness` Job 在 `$RUNNER_TEMP` 通过 `node scripts/prove-freshness.js --verify-live --output-dir "$RUNNER_TEMP/cli-surface-proof"` 实时生成并做只读叶节点裁决（`overall_status === 'passed'`、无 `failed`/`unavailable` 叶、`not_applicable` 必带理由，见 ADR-0011 决策 5 的 2026-12-08 增补）；纯 docs（全部在 `docs/**` 与非契约 `*.md`）不使代码证据失效；`package.json`/`package-lock.json` blob 变化使全部 Test 行失效。**ADR-0035（Proposed，Wave 2）**：`prove:freshness` 只保留 `--verify-live`；legacy 读取入库 Proof 的入口 fail-closed 退出 2，`npm run prove:freshness` 等价于 `--verify-live`，未给 `--output-dir` 时落 `$LOOPX_TMP_DIR/cli-surface-proof`。
+LoopX `validation.status` 只映射 `passed/failed/skipped`：`not_run/blocked/deferred → skipped + required:true`（check 非 0）；`not_applicable` 只留 05-evidence。Freshness 对齐 `scope_fingerprint` / `headRefOid` / `contract_revision`。**ADR-0034 D2 之后**：机器生成的 `cli-surface-proof.{json,md}` 不再入库；本地回执只写 `.loopx/state/verify-tree/`，CI `Proof Freshness` Job 在 `$RUNNER_TEMP` 通过 `node scripts/prove-freshness.js --verify-live --output-dir "$RUNNER_TEMP/cli-surface-proof"` 实时生成并做只读叶节点裁决（`overall_status === 'passed'`、无 `failed`/`unavailable` 叶、`not_applicable` 必带理由，见 ADR-0011 决策 5 的 2026-12-08 增补）；纯 docs（全部在 `docs/**` 与非契约 `*.md`）不使代码证据失效；`package.json`/`package-lock.json` blob 变化使全部 Test 行失效。**ADR-0035（Accepted，Wave 2）**：`prove:freshness` 只保留 `--verify-live`；legacy 读取入库 Proof 的入口 fail-closed 退出 2，`npm run prove:freshness` 等价于 `--verify-live`，未给 `--output-dir` 时落 `$LOOPX_TMP_DIR/cli-surface-proof`。
 
 #### 8.2.1 证据核验清单投影与 Stage 2 Fail-Closed（ADR-0013 2026-11-25 增补）
 
@@ -440,7 +440,7 @@ L1 准入采用**双源等价放行**：受影响 L1 节点由以下任一来源
 
 **detach 边界**：基线为 POSIX 本机 `spawn(detached: true, stdio: ["ignore", logFd, logFd])` + `unref()`，全输出落 `log_file`，禁止 pipe。容器/沙箱/受管进程组可能回收 detached 子进程，这些环境应把审查当作 CI job；该边界必须在 `review --help` 披露。`--resume` 仅在 `resumable === true`、阶段 1 产物已落盘且远端 head 与句柄 `head_oid` 大小写不敏感相等时续跑，否则 fail-closed（含 `HEAD DRIFT`）。
 
-**退役计划（ADR-0035 Proposed，Wave 3）**：ADR-0034 D3 的宿主委派 `review --prepare`/`--submit` 与同步 `review` 已覆盖长/短审查；Wave 3 删除 `--async`/`--status`/`--resume`、`lib/workflows/review-job.js` 与 `lib/review/job-handle.js`，并把 ADR-0028 归档为 `Superseded by ADR-0035`。删除前后必须用原生 `loopx pr-review` 契约黄金测试与 Real-CLI Canary 证明 packet、`--check-result`、`pull_request_review_result_v1` 归一化、失败退出码与五段式发布零退化。删除后旧参数以退出码 2 引导到 `--prepare/--submit` 或同步 `review`。
+**退役计划（ADR-0035 Accepted，Wave 3）**：ADR-0034 D3 的宿主委派 `review --prepare`/`--submit` 与同步 `review` 已覆盖长/短审查；Wave 3 删除 `--async`/`--status`/`--resume`、`lib/workflows/review-job.js` 与 `lib/review/job-handle.js`，并把 ADR-0028 归档为 `Superseded by ADR-0035`。删除前后必须用原生 `loopx pr-review` 契约黄金测试与 Real-CLI Canary 证明 packet、`--check-result`、`pull_request_review_result_v1` 归一化、失败退出码与五段式发布零退化。删除后旧参数以退出码 2 引导到 `--prepare/--submit` 或同步 `review`。
 
 ## 9. 资产
 
@@ -581,7 +581,7 @@ Goal 标识：`cmd_feature` 使用 `<feature>-goal`。契约核验同时接受 `
 - 不要把产品需求写回某个 `02-prd.md` 来“补充正文”。那个文件只加编号。
 - 仍暴露的 LoopX 原生命令封装按 issue #6 的清单逐步收敛；每关闭一条，同步更新本节、PRD `REQ-FACADE-*` 与 usage。
 
-## 13. 精简与硬化护栏（ADR-0035，Proposed）
+## 13. 精简与硬化护栏（ADR-0035，Accepted）
 
 本节描述 Gate 1 通过后的 Wave 0–3 目标态；当前分支只交付规格，未实现任何代码。
 

@@ -3,9 +3,9 @@
 - **Feature Name**: `slimming-hardening`
 - **Branch**: `feature/slimming-hardening`
 - **LoopX Goal**: `slimming-hardening-goal`
-- **Current Status**: `IN_PROGRESS (Stage 1~4 Spec Anchor)`
-- **Contract Status**: `DRAFT (Pending Gate 1)`
-- **Primary ADR**: [ADR-0035](../../../docs/adr/0035-slimming-guardrails-and-retirement.md)（Proposed）
+- **Current Status**: APPROVED (Stage 5 TDD Ready)
+- **Contract Status**: FROZEN & APPROVED
+- **Primary ADR**: [ADR-0035](../../../docs/adr/0035-slimming-guardrails-and-retirement.md)（Accepted）
 - **Delivery Model**: 单 Feature 多 PR（[ADR-0030](../../../docs/adr/0030-feature-object-model-and-multi-pr-delivery.md)）；本 PR 仅承载 Spec Anchor
 
 ## PR 切片索引
