@@ -3,12 +3,17 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawnSync, execFileSync } = require('node:child_process');
 const { createHermeticRepo } = require('./helpers/hermetic-repo');
 const { createFakeBin } = require('./helpers/fake-adapters');
+const m0 = require('./helpers/m0-sandbox');
+const ratchet = require('../../scripts/l0-ratchet');
+const auth = require('../../lib/workflows/auth-gate');
 
 const sandbox = createHermeticRepo({ prefix: 'fastpath-' });
 const PROJECT_ROOT = sandbox.root;
+const REAL_ROOT = path.resolve(__dirname, '../..');
+const RATCHET_SCRIPT = path.join(REAL_ROOT, 'scripts/l0-ratchet.js');
 const FAST_FIX_SCRIPT = path.join(PROJECT_ROOT, 'scripts/fast-fix-push.sh');
 const SETUP_SCRIPT = path.join(PROJECT_ROOT, 'scripts/setup-branch-protection.sh');
 const CONFIG_PATH = path.join(PROJECT_ROOT, 'loopx-workflow.config.json');
@@ -138,12 +143,104 @@ function stdoutJsonLines(res) {
   return lines.map((line) => JSON.parse(line));
 }
 
-test('1. fast-fix-push.sh 不得直推 main，也不得自动合并', () => {
-  const content = fs.readFileSync(FAST_FIX_SCRIPT, 'utf8');
-  assert.strictEqual(content.includes('git push origin main'), false, '不得包含直推 main 的命令');
-  assert.strictEqual(content.includes('gh pr merge'), false, '不得包含 gh pr merge');
-  assert.strictEqual(content.includes('--auto'), false, '不得包含 --auto');
-  assert.strictEqual(content.includes('gh pr create'), true, '必须通过 gh pr create 创建 PR');
+test('1. scripts/fast-fix-push.sh 已退役，同名脚本回流被 L0 守卫 fail-closed 拦截', () => {
+  assert.strictEqual(fs.existsSync(FAST_FIX_SCRIPT), false, '退役脚本不得存在');
+  const fixture = makeTempDir('loopx-retired-fastfix-');
+  try {
+    fs.mkdirSync(path.join(fixture, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(fixture, 'scripts/fast-fix-push.sh'), '#!/usr/bin/env bash\nexit 0\n');
+    fs.writeFileSync(path.join(fixture, 'slimming-baseline.json'), JSON.stringify({
+      schema_version: 1, current_wave: 1,
+      modules: { 'scripts/fast-fix-push.sh': { lines: 999, top_level: 999, functions: 999 } }
+    }));
+    const r = ratchet.runRatchet(fixture, {});
+    assert.strictEqual(r.ok, false, '同名脚本回流必须使 L0 失败');
+    assert.ok(
+      r.violations.some((v) => v.includes('scripts/fast-fix-push.sh') && v.includes('loopx-flow issue') && v.includes('pr create --issue')),
+      '违规必须指引受控路径; 实际: ' + JSON.stringify(r.violations)
+    );
+    const cli = spawnSync(process.execPath, [RATCHET_SCRIPT, '--root', fixture], { encoding: 'utf8' });
+    assert.strictEqual(cli.status, 1, 'L0 CLI 必须 exit 1; stdout=' + cli.stdout + ' stderr=' + cli.stderr);
+  } finally {
+    cleanupDir(fixture);
+  }
+});
+
+test('1b. Issue R0/R1/R2 仅经 loopx-flow issue + pr create --issue 交付，不绕过 Gate2/Receipt', () => {
+  const impacts = [
+    { level: 'R0', execute: false, flags: [] },
+    { level: 'R1', execute: true, flags: [] },
+    { level: 'R2', execute: true, flags: ['--contract-rationale', 'no contract change', '--rollback', 'revert PR'] }
+  ];
+  for (const { level, execute, flags } of impacts) {
+    const dir = m0.makeSandbox('fastpath-' + level + '-');
+    try {
+      const tmp = path.join(dir, '.loopx/tmp');
+      fs.mkdirSync(tmp, { recursive: true });
+      const issueFile = path.join(tmp, 'issue.json');
+      const bodyFile = path.join(tmp, 'pr-body.txt');
+      const ghLog = path.join(tmp, 'gh.log');
+      fs.writeFileSync(issueFile, JSON.stringify({ number: 77, title: 'fix ' + level, state: 'OPEN', body: '- **Impact**: ' + level + '\n', labels: [] }));
+      fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [{ id: 'issue-77-goal' }] }));
+      m0.mockLoopx(dir, [
+        'if [[ "$*" == *"issue-fix feasibility"* ]]; then echo \'{"decision":{"route":"fix_pr","reason_codes":["bounded_scope"]}}\'; exit 0; fi',
+        'if [[ "$*" == *"issue-fix workflow-plan"* ]]; then echo \'{"branch_plan":{"issue_branch":"fix/issue-77"},"validation_plan":["npm run test"]}\'; exit 0; fi',
+        'if [[ "$*" == *"issue-fix caller-repo-branch"* ]]; then echo \'{"branch_action":"created","issue_branch":"fix/issue-77"}\'; exit 0; fi',
+        'if [[ "$*" == *"change-quality prepare"* ]]; then echo \'{"ok":true,"schema_version":"change_quality_prepare_packet_v2","policy":{"enabled":true},"status":"review_required"}\'; exit 0; fi',
+        'if [[ "$*" == *"change-quality verify"* ]]; then echo \'{"ok":false,"status":"stale"}\'; exit 1; fi',
+        'echo "[mock loopx] $*"',
+        'exit 0'
+      ].join('\n'));
+      m0.mockGh(dir, [
+        'echo "$*" >> "' + ghLog + '"',
+        'if [[ "$1" == "issue" && "$2" == "view" ]]; then cat "$SANDBOX_ISSUE_JSON"; exit 0; fi',
+        'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+        'if [[ "$1" == "pr" && "$2" == "list" ]]; then echo "[]"; exit 0; fi',
+        'if [[ "$1" == "pr" && "$2" == "create" ]]; then cat > "$PR_BODY_FILE"; echo "https://github.com/owner/repo/pull/9"; exit 0; fi',
+        'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "tester"; exit 0; fi',
+        'if [[ "$1" == "auth" ]]; then exit 0; fi',
+        'exit 0'
+      ].join('\n'));
+      const env = { SANDBOX_ISSUE_JSON: issueFile, PR_BODY_FILE: bodyFile, LOOPX_MOCK_LOG: path.join(tmp, 'loopx-calls.log') };
+      const dry = m0.run(dir, ['issue', '77'], env);
+      assert.strictEqual(dry.status, 0, level + ': ' + dry.stdout + dry.stderr);
+      const exec = execute
+        ? m0.run(dir, ['issue', '77', '--execute', '--goal-id', 'issue-77-goal', '--impact', level], env)
+        : m0.run(dir, ['issue', '77', '--execute', '--goal-id', 'issue-77-goal', '--impact', 'R0'], env);
+      if (execute) assert.strictEqual(exec.status, 0, level + ': ' + exec.stdout + exec.stderr);
+      else { assert.strictEqual(exec.status, 1, 'R0 不得建 Goal/分支'); assert.match(exec.stderr, /impact:R0 不建 Goal/); }
+      assert.match(dry.stdout + exec.stdout, /Gate2|release-approve|pr create --issue 77/);
+      const meaningful = (file) => fs.readFileSync(file, 'utf8').split('\n')
+        .filter((line) => line && !line.includes('--help') && !line.includes('--version')).join('\n');
+      const loopxAfterIssue = meaningful(path.join(tmp, 'loopx-calls.log'));
+      if (execute) {
+        assert.match(loopxAfterIssue, /caller-repo-branch .*--issue-branch fix\/issue-77/);
+        assert.match(loopxAfterIssue, /change-quality prepare/, level + ' 必须绑定 Receipt 资格');
+      } else {
+        assert.doesNotMatch(loopxAfterIssue, /caller-repo-branch/);
+      }
+      assert.doesNotMatch(loopxAfterIssue, /\brelease-approve\b|\bmerge\b/);
+      fs.cpSync(path.join(REAL_ROOT, 'skills/code-review/scripts'), path.join(dir, 'skills/code-review/scripts'), { recursive: true });
+      execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-77'], { cwd: dir });
+      const prArgs = ['pr', 'create', '--issue', '77', '--impact', level];
+      if (level !== 'R0') prArgs.push('--goal-id', 'issue-77-goal', ...flags);
+      const pr = m0.run(dir, prArgs, env);
+      assert.strictEqual(pr.status, 0, level + ': ' + pr.stdout + pr.stderr);
+      const body = fs.readFileSync(bodyFile, 'utf8');
+      const found = /<!-- loopx-impact: (\{[^]*?\}) -->/.exec(body);
+      assert.ok(found, level + ' PR 正文缺少 loopx-impact 标记');
+      const marker = JSON.parse(found[1]);
+      assert.strictEqual(marker.level, level);
+      assert.strictEqual(String(marker.issue), '77');
+      if (level === 'R0') assert.doesNotMatch(body, /loopx-meta:/);
+      else assert.match(body, /"goal_id":"issue-77-goal"/);
+      const files = level === 'R0' ? [] : ['tests/unit/issues/issue-77.test.js'];
+      assert.strictEqual(auth.mergeImpactVerdict(body, '77', files), 'OK ' + level);
+      assert.doesNotMatch(meaningful(ghLog), /pr merge|--method PUT|reviews/);
+    } finally {
+      m0.cleanup(dir);
+    }
+  }
 });
 
 test('2. setup-branch-protection.sh 存在、可执行且无 eval', () => {
