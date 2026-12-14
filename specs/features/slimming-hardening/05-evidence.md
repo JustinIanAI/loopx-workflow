@@ -3,7 +3,7 @@
 ## 1. LoopX 质量凭据 (Change Quality Receipt)
 - **Status**: `PASSING (Strict Mode Verified)`
 - **Review Engine**: `Default Semantic Review`
-- **Diff SHA256 (scan scope)**: `2f2f9282ecbf1a9b98759deb55ffba239dc8bb1b6b8ddeffc2491f9fe87dd23d`
+- **Diff SHA256 (scan scope)**: `2f25a2099bd53551defebadb1880b60589567e8d771da0b9cec898aba0b9505f`
 - **Receipt Chain**: `Fail-Closed (prepare -> record -> verify, gate re-verified in check [3/3])`
 - **LoopX Scope Fingerprint**: see the LoopX change-quality receipt
 
@@ -30,17 +30,17 @@
 
 | Evidence Ref | Status | Oracle | Scope | Real-vs-Mock | Freshness | Linked Receipt | Command | Exit Code | Coverage | Residual Risk | Head | Scope Fingerprint | Contract Revision | Docs Only | Gate Verdict |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `REQ-GATE-1:typecheck` | current | `npm run typecheck` | exact_scope | real | current | change-quality:passed | `npm run typecheck` | `0` | 覆盖核心类型与接口定义 | 无 | 6eb0b31156dcaded82e2804e06f0b8962c9c45b8 | c4af26bbfb478153f4ebee94250e07066cf9e5c405e6086109d9936035a1fb66 | bae9fe7933f7f27b29692bd8b6c69ef94acd2f397b049360dcb7ed6be343aba4 | no | passed |
-| `REQ-GATE-1:lint` | current | `npm run lint` | exact_scope | real | current | change-quality:passed | `npm run lint` | `0` | 语法与格式校验 | 无 | 6eb0b31156dcaded82e2804e06f0b8962c9c45b8 | c4af26bbfb478153f4ebee94250e07066cf9e5c405e6086109d9936035a1fb66 | bae9fe7933f7f27b29692bd8b6c69ef94acd2f397b049360dcb7ed6be343aba4 | no | passed |
-| `REQ-GATE-1:build` | current | `npm run build` | exact_scope | real | current | change-quality:passed | `npm run build` | `0` | 产物构建与 CLI 入口健康度 | 无 | 6eb0b31156dcaded82e2804e06f0b8962c9c45b8 | c4af26bbfb478153f4ebee94250e07066cf9e5c405e6086109d9936035a1fb66 | bae9fe7933f7f27b29692bd8b6c69ef94acd2f397b049360dcb7ed6be343aba4 | no | passed |
-| `REQ-GATE-1:test` | current | `npm run test` | exact_scope | real | current | change-quality:passed | `npm run test` | `0` | 单测套件与独立断言 | 依赖本地环境 | 6eb0b31156dcaded82e2804e06f0b8962c9c45b8 | c4af26bbfb478153f4ebee94250e07066cf9e5c405e6086109d9936035a1fb66 | bae9fe7933f7f27b29692bd8b6c69ef94acd2f397b049360dcb7ed6be343aba4 | no | passed |
+| `REQ-GATE-1:typecheck` | current | `npm run typecheck` | exact_scope | real | current | change-quality:passed | `npm run typecheck` | `0` | 覆盖核心类型与接口定义 | 无 | 342e84a6844d9421ddc8cd2987369ce5d5d702a0 | f17742f413435910927db1af67232d110a0b4d122cca7b53a4432d6256d030b1 | bae9fe7933f7f27b29692bd8b6c69ef94acd2f397b049360dcb7ed6be343aba4 | no | passed |
+| `REQ-GATE-1:lint` | current | `npm run lint` | exact_scope | real | current | change-quality:passed | `npm run lint` | `0` | 语法与格式校验 | 无 | 342e84a6844d9421ddc8cd2987369ce5d5d702a0 | f17742f413435910927db1af67232d110a0b4d122cca7b53a4432d6256d030b1 | bae9fe7933f7f27b29692bd8b6c69ef94acd2f397b049360dcb7ed6be343aba4 | no | passed |
+| `REQ-GATE-1:build` | current | `npm run build` | exact_scope | real | current | change-quality:passed | `npm run build` | `0` | 产物构建与 CLI 入口健康度 | 无 | 342e84a6844d9421ddc8cd2987369ce5d5d702a0 | f17742f413435910927db1af67232d110a0b4d122cca7b53a4432d6256d030b1 | bae9fe7933f7f27b29692bd8b6c69ef94acd2f397b049360dcb7ed6be343aba4 | no | passed |
+| `REQ-GATE-1:test` | current | `npm run test` | exact_scope | real | current | change-quality:passed | `npm run test` | `0` | 单测套件与独立断言 | 依赖本地环境 | 342e84a6844d9421ddc8cd2987369ce5d5d702a0 | f17742f413435910927db1af67232d110a0b4d122cca7b53a4432d6256d030b1 | bae9fe7933f7f27b29692bd8b6c69ef94acd2f397b049360dcb7ed6be343aba4 | no | passed |
 
 ## 5. 证据新鲜度失效矩阵 (Freshness Invalidation Matrix)
 
 | Trigger | Observed | State | Effect |
 |---|---|---|---|
-| scope_fingerprint | c4af26bbfb478153f4ebee94250e07066cf9e5c405e6086109d9936035a1fb66 | current | 指纹漂移会使全部证据投影为 stale |
-| headRefOid | 6eb0b31156dcaded82e2804e06f0b8962c9c45b8 | current | head 漂移会使门禁证据 stale，必须在新 head 重跑 |
+| scope_fingerprint | f17742f413435910927db1af67232d110a0b4d122cca7b53a4432d6256d030b1 | current | 指纹漂移会使全部证据投影为 stale |
+| headRefOid | 342e84a6844d9421ddc8cd2987369ce5d5d702a0 | current | head 漂移会使门禁证据 stale，必须在新 head 重跑 |
 | contract_revision | bae9fe7933f7f27b29692bd8b6c69ef94acd2f397b049360dcb7ed6be343aba4 | recorded | 04-contract.md 变化只走 Gate1 SHA，不使运行期证据自动失效 |
 | docs-only diff | no | recorded | 纯 docs / 非契约 *.md 变更不使代码证据失效 |
 | package.json / package-lock.json | unchanged | current | 依赖 blob 变化使全部 Test 行失效 |
