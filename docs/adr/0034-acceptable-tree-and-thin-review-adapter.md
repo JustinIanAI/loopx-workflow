@@ -58,3 +58,14 @@
 - 不改变 LoopX 上游 `pr-review` 协议与 `review_template` 五段结构。
 - 不把 `--prepare` / `--submit` 做成模型入口：两者只做确定性准备、归一化与原生核验，评审结论必须来自宿主会话本身。
 - 不引入 TTL 或账本式证据过期（沿用 ADR-0011 的内容指纹语义）。
+
+## 修订（V1.2.1 Amendment — 2026-12-14）
+
+本修订只收敛命名与边界，不改变 D1–D4 的机制与已交付行为；文件名 `0034-acceptable-tree-and-thin-review-adapter.md` 作为历史链接保留。
+
+- **废止 `AcceptableTree` 术语**：`AcceptableTree` 是 Q5 阶段的历史造词，自 V1.2.1 起在活跃代码、文档、skills 与错误文案中一律废止；仅允许出现在归档（`specs/archive/**`）、发布说明（`docs/releases/**`）、`CHANGELOG.md`、历史 ADR 与本 ADR 的修订记录中。
+- **仓库级验证树统一命名 `VerifyTree`**：权威实现为 `lib/domain/verify-tree.js`（`VERIFY_TREE_NODES` / `buildVerifyTree` / `observeVerifyTree` / `VerifyTreeProtocolError` / `testsForChangedFiles`），保持零 I/O 纯领域模块；`lib/domain/acceptance-tree.js` 与 `lib/domain/acceptable-tree.js` 降级为 `@deprecated` 薄兼容重导出壳，保留全部历史别名（`ACCEPTANCE_TREE_NODES`、`ACCEPTABLE_TREE_NODES`、`AcceptanceTreeProtocolError`、`AcceptableTreeProtocolError` 等）且与权威导出同一对象。
+- **边界澄清（Boundary vs Goal 级 AcceptanceTree）**：`VerifyTree` 指 loopx-workflow 自有的仓库级三层静态/单测验证树（L0 / L1-Quick / L1-Premerge，三角色路径隔离 + 内容指纹 + 六态只读投影）；`AcceptanceTree` 仅指 LoopX 原生 Goal 级动态验收树（`loopx goal-acceptance`）。二者在 `merge.js` / `capability-probe.js` / `doctor.js` 中独立披露，不得互相代表或合并状态。
+- **退役入库 Proof 的措辞修正（supersedes ADR-0011 决策 5 的 2026-12-08 增补与 ADR-0032 中的 committed Proof 表述）**：Git 入库的 `specs/archive/verification-harness/proofs/cli-surface-proof.{json,md}` 已按 D2 退役，仅保留 CI/runtime `--verify-live` 只读叶节点裁决；`skills/**` 与活跃错误文案不得再称其为“入库 Proof”或要求读取该路径。
+- **运行时收据平滑迁移**：新回执写 `.loopx/state/verify-tree/<node>.json`（`schema_version: loopx_verify_tree_receipt_v1`）与 `verify_tree_source_digest`；读取端双读并回退 legacy `.loopx/state/acceptable-tree/` 与 `acceptable_tree_source_digest`，写入端镜像 legacy 字段一个版本周期，零破坏升级。
+- **L0 机械守卫**：`lib/infra/acceptance-rules.js` 新增术语回流、退役 Proof 读取、ADR-NNNN 引用完整性与 VerifyTree 反孤儿覆盖四类确定性守卫，由 `scripts/lint-runner.js --verify-tree-guards` 与 pre-review L0 节点 `verify-tree-drift-guards` 共同执行。

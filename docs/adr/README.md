@@ -77,4 +77,4 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 | 0030 | [0030-feature-object-model-and-multi-pr-delivery.md](0030-feature-object-model-and-multi-pr-delivery.md) | Feature 对象模型与多 PR 交付生命周期 | Accepted |
 | 0031 | [0031-review-evidence-projection.md](0031-review-evidence-projection.md) | 审查四门禁改为投影同一 head 的收据 | Accepted |
 | 0032 | [0032-empirical-context-governance-and-skill-topology.md](0032-empirical-context-governance-and-skill-topology.md) | 实证上下文治理、机械门禁下沉与原生技能拓扑收敛 | Accepted |
-| 0034 | [0034-acceptable-tree-and-thin-review-adapter.md](0034-acceptable-tree-and-thin-review-adapter.md) | AcceptableTree 分层验证与薄宿主 Review 适配器 | Accepted |
+| 0034 | [0034-acceptable-tree-and-thin-review-adapter.md](0034-acceptable-tree-and-thin-review-adapter.md) | VerifyTree 分层验证与薄宿主 Review 适配器（V1.2.1 修订） | Accepted |

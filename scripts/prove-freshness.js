@@ -453,7 +453,7 @@ function validateProofLeafVerdict(proof) {
   if (!steps || steps.length === 0) {
     return {
       ok: false,
-      error: 'VerifyTree leaf status=invalid: committed Proof has no steps[] leaves; a Proof without leaf evidence cannot be certified [FRESH].',
+      error: 'VerifyTree leaf status=invalid: legacy Proof artifact has no steps[] leaves; a Proof without leaf evidence cannot be certified [FRESH].',
     };
   }
   {
@@ -472,7 +472,7 @@ function validateProofLeafVerdict(proof) {
     if (failedSteps.length > 0) {
       return {
         ok: false,
-        error: `VerifyTree leaf status=failed: committed Proof has failing step(s) [${failedSteps.join(', ')}] and cannot be certified [FRESH].`,
+        error: `VerifyTree leaf status=failed: legacy Proof artifact has failing step(s) [${failedSteps.join(', ')}] and cannot be certified [FRESH].`,
       };
     }
     const unavailableSteps = steps
@@ -481,7 +481,7 @@ function validateProofLeafVerdict(proof) {
     if (unavailableSteps.length > 0) {
       return {
         ok: false,
-        error: `VerifyTree leaf status=unavailable: committed Proof has unreachable/unavailable step(s) [${unavailableSteps.join(', ')}] and cannot be certified [FRESH].`,
+        error: `VerifyTree leaf status=unavailable: legacy Proof artifact has unreachable/unavailable step(s) [${unavailableSteps.join(', ')}] and cannot be certified [FRESH].`,
       };
     }
     const ungroundedNA = steps
@@ -498,13 +498,13 @@ function validateProofLeafVerdict(proof) {
   if (st === 'failed') {
     return {
       ok: false,
-      error: 'VerifyTree leaf status=failed: committed Proof overall_status is "failed" and cannot be certified [FRESH].',
+      error: 'VerifyTree leaf status=failed: legacy Proof artifact overall_status is "failed" and cannot be certified [FRESH].',
     };
   }
   if (st === 'partial') {
     return {
       ok: false,
-      error: 'VerifyTree leaf status=unavailable: committed Proof overall_status is "partial" (incomplete evidence) and cannot be certified [FRESH].',
+      error: 'VerifyTree leaf status=unavailable: legacy Proof artifact overall_status is "partial" (incomplete evidence) and cannot be certified [FRESH].',
     };
   }
   if (st !== 'passed') {
@@ -543,7 +543,7 @@ function verifyLive(root, feature, outputDir) {
   if (!pre.ok) {
     return fail(
       `Proof artifacts must not be tracked by Git (ADR-0034 D2): ${pre.tracked.join(', ')}. `
-      + 'Remove them with `git rm --cached` and keep the runtime receipt under .loopx/state/acceptable-tree/.',
+      + 'Remove them with `git rm --cached` and keep the runtime receipt under .loopx/state/verify-tree/.',
     );
   }
   // Runtime/CI scratch lives outside the repository AND outside LOOPX_TMP_DIR
