@@ -196,8 +196,8 @@ function reqIds() {
 
 function adrIds(files) {
   return new Set(files
-    .filter((f) => /^docs\/adr\/(\d{4})-.+\.md$/.test(f))
-    .map((f) => f.match(/^docs\/adr\/(\d{4})-/)[1]));
+    .filter((f) => /^docs\/adr\/(?:archive\/)?(\d{4})-.+\.md$/.test(f))
+    .map((f) => f.match(/^docs\/adr\/(?:archive\/)?(\d{4})-/)[1]));
 }
 
 function cliCommands() {

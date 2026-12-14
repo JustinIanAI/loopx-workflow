@@ -289,6 +289,21 @@ async function main() {
     process.stdout.write('    [12/12] VerifyTree 漂移守卫（术语 / 退役 Proof / ADR 引用 / 反孤儿） PASS\n');
   }
 
+  // 13. V1.2.2 Wave 0 slimming ratchet (ADR-0035 D1): per-module code lines and
+  // function nodes may only fall; `// shortcut:` must carry target and expiry.
+  let ratchet = null;
+  try { ratchet = require('./l0-ratchet'); } catch (_) { ratchet = null; }
+  if (!ratchet) process.stdout.write('    [L0-ratchet] 精简棘轮（部分夹具无 l0-ratchet，跳过） SKIP\n');
+  else {
+    const slim = ratchet.runRatchet(ROOT, {});
+    for (const w of slim.warnings) process.stdout.write(`      [WARN] ${w}\n`);
+    if (slim.ok) process.stdout.write(`    [L0-ratchet] 精简棘轮${slim.skipped ? ' SKIP' : ' PASS'}\n`);
+    else {
+      errors += 1;
+      process.stdout.write(slim.violations.map((v) => `      [!] ${v}`).join('\n') + '\n');
+    }
+  }
+
   if (errors > 0) {
     process.stdout.write(`[✗] Lint 门禁未通过，发现 ${errors} 项阻断问题 (${Date.now() - t0} ms)\n`);
     process.exit(1);

@@ -106,43 +106,33 @@ function commitAll(root, message) {
   return git(root, ['rev-parse', 'HEAD']);
 }
 
-function buildSourceTemplate() {
+// ADR-0035 D1：源码快照只来自 `git archive HEAD`，绝不再复制活动工作树。
+// 脏工作树或并发测试因此不会污染快照；未跟踪文件也不会混入。
+const SOURCE_PATHS = ['bin', 'lib', 'scripts', 'skills', 'specs', 'package.json', '.gitignore'];
+
+/** @param {string} [projectRoot] */
+function buildSourceTemplate(projectRoot = PROJECT_ROOT) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vh-src-tpl-'));
-  for (const dir of ['bin', 'lib', 'scripts', 'skills', 'specs']) {
-    fastCopyDir(path.join(PROJECT_ROOT, dir), path.join(root, dir));
-  }
-  for (const file of ['package.json', '.gitignore']) {
-    fs.copyFileSync(path.join(PROJECT_ROOT, file), path.join(root, file));
-  }
+  const paths = SOURCE_PATHS.filter((rel) => fs.existsSync(path.join(projectRoot, rel)));
+  const archive = spawnSync('git', ['-C', projectRoot, 'archive', '--format=tar', 'HEAD', ...paths], {
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  assert.strictEqual(archive.status, 0, `git archive HEAD failed: ${archive.stderr}`);
+  const extract = spawnSync('tar', ['-x', '-C', root], { input: archive.stdout });
+  assert.strictEqual(extract.status, 0, `tar extract failed: ${extract.stderr}`);
   git(root, ['init', '-q', '-b', 'main']);
   git(root, ['config', 'user.email', 'prove-test@example.com']);
   git(root, ['config', 'user.name', 'prove-test']);
   git(root, ['config', 'commit.gpgsign', 'false']);
   git(root, ['add', '-A']);
-  git(root, ['commit', '-qm', 'chore: source copy baseline']);
+  git(root, ['commit', '-qm', 'chore: git archive HEAD baseline']);
   return root;
 }
 
 function prepareSourceCopy(scratchRoot) {
   const root = path.join(scratchRoot, 'source-repo');
-  if (process.platform === 'darwin') {
-    if (!cachedSourceTemplate) cachedSourceTemplate = buildSourceTemplate();
-    fastCopyDir(cachedSourceTemplate, root);
-    return root;
-  }
-  fs.mkdirSync(root, { recursive: true });
-  for (const dir of ['bin', 'lib', 'scripts', 'skills', 'specs']) {
-    fs.cpSync(path.join(PROJECT_ROOT, dir), path.join(root, dir), { recursive: true });
-  }
-  for (const file of ['package.json', '.gitignore']) {
-    fs.copyFileSync(path.join(PROJECT_ROOT, file), path.join(root, file));
-  }
-  git(root, ['init', '-q', '-b', 'main']);
-  git(root, ['config', 'user.email', 'prove-test@example.com']);
-  git(root, ['config', 'user.name', 'prove-test']);
-  git(root, ['config', 'commit.gpgsign', 'false']);
-  git(root, ['add', '-A']);
-  git(root, ['commit', '-qm', 'chore: source copy baseline']);
+  if (!cachedSourceTemplate) cachedSourceTemplate = buildSourceTemplate();
+  fastCopyDir(cachedSourceTemplate, root);
   return root;
 }
 
@@ -234,6 +224,7 @@ module.exports = {
   independentScopeFingerprint,
   independentScopeManifest,
   commitAll,
+  buildSourceTemplate,
   prepareSourceCopy,
   makeSquashMergedProofFixture,
   createFakeBin,
