@@ -438,6 +438,8 @@ L1 准入采用**双源等价放行**：受影响 L1 节点由以下任一来源
 
 **完成判据**：`.loopx/cache/reviews/<pr>@<head>.json` 存在且 `cache.schema_version === "loopx_flow_review_cache_v1"`、`native_check.ok === true`、`result_payload.schema_version === "pull_request_review_result_v1"` 同时成立；`published` 只在持久化成功后写入。句柄 `artifact` 在 `published` 时指向该路径，未完成时为 `null`，但句柄状态不构成完成依据。
 
+**单一 PID 准入（#151）**：detached 启动进程在执行审查正文之前，用 `state-kernel::claimOwnerLock` 的同一原子发布/独占回收协议，将完整 queued 记录与自身 pid 一次发布到 job JSON 本身（不另建作业 owner.lock 或 `.claim`）。竞争失败者不执行审查正文，async 返回复用、resume 拒绝；死亡 pid 回收在独占区重新核对原句柄，避免以陈旧快照覆盖新所有者。临时 `.reclaim.lock` 只保护死亡记录的原子替换，不是第二套常驻准入。worker 用短生命周期 IPC 向启动方确认认领结果，随后断开；stdout/stderr 始终落配对日志，父进程不再写句柄或 pid。阶段目录 owner.lock 与完成/续跑判据保持原义。
+
 **detach 边界**：基线为 POSIX 本机 `spawn(detached: true, stdio: ["ignore", logFd, logFd])` + `unref()`，全输出落 `log_file`，禁止 pipe。容器/沙箱/受管进程组可能回收 detached 子进程，这些环境应把审查当作 CI job；该边界必须在 `review --help` 披露。`--resume` 仅在 `resumable === true`、阶段 1 产物已落盘且远端 head 与句柄 `head_oid` 大小写不敏感相等时续跑，否则 fail-closed（含 `HEAD DRIFT`）。
 
 **退役计划（ADR-0035 Accepted，Wave 3）**：ADR-0034 D3 的宿主委派 `review --prepare`/`--submit` 与同步 `review` 已覆盖长/短审查；Wave 3 删除 `--async`/`--status`/`--resume`、`lib/workflows/review-job.js` 与 `lib/review/job-handle.js`，并把 ADR-0028 归档为 `Superseded by ADR-0035`。删除前后必须用原生 `loopx pr-review` 契约黄金测试与 Real-CLI Canary 证明 packet、`--check-result`、`pull_request_review_result_v1` 归一化、失败退出码与五段式发布零退化。删除后旧参数以退出码 2 引导到 `--prepare/--submit` 或同步 `review`。

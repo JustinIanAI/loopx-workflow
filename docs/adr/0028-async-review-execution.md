@@ -134,3 +134,7 @@ Stage 1 实现先于本 ADR 合入的时序是治理例外，单列见「治理�
 - [ ] `gc` 只清 terminal 且过期的句柄与配对日志，活跃作业与 symlink 受保护。**依赖 PR #137，未合入前不可核验。**
 - [ ] 全文无外部平台引用；`--help` 含 POSIX detach 边界。**依赖 PR #137 的 `bin/loopx-flow`，本 PR 不可核验，由 #137 承接。**
 - [ ] 完成标记读取约定：路径 `.loopx/cache/reviews/<pr>@<head>.json`；判据为 `cache.schema_version === "loopx_flow_review_cache_v1"`、`native_check.ok === true` 与 `result_payload.schema_version === "pull_request_review_result_v1"` 同时成立。
+
+## 实现收敛注记（#151）
+
+既有决策 1/4/6 的并发安全与 CLI 语义不变：作业级所有权直接原子发布在句柄 pid 中，不再维护独立 `.claim` 与父进程 pid 回写。复用 state-kernel 的单胜者发布和死亡记录独占回收协议；阶段目录锁不变。短生命周期 IPC 仅确认启动结果，立即断开，不承载评审输出或后续生命周期。此项是既有互斥保证的实现收敛，不改变状态机、预算、完成判据或 Gate 授权。
