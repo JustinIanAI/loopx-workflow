@@ -225,3 +225,72 @@
 - 未弱化或删除既有 Gate1/Gate2/review/issue 安全测试；新增测试仅使用隔离临时目录/临时 registry。
 - `reviewFeature` 在 detached exact-head 且 PR `headRefName` 非 `feature/<name>[/<slice>]` 时不推导 Feature，继续按既有 PR meta/显式 `--goal-id` 路径 fail-closed 或解析。
 - Gate1/Gate2 授权、PR 合入与 CI 复核由授权协调流程执行；本 PR 不自行 merge、关闭 Goal、打 Tag 或发送外部消息。
+
+## 11. Slice 2 Todo / user_gate 投影证据（2026-12-16）
+
+> 本切片按冻结 `04-contract.md` §1.2/§2/§6 实现 TR-4 / TR-5（AC-5 / AC-6 / AC-7 / AC-11）。PRD/设计修订先于代码落盘；在实现提交 `9a738d7973b6f00479a764496c3e548cd3baa1e8` 的干净工作树上采集。未运行 `approve contract`、`release-approve`、`merge`，未写入任何真实 registry；冻结胶囊 `01~04`、真实 `goal-d6ce7145-e3d8-4a68-8443-cc6f7fa923d5` 状态均未改动。
+
+### 11.1 实现范围与行为闭环
+
+- **`loopx-flow todo project <feature> [--plan <file>] [--execute] [--goal-id <gid>] [--supersede <todo-id> ...]`**（`lib/workflows/todo-helpers.js` + `lib/workflows/todo.js` 分派）：
+  - `todo plan` 保持只读零写入；`todo project` 默认 dry-run 零写入，仅 `--execute` 写入，`--execute --dry-run` 同时出现退出码 2。
+  - 前置统一 Resolver（写模式拒绝 legacy 派生）解析 Goal，要求 `04-contract.md` 为 `FROZEN & APPROVED` 且 SHA256 等于 Goal 锁定 `contract_revision`；`--plan` 严格按 `loopx_planning_batch_proposal_v1` 校验并输出字段明细（缺失 `expected_provider_revision`/`outcome`/`todos` 等非 0 零写入）。
+  - 隔离三元组 `task_domain=code`、真实 git remote 派生的 `task_repository`、契约 `Allowed Write Scope` 非空 `required_write_scopes` 缺任一非 0 零写入。
+  - `--execute` 调用原生 `todo plan-batch --dry-run` 预检（已存在当前任务时跳过；原生普通规划路径/不支持错误按 fallback 记录；致命错误透传非 0），逐条 `todo add --role agent --operation-id wf-task:<feature>:<sha12>:<task_key> --task-domain code --task-repository ... --required-write-scope ... --note wf-task:...` 幂等写入；`todo project-markdown --goal-id --provider-revision --execute` 由 LoopX 原生渲染 `ACTIVE_GOAL_STATE.md`；随后读回 `status --include-task-graph` + `todo list` 校验任务、旧 Todo supersede 与 user_gate 完整存在。
+  - 契约 SHA / 任务键漂移旧 Todo 未显式 `--supersede` 非 0 且列出 todo-id、零写入；显式 `--supersede` 先受管 `todo claim` 再原生 `todo supersede --successor-todo-id ... --reason "wf-project-drift successor=<id>"`，保留历史；重复同结果 `--execute` 由原生 `operation_id` 重放幂等且不再触发 plan-batch/新增 Todo。
+  - 不创建独立 Todo 账本、本地计划文件或 Trace Registry；Todo 文本携带 `[AC-*]`/`[REQ-*|TR-*|Story-*]` 标签，原生 `note` 携带 `wf-task:<feature>:<sha12>:<task_key>` 归属标记。
+- **`user_gate` 幂等投影**（`lib/workflows/todo-helpers.js` + `lib/workflows/approve.js` 接入点）：
+  - `todo project` 将待决 Gate1/Gate2 以原生 `role=user`、`task_class=user_gate`、`--decision-scope`（Gate1 `other:goal:<contractSha>`，Gate2 `other:goal:<contractSha>:gate2:<pr>:<head12>`）、`--global-gate` open Todo 投影；均已存在/已批准时幂等读回。
+  - `approve contract` Gate1 与 `release-approve` 授权评论路径调用共享完成逻辑：授权后以原生 `todo complete --decision-outcome approve --evidence <固定 evidence>` 完成对应 Gate1/Gate2 user_gate；重复同结果幂等跳过；既有 approve evidence 不一致或 reject/cancel 冲突 Fail-Closed，不覆盖历史；Gate1 锁哈希、评论签名/作者校验、`contract_revision` 校验、Gate2 head 绑定安全断言未弱化（`approve.js` 仅替换原 todo add/complete 调用为共享幂等实现）。
+  - 既有 `prove-surface.js` 合同 fake 在重置胶囊后同时重置 fake userGates 状态，以隔离 independent 与 single_owner 两个独立授权场景；新增 `todo list` schema 夹具仅服务既有 Gate1 合同 fake，不改变真实 LoopX 语义。
+- **文档先行**：`docs/prd/loopx-workflow.md` 修订 `REQ-GOAL-PLANNING-1` / `REQ-TODO-TRACE-1`；`docs/design/loopx-workflow-design.md` §3.1 新增 `todo project` 命令行与 §10 失败矩阵扩展；不修改冻结 `specs/features/loopx-native-adaptation/01~04`。
+
+### 11.2 测试矩阵（Real vs Mock）
+
+| 测试套件 | 用例数 | 结果 | 类型 | 覆盖重点 |
+|---|---:|---|---|---|
+| `tests/unit/todo-project.test.js` | 6 | 6 pass / 0 fail | 合同 Fake CLI（状态机） | dry-run 零写入与互斥参数；未冻结/篡改/缺 remote/缺 scopes/非法 plan 明细零写入；`--execute` 参数、三元组、operation_id、note、user_gate、plan-batch、project-markdown、读回、二次幂等；SHA 漂移无 supersede 零写入列 id / 显式 supersede claim+supersede；project 遇到 reject/cancel 不覆盖；release-approve Gate2 完成、重复幂等、reject/evidence 不一致 Fail-Closed |
+| `tests/unit/todo-project-canary.test.js` | 1 | 1 pass / 0 fail | **真实 LoopX 2.4.2 CLI** + 隔离临时仓库/Registry/Home/Runtime/Tmp | Real Isolated CLI Canary（AC-7）：真实 bootstrap/configure-goal/register-agent、真实 Gate1 `approve contract`、dry-run 零 Todo、`todo project --execute` 写任务 + Gate1 approved + Gate2 open；真实 `loopx todo list`/`status --goal-id --include-task-graph`/`ACTIVE_GOAL_STATE.md` 读回完整任务与 user_gate；二次执行任务/user_gate 数量/ids/状态文件哈希幂等；隔离 registry 文件 SHA256/mtime/size 不变；沙箱仅单一 registry，主仓与 `~/.loopx` 无残留 |
+| `tests/unit/todo-plan.test.js` | 4 | 4 pass / 0 fail | Fake CLI + 真实 CLI Canary | `todo plan` 只读零写入回归与既有真实 `todo plan` + 写范围守卫 Canary（AC-7 回归断言） |
+| 合并定向运行 | 11 | 11 pass / 0 fail | real + 合同 fake | `node --test tests/unit/todo-project.test.js tests/unit/todo-project-canary.test.js tests/unit/todo-plan.test.js`（exit 0，约 14.3s） |
+| 既有安全/授权回归 | — | 0 fail | real + 既有合同 fake | `verification-harness.test.js` 24/24（含 Step 4 single_owner/independent 真实沙箱）；`adr-0030-m1-contract-gate1.test.js` 3/3；Gate1/Gate2/todo managed/写范围守卫/fail-closed 套件随全量 verify 通过 |
+
+### 11.3 本地硬门禁实测（实现提交干净工作树）
+
+- **Gate Results Source**：本地 `npm run verify`（含 `npm run typecheck` / `npm run lint` / `npm run build` / `npm run test`）实际输出（非 `loopx-flow check` 收据）
+- **执行时提交**：`9a738d7973b6f00479a764496c3e548cd3baa1e8`
+- **Gate Verdict**：`passed`
+- **TDD 证据**：新增合同 fake 6 用例与真实 CLI Canary 1 用例先红后绿；与 `todo-plan.test.js` 合并定向运行 11/11 pass；真实 Canary 初始仅因原生 `user_gate` 文本优先级前缀 `[P0] ` 与状态文件 URL 编码仓库值调整断言后通过，生产行为未弱化。
+- **L0 棘轮**：`[L0-ratchet] 精简棘轮 PASS`（逐模块只降不升 + shortcut 未到期 + 本地 Git 事实）；当前生产代码行合计 `25,560`，较基线 `25,643` 净降 `83` 行（较 Slice 2 前实测 `25,610` 净降 `50` 行）。
+- **逐模块对比（当前 vs 基线）**：`lib/workflows/todo-helpers.js` 323 / top 3 / fn 19（基线 370 / 5 / 19，Δlines -47）；`lib/workflows/todo.js` 372 / 9 / 13（基线 373 / 9 / 13，Δ -1）；`lib/workflows/approve.js` 364 / 8 / 22（基线 368 / 8 / 22，Δ -4）；`lib/workflows/prove-surface.js` 1200 / 21 / 43（基线 1200 / 21 / 43，Δ 0）；`lib/workflows/pipeline.js` 271 / 6 / 14（基线 271 / 6 / 14，Δ 0）。
+- **real-vs-mock**：真实 CLI Canary 使用隔离临时目录与隔离 `LOOPX_REGISTRY`/`LOOPX_TMP_DIR`/`LOOPX_RUNTIME_ROOT`/`HOME` 及真实 `loopx` 2.4.2，未访问或写入真实项目/global registry；合同 fake 用例仅用于失败矩阵与约束校验；真实 registry 前后 SHA256/mtime/size 一致（见 §11.4）。
+
+| 门禁动作 | 命令 | 退出码 | 实测状态 | 覆盖说明 | Oracle | Scope | Real-vs-Mock | 残余风险与假设 |
+|---|---|---|---|---|---|---|---|---|
+| `typecheck` | `npm run typecheck` | `0` | passed | `tsc --noEmit` 全量类型检查 | `npm run typecheck` | slice2-todo | real | 无 |
+| `lint` | `npm run lint` | `0` | passed | 12 项 Lint + `[L0-ratchet] 精简棘轮 PASS`（412ms） | `npm run lint` | slice2-todo | real | 仅有既有已合入本地分支 WARN，不阻断 |
+| `build` | `npm run build` | `0` | passed | 构建产物与 CLI 入口权限/健康度 100% | `npm run build` | slice2-todo | real | 无 |
+| `test` | `npm run test` | `0` | passed | 主单测 1358：1350 pass / 0 fail / 8 skipped；verification-harness 24：24 pass / 0 fail / 0 skipped；新增 7 用例全绿 | `npm run test` | slice2-todo | real + 既有合同 fake + 真实隔离 Canary | 8 跳过项为既有环境/条件用例 |
+| `verify` | `npm run verify` | `0` | passed | typecheck + lint(L0 PASS) + build + test 全绿 | `npm run verify` | slice2-todo | real + 既有合同 fake + 真实隔离 Canary | 未替代 Gate2 人工审批 |
+| `slice2-regression` | `node --test tests/unit/todo-project.test.js tests/unit/todo-project-canary.test.js tests/unit/todo-plan.test.js` | `0` | passed | 11 tests / 11 pass / 0 fail；覆盖 AC-5/AC-6/AC-7 定点矩阵 | `node --test` | slice2-todo | real + 合同 fake | 无 |
+| `verification-harness` | `node --test tests/unit/verification-harness.test.js`（verify 内） | `0` | passed | 24 tests / 24 pass；Step 4 真实沙箱 single_owner/independent 授权未弱化 | `node --test` | slice2-todo | real + 合同 fake | 无 |
+| `status-next(default)` | `bin/loopx-flow status --next loopx-native-adaptation --format json` | `1` | expected-blocked | `read_only=true`；默认 canonical registry 不含目标 Goal → `result=NOT_VERIFIED`、`goal_id=""`、`goal_error=GOAL_NOT_FOUND`、`stage=gate1`、`blocked=[loopx_status_task_graph, change_quality_verify, pr-review, goal_identity]`、`recommendation.command=loopx-flow doctor`；未写 registry | `bin/loopx-flow status --next` | read-only projection | real | 需 dev/项目 registry 才可投影完整 Goal 元数据 |
+| `registry-readonly` | 真实 registry SHA256/mtime/size 前后比对 | `0` | passed | 见 §11.4；整个验证前后真实 registry 均不变 | `shasum -a 256` 与 `stat` | real-registry-boundary | real | 未运行 `approve`/`release-approve`/`merge`（仅隔离沙箱内授权路径测试） |
+| `second-registry-absent` | `test ! -e .loopx/registry.json` | `0` | passed | worktree 无第二 `.loopx/registry.json`；真实 Canary 断言沙箱仅单一项目 registry，主仓/宿主机无残留 | shell `test` | worktree-boundary | real | 无 |
+
+### 11.4 真实 registry 只读边界（前后一致）
+
+| Registry | SHA256 | mtime | size |
+|---|---|---|---|
+| `<repo-root>/.loopx/registry.json`（主 checkout） | `2b41324d440cd52383251a79d667dd4ec73179c13f5c709cb22dd6d615a85c1b` | `1797324271` | `60486` |
+| `<user-home>/.loopx/registry.global.json` | `9311db0795c0811b725fb2b061ebf4e04001186b0b4686c0f28e2e7031639932` | `1797324271` | `224653` |
+
+- 本 worktree 无 `.loopx/registry.json`；真实隔离 Canary 的 registry 文件 SHA256/mtime/size 在执行前后严格一致；真实 registry 未发生任何写入。
+
+### 11.5 AC 清单与残余边界
+
+- **AC-5**：`todo plan` 只读回归通过；`todo project` 默认 dry-run 零写入 / 仅 `--execute` 写入 / `--execute --dry-run` 退出 2；原生 `todo plan-batch` 预检 + `todo add --operation-id` + `todo claim`+`supersede` + `todo project-markdown` 路径闭合；隔离三元组缺一非 0 零写入；二次执行幂等无重复；SHA 漂移未显式 `--supersede` 非 0 列 id 且零写入、显式 supersede 保留历史；无本地账本/Trace Registry。
+- **AC-6**：待决 Gate1/Gate2 以原生 `role=user`/`task_class=user_gate`/`decision_scope`/`--global-gate` open Todo 呈现；仅授权 `approve contract`/`release-approve` 路径调用 `--decision-outcome approve --evidence`；重复同结果幂等，reject/cancel/evidence 不一致 Fail-Closed；Gate1 锁/评论签名/Gate2 head rebind 安全断言未弱化。
+- **AC-7**：隔离 registry 真实 LoopX 2.4.2 CLI Canary 验证 `loopx status --goal-id --include-task-graph`、`loopx todo list` 与 `ACTIVE_GOAL_STATE.md` 可见完整任务与 user_gate；二次执行幂等；沙箱/主仓无第二 `.loopx/registry.json`；`todo plan` 只读与既有写范围守卫回归通过。
+- **AC-11**：`npm run verify` 全绿；L0 逐模块与总生产代码行 `25,560 ≤ 25,643` 基线（较切片前 `25,610` 再降 50L），无新增 shortcut 欠账；冻结胶囊 `01~04` 未修改。
+- **残余风险 / 边界**：Gate2 合入、Goal 关闭、Tag 与外部通知不在本切片范围，由授权协调流程执行；真实项目级 registry 不含目标 Goal 时 `status --next` 如实返回 `NOT_VERIFIED`/`GOAL_NOT_FOUND`，未伪造 Gate/readiness；`todo project` 对原生 `plan-batch` 仅支持普通路径/不支持错误降级为逐条 `todo add`，致命失败透传非 0。
