@@ -608,8 +608,10 @@ test('多 PR Feature 缺 snapshot → 仍 fail-closed，不得被单 PR 读回�
 test('cmdArchive 四态矩阵：仅源归档 / 仅归档幂等 0 / 双边冲突 / 双边皆缺失 fail-closed', () => {
   const dir = h.makeSandbox('archive-idem-');
   try {
-    // 1) 仅源存在 → 正常归档
-    h.write(dir, 'specs/features/legacy-x/04-contract.md', '# Legacy Contract\n');
+    // 1) 仅源存在 → 正常归档（现代契约绑定显式 LoopX Goal，写路径禁止历史派生）
+    const modernContract = '# Contract: legacy-x\n\n- **LoopX Goal**: `legacy-x-goal`\n';
+    h.write(dir, 'specs/features/legacy-x/04-contract.md', modernContract);
+    h.registryWithGoal(dir, 'legacy-x-goal', h.sha256(modernContract));
     const r1 = h.run(dir, ['archive', 'legacy-x']);
     assert.strictEqual(r1.status, 0, r1.stdout + r1.stderr);
     assert.match(r1.stdout, /已成功归档/);
@@ -620,16 +622,16 @@ test('cmdArchive 四态矩阵：仅源归档 / 仅归档幂等 0 / 双边冲突 
     const r2 = h.run(dir, ['archive', 'legacy-x']);
     assert.strictEqual(r2.status, 0, r2.stdout + r2.stderr);
     assert.match(r2.stdout, /幂等重入/);
-    assert.strictEqual(fs.readFileSync(path.join(dir, 'specs/archive/legacy-x/04-contract.md'), 'utf8'), '# Legacy Contract\n');
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'specs/archive/legacy-x/04-contract.md'), 'utf8'), modernContract);
     assert.ok(!fs.existsSync(path.join(dir, 'specs/archive/legacy-x/legacy-x')), '不得嵌套归档');
 
     // 3) 双边共存 → fail-closed，不覆盖既有归档
-    h.write(dir, 'specs/features/legacy-x/04-contract.md', '# Conflicting Contract\n');
+    h.write(dir, 'specs/features/legacy-x/04-contract.md', '# Conflicting Contract\n\n- **LoopX Goal**: `legacy-x-goal`\n');
     const r3 = h.run(dir, ['archive', 'legacy-x']);
     assert.notStrictEqual(r3.status, 0, '双边共存必须 fail-closed');
     assert.match(r3.stderr, /FAIL-CLOSED/);
     assert.match(r3.stderr, /同时存在/);
-    assert.strictEqual(fs.readFileSync(path.join(dir, 'specs/archive/legacy-x/04-contract.md'), 'utf8'), '# Legacy Contract\n');
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'specs/archive/legacy-x/04-contract.md'), 'utf8'), modernContract);
     assert.ok(!fs.existsSync(path.join(dir, 'specs/archive/legacy-x/legacy-x')));
 
     // 4) 双边皆缺失 → fail-closed，不得假成功

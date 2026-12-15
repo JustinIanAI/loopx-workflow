@@ -130,7 +130,7 @@ function releaseComment(contractSha, opts = {}) {
 
 function registerGoal(dir, gid) {
   fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({
-    schema_version: '0.1', goals: [{ id: gid }]
+    schema_version: '0.1', goals: [h.fixtureGoalRecord(dir, gid, '0'.repeat(64))]
   }, null, 2));
 }
 

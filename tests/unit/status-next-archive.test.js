@@ -46,6 +46,7 @@ test('活跃特性投影不变：未授权仍建议 approve contract', () => {
   const dir = h.makeSandbox('status-next-active-');
   try {
     writeContract(dir, 'active-feature', 'DRAFT (Pending Approval)');
+    h.registryWithGoal(dir, 'active-feature-goal', h.sha256(fs.readFileSync(path.join(dir, 'specs/features/active-feature/04-contract.md'), 'utf8')));
     // P5 注入 fake 四源，使活跃未授权命中 Inv-3a（其余四源可读 → SUCCESS 0）。
     // 只注入夹具，不修改本用例既有的退出码 0 断言。
     const statusPayload = {

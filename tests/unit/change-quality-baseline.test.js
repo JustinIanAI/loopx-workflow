@@ -14,6 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { createFakeBin, runFlow } = require('./helpers/fake-adapters');
+const h = require('./helpers/m0-sandbox');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const INGEST_SCRIPT = path.join(PROJECT_ROOT, 'skills/code-review/scripts/ingest-to-loopx-quality.js');
@@ -37,7 +38,7 @@ function makeTrunkRepo(refs, headRef) {
     execFileSync('git', ['symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${headRef}`], { cwd: dir });
   }
   fs.mkdirSync(path.join(dir, '.loopx'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
+  fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [h.fixtureGoalRecord(dir, 'issue-13-goal', '0'.repeat(64))] }, null, 2));
   return dir;
 }
 
@@ -53,7 +54,7 @@ printf '%s' '{"ok":true}'
 exit 0
 `;
   createFakeBin(tmpBin, 'loopx', script);
-  const env = { ...process.env, PATH: `${tmpBin}:${process.env.PATH || ''}` };
+  const env = { ...process.env, PATH: `${tmpBin}:${process.env.PATH || ''}`, LOOPX_REGISTRY: path.join(repoDir, '.loopx/registry.json') };
   try {
     return fn({ env, logFile });
   } finally {
@@ -179,7 +180,7 @@ describe('loopx-flow check 前置诊断（GitHub Issue #13）', () => {
     createFakeBin(tmpBin, 'npm',
       `touch ${JSON.stringify(marker)}\nexit 0\n`);
     try {
-      const env = { ...process.env, PATH: `${tmpBin}:${process.env.PATH || ''}` };
+      const env = { ...process.env, PATH: `${tmpBin}:${process.env.PATH || ''}`, LOOPX_REGISTRY: path.join(repo, '.loopx/registry.json') };
       const res = runFlow(LOOPX_FLOW, ['check', '--goal-id', 'issue-13-goal'], {
         cwd: repo, env, encoding: 'utf8', timeout: 60000,
       });
@@ -213,7 +214,7 @@ exit 0
     createFakeBin(tmpBin, 'npm',
       `touch ${JSON.stringify(marker)}\nexit 0\n`);
     try {
-      const env = { ...process.env, PATH: `${tmpBin}:${process.env.PATH || ''}` };
+      const env = { ...process.env, PATH: `${tmpBin}:${process.env.PATH || ''}`, LOOPX_REGISTRY: path.join(repo, '.loopx/registry.json') };
       const res = runFlow(LOOPX_FLOW, ['check', '--goal-id', 'issue-13-goal'], {
         cwd: repo, env, encoding: 'utf8', timeout: 60000,
       });

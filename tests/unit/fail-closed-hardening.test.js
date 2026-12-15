@@ -26,6 +26,13 @@ function ensureRegistryFixture() {
   const reg = { goals: [] };
   reg.goals.push({
     id: 'fail-closed-hardening-goal',
+    display_name: 'Fail closed hardening fixture',
+    status: 'active',
+    role: 'primary',
+    repo: PROJECT_ROOT,
+    state_file: '.loopx/goals/fail-closed-hardening-goal/ACTIVE_GOAL_STATE.md',
+    authority_sources: [],
+    coordination: { write_scope: [], storage_target: { schema_version: 'loopx_new_goal_storage_target_v1', provider: 'sqlite', handoff_mode: 'hard_lease' }, registered_agents: ['test-agent'], agent_model: 'peer_v1' },
     control_plane: { progress_review: { contract_revision: contractSha } }
   });
   fs.writeFileSync(REG_PATH, JSON.stringify(reg, null, 2));

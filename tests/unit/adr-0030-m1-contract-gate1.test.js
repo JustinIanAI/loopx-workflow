@@ -20,6 +20,7 @@ const { spawnSync } = require('node:child_process');
 
 const contractSpec = require('../../lib/contract-spec.js');
 const { createFakeBin, runFlow } = require('./helpers/fake-adapters');
+const h = require('./helpers/m0-sandbox');
 
 const flow = path.resolve(__dirname, '../../bin/loopx-flow');
 const repoRoot = path.resolve(__dirname, '../..');
@@ -146,11 +147,15 @@ test('T01–T03（Real Isolated CLI Canary）：创建 Feature、重入幂等、
     const regFile = path.join(repo, '.loopx', 'registry.json');
     assert.equal(fs.existsSync(regFile), true, 'canonical registry should be created in main checkout');
     const reg1 = JSON.parse(fs.readFileSync(regFile, 'utf8'));
-    const demoGoals1 = (reg1.goals || []).filter((g) => (g.id || g.goal_id) === 'demo-goal');
-    assert.equal(demoGoals1.length, 1, 'T01: exactly 1 demo-goal');
+    const contractText = fs.readFileSync(path.join(repo, 'specs/features/demo/04-contract.md'), 'utf8');
+    const demoGoalMatch = contractText.match(/\*\*LoopX Goal\*\*:\s*`?([A-Za-z0-9._-]+)`?/);
+    assert.ok(demoGoalMatch, 'T01: contract must persist LoopX Goal');
+    const demoGoal = demoGoalMatch[1];
+    assert.match(demoGoal, /^goal-[0-9a-f-]{36}$/, 'T01: new feature must bind native goal-<uuid>');
+    const demoGoals1 = (reg1.goals || []).filter((g) => (g.id || g.goal_id) === demoGoal);
+    assert.equal(demoGoals1.length, 1, 'T01: exactly 1 bound demo goal');
 
     // 验证模板包含 Allowed Write Scope 与 0..N Story 说明
-    const contractText = fs.readFileSync(path.join(repo, 'specs/features/demo/04-contract.md'), 'utf8');
     assert.match(contractText, /Allowed Write Scope/);
     const storiesText = fs.readFileSync(path.join(repo, 'specs/features/demo/03-stories.md'), 'utf8');
     assert.match(storiesText, /0\.\.N/);
@@ -160,6 +165,8 @@ test('T01–T03（Real Isolated CLI Canary）：创建 Feature、重入幂等、
     assert.equal(r2.status, 0, `T02 failed:\n${r2.stdout}\n${r2.stderr}`);
     const reg2 = JSON.parse(fs.readFileSync(regFile, 'utf8'));
     assert.equal((reg2.goals || []).length, 1, 'T02: idempotent reuse, still 1 goal');
+    const contractAfterReopen = fs.readFileSync(path.join(repo, 'specs/features/demo/04-contract.md'), 'utf8');
+    assert.match(contractAfterReopen, new RegExp(`\\*\\*LoopX Goal\\*\\*:\\s*\`?${demoGoal}\`?`), 'T02: reuse same Goal binding');
 
     // T03: 多 PR 切片分支（feature/multi/spec 与 linked worktree 的 feature/multi/slice-a）共享主 checkout 同一 multi-goal，不新建影子 registry
     assert.equal(spawnSync('git', ['-C', repo, 'add', 'specs/features/demo']).status, 0);
@@ -176,9 +183,15 @@ test('T01–T03（Real Isolated CLI Canary）：创建 Feature、重入幂等、
     assert.equal(r3Slice.status, 0, `T03 slice failed:\n${r3Slice.stdout}\n${r3Slice.stderr}`);
     assert.equal(fs.existsSync(path.join(wt, '.loopx', 'registry.json')), false, 'T03: no shadow registry in linked worktree');
     const reg3 = JSON.parse(fs.readFileSync(regFile, 'utf8'));
-    const multiGoals = (reg3.goals || []).filter((g) => (g.id || g.goal_id) === 'multi-goal');
-    assert.equal(multiGoals.length, 1, 'T03: exactly 1 multi-goal shared across spec & slice-a worktrees');
-    assert.equal((reg3.goals || []).length, 2, 'T03: total 2 goals (demo-goal + multi-goal), no per-slice goal');
+    const multiContract = fs.readFileSync(path.join(wt, 'specs/features/multi/04-contract.md'), 'utf8');
+    const multiGoalMatch = multiContract.match(/\*\*LoopX Goal\*\*:\s*`?([A-Za-z0-9._-]+)`?/);
+    assert.ok(multiGoalMatch, 'T03: multi contract must bind LoopX Goal');
+    const multiGoal = multiGoalMatch[1];
+    assert.match(multiGoal, /^goal-[0-9a-f-]{36}$/, 'T03: native goal-<uuid>');
+    assert.notEqual(multiGoal, demoGoal, 'T03: different features bind different Goals');
+    const multiGoals = (reg3.goals || []).filter((g) => (g.id || g.goal_id) === multiGoal);
+    assert.equal(multiGoals.length, 1, 'T03: exactly 1 multi goal shared across spec & slice-a worktrees');
+    assert.equal((reg3.goals || []).length, 2, 'T03: total 2 goals (demo + multi), no per-slice goal');
 
     // 校验主仓 .loopx/registry.json 0 残留
     const mainRegAfter = fs.existsSync(mainRegPath) ? fs.readFileSync(mainRegPath, 'utf8') : null;
@@ -253,7 +266,7 @@ test('T04（Fake CLI 契约验证）：cmd_approve 在声明 Allowed Write Scope
     assert.equal(spawnSync('git', ['-C', repo, 'push', '-q', '-u', 'origin', 'feature/zero-story']).status, 0);
     const headSha = spawnSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
 
-    fs.writeFileSync(registry, JSON.stringify({ schema_version: '0.1', goals: [{ id: 'zero-story-goal' }] }));
+    fs.writeFileSync(registry, JSON.stringify({ schema_version: '0.1', goals: [h.fixtureGoalRecord(repo, 'zero-story-goal', '0'.repeat(64))] }));
 
     // 先跑 --prepare 取最终 contract_sha
     createFakeBin(binDir, 'loopx', `args=("$@")

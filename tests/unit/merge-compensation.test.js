@@ -72,10 +72,39 @@ function runMerge(pr, feature, envExtra = {}) {
   return runFlow(LOOPX_FLOW, ['merge', String(pr), feature], { cwd: PROJECT_ROOT, env, encoding: 'utf8', timeout: 60000 });
 }
 
+function goalMetadata(goalId) {
+  return {
+    id: goalId,
+    display_name: `Fixture Goal ${goalId}`,
+    status: 'active',
+    role: 'primary',
+    repo: PROJECT_ROOT,
+    state_file: `.loopx/goals/${goalId}/ACTIVE_GOAL_STATE.md`,
+    authority_sources: [],
+    coordination: {
+      write_scope: [],
+      storage_target: { schema_version: 'loopx_new_goal_storage_target_v1', provider: 'sqlite', handoff_mode: 'hard_lease' },
+      registered_agents: ['dev-agent'],
+      agent_model: 'peer_v1',
+    },
+  };
+}
+
+function registerGoal(registryPath, goalId) {
+  fs.mkdirSync(path.dirname(registryPath), { recursive: true });
+  const registry = fs.existsSync(registryPath) ? JSON.parse(fs.readFileSync(registryPath, 'utf8')) : { schema_version: '0.1', goals: [] };
+  registry.goals = Array.isArray(registry.goals) ? registry.goals : [];
+  registry.goals.push(goalMetadata(goalId));
+  fs.writeFileSync(registryPath, JSON.stringify(registry, null, 2));
+}
+
 function makeFeature(feature) {
   const d = path.join(PROJECT_ROOT, 'specs/features', feature);
+  const goalId = `${feature}-goal`;
   fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(d, '00-INDEX.md'), '# test capsule\n');
+  fs.writeFileSync(path.join(d, '04-contract.md'), `# Contract: ${feature}\n\n- **LoopX Goal**: \`${goalId}\`\n`);
+  registerGoal(TEST_REGISTRY, goalId);
 }
 
 test('1. already MERGED: skip merge/readiness, compensate stop/retire/sync/archive', () => {
@@ -215,7 +244,12 @@ test('8. P0-B：真实 git-sync 归档先 pull main 再 git mv，远端拦截直
     execSync('git config user.email t@example.com && git config user.name test', { cwd: work });
     execSync(`git checkout -qb "feature/${feature}"`, { cwd: work });
     fs.mkdirSync(path.join(work, '.loopx'), { recursive: true });
-    fs.writeFileSync(path.join(work, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
+    const goalId = `${feature}-goal`;
+    fs.writeFileSync(path.join(work, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [goalMetadata(goalId)] }, null, 2));
+    registerGoal(sandbox.registry, goalId);
+    fs.mkdirSync(path.join(work, 'specs/features', feature), { recursive: true });
+    fs.writeFileSync(path.join(work, 'specs/features', feature, '04-contract.md'), `# Contract: ${feature}\n\n- **LoopX Goal**: \`${goalId}\`\n`);
+    execSync('git add -A && git commit -qm "feature contract"', { cwd: work });
 
     // Simulate PR #14 merge having landed specs/features/<feature> onto origin/main
     fs.mkdirSync(path.join(seed, 'specs/features', feature), { recursive: true });

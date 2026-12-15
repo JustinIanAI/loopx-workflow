@@ -203,6 +203,7 @@ test('T12（merge 阶段）：Stacked PR 在父 PR 未 MERGED 前禁止合入', 
   const dir = makeSandbox('m3-stacked-merge-');
   sandboxes.push(dir);
   writeConfig(dir, 'independent');
+  writeCapsule(dir, 'pay', { contract: '# Contract: pay\n\n- **LoopX Goal**: `pay-goal`\n' });
   mockLoopx(dir, 'exit 0');
 
   const stackedTopic = rg.buildTopicMarker({

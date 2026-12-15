@@ -6,6 +6,7 @@ const path = require('node:path');
 const { spawnSync, execFileSync } = require('node:child_process');
 
 const { createFakeBin } = require('./helpers/fake-adapters');
+const h = require('./helpers/m0-sandbox');
 
 const ROOT = path.resolve(__dirname, '../..');
 
@@ -172,6 +173,10 @@ test('同主题在途 PR：pr create 在创建前阻断', () => {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     fs.writeFileSync(path.join(dir, rel), '# x\n');
   }
+  const contract = '# Contract: review-governance\n\n- **LoopX Goal**: `review-governance-goal`\n';
+  fs.writeFileSync(path.join(dir, 'specs/features/review-governance/04-contract.md'), contract);
+  fs.mkdirSync(path.join(dir, '.loopx'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [h.fixtureGoalRecord(dir, 'review-governance-goal', h.sha256(contract))] }, null, 2));
   git(['add', '-A']);
   git(['commit', '-qm', 'init']);
   git(['branch', '-M', 'feature/review-governance']);
@@ -189,6 +194,7 @@ exit 0
 `);
   const r = run(dir, ['pr', 'create', 'review-governance', '--title', 'x'], {
     LOOPX_TMP_DIR: path.join(dir, '.loopx/tmp'),
+    LOOPX_REGISTRY: path.join(dir, '.loopx/registry.json'),
   });
   assert.strictEqual(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /同一主题已有在途 PR/);

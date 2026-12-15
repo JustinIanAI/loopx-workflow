@@ -85,6 +85,7 @@ function contractText(feature) {
     '# Contract: ' + feature,
     '',
     '- **Contract-Status**: DRAFT (Pending Approval)',
+    '- **LoopX Goal**: `' + feature + '-goal`',
     '- **AC**: AC-1 (Story-1) 行为可验证',
     '- **Scope**: 仅 ' + feature + ' 相关命令',
     '- **Verification Plan**: npm run test',
@@ -94,12 +95,48 @@ function contractText(feature) {
   ].join('\n');
 }
 
+function fixtureGoalRecord(dir, goalId, contractSha) {
+  return {
+    id: goalId,
+    display_name: 'Fixture Goal ' + goalId,
+    status: 'active',
+    role: 'primary',
+    repo: dir,
+    state_file: '.loopx/goals/' + goalId + '/ACTIVE_GOAL_STATE.md',
+    authority_sources: [],
+    coordination: {
+      write_scope: [],
+      storage_target: { schema_version: 'loopx_new_goal_storage_target_v1', provider: 'sqlite', handoff_mode: 'hard_lease' },
+      registered_agents: ['sandbox-agent'],
+      agent_model: 'peer_v1'
+    },
+    control_plane: { progress_review: { contract_revision: contractSha } }
+  };
+}
+
 function writeCapsule(dir, feature, opts = {}) {
-  const contract = write(dir, 'specs/features/' + feature + '/04-contract.md', opts.contract || contractText(feature));
+  const contractTextValue = opts.contract || contractText(feature);
+  const contract = write(dir, 'specs/features/' + feature + '/04-contract.md', contractTextValue);
   write(dir, 'specs/features/' + feature + '/01-decisions.md', opts.decisions || '# Decisions\n\n- **Status**: APPROVED\n');
   write(dir, 'specs/features/' + feature + '/03-stories.md', opts.stories || '# Stories\n\n- Story-1: 实现 ' + feature + '\n  - AC: 命令行为与契约一致\n');
   write(dir, 'specs/features/' + feature + '/00-INDEX.md', '# Index\n\n- **Current Status**: `Proposed`\n- **Contract Status**: `DRAFT`\n');
-  return { contractPath: contract, contractSha: sha256(fs.readFileSync(contract, 'utf8')) };
+  const contractSha = sha256(fs.readFileSync(contract, 'utf8'));
+  if (opts.registerGoal !== false) {
+    const goalMatch = contractTextValue.match(/^\s*[-*]\s*\*\*(?:LoopX\s+Goal|Goal-ID|Goal)\*\*\s*[:：]\s*`?([A-Za-z0-9._-]+)`?/im);
+    if (goalMatch) {
+      const registryFile = path.join(dir, '.loopx/registry.json');
+      let registry = { schema_version: '0.1', goals: [] };
+      try { if (fs.existsSync(registryFile)) registry = JSON.parse(fs.readFileSync(registryFile, 'utf8')); } catch (_) { registry = { schema_version: '0.1', goals: [] }; }
+      if (!Array.isArray(registry.goals)) registry.goals = [];
+      const goalId = goalMatch[1];
+      if (!registry.goals.some((g) => g && (g.id || g.goal_id) === goalId)) {
+        registry.goals.push(fixtureGoalRecord(dir, goalId, contractSha));
+        fs.mkdirSync(path.dirname(registryFile), { recursive: true });
+        fs.writeFileSync(registryFile, JSON.stringify(registry, null, 2));
+      }
+    }
+  }
+  return { contractPath: contract, contractSha };
 }
 
 function mock(dir, name, body) {
@@ -182,10 +219,26 @@ function cleanup(dir) {
 }
 
 // 让 gate verify 通过用的 registry/loopx 侧替身
-function registryWithGoal(dir, goalId, contractSha) {
+function registryWithGoal(dir, goalId, contractSha, extra = {}) {
   write(dir, '.loopx/registry.json', JSON.stringify({
     schema_version: '0.1',
-    goals: [{ id: goalId, control_plane: { progress_review: { contract_revision: contractSha } } }]
+    goals: [{
+      id: goalId,
+      display_name: 'Fixture Goal ' + goalId,
+      status: 'active',
+      role: 'primary',
+      repo: dir,
+      state_file: '.loopx/goals/' + goalId + '/ACTIVE_GOAL_STATE.md',
+      authority_sources: [],
+      coordination: {
+        write_scope: [],
+        storage_target: { schema_version: 'loopx_new_goal_storage_target_v1', provider: 'sqlite', handoff_mode: 'hard_lease' },
+        registered_agents: ['sandbox-agent'],
+        agent_model: 'peer_v1'
+      },
+      control_plane: { progress_review: { contract_revision: contractSha } },
+      ...extra
+    }]
   }, null, 2));
 }
 
@@ -248,6 +301,7 @@ module.exports = {
   mockGh,
   run,
   cleanup,
+  fixtureGoalRecord,
   registryWithGoal,
   userGateTodos,
   gate1Evidence

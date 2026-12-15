@@ -75,15 +75,20 @@ fi
 if [[ "$args" == *"sync-global"* ]]; then exit 0; fi
 exit 0
 `);
+  let boundGoalId = '';
   try {
     const r = runFlow(['feature', feature]);
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
-    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, '.loopx/goals', `${feature}-goal`, 'ACTIVE_GOAL_STATE.md')), true);
+    const contractAfter = fs.readFileSync(path.join(PROJECT_ROOT, 'specs/features', feature, '04-contract.md'), 'utf8');
+    const gm = contractAfter.match(/\*\*LoopX Goal\*\*:\s*`?([A-Za-z0-9._-]+)`?/);
+    assert.ok(gm && /^goal-[0-9a-f-]{36}$/.test(gm[1]), 'feature must bind native goal-<uuid>');
+    boundGoalId = gm[1];
+    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, '.loopx/goals', boundGoalId, 'ACTIVE_GOAL_STATE.md')), true);
     assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'specs/features', feature, 'ACTIVE_STATE.md')), false);
   } finally {
     try { execSync(`git checkout ${originalBranch}`, { cwd: PROJECT_ROOT, stdio: 'ignore' }); } catch (_) {}
     try { execSync(`git branch -D feature/${feature}`, { cwd: PROJECT_ROOT, stdio: 'ignore' }); } catch (_) {}
-    fs.rmSync(path.join(PROJECT_ROOT, '.loopx/goals', `${feature}-goal`), { recursive: true, force: true }); // loopx-allow: legacy-real-root-cleanup
+    if (boundGoalId) fs.rmSync(path.join(PROJECT_ROOT, '.loopx/goals', boundGoalId), { recursive: true, force: true }); // loopx-allow: legacy-real-root-cleanup
     cleanupCapsule(feature);
   }
 });
@@ -212,7 +217,8 @@ if [[ "$*" == *"todo complete"* ]]; then echo '{"schema_version":"loopx_coordina
 if [[ "$*" == *"sync-global"* ]]; then exit 0; fi
 exit 0`);
     const r = h.run(dir, ['approve', 'contract', feature]);
-    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.notStrictEqual(r.status, 0, '非法 feature 名必须 fail-closed');
+    assert.match(r.stderr, /INVALID_FEATURE_NAME|非法特性名|FAIL-CLOSED/);
     assert.strictEqual(fs.existsSync(payload), false, 'trap must not execute injected shell');
   } finally {
     h.cleanup(dir);

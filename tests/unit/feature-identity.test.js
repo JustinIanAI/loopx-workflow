@@ -8,12 +8,12 @@ const { execFileSync } = require('node:child_process');
 const identity = require('../../lib/feature-identity.js');
 const cliPath = path.resolve(__dirname, '../../lib/feature-identity.js');
 
-test('parseBranchIdentity: feature/<name> 与 feature/<name>/<slice> 统一解析为同一 feature 与 goal_id', () => {
+test('parseBranchIdentity: feature/<name> 与 feature/<name>/<slice> 统一解析为同一 feature，且不推导 Goal', () => {
   const single = identity.parseBranchIdentity('feature/user-auth');
   assert.deepEqual(single, {
     kind: 'feature',
     feature: 'user-auth',
-    goal_id: 'user-auth-goal',
+    goal_id: '',
     slice_id: null,
     issue: null,
   });
@@ -22,7 +22,7 @@ test('parseBranchIdentity: feature/<name> 与 feature/<name>/<slice> 统一解�
   assert.deepEqual(sliced, {
     kind: 'feature',
     feature: 'user-auth',
-    goal_id: 'user-auth-goal',
+    goal_id: '',
     slice_id: 'slice-a',
     issue: null,
   });
@@ -40,17 +40,25 @@ test('parseBranchIdentity: fix/issue-<id> 与非法路径片段区分处理', ()
   assert.equal(traversal.feature, '');
 });
 
-test('resolveFeatureIdentity: 四级优先级（CLI > prMeta > branch > Fail-Closed）', () => {
+test('resolveFeatureIdentity: 显式 CLI 优先且与契约/PR meta 冲突 Fail-Closed；分支只定 Feature/Slice', () => {
   const fromCli = identity.resolveFeatureIdentity({
     cliFeature: 'alpha',
-    prMeta: { feature: 'beta', goal_id: 'beta-goal' },
-    branch: 'feature/gamma/slice-1',
+    cliGoalId: 'alpha-goal',
+    branch: 'feature/alpha/slice-1',
   });
   assert.equal(fromCli.ok, true);
   assert.equal(fromCli.feature, 'alpha');
   assert.equal(fromCli.goal_id, 'alpha-goal');
   assert.equal(fromCli.slice_id, 'slice-1');
   assert.equal(fromCli.source, 'cli');
+
+  const conflict = identity.resolveFeatureIdentity({
+    cliFeature: 'alpha',
+    prMeta: { feature: 'beta', goal_id: 'beta-goal' },
+    branch: 'feature/gamma/slice-1',
+  });
+  assert.equal(conflict.ok, false);
+  assert.equal(conflict.code, 'GOAL_BINDING_CONFLICT');
 
   const fromMeta = identity.resolveFeatureIdentity({
     prMeta: { feature: 'beta', goal_id: 'beta-goal', slice_id: 'slice-b' },
@@ -70,6 +78,11 @@ test('resolveFeatureIdentity: 四级优先级（CLI > prMeta > branch > Fail-Clo
   assert.equal(fromBranch.goal_id, 'gamma-goal');
   assert.equal(fromBranch.slice_id, 'slice-2');
   assert.equal(fromBranch.source, 'branch');
+  assert.equal(fromBranch.legacy_derived, true);
+
+  const branchWrite = identity.resolveFeatureIdentity({ branch: 'feature/gamma/slice-2', mode: 'write' });
+  assert.equal(branchWrite.ok, false);
+  assert.equal(branchWrite.code, 'GOAL_LEGACY_WRITE_FORBIDDEN');
 
   const unresolved = identity.resolveFeatureIdentity({ branch: 'main' });
   assert.equal(unresolved.ok, false);

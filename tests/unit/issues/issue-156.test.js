@@ -25,6 +25,24 @@ function run(cmd, cwd) {
   return execSync(cmd, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
+function goalRecord(repo, goalId) {
+  return {
+    id: goalId,
+    display_name: `Fixture Goal ${goalId}`,
+    status: 'active',
+    role: 'primary',
+    repo,
+    state_file: `.loopx/goals/${goalId}/ACTIVE_GOAL_STATE.md`,
+    authority_sources: [],
+    coordination: {
+      write_scope: [],
+      storage_target: { schema_version: 'loopx_new_goal_storage_target_v1', provider: 'sqlite', handoff_mode: 'hard_lease' },
+      registered_agents: ['test-agent'],
+      agent_model: 'peer_v1',
+    },
+  };
+}
+
 /**
  * 构造「远端 bare 仓库 + 已包含胶囊的 main + 工作 clone」的最小真实 Git 环境。
  * hookMode: 'main' 只拒绝 main 上的提交；'always' 拒绝一切提交；'none' 不装钩子。
@@ -53,8 +71,12 @@ function buildRepo(feature, hookMode) {
   execSync(`git clone -q "${remote}" "${work}"`);
   run('git config user.email t@example.com && git config user.name test', work);
   run(`git checkout -qb "feature/${feature}"`, work);
+  const goalId = `${feature}-goal`;
   fs.mkdirSync(path.join(work, '.loopx'), { recursive: true });
-  fs.writeFileSync(path.join(work, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
+  fs.writeFileSync(path.join(work, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [goalRecord(work, goalId)] }, null, 2));
+  fs.mkdirSync(path.join(work, 'specs/features', feature), { recursive: true });
+  fs.writeFileSync(path.join(work, 'specs/features', feature, '04-contract.md'), `# Contract: ${feature}\n\n- **LoopX Goal**: \`${goalId}\`\n`);
+  run('git add specs/features && git commit -qm "feature contract"', work);
 
   if (hookMode !== 'none') {
     const hooks = path.join(work, 'test-hooks');
@@ -112,6 +134,7 @@ function runMerge(ctx, feature, envExtra = {}) {
       PATH: `${ctx.mockBin}:${process.env.PATH}`,
       PR_LOG: ctx.prLog,
       PR_STATE_FILE: ctx.prState,
+      LOOPX_REGISTRY: path.join(ctx.work, '.loopx/registry.json'),
       ...envExtra,
     },
     timeout: 60000,
@@ -183,7 +206,7 @@ test('3. 快照 goal_status 采用 activation 停机态，而不是遗留的顶�
     fs.writeFileSync(path.join(ctx.work, '.loopx/registry.json'), JSON.stringify({
       schema_version: '0.1',
       goals: [{
-        id: `${feature}-goal`,
+        ...goalRecord(ctx.work, `${feature}-goal`),
         goal_id: `${feature}-goal`,
         status: 'active',
         activation: { schema_version: 'loopx_goal_activation_v1', state: 'stopped' },

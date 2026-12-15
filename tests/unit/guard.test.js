@@ -36,7 +36,13 @@ test('2. Stage Signature Gate: contract check in specs/features/<feat>/04-contra
   const regPath = path.join(tmpDir, 'registry.json');
   const reg = { goals: [{
     id: 'hard-guard-goal',
+    display_name: 'Hard guard fixture',
+    status: 'active',
+    role: 'primary',
+    repo: PROJECT_ROOT,
     state_file: path.join(tmpDir, 'ACTIVE_GOAL_STATE.md'),
+    authority_sources: [],
+    coordination: { write_scope: [], storage_target: { schema_version: 'loopx_new_goal_storage_target_v1', provider: 'sqlite', handoff_mode: 'hard_lease' }, registered_agents: ['test-agent'], agent_model: 'peer_v1' },
     control_plane: { progress_review: { contract_revision: contractSha } }
   }] };
   fs.mkdirSync(path.dirname(regPath), { recursive: true });

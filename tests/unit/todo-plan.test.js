@@ -115,7 +115,8 @@ test('todo plan（Fake CLI）：未冻结契约 fail-closed；已冻结契约只
   const sha = lockedShaFile(contractPath);
   const spec = publishSpecPackage(dir, 'demo-plan');
 
-  // 1. registry 未锁定契约 SHA 时，todo plan 必须 fail-closed
+  // 1. registry 未锁定契约 SHA 时，todo plan 必须 fail-closed（先登记 Goal 元数据，使前置检查走到 Gate1）
+  registryWithGoal(dir, 'demo-plan-goal', '0'.repeat(64));
   mockLoopx(dir, `
 if [[ "$*" == *"agent-directory"* ]]; then
   echo '{"ok":true,"schema_version":"peer_agent_directory_v0","rows":[{"agent_id":"dev-agent","registered":true}],"registered_agent_count":1,"next_cursor":null}'
