@@ -120,14 +120,17 @@ describe('AC-4 harness 快照与子进程退出码', () => {
 
 
 describe('AC-5/AC-6 ADR 生命周期收敛', () => {
-  test('真实仓库 Active=12、Archive=22，0028 仍为 Accepted 且索引/引用一致', () => {
+  test('真实仓库 Active=11、Archive=23，0028 归档为 Superseded by ADR-0035 且索引/引用一致', () => {
     const adrDir = path.join(PROJECT_ROOT, 'docs/adr');
     const active = fs.readdirSync(adrDir).filter((n) => ADR_NAME.test(n));
     const archived = fs.readdirSync(path.join(adrDir, 'archive')).filter((n) => ADR_NAME.test(n));
-    assert.strictEqual(active.length, 12);
-    assert.strictEqual(archived.length, 22);
-    assert.ok(active.includes('0028-async-review-execution.md'));
-    assert.strictEqual(parseAdrStatus(fs.readFileSync(path.join(adrDir, '0028-async-review-execution.md'), 'utf8')), 'Accepted');
+    assert.strictEqual(active.length, 11);
+    assert.strictEqual(archived.length, 23);
+    assert.ok(!active.includes('0028-async-review-execution.md'));
+    assert.ok(archived.includes('0028-async-review-execution.md'));
+    const adr0028 = fs.readFileSync(path.join(adrDir, 'archive', '0028-async-review-execution.md'), 'utf8');
+    assert.strictEqual(parseAdrStatus(adr0028), 'Superseded');
+    assert.match(adr0028, /Superseded by ADR-0035/);
     for (const name of archived) {
       const status = parseAdrStatus(fs.readFileSync(path.join(adrDir, 'archive', name), 'utf8'));
       assert.ok(status === 'Absorbed' || status === 'Superseded', `${name}: ${status}`);

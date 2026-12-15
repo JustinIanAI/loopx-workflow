@@ -479,7 +479,7 @@ test('P2-4：远端 HEAD 读取失败/空值 → fail-closed，绝不跳过零�
 test('P2-7：lib/review 归入 review-adapter（最长前缀），不被 L0 的宽泛 lib 吞掉', () => {
   const surfaces = [
     { id: 'syntax-and-hygiene', prefixes: ['bin', 'lib', 'skills', 'tests'] },
-    { id: 'review-adapter', prefixes: ['lib/workflows/review.js', 'lib/workflows/review-job.js', 'lib/review'] },
+    { id: 'review-adapter', prefixes: ['lib/workflows/review.js', 'lib/review'] },
   ];
   assert.strictEqual(surfaceForFile('lib/review/host-delegation.js', surfaces), 'review-adapter');
   assert.strictEqual(surfaceForFile('lib/review', surfaces), 'review-adapter');

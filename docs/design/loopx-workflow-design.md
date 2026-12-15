@@ -89,7 +89,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 | `gate verify` | 只读核验 `${LOOPX_REGISTRY:-.loopx/registry.json}` + LoopX `user_gate` 记录 | 校验 `decisions` APPROVED 标记或 `contract` 双重锁定（文件 SHA256 == Goal `contract_revision` + 最新未 supersede `user_gate` 记录 + `evidence` 固定串与 `authorization_mode` 一致） | **前置**：目标胶囊存在（活跃或归档）；`contract` 校验需可读有效 registry（附属 worktree 缺 registry Fail-Closed）。<br>**后置**：纯只读核验通过返回 0，零写入副作用 | 缺文件/缺 `FROZEN & APPROVED`/SHA 不匹配/缺授权记录/模式不一致/缺键均返回 `BLOCKED`（非 0）并打印差异诊断 | 只读核验输出（对比 `04-contract.md` SHA256、`registry.json` 与 `user_gate` 审计记录），不产出第二份授权文件 |
 | `config` | 本地原子写 `loopx-workflow.config.json`（无 LoopX/GitHub 原生调用，`single_owner` 缺少风险接受时用 `gh api user` 取 `accepted_by`） | 唯一受支持的授权模式切换入口；只改 `authorization_mode`/`single_owner_risk_acceptance`/`authorization_mode_epoch`，保留其他键；不提供 `--yes`，TTY 逐字输入目标模式，非 TTY 必须显式 `--confirm <mode>` | **前置**：配置文件存在且 `validateAuthConfig` 通过；显式确认与目标模式一致。<br>**后置**：配置原子替换、授权纪元已轮换、写入前复验通过 | 非法参数 exit 2、缺确认/配置缺失/写入失败 fail-closed（非 0）且零写入；切换后旧 Gate1/Gate2 授权立即失效，切回原模式也不复活 | `loopx-workflow.config.json`（`authorization_mode` + `authorization_mode_epoch`）随 Git 跟踪 |
 | `pr` | `gh pr create` / `edit` / `ready`（正文经 stdin 传入）+ `authentic-review.js --generate-pr-body` | 固定四段正文（动机/改动思路/具体改动/对主干的风险）+ 含 `Real-vs-Mock` 列的验证矩阵 + 六问；支持阶段 4 `create --draft` 与阶段 7 `ready`；正文经 stdin 零落盘临时文件；缺信息写 `NOT_PROVIDED` | **前置**：`gh` 可用且已认证；当前为非主干特性分支；胶囊与真实 Git diff 可读。<br>**后置**：PR 创建/更新/就绪完成，远端 PR 正文与当前 diff / 胶囊一致；`draft→ready` 不代表合并授权 | 缺 `gh` 或正文生成/远端 API 失败非 0；重入 `create` 先读回当前分支是否已有 PR 禁止重复建 PR；`create` 失败写 `.loopx/presentation/<feature>.json`（`presentation=pending`）并打印明确 stderr，非 0 且阻断 Gate1（不再降级 WARN） | GitHub PR 元数据与四段正文 + 验证矩阵 + 六问（来源于胶囊与真实 `git diff`） |
-| `review` | `loopx pr-review` 原生评审包 + `loopx pr-review --check-result` + 审查者 CLI（stdin 管道）+ `gh api` formal review | 遵循 ADR-0013 文件/流输入契约与两阶段解耦；仅发布 Agent `COMMENT`/`REQUEST_CHANGES` formal review（严禁自动生成 author-owned 批准标题）；评审缓存落入 `$REPO_ROOT/.loopx/cache/reviews/`（`v1`）且命中仍须重跑 `--check-result`；`--async` 落句柄后 detach 并立即返回（ADR-0028），`--status` 纯读不触发模型，`--resume` 仅在可续跑且同 head 时重新 fork，否则 fail-closed。**前置准入**（ADR-0034 D1）：调用任何模型前先跑 `<2s` `pre-review-check.js` L0/L1 聚合快退 | **前置**：`loopx`、`gh`、`pr-review.check-result` 能力与 `pull_request_review_*` Schema 探针通过；PR 非 Draft；原生 `review_template` 章节非空且审查者 CLI 可用；结构化标记完整且同 head 双源门禁凭据存在。<br>**后置**：`check-result` 返回 `ok=true` 且 formal review 已发布至当前 `headRefOid` | 模板缺失/审查者不可用/输出不可解析/`check-result` 未通过均返回 `NOT_VERIFIED`（非 0）且不发布自造报告；复审存在未清 `reproducible` 时 verdict 上限 `REQUEST_CHANGES`；L0/L1 准入失败一次性聚合全报并快退 | GitHub formal review（绑定精确 `headRefOid`、五段报告、verdict 与模型声明）+ LoopX `pull_request_review_result_v1` 校验通过 + 可丢弃缓存 `loopx_flow_review_cache_v1` + 异步作业句柄 `.loopx/jobs/review-<pr>@<head10>.json`（`loopx_flow_review_job_v1`，仅 `--async`） |
+| `review` | `loopx pr-review` 原生评审包 + `loopx pr-review --check-result` + 审查者 CLI（stdin 管道）+ `gh api` formal review | 遵循 ADR-0013 文件/流输入契约与两阶段解耦；仅发布 Agent `COMMENT`/`REQUEST_CHANGES` formal review（严禁自动生成 author-owned 批准标题）；评审缓存落入 `$REPO_ROOT/.loopx/cache/reviews/`（`v1`）且命中仍须重跑 `--check-result`；旧异步参数 `--async`/`--status`/`--resume` 已在 Wave 3-C3 退役：入口 fail-closed 退出码 2 并引导改用 `--prepare`/`--submit` 或同步 `review`（ADR-0035 D3.3）。**前置准入**（ADR-0034 D1）：调用任何模型前先跑 `<2s` `pre-review-check.js` L0/L1 聚合快退 | **前置**：`loopx`、`gh`、`pr-review.check-result` 能力与 `pull_request_review_*` Schema 探针通过；PR 非 Draft；原生 `review_template` 章节非空且审查者 CLI 可用；结构化标记完整且同 head 双源门禁凭据存在。<br>**后置**：`check-result` 返回 `ok=true` 且 formal review 已发布至当前 `headRefOid` | 模板缺失/审查者不可用/输出不可解析/`check-result` 未通过均返回 `NOT_VERIFIED`（非 0）且不发布自造报告；复审存在未清 `reproducible` 时 verdict 上限 `REQUEST_CHANGES`；L0/L1 准入失败一次性聚合全报并快退 | GitHub formal review（绑定精确 `headRefOid`、五段报告、verdict 与模型声明）+ LoopX `pull_request_review_result_v1` 校验通过 + 可丢弃缓存 `loopx_flow_review_cache_v1`（`loopx_flow_review_cache_v1`）与只读工作包 `.loopx/tmp/review-pr<pr>-<head10>/`（`--prepare`） |
 | `respond` | 本地四门禁 + `loopx status`（若本机有 `loopx`）+ `gh api` 评论（via `respond-report.js`，stdin 传输） | 复用五段结构回复审阅意见；**只接受与当前 PR `headRefOid` 精确匹配的既有审查产物**，严禁回退旧 head 缓存 | **前置**：`gh` 可用；当前 PR `headRefOid` 存在精确对应的既有审查产物；四门禁全绿（本机有 `loopx` 时 `loopx status` 亦须成功）。<br>**后置**：回复评论已发布至目标 PR | 精确 head 审查产物缺失、四门禁任一失败或 `loopx status` 失败均 Fail-Closed 非 0 且不发评论（无 `loopx` 时 `loopx status` 记为跳过） | GitHub PR 审阅回复评论（绑定精确 `headRefOid` 与实测四门禁结果） |
 | `merge` | `gh pr view` + `loopx pr-review --check-merge-readiness <pr>@<oid>` + `gh pr merge --squash --delete-branch` + （单 PR / Issue / `--close-feature` 时）共享补偿内核 `runGoalCloseoutAndArchive`（`lib/workflows/merge.js`） | 按 `authorization_mode`（Mode A 非作者 `APPROVED` / Mode B Agent COMMENT + `release-approve` 评论 + `blocking_reasons` 三档判定）校验 Gate2；二次核对 `headRefOid` 防换头；多 PR Feature（`pr_role` 为 `slice` / `spec_anchor`，或分支为 `feature/<name>/<slice>`）默认仅合入本 PR，保持 Goal 活跃与胶囊未归档并输出 `delivery_outcome=outcome_progress` / `surface_only` 及 `loopx-flow close <feature>` 指引（`--close-feature`/`--no-close-feature` 可显式覆盖）；单 PR Feature 与 Issue 保持合入即收尾；已 `MERGED` 时跳过合并进入幂等前向补偿；归档被 base pre-commit/分支保护拒绝时进入 `chore/archive-<feature>` archive-PR fallback；**ADR-0022 收据门禁**：`merge_require_quality_receipt`（默认关闭）为 JSON 布尔 `true` 时，在 `[2.5/4]` 对**所有可解析 Goal 的 PR**（Feature + Issue R1/R2）核验 `change-quality verify` 的 `ok=true` / `status=valid` / 收据 `head_commit` 绑定当前 PR head（存在远程基线时再校验 `base_commit`），同一 Goal 单次 merge 只调用一次；`loopx-impact.adrs` 的短 ID 先规范化为 canonical ADR 路径（唯一匹配）再进入结构化 `ADR_CHECK` 计划 | **前置**：`loopx`、`gh`、`pr-review.merge-readiness`、`goal.lifecycle` 能力与 Schema 探针通过；PR 非 Draft 且满足 Mode A/B Gate2 授权与 CI/分支保护；二次读取 `headRefOid` 一致；收据开关开启时本地检出 HEAD == PR head 且存在有效同 head 收据。<br>**后置**：PR 已 Squash 合入；多 PR 切片默认不提前停机/归档；单 PR / Issue / `--close-feature` 执行 `stop + retire + sync-global + archive`（直推不可用时产出或复用归档 PR） | 授权/readiness/HEAD 校验失败非 0 且不调用 `gh pr merge`；收据开关开启时收据缺失、`status!=valid`、head/base 失配或 `loopx` 不可用均非 0 且不调用 `gh pr merge`，无法解析 Goal 的 R0/纯文档 PR 跳过并打印审计行；`gate2_rebind=patch_id` 时 rebind 仅复用 Gate2 人类授权，post-image 内容指纹（精确 blob OID）/verbatim patch-id/第二父链（非第一父节点须为 base 祖先）/提交图/contract_sha/授权纪元任一漂移均非 0；收尾补偿失败返回 `PARTIAL`（非 0）并打印重跑命令，重跑先读回真实状态补齐剩余步骤、不重复合并 | GitHub `MERGED` 状态 + Gate2 授权记录 + （收尾时）LoopX 已退役 Goal 状态与 `specs/archive/<feature>/` + `merge_require_quality_receipt` 配置（随 Git 跟踪） |
 | `close` | `loopx goal-acceptance verify --goal-id <gid> --execute --format json` + `loopx todo list` + 共享补偿内核 `runGoalCloseoutAndArchive`（`lib/workflows/merge.js`） | ADR-0030 Feature 终验命令：未显式提供 `--snapshot` 且不存在 `.loopx/cache/pr-program/<feature>/baseline.json` 时，先做单 PR Feature 权威 GitHub 读回——用 `gh api --paginate --slurp .../pulls?state=all` **全量分页**读取归属 PR（`feature/<feature>`、`feature/<feature>/<slice>` 分支或 `loopx-meta.feature`），拒绝 `--limit` 截断误判；仅当归属 PR 有且仅有一个、状态 `MERGED` 且无多 slice 信号（`feature/<f>/<slice>`、`meta.slice_id`、`pr_role=slice/spec_anchor`）时，按其构造单 PR `loopx_pr_program_snapshot_v0`；`contract_sha` 只取 PR 权威绑定（`loopx-meta.contract_sha` 或绑定该 head 的 `release-authorization` Gate2 评论）并要求与当前 `04-contract.md` 一致；`checks` / `review` 按真实 check-runs（全部 `completed` 且 `success/neutral/skipped`）与 APPROVED review / Gate2 评论读回，缺失或非通过即阻断；多 PR Feature 仍强制真实快照，未合入 / 契约漂移 / CI 或审批失败 / 零归属 PR / 读回失败一律 fail-closed。执行 8 项终验（`loopx_pr_program_snapshot_v0` 完整且无 open/未 supersede closed PR、REQ 全 `complete`、契约冻结结构、证据完备与 `Contract v1 -> v2` 受影响 AC 保鲜、`goal-acceptance verify --execute` 通过、必需 Todo 全关闭（`done`/`deferred`、legacy `completed`/`closed`/`archived`/`cancelled` 与已 `approve`/`cancel` 的 `user_gate` 由共享终态谓词 `isTodoTerminal` 判为闭环，`open`/`pending`/`in_progress`/`rejected`/`revise` 仍阻断），汇总生成 `specs/features/<feature>/05-evidence.md`，再幂等执行 `stop/retire/sync-global/archive` 并输出 `delivery_outcome=primary_goal_outcome` | **前置**：`loopx` 与 `merge` scope 能力探针通过；PR Program 快照完整（或单 PR Feature 权威读回成功）；8 项终验全过（已归档胶囊直接进入幂等补偿续跑）。<br>**后置**：汇总 `05-evidence.md` 已落盘，Goal 已停机退役同步，胶囊已归档至 `specs/archive/<feature>/` | 任一终验项未通过即 Fail-Closed 非 0，Goal 保持活跃且胶囊不动；补偿中断返回非 0 并打印 `loopx-flow close <feature> --goal-id <gid>` 幂等续跑指令；`<feature>` 非安全单一路径段（`../`、`/`、`\`、`.`、`..`）退出码 2 | `specs/archive/<feature>/05-evidence.md` + `ACTIVE_STATE.snapshot.md` + LoopX `goal-acceptance` 实测结果与已退役 Goal 状态 |
@@ -287,7 +287,7 @@ AGENTS 管线 B 的规程必须在 `REQ-ISSUE-PIPELINE-1` 内执行，不能把 
 
 ## 8. 审查
 
-**薄宿主协议（ADR-0034 D3 / REQ-REVIEW-6，Wave 1B）**：`loopx-flow review <pr> --prepare` 完成确定性预审、原生 packet 获取与只读工作包物化（`.loopx/tmp/review-pr<pr>-<head10>/`，`review_action_kind === null` 时零模型秒退）；当前宿主会话据此直接撰写 `draft-result.json`；`review <pr> --submit <draft.json>` 完成无损归一化（`lib/review/result-normalizer.js`）、本地预检、原生 `check-result`、HEAD 零漂移、按 `<!-- loopx-flow:review:<pr>@<head> -->` 幂等 Upsert 发布、Readback 二次校验并写 `.loopx/cache/reviews/<pr>@<head>.json`。两者均零 LLM 子进程；本地确定性装配目标 `<2s`，但端到端包含 GitHub/LoopX packet 拉取与发布，实测通常 5–30s（不承诺端到端 `<2s`）。失败保留工作包并返回精确 key；`--dry-run` 只校验不发布；`--prepare`/`--submit` 与 `--async`/`--status`/`--resume`/`--summary` 互斥，且均不启动模型。大 diff 由 `lib/review/bundled-runner.js` 按 VerifyTree 表面拆 2–4 包并发，`REVIEW_IDLE_TIMEOUT_MS`（默认 180000ms）空闲看门狗兜底，`CHECK_RESULT_REJECTED` 允许最多 1 轮 `low` effort 微修。`authentic-review.js` 仍保留为同步/异步兜底执行器。
+**薄宿主协议（ADR-0034 D3 / REQ-REVIEW-6，Wave 1B）**：`loopx-flow review <pr> --prepare` 完成确定性预审、原生 packet 获取与只读工作包物化（`.loopx/tmp/review-pr<pr>-<head10>/`，`review_action_kind === null` 时零模型秒退）；当前宿主会话据此直接撰写 `draft-result.json`；`review <pr> --submit <draft.json>` 完成无损归一化（`lib/review/result-normalizer.js`）、本地预检、原生 `check-result`、HEAD 零漂移、按 `<!-- loopx-flow:review:<pr>@<head> -->` 幂等 Upsert 发布、Readback 二次校验并写 `.loopx/cache/reviews/<pr>@<head>.json`。两者均零 LLM 子进程；本地确定性装配目标 `<2s`，但端到端包含 GitHub/LoopX packet 拉取与发布，实测通常 5–30s（不承诺端到端 `<2s`）。失败保留工作包并返回精确 key；`--dry-run` 只校验不发布；`--prepare`/`--submit` 与 `--summary` 互斥；旧 `--async`/`--status`/`--resume` 已在入口退出 2 并引导迁移，且不启动模型。大 diff 由 `lib/review/bundled-runner.js` 按 VerifyTree 表面拆 2–4 包并发，`REVIEW_IDLE_TIMEOUT_MS`（默认 180000ms）空闲看门狗兜底，`CHECK_RESULT_REJECTED` 允许最多 1 轮 `low` effort 微修。`authentic-review.js` 仍保留为同步兜底执行器（阶段状态、预算、续跑仍由 ADR-0017 承接）。
 
 `skills/code-review/scripts/authentic-review.js` 的发布条件：
 
@@ -382,7 +382,7 @@ INV2/INV4/INV5 不变量分别挂靠 `REQ-RESPOND-1`/`REQ-EVIDENCE-1`/`REQ-REVIE
 
 **证据交叉**：`05-evidence.md` 必须同时记录本轮 `check-result` 摘要（`ok`、`approval_blockers` 计数、`reviewed_head`）与 `change-quality` receipt 标识（goal、diff SHA、receipt 路径/ID），两者绑定同一 `headRefOid` 与 `scope_fingerprint`。
 
-> 关系说明：本节只约束可靠性语义（阶段状态、预算、salvage、并发与续跑），异步作业面（句柄、四态、`stalled`、完成判据、detach）由 [ADR-0028](../adr/0028-async-review-execution.md) 与其 §8.4 承接；两者互不覆盖。
+> 关系说明：本节只约束可靠性语义（阶段状态、预算、salvage、并发与续跑）。原异步作业面（句柄、四态、`stalled`、完成判据、detach）已随 ADR-0035 D3.3 Wave 3-C3 退役，ADR-0028 归档为 `Superseded by ADR-0035`（[archive/0028-async-review-execution.md](../adr/archive/0028-async-review-execution.md)）；两者互不覆盖。
 
 #### 8.2.3 VerifyTree L0→L1 聚合快退（ADR-0034 D1）
 
@@ -426,21 +426,14 @@ L1 准入采用**双源等价放行**：受影响 L1 节点由以下任一来源
 
 **写权限边界**：原生 skill 是只读入口，不 comment / approve / merge。`loopx-flow review` 发布 formal review 的前提是：PR 非 Draft、精确 head、`check-result ok === true`、人类断点授权（Mode A 非作者 Approve / Mode B `release-approve`）。Agent 只发 COMMENT / REQUEST_CHANGES，不生成 author-owned 批准标题。`respond` 与复审 carryover 复用同一五段，不另立报告格式。
 
-### 8.4 异步审查作业（ADR-0028）
+### 8.4 审查后台作业面（已退役，ADR-0035 D3.3）
 
-同步 `review` 会占满调用方整个生命周期（Issue #78 实测 23m30s）。`--async` 把审查变成后台作业：仓库只提供本地句柄、完成标记与轮询节奏，不依赖任何外部平台（[ADR-0028](../adr/0028-async-review-execution.md)）。
+ADR-0028 曾定义 `--async`/`--status`/`--resume` 后台作业、四态句柄（`queued`/`running`/`published`/`failed`）、`stalled` 派生、完成标记与 POSIX detach 边界；该命令面在 V1.2.2 Wave 3-C3 已退役，ADR-0028 归档为 `Superseded by ADR-0035`（[archive/0028-async-review-execution.md](../adr/archive/0028-async-review-execution.md)）。
 
-> 实现状态：已合入 `main`。执行器 async 化（ADR-0028 实施 Stage 1，PR #89）与命令/句柄语义（Stage 2）均已落地，实现见 `lib/review/job-handle.js`、`lib/workflows/review-job.js` 与 `review --async/--status/--resume`；本节描述为现行行为。
-
-**句柄**：`.loopx/jobs/review-<pr>@<head10>.json`，schema `loopx_flow_review_job_v1`，`head10 = head_oid.slice(0, 10).toLowerCase()`；配对日志 `review-<pr>@<head10>.log`。字段固定为 `schema_version`/`pr`/`head_oid`/`state`/`phase`/`pid`/`started_at`/`updated_at`/`resumable`/`resume_from`/`log_file`/`stage_state_dir`/`artifact`/`last_error`；新增字段只能追加。句柄以临时文件 + rename 原子写，只由持有该作业的进程写。
-
-**状态机**：持久化状态只有 `queued`/`running`/`published`/`failed` 四态。`phase ∈ {evidence, stage1, stage2, check, publish}` 只是可观测摘要，阶段事实源仍是 `<stage>.state.json` 与 `pipeline.log`。`stalled` 不持久化，由读取方按 `state === "running" && now - updated_at > REVIEW_JOB_STALL_SECONDS`（默认 900 秒）派生。
-
-**完成判据**：`.loopx/cache/reviews/<pr>@<head>.json` 存在且 `cache.schema_version === "loopx_flow_review_cache_v1"`、`native_check.ok === true`、`result_payload.schema_version === "pull_request_review_result_v1"` 同时成立；`published` 只在持久化成功后写入。句柄 `artifact` 在 `published` 时指向该路径，未完成时为 `null`，但句柄状态不构成完成依据。
-
-**detach 边界**：基线为 POSIX 本机 `spawn(detached: true, stdio: ["ignore", logFd, logFd])` + `unref()`，全输出落 `log_file`，禁止 pipe。容器/沙箱/受管进程组可能回收 detached 子进程，这些环境应把审查当作 CI job；该边界必须在 `review --help` 披露。`--resume` 仅在 `resumable === true`、阶段 1 产物已落盘且远端 head 与句柄 `head_oid` 大小写不敏感相等时续跑，否则 fail-closed（含 `HEAD DRIFT`）。
-
-**退役计划（ADR-0035 Accepted，Wave 3）**：ADR-0034 D3 的宿主委派 `review --prepare`/`--submit` 与同步 `review` 已覆盖长/短审查；Wave 3 删除 `--async`/`--status`/`--resume`、`lib/workflows/review-job.js` 与 `lib/review/job-handle.js`，并把 ADR-0028 归档为 `Superseded by ADR-0035`。删除前后必须用原生 `loopx pr-review` 契约黄金测试与 Real-CLI Canary 证明 packet、`--check-result`、`pull_request_review_result_v1` 归一化、失败退出码与五段式发布零退化。删除后旧参数以退出码 2 引导到 `--prepare/--submit` 或同步 `review`。
+- **现行替代路径**：宿主委派 `review --prepare` / `--submit`（ADR-0034 D3 / `REQ-REVIEW-6`）覆盖长审查，同步 `review` 覆盖短审查；`authentic-review.js` 保留为同步兜底执行器与阶段状态/预算/续跑可靠性语义（ADR-0017）。
+- **退役后行为**：旧 `--async`/`--status`/`--resume` 在能力探针之前 fail-closed 退出码 2，并打印迁移指引到 `--prepare`/`--submit` 或同步 `review`；不启动模型、不落句柄。
+- **删除与回流阻断**：后台作业句柄、worker 模块、轮询/续跑分支与作业目录清理逻辑已删除；L0 精简棘轮的退役路径守卫在旧作业模块同名回流时立即 fail-closed 失败。
+- **零退化证明**：退役前后由原生 `loopx pr-review` 契约黄金测试、同步契约黄金测试与 Real-CLI Canary 证明 packet、`--check-result`、`pull_request_review_result_v1` 归一化、失败退出码与五段式发布零退化。
 
 ## 9. 资产
 
@@ -458,7 +451,6 @@ specs/archive/<feature>/  # merge（单 PR）或 close/archive 移入后的整�
 docs/prd/loopx-workflow.md
 docs/design/loopx-workflow-design.md
 docs/adr/NNNN-title.md
-.loopx/jobs/             # 异步审查作业句柄与配对日志（运行态，不入 Git；ADR-0028）
 .loopx/cache/pr-program/<feature>/ # 多 PR 交付快照与 delta（运行态，不入 Git；ADR-0030）
 ```
 
@@ -526,9 +518,7 @@ Goal 标识：`cmd_feature` 使用 `<feature>-goal`。契约核验同时接受 `
 | `goal-lifecycle stop` 失败 | `merge` | `PARTIAL` | 非 0；GitHub squash 可能已完成，打印重跑补偿指令 |
 | 全局退役、`sync-global` 或 archive 失败 | `merge` | `PARTIAL` | 非 0；打印「已合入、未闭环」与重跑命令 |
 | 审查模板或审查者不可用 | `review` | `NOT_VERIFIED` | 非 0，不发评论 |
-| 异步前置校验失败（`gh` 不可用、owner/repo 不可解析或 PR 非法） | `review --async` | `BLOCKED` | 非 0，不落句柄 |
-| 异步 worker 崩溃或阶段最终失败 | `review --async` worker | `FAILED` | 句柄写 `failed` + `last_error`，不发布评论，全量输出留 `log_file` |
-| 远端 head 与句柄 `head_oid` 不一致（`HEAD DRIFT`）或阶段 1 产物缺失 | `review --resume` | `BLOCKED` | 非 0，Fail-Closed，不重跑阶段 1 冒充续跑 |
+| 旧异步参数（`review --async` / `--status` / `--resume`） | `review` | `BLOCKED`（退出码 2） | 入口 fail-closed，不启动模型/不落句柄，打印迁移到 `--prepare`/`--submit` 或同步 `review` 的指引 |
 | 四门禁失败或没有既有精确 head 审查产物 | `respond` | `FAILED` / `NOT_VERIFIED` | 非 0，不发评论 |
 | 无 `loopx` | `respond` | `SUCCESS`（按其余条件） | `loopx status` 记为跳过，其余条件仍生效 |
 | 当前分支是 `main` 或 `master` | 已安装的 pre-commit | `BLOCKED` | 拒绝 `git commit` |
@@ -583,7 +573,7 @@ Goal 标识：`cmd_feature` 使用 `<feature>-goal`。契约核验同时接受 `
 
 ## 13. 精简与硬化护栏（ADR-0035，Accepted）
 
-Wave 0–2 护栏与退役边界已按切片落地；Wave 3（C1/C2/C3）仍为待实现目标态。
+Wave 0–3 护栏与退役边界已按切片落地（Wave 3-C1/C2/C3 含中期 Gate 报告）；Wave 4–6 未授权，须由人类按 AC-13 决策后再启动。
 
 ### 13.1 生产面预算与单调棘轮（REQ-SLIMMING-1）
 
@@ -596,7 +586,7 @@ Wave 0–2 护栏与退役边界已按切片落地；Wave 3（C1/C2/C3）仍为�
 
 - **shortcut 格式**：`// shortcut: <reason>; target=ADR-NNNN; remove-by=Wave-N`。L0 要求 `target` 与 `remove-by` 同时存在；到期波次后仍存在即失败。禁止用无到期日的 TODO 保留新旧双轨。
 - **worktree/分支泄漏守卫**：L0 只用本地 Git 事实——已合入 base 的本地分支、指向已删除分支或未注册的 worktree、超过保留期的 `loopx-workbench/*`。命中在 `verify` 严格模式阻断；远端 squash-merged 判定由 `doctor` 做非阻断告警，避免把 GitHub API 引入 L0。
-- **回流阻断**：已退役脚本（如 `scripts/fast-fix-push.sh`）不得以同名或等价参数组装重新出现；由 L0 精简棘轮（`scripts/l0-ratchet.js`）的退役路径守卫 fail-closed 阻断。
+- **回流阻断**：已退役脚本（如 `scripts/fast-fix-push.sh`）与已退役异步审查作业模块不得以同名或等价参数组装重新出现；由 L0 精简棘轮（`scripts/l0-ratchet.js`）的退役路径守卫 fail-closed 阻断。
 
 ### 13.3 harness 并发抖动根治
 
@@ -608,7 +598,7 @@ Wave 0–2 护栏与退役边界已按切片落地；Wave 3（C1/C2/C3）仍为�
 - **目录与索引**：归档固定 `docs/adr/archive/`；`docs/adr/README.md` 拆为 Active 热读索引（≤12）与 Archive 索引。
 - **检查器**：`scripts/docs-static-check.js` 接受 `Absorbed`，归档的 `Absorbed`/`Superseded` 不要求 `adr-accepted` 评论，`ADR-NNNN` 引用完整性同时扫描顶层与 archive；`lib/infra/acceptance-rules.js` 的双向索引覆盖 archive；`lib/workflows/doctor.js` 将 `Absorbed` 视为 settled。
 - **名单**：Active 11 份为 `0001`、`0008`、`0010`、`0013`、`0020`、`0021`、`0022`、`0026`、`0030`、`0034`、`0035`；最终归档 23 份（20 份 `Absorbed` + `0016`/`0018`/`0028` 三份 `Superseded`）。`0033` 为保留空号。
-- **波次**：Wave 0 归档 20 份 `Absorbed` + `0016`/`0018`，Active 为 12（含仍在现行的 `0028`，≤12）；Wave 3 退役 `--async` 后 `0028` 归档，Active 稳定为 11。
+- **波次**：Wave 0 归档 20 份 `Absorbed` + `0016`/`0018`，Active 为 12（含仍在现行的 `0028`，≤12）；Wave 3-C3 退役 `--async` 后 `0028` 归档为 `Superseded by ADR-0035`，Active 稳定为 11。
 
 ### 13.5 三条退役边界
 
@@ -616,7 +606,7 @@ Wave 0–2 护栏与退役边界已按切片落地；Wave 3（C1/C2/C3）仍为�
 |---|---|---|---|---|
 | `scripts/prove-freshness.js` legacy 分支 | Wave 2 | 读取入库 Proof 的无 `--verify-live` 入口 | `--verify-live [--output-dir <dir>]`（`npm run prove:freshness` 等价） | 退出 2 并打印 `npm run prove:freshness` / `--verify-live` 修复指令 |
 | `scripts/fast-fix-push.sh` | Wave 1 | 建分支 + `git add -A` + push + `gh pr create` | `loopx-flow issue <id> --execute` + `loopx-flow pr create --issue <id>` | 脚本不存在；同名回流由守卫阻断 |
-| `review --async/--status/--resume` | Wave 3 | 后台句柄、worker、`.loopx/jobs/` 轮询轨 | `review --prepare`/`--submit` 与同步 `review` | 旧参数退出 2 并引导到宿主委派 |
+| `review --async/--status/--resume` | Wave 3-C3 | 后台句柄、worker 与轮询轨（已删除） | `review --prepare`/`--submit` 与同步 `review` | 旧参数退出 2 并引导到宿主委派；旧作业模块回流被 L0 守卫阻断 |
 
 ### 13.6 切片与验收铁律
 

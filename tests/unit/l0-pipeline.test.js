@@ -38,17 +38,21 @@ test('trailing --help never runs a real command or skips gates silently', async 
   assert.doesNotMatch(c.stderr(), /能力探针|真实审查/);
 });
 
-test('review --status is a read-only observation surface exempt from capability gate', async () => {
+test('review retired async flags fail closed with exit 2 before capability probe', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'l0-status-'));
   try {
     execFileSync('git', ['init', '-q'], { cwd: dir });
-    const r = spawnSync(process.execPath, [path.join(__dirname, '../../bin/loopx-flow'), 'review', '1', '--status'], {
-      cwd: dir, encoding: 'utf8',
-      env: { ...process.env, PATH: '/usr/bin:/bin', LOOPX_TMP_DIR: path.join(dir, '.loopx/tmp') },
-    });
-    assert.strictEqual(r.status, 1);
-    assert.match(r.stderr, /未找到 PR #1 的作业句柄/);
-    assert.doesNotMatch(r.stderr, /能力探针/);
+    for (const flag of ['--async', '--status', '--resume']) {
+      const r = spawnSync(process.execPath, [path.join(__dirname, '../../bin/loopx-flow'), 'review', '1', flag], {
+        cwd: dir, encoding: 'utf8',
+        env: { ...process.env, PATH: '/usr/bin:/bin', LOOPX_TMP_DIR: path.join(dir, '.loopx/tmp') },
+      });
+      assert.strictEqual(r.status, 2, `${flag}: ${r.stderr}`);
+      assert.match(r.stderr, /已退役/);
+      assert.match(r.stderr, /--prepare/);
+      assert.match(r.stderr, /--submit/);
+      assert.doesNotMatch(r.stderr, /能力探针/);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
