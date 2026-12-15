@@ -145,6 +145,7 @@ function checkShortcuts(root, wave) {
     });
   }
   if (fs.existsSync(path.join(root, 'scripts/fast-fix-push.sh'))) violations.push('退役路径回流: scripts/fast-fix-push.sh（ADR-0035 D3.2，Wave 1 已退役）；改用 loopx-flow issue <id> --execute + loopx-flow pr create --issue <id>');
+  for (const rel of ['lib/workflows/review-job.js', 'lib/review/job-handle.js']) if (fs.existsSync(path.join(root, rel))) violations.push(`退役路径回流: ${rel}（ADR-0035 D3.3，Wave 3 已退役）；改用 loopx-flow review <pr> --prepare 或 --submit，或同步 loopx-flow review <pr>`);
   return violations;
 }
 /** @param {string} root @param {{strict?: boolean, retentionDays?: number}} [opts] */
@@ -154,8 +155,7 @@ function checkWorktreeLeaks(root, opts = {}) {
   if (!gitOut(root, ['rev-parse', '--git-dir'])) return { ok: true, warnings };
   const remoteHead = gitOut(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']);
   const base = remoteHead ? remoteHead.replace(/^refs\/remotes\//, '') : (gitOut(root, ['rev-parse', '--verify', 'main']) ? 'main' : '');
-  const current = gitOut(root, ['branch', '--show-current']) || '';
-  if (base) {
+  const current = gitOut(root, ['branch', '--show-current']) || ''; if (base) {
     const merged = gitOut(root, ['branch', '--merged', base, '--format=%(refname:short)']) || '';
     for (const b of merged.split('\n').map((s) => s.trim()).filter(Boolean)) {
       if (b !== base && b !== current && b !== 'main' && b !== 'master') warnings.push(`本地分支 ${b} 已合入 ${base}，应删除`);

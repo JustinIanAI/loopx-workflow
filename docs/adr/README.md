@@ -47,7 +47,7 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 - **Archive 归档索引** 只用于追溯；`docs/adr/archive/` 中的 ADR 状态必须是 `Absorbed`（结论被某份 Active ADR 完整吸收）或 `Superseded`（被后续 ADR 明确取代）。
 - `scripts/lint-runner.js`、`scripts/docs-static-check.js`、`lib/infra/acceptance-rules.js` 与 `lib/workflows/doctor.js` 共同机械校验两份索引、`ADR-NNNN` 引用完整性与 Active 上限。
 
-## Active 热读索引（12 份，`scripts/lint-runner.js` 机械校验双向一致）
+## Active 热读索引（11 份，`scripts/lint-runner.js` 机械校验双向一致）
 
 | 编号 | 文件 | 标题 | 状态 |
 |------|------|------|------|
@@ -59,12 +59,11 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 | 0021 | [0021-gate2-rebind-patch-id.md](0021-gate2-rebind-patch-id.md) | Gate2 授权复用：`gate2_rebind=patch_id` 的纯 base 前进安全边界 | Accepted |
 | 0022 | [0022-merge-verify-change-quality-receipt.md](0022-merge-verify-change-quality-receipt.md) | 合入前核验 change-quality 严格收据（覆盖全部可解析 Goal 的 PR） | Accepted |
 | 0026 | [0026-review-governance.md](0026-review-governance.md) | 审查治理：文档静态分流、上轮继承、单在途主题与三轮上限 | Accepted |
-| 0028 | [0028-async-review-execution.md](0028-async-review-execution.md) | 审查管线异步执行（后台作业、状态机、完成标记；Wave 3 退役后归档） | Accepted |
 | 0030 | [0030-feature-object-model-and-multi-pr-delivery.md](0030-feature-object-model-and-multi-pr-delivery.md) | Feature 对象模型与多 PR 交付生命周期 | Accepted |
 | 0034 | [0034-acceptable-tree-and-thin-review-adapter.md](0034-acceptable-tree-and-thin-review-adapter.md) | VerifyTree 分层验证与薄宿主 Review 适配器（V1.2.1 修订） | Accepted |
 | 0035 | [0035-slimming-guardrails-and-retirement.md](0035-slimming-guardrails-and-retirement.md) | 精简硬化护栏、ADR 生命周期收敛与三条退役边界 | Accepted |
 
-## Archive 归档索引（22 份，仅追溯）
+## Archive 归档索引（23 份，仅追溯）
 
 | 编号 | 文件 | 标题 | 状态 |
 |------|------|------|------|
@@ -87,6 +86,7 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 | 0024 | [archive/0024-resolve-runtime-registry-from-loopx.md](archive/0024-resolve-runtime-registry-from-loopx.md) | 本地 registry 缺失时向 LoopX 解析运行时 registry | Absorbed by ADR-0010 |
 | 0025 | [archive/0025-gate1-decisions-checkpoint-not-a-precondition.md](archive/0025-gate1-decisions-checkpoint-not-a-precondition.md) | Gate1 决策落款不再作为 `approve` 的前置 | Absorbed by ADR-0020 |
 | 0027 | [archive/0027-canonical-project-registry-for-linked-worktrees.md](archive/0027-canonical-project-registry-for-linked-worktrees.md) | linked worktree 绑定 canonical 项目 registry | Absorbed by ADR-0008 |
+| 0028 | [archive/0028-async-review-execution.md](archive/0028-async-review-execution.md) | 审查管线异步执行（后台作业、状态机、完成标记） | Superseded by ADR-0035 |
 | 0029 | [archive/0029-proof-field-list-additive.md](archive/0029-proof-field-list-additive.md) | Proof 字段清单为增量开放——新增证据字段不触发契约重签 | Absorbed by ADR-0034 |
 | 0031 | [archive/0031-review-evidence-projection.md](archive/0031-review-evidence-projection.md) | 审查四门禁改为投影同一 head 的收据 | Absorbed by ADR-0013 |
 | 0032 | [archive/0032-empirical-context-governance-and-skill-topology.md](archive/0032-empirical-context-governance-and-skill-topology.md) | 实证上下文治理、机械门禁下沉与原生技能拓扑收敛 | Absorbed by ADR-0008 |

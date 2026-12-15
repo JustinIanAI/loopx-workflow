@@ -102,9 +102,9 @@
       "functions": 4
     },
     "lib/paths.js": {
-      "lines": 415,
-      "top_level": 12,
-      "functions": 29
+      "lines": 341,
+      "top_level": 11,
+      "functions": 27
     },
     "lib/paths.sh": {
       "lines": 231,
@@ -147,7 +147,7 @@
       "functions": 10
     },
     "lib/review/cli.js": {
-      "lines": 68,
+      "lines": 67,
       "top_level": 3,
       "functions": 1
     },
@@ -155,11 +155,6 @@
       "lines": 808,
       "top_level": 10,
       "functions": 56
-    },
-    "lib/review/job-handle.js": {
-      "lines": 78,
-      "top_level": 6,
-      "functions": 14
     },
     "lib/review/model-runner.js": {
       "lines": 243,
@@ -177,7 +172,7 @@
       "functions": 37
     },
     "lib/review/pipeline-steps.js": {
-      "lines": 558,
+      "lines": 547,
       "top_level": 18,
       "functions": 33
     },
@@ -227,8 +222,8 @@
       "functions": 116
     },
     "lib/workflows/authentic-review.js": {
-      "lines": 477,
-      "top_level": 36,
+      "lines": 453,
+      "top_level": 34,
       "functions": 29
     },
     "lib/workflows/check.js": {
@@ -267,7 +262,7 @@
       "functions": 34
     },
     "lib/workflows/pipeline.js": {
-      "lines": 278,
+      "lines": 271,
       "top_level": 6,
       "functions": 14
     },
@@ -296,14 +291,9 @@
       "top_level": 7,
       "functions": 18
     },
-    "lib/workflows/review-job.js": {
-      "lines": 213,
-      "top_level": 6,
-      "functions": 10
-    },
     "lib/workflows/review.js": {
-      "lines": 817,
-      "top_level": 17,
+      "lines": 761,
+      "top_level": 16,
       "functions": 42
     },
     "lib/workflows/runtime.js": {
