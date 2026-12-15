@@ -47,7 +47,7 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 - **Archive 归档索引** 只用于追溯；`docs/adr/archive/` 中的 ADR 状态必须是 `Absorbed`（结论被某份 Active ADR 完整吸收）或 `Superseded`（被后续 ADR 明确取代）。
 - `scripts/lint-runner.js`、`scripts/docs-static-check.js`、`lib/infra/acceptance-rules.js` 与 `lib/workflows/doctor.js` 共同机械校验两份索引、`ADR-NNNN` 引用完整性与 Active 上限。
 
-## Active 热读索引（11 份，`scripts/lint-runner.js` 机械校验双向一致）
+## Active 热读索引（12 份，`scripts/lint-runner.js` 机械校验双向一致）
 
 | 编号 | 文件 | 标题 | 状态 |
 |------|------|------|------|
@@ -62,6 +62,7 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 | 0030 | [0030-feature-object-model-and-multi-pr-delivery.md](0030-feature-object-model-and-multi-pr-delivery.md) | Feature 对象模型与多 PR 交付生命周期 | Accepted |
 | 0034 | [0034-acceptable-tree-and-thin-review-adapter.md](0034-acceptable-tree-and-thin-review-adapter.md) | VerifyTree 分层验证与薄宿主 Review 适配器（V1.2.1 修订） | Accepted |
 | 0035 | [0035-slimming-guardrails-and-retirement.md](0035-slimming-guardrails-and-retirement.md) | 精简硬化护栏、ADR 生命周期收敛与三条退役边界 | Accepted |
+| 0036 | [0036-native-loopx-project-state-completeness.md](0036-native-loopx-project-state-completeness.md) | 项目级 LoopX 状态完整性：Goal 身份统一、原生 Todo/Gate 幂等投影与 Evidence artifact 回挂 | Proposed |
 
 ## Archive 归档索引（23 份，仅追溯）
 
