@@ -51,3 +51,4 @@
 
 ## 7. 切片证据
 - Wave 3-C1（AC-9）：见 [evidence/wave3-c1.md](evidence/wave3-c1.md)。
+- Wave 3-C2（AC-10）：见 [evidence/wave3-c2.md](evidence/wave3-c2.md)。

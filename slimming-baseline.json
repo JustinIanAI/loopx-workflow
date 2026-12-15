@@ -129,7 +129,7 @@
     "lib/review/body-format.js": {
       "lines": 231,
       "top_level": 4,
-      "functions": 26
+      "functions": 24
     },
     "lib/review/budget.js": {
       "lines": 56,
@@ -142,7 +142,7 @@
       "functions": 33
     },
     "lib/review/cache-store.js": {
-      "lines": 162,
+      "lines": 161,
       "top_level": 10,
       "functions": 10
     },
@@ -152,7 +152,7 @@
       "functions": 1
     },
     "lib/review/host-delegation.js": {
-      "lines": 870,
+      "lines": 808,
       "top_level": 10,
       "functions": 56
     },
@@ -162,7 +162,7 @@
       "functions": 14
     },
     "lib/review/model-runner.js": {
-      "lines": 247,
+      "lines": 243,
       "top_level": 11,
       "functions": 16
     },
@@ -177,8 +177,8 @@
       "functions": 37
     },
     "lib/review/pipeline-steps.js": {
-      "lines": 560,
-      "top_level": 21,
+      "lines": 558,
+      "top_level": 18,
       "functions": 33
     },
     "lib/review/pr-body.js": {
@@ -187,19 +187,19 @@
       "functions": 4
     },
     "lib/review/prompt-builder.js": {
-      "lines": 378,
+      "lines": 376,
       "top_level": 6,
       "functions": 29
     },
     "lib/review/receipt-store.js": {
-      "lines": 266,
+      "lines": 257,
       "top_level": 8,
       "functions": 32
     },
     "lib/review/result-normalizer.js": {
-      "lines": 506,
+      "lines": 498,
       "top_level": 9,
-      "functions": 42
+      "functions": 40
     },
     "lib/review/shell.js": {
       "lines": 15,
@@ -207,12 +207,12 @@
       "functions": 2
     },
     "lib/review/state-kernel.js": {
-      "lines": 699,
+      "lines": 663,
       "top_level": 18,
       "functions": 32
     },
     "lib/review/verify-fixes.js": {
-      "lines": 642,
+      "lines": 641,
       "top_level": 10,
       "functions": 69
     },
@@ -227,8 +227,8 @@
       "functions": 116
     },
     "lib/workflows/authentic-review.js": {
-      "lines": 485,
-      "top_level": 37,
+      "lines": 477,
+      "top_level": 36,
       "functions": 29
     },
     "lib/workflows/check.js": {
@@ -302,9 +302,9 @@
       "functions": 10
     },
     "lib/workflows/review.js": {
-      "lines": 856,
+      "lines": 817,
       "top_level": 17,
-      "functions": 44
+      "functions": 42
     },
     "lib/workflows/runtime.js": {
       "lines": 247,
