@@ -211,7 +211,7 @@ esac
     const jobSrc = fs.readFileSync(JOB_SRC, 'utf8');
     const spawnBlock = jobSrc.slice(jobSrc.indexOf('function spawnDetached'));
     assert.match(spawnBlock, /detached: true/);
-    assert.match(spawnBlock, /stdio: \['ignore', fd, fd\]/);
+    assert.match(spawnBlock, /stdio: \['ignore', fd, fd, 'ipc'\]/);
     assert.match(spawnBlock, /\.unref\(\)/);
     assert.doesNotMatch(spawnBlock, /pipe/);
     // ADR-0034 / KR4-Wave 1B：exit 兜底下沉到 lib/review/job-handle.js；生产入口必须真的装它。
@@ -299,21 +299,18 @@ esac
   });
 
   test('复审 #3：同 head 已有活跃 worker 时第二次 --async 复用句柄，不再 fork', () => {
-    // 用真实的存活 pid 造「另一个 --async 正在启动」的窗口（claim 文件），
-    // 这是 pid 尚未回写句柄时唯一可靠的互斥面。
     const { spawn } = require('node:child_process');
     const sleeper = spawn('sleep', ['60'], { stdio: 'ignore', detached: true });
     sleeper.unref();
     const alivePid = sleeper.pid;
     try {
-      const claim = jobPath().replace(/\.json$/, '.claim');
-      fs.writeFileSync(claim, JSON.stringify({ pid: alivePid, started_at: new Date().toISOString() }));
+      const handle = JSON.parse(fs.readFileSync(jobPath(), 'utf8'));
+      fs.writeFileSync(jobPath(), JSON.stringify({ ...handle, state: 'queued', pid: alivePid, started_at: new Date().toISOString() }));
       const res = run(['review', '321', '--async'], envWith(fakeBins()));
       assert.strictEqual(res.status, 0, res.stderr);
       assert.match(`${res.stdout}${res.stderr}`, /已有作业正在启动|复用现有句柄/);
     } finally {
       try { process.kill(alivePid, 'SIGKILL'); } catch (_) { /* ignore */ }
-      try { fs.rmSync(jobPath().replace(/\.json$/, '.claim'), { force: true }); } catch (_) { /* ignore */ }
     }
   });
 });
@@ -464,7 +461,6 @@ esac
       assert.match(`${res.stdout}${res.stderr}`, /复用现有句柄|已有作业正在启动/);
     } finally {
       try { process.kill(sleeper.pid, 'SIGKILL'); } catch (_) { /* ignore */ }
-      try { fs.rmSync(`${jobPath2.replace(/\.json$/, '.claim')}`, { force: true }); } catch (_) { /* ignore */ }
     }
   });
 });
