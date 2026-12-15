@@ -2,17 +2,17 @@
 
 - **Feature**: `loopx-native-adaptation`
 - **LoopX Goal**: `goal-d6ce7145-e3d8-4a68-8443-cc6f7fa923d5`
-- **状态**: Phase 0 Spec Anchor（本 PR 仅完成任务清单与规范，不实现代码；停在 Gate1）
+- **状态**: Phase 0 Spec Anchor（Gate1 已由主人批准冻结，PR 转 Ready 待 Codex R1；不实现 Slice 代码）
 - **关联契约**: [04-contract.md](04-contract.md)
 
-## Phase 0：Spec Anchor（本 Draft PR，等待 Gate1）
+## Phase 0：Spec Anchor（Gate1 已冻结，PR Ready 待 R1）
 
 - [x] T0-1 收集真实项目级 Goal/ACTIVE_GOAL_STATE 与硬编码取证事实：`goal-d6ce7145-e3d8-4a68-8443-cc6f7fa923d5` 元数据、只 1 条 agent todo、无 user_gate、`authority_sources=[]`；14 文件 33 处 `${feature}-goal` 硬编码；L0 基线 25,643L。
-- [x] T0-2 起草 [ADR-0036](../../../docs/adr/0036-native-loopx-project-state-completeness.md)（Proposed）并登记 `docs/adr/README.md`（Active 12/12）。
+- [x] T0-2 起草 [ADR-0036](../../../docs/adr/0036-native-loopx-project-state-completeness.md)（Gate1 后 Accepted）并登记 `docs/adr/README.md`（Active 12/12）。
 - [x] T0-3 编写六件套 `00-prd.md` / `01-decisions.md` / `02-design.md` / `03-tasks.md` / `04-contract.md` / `05-evidence.md`（本任务指定命名）。
-- [x] T0-4 在 `feature/loopx-native-adaptation` 分支（兼容 loopx-flow Gate1/status）提交并推送，同时推送任务指定别名分支 `feat/loopx-native-adaptation-spec`，创建指向 `main` 的 Draft PR。
+- [x] T0-4 在 `feature/loopx-native-adaptation` 分支（兼容 loopx-flow Gate1/status）提交并推送，同时推送任务指定别名分支 `feat/loopx-native-adaptation-spec`，创建指向 `main` 的 PR（Gate1 批准后转 Ready for Review）。
 - [x] T0-5 运行 `npm run typecheck`、`npm run lint`、`npm run build`、`npm run test` 与 `docs-static-check`，记录实际结果于 [05-evidence.md](05-evidence.md)。
-- [ ] T0-6 Gate1 人工审阅与冻结（仅授权人可执行；本 Worker 不运行 `approve`、不标 Ready、不合入；bootstrap 路径由主人裁决，见 01-decisions D7）。
+- [x] T0-6 Gate1 人工审阅与冻结：2026-12-15 主人经飞书 Card 2.0 一键批准（`om_x100b7d259ee5f4a0c0a452cacaf6184`、`approve_gate1_pr225`），授权最小更新既有治理测试快照并由 `accepted_by=JustinIanAI` 在 PR #225 记录 Gate1/`adr-accepted` 授权评论；本 Worker 不运行 `approve`、不自行 merge，bootstrap 路径见 01-decisions D7/D9。
 
 ## Slice 1：Goal 身份统一 Resolver（Gate1 后独立 PR）
 

@@ -1,9 +1,9 @@
 # Feature Design: loopx-native-adaptation
 
-- **Status**: PROPOSED（Phase 0 Spec Anchor）
+- **Status**: APPROVED (Gate1 2026-12-15)
 - **Feature**: `loopx-native-adaptation`
 - **LoopX Goal**: `goal-d6ce7145-e3d8-4a68-8443-cc6f7fa923d5`
-- **关联 ADR**: [ADR-0036](../../../docs/adr/0036-native-loopx-project-state-completeness.md)（Proposed）、[ADR-0030](../../../docs/adr/0030-feature-object-model-and-multi-pr-delivery.md)、[ADR-0035](../../../docs/adr/0035-slimming-guardrails-and-retirement.md)
+- **关联 ADR**: [ADR-0036](../../../docs/adr/0036-native-loopx-project-state-completeness.md)（Accepted）、[ADR-0030](../../../docs/adr/0030-feature-object-model-and-multi-pr-delivery.md)、[ADR-0035](../../../docs/adr/0035-slimming-guardrails-and-retirement.md)
 - **职责边界**：本文件只描述实现设计；产品级需求与决策以 ADR-0036 及 [docs/prd/loopx-workflow.md](../../../docs/prd/loopx-workflow.md) 为准。Phase 0 不改生产代码、不改 `docs/design/loopx-workflow-design.md`。
 
 ## 1. 现状与断层（代码取证）
@@ -213,14 +213,14 @@ loopx authority-sources --goal-id <gid> --query <source-id>
 | Workbench v24 `goal_source_links` | registry 层存在并由部分上游 discovery 消费；Workbench v24 尚未消费 | 不私改上游；以原生 authority-source 摘要提供可读回来源；在 PR/文档标注上游缺口 |
 | Change-quality 专用 UI | Workbench v24 无专用 UI | 保持 LoopX 原生 change-quality 与收据为权威；Evidence 摘要提供 revision/gate 状态 |
 | `status.py` artifacts 字段 | `goal_channel_projection.artifacts` 存在但当前未填充 | 不依赖该字段；使用 `authority_registry.project_materials` 与 `loopx authority-sources` 读回 |
-| Gate1 bootstrap | 现码 `approve`/`verifyContractStage` 仍查 `${feature}-goal`，与本 Feature 真实 Goal 不一致 | 停在 Gate1，由主人决定 bootstrap 路径；不在 Phase 0 绕过或写 registry |
+| Gate1 bootstrap | 现码 `approve`/`verifyContractStage` 仍查 `${feature}-goal`，与本 Feature 真实 Goal 不一致 | Gate1 已由主人批准冻结契约并接受 ADR-0036；原生 `approve` 锁与 `user_gate` 仍受现码限制，bootstrap 路径由 Slice 1/主人按 01-decisions D7/D9 合法补齐，不在 Phase 0 写真实 registry |
 
 ## 7. L0 棘轮与实现预算
 
 - 基线：`slimming-baseline.json` 82 modules / 25,643 行（`current_wave=3`）。每个 Slice PR 后的生产面行数必须 ≤ 该模块基线（逐模块 lines/top-level/functions），总行数不得高于切片前基线。
 - Slice 1 以删除 33 处硬编码为主，目标净删除（新增 resolver 逻辑与测试不得以新增平行模块重复实现）；Slice 2 / Slice 3 优先复用既有 `todo`/`evidence`/`feature-identity` 模块与最小测试 helper，不新增独立 registry 写层。
 - 若确需临时双轨，必须写 `// shortcut: <reason>; target=ADR-0036; remove-by=Wave-N` 并由 `scripts/l0-ratchet.js` 校验；禁止无到期日保留。
-- 每个 Slice 实现前先更新 PRD/设计对应章节并落 ADR-0036 修订（当前 ADR 状态为 Proposed，实现前需经 Gate 接受流程；不得跳过 AGENTS.md 文档先行原则）。
+- 每个 Slice 实现前先更新 PRD/设计对应章节并按需修订 ADR-0036 修订清单（ADR-0036 已于 2026-12-15 经 Gate1 接受；不得跳过 AGENTS.md 文档先行原则）。
 
 ## 8. 功能验证计划
 

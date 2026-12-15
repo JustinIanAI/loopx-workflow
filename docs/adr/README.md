@@ -62,7 +62,7 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 | 0030 | [0030-feature-object-model-and-multi-pr-delivery.md](0030-feature-object-model-and-multi-pr-delivery.md) | Feature 对象模型与多 PR 交付生命周期 | Accepted |
 | 0034 | [0034-acceptable-tree-and-thin-review-adapter.md](0034-acceptable-tree-and-thin-review-adapter.md) | VerifyTree 分层验证与薄宿主 Review 适配器（V1.2.1 修订） | Accepted |
 | 0035 | [0035-slimming-guardrails-and-retirement.md](0035-slimming-guardrails-and-retirement.md) | 精简硬化护栏、ADR 生命周期收敛与三条退役边界 | Accepted |
-| 0036 | [0036-native-loopx-project-state-completeness.md](0036-native-loopx-project-state-completeness.md) | 项目级 LoopX 状态完整性：Goal 身份统一、原生 Todo/Gate 幂等投影与 Evidence artifact 回挂 | Proposed |
+| 0036 | [0036-native-loopx-project-state-completeness.md](0036-native-loopx-project-state-completeness.md) | 项目级 LoopX 状态完整性：Goal 身份统一、原生 Todo/Gate 幂等投影与 Evidence artifact 回挂 | Accepted |
 
 ## Archive 归档索引（23 份，仅追溯）
 

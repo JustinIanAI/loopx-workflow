@@ -2,8 +2,8 @@
 
 - **Feature**: `loopx-native-adaptation`
 - **LoopX Goal**: `goal-d6ce7145-e3d8-4a68-8443-cc6f7fa923d5`（项目级 registry，只读锚定）
-- **Spec Anchor 阶段**: Phase 0（Draft PR，停在 Gate1；零生产代码、零真实 registry 写入）
-- **产品决策来源**: [ADR-0036](../../../docs/adr/0036-native-loopx-project-state-completeness.md)（Proposed）、[ADR-0030](../../../docs/adr/0030-feature-object-model-and-multi-pr-delivery.md)（Accepted）
+- **Spec Anchor 阶段**: Phase 0（Gate1 已由主人批准冻结，PR 转 Ready 待 Codex R1；零生产代码、零真实 registry 写入；仅授权最小更新既有治理测试快照）
+- **产品决策来源**: [ADR-0036](../../../docs/adr/0036-native-loopx-project-state-completeness.md)（Accepted）、[ADR-0030](../../../docs/adr/0030-feature-object-model-and-multi-pr-delivery.md)（Accepted）
 - **产品正文**: [docs/prd/loopx-workflow.md](../../../docs/prd/loopx-workflow.md)
 
 ## 1. 最小目标
@@ -40,7 +40,7 @@
 | `REQ-EVIDENCE-1` / `REQ-EVIDENCE-FRESH-1` | 05-evidence 16 字段、六态、新鲜度只对齐 scope/head/contract | Slice 3：原生 authority source 摘要回挂与 revision/freshness 更新 |
 | `REQ-CAPSULE-1` / `REQ-CAPSULE-2` | 胶囊职责与文件边界 | Phase 0：任务指定的六件套命名，Gate1 由主人裁决是否纳入规范 |
 | `REQ-SLIMMING-1` / `REQ-SHORTCUT-1` | L0 单调棘轮、Never Cut、shortcut 到期约束 | 全部切片：只降不升、`delete-first`、不得新增并行路径 |
-| `REQ-ADR-LIFECYCLE-1` | Active ≤12、ADR 索引与生命周期 | Phase 0：新增 ADR-0036（Proposed）登记 Active（12/12） |
+| `REQ-ADR-LIFECYCLE-1` | Active ≤12、ADR 索引与生命周期 | Phase 0：新增 ADR-0036（Gate1 后 Accepted）登记 Active（12/12） |
 | [ADR-0030](../../../docs/adr/0030-feature-object-model-and-multi-pr-delivery.md) | Spec Anchor + Multi-PR Slice、`todo plan` 只读、N:M、五态 | 交付模型与切片边界 |
 | [ADR-0035](../../../docs/adr/0035-slimming-guardrails-and-retirement.md) | L0 棘轮（25,643L 基线）与退役边界 | 所有实现切片的预算与 `delete-first` 约束 |
 
@@ -58,7 +58,7 @@
 2. **Workbench v24 未消费 `goal_source_links`**：registry 层存在该字段，部分上游 chat/workspace discovery 使用它；Workbench v24 当前尚未消费，属于 loopx/Workbench 上游边界。本仓不私改上游、不伪造字段，通过 LoopX 原生 authority source / project materials 摘要链接提高项目级可读回性。
 3. **无 change-quality 专用 UI**：Workbench v24 没有 change-quality 专用 UI；本仓继续以 LoopX 原生 change-quality 与 Git/GitHub 收据为权威，Evidence 摘要回挂使项目级至少可查询到来源、revision 与 gate 状态。
 4. **`goal_channel_projection.artifacts` 当前未由 status.py 填充**：这是上游投影缺口；Slice 3 通过原生 authority-source 路径登记，不依赖未填充字段，也不修改上游收集器。
-5. **Gate1 bootstrap 说明**：当前未改造的 `approve contract`/`verifyContractStage` 仍按 `${feature}-goal` 查询锁与 `user_gate`；本契约锚定真实项目级 Goal `goal-d6ce7145-e3d8-4a68-8443-cc6f7fa923d5`，因此本 Phase 0 明确停在 Gate1 等待主人审阅，不通过写真实 registry 或改绑派生 Goal 绕过。bootstrap 路径（由主人裁定的显式授权/实现顺序）记录在 `01-decisions.md` D7 与 `03-tasks.md`。
+5. **Gate1 bootstrap 说明**：未改造的 `approve contract`/`verifyContractStage` 仍按 `${feature}-goal` 查询锁与 `user_gate`；本契约锚定真实项目级 Goal `goal-d6ce7145-e3d8-4a68-8443-cc6f7fa923d5`。2026-12-15 主人已通过飞书批准 Gate1 冻结契约并接受 ADR-0036，授权以 PR 授权评论记录；原生锁/`user_gate` 仍不通过写真实 registry 或改绑派生 Goal 绕过，bootstrap 路径记录在 `01-decisions.md` D7/D9 与 `03-tasks.md`。
 
 ## 6. 非目标
 
@@ -71,4 +71,4 @@
 
 ## 7. 验收
 
-最终验收以 [04-contract.md](04-contract.md) 的 AC 矩阵为准（AC-1 至 AC-12）；本 Phase 0 的完成条件是：六件套 + ADR-0036 草案落盘、Draft PR 指向 `main`、Gate1 未批准/未合入、零生产代码与零真实 registry 写入，并按检查清单交付证据。
+最终验收以 [04-contract.md](04-contract.md) 的 AC 矩阵为准（AC-1 至 AC-12）；本 Phase 0 的完成条件是：六件套 + ADR-0036（Accepted）落盘、PR 指向 `main` 并由主人批准 Gate1 冻结契约（记录精确 head 授权评论、仅授权最小更新治理测试快照、转 Ready 待 Codex R1、未合入）、零生产代码与零真实 registry 写入，并按检查清单交付证据。

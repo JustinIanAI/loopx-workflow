@@ -1,16 +1,16 @@
 # Architecture Decisions: loopx-native-adaptation
 
-- **Status**: PROPOSED
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-15 11:18:00)
 - **Feature**: loopx-native-adaptation
-- **Product decisions**: 见 [ADR-0036](../../../docs/adr/0036-native-loopx-project-state-completeness.md)（Proposed）；本文件只记录该胶囊“怎么实现”与切片边界。
+- **Product decisions**: 见 [ADR-0036](../../../docs/adr/0036-native-loopx-project-state-completeness.md)（Accepted）；本文件只记录该胶囊“怎么实现”与切片边界。
 - **Delivery model**: 见 [ADR-0030](../../../docs/adr/0030-feature-object-model-and-multi-pr-delivery.md)（Spec Anchor + Slice PR）。
 - **Capsule shape**: 按任务指定使用 `00-prd.md` / `01-decisions.md` / `02-design.md` / `03-tasks.md` / `04-contract.md` / `05-evidence.md` 六件套；不创建 `00-INDEX.md` 与 `03-stories.md`，走 0 Story 契约（`Technical Requirement` + Feature-level AC + 非空 `Allowed Write Scope`）。
 
-## D1 Phase 0 边界与 Gate1 停点
+## D1 Phase 0 边界与 Gate1 冻结
 
-- 本 PR 仅允许改动 `specs/features/loopx-native-adaptation/**` 与 `docs/adr/**`（含 `docs/adr/README.md` 索引登记）；所有实现留待 Gate1 冻结后的独立 Slice PR。
+- 本 PR 写入范围限定为 `specs/features/loopx-native-adaptation/**` 与 `docs/adr/**`（含 `docs/adr/README.md` 索引登记）；Gate1 批准时主人额外授权最小更新既有治理测试快照 `tests/unit/slimming-wave0-guardrails.test.js`（Active ADR 11→12，注明 PR #225 授权新增 ADR-0036）；所有实现留待独立 Slice PR。
 - 严禁修改 `lib/**`、`bin/**`、`scripts/**`、`package.json`，严禁写入任何真实 LoopX registry（含 `<loopx-home>/.loopx-2.4/loopx-workflow-dev.registry.json`、`~/.loopx/registry.global.json` 等），严禁在 worktree 创建第二份 `.loopx/registry.json`（ADR-0027）。
-- 严禁运行 `approve`、`release-approve`、`merge`，不更改 `goal-d6ce7145-e3d8-4a68-8443-cc6f7fa923d5` 的状态；Draft PR 停在 Gate1，不标记 Ready、不审批、不合入、不直推 `main`。
+- 严禁运行 `approve`、`release-approve`、`merge`，不更改 `goal-d6ce7145-e3d8-4a68-8443-cc6f7fa923d5` 的状态；主人批准 Gate1 后，本 PR 由 Worker 按授权同步文档状态并在 PR #225 记录 Gate1/`adr-accepted` 授权评论、转 Ready 待 Codex R1 独立审查，仍不得自行合并、启动 Slice 1、发送飞书消息或直推 `main`。
 - 由于 Phase 0 写范围不允许改 `docs/prd/loopx-workflow.md` 与 `docs/design/loopx-workflow-design.md`，产品文档与设计文档的精确修订列入 ADR-0036“修订”节，由 Slice 1 起在契约允许的写范围内落地；本 PR 不冒充已完成修订。
 
 ## D2 Goal 身份统一 Resolver（Slice 1 实现）
@@ -88,3 +88,9 @@
 - V1.2.2 当前 L0 生产面基线为 25,643 行（`slimming-baseline.json`，`current_wave=3`）；后续每个 Slice PR 必须满足 `scripts/l0-ratchet.js` 逐模块 lines/top-level/functions 单调不增，且总体不得高于切片前基线。
 - 实现优先删除硬编码与旧路径（delete-first）；不得以新增并行路径、双轨实现或复制逻辑绕过预算；必要临时兼容必须带 `// shortcut: <reason>; target=ADR-0036; remove-by=Wave-N`。
 - 每个 Slice PR 提交前运行 `npm run verify`（typecheck/lint/build/test）；纯文档 PR 另运行 `node scripts/docs-static-check.js --base main`；涉及原生调用必须跑隔离 Real-CLI Canary，禁止只跑 mock。
+
+## D9 Gate1 冻结与 ADR-0036 接受（2026-12-15）
+
+- 2026-12-15 主人经飞书 Card 2.0 决策卡片一键批准（消息 `om_x100b7d259ee5f4a0c0a452cacaf6184`；`request_id=item22_pr225_phase0_gate1_01`；`choice=approve_gate1_pr225`）：批准 PR #225 Gate1 冻结契约并接受 ADR-0036，同时授权最小更新既有治理测试快照（`tests/unit/slimming-wave0-guardrails.test.js` 的 Active ADR 快照 11→12，注明 PR #225 授权新增 ADR-0036；`tests/unit/adr-status-drift.test.js` 随 ADR-0036 转 Accepted 自然通过），使全量测试与 CI 转绿。
+- 冻结结果：ADR-0036 状态为 `Accepted`，`docs/adr/README.md` Active 12/12 同步；`04-contract.md` 置 `FROZEN & APPROVED` 并记录本授权；`01-decisions.md` 落款 `APPROVED BY HUMAN (JustinIanAI@2026-12-15 11:18:00)`。PR #225 上由 `accepted_by=JustinIanAI` 发布绑定精确 contract SHA/spec commit 的 gate=1 授权评论与绑定精确 head 的 `adr-accepted` 评论，随后转 Ready for Review 等待 Codex R1。
+- 权限边界仍不越界：本 Worker 不运行 `approve contract`（会写真实项目级 registry 且当前 `${feature}-goal` bootstrap 不匹配）、`release-approve` 或 `merge`；不启动 Slice 1；不发送飞书消息；不写真实 LoopX registry；LoopX 原生 `contract_revision` 锁与 `user_gate` 的 bootstrap 仍按 D7 由后续 Slice 1/主人裁决合法补齐，本 Phase 0 不伪造。

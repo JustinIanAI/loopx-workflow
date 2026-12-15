@@ -1,6 +1,6 @@
 # ADR-0036：项目级 LoopX 状态完整性（Goal 身份统一、原生 Todo/Gate 幂等投影与 Evidence artifact 回挂）
 
-- **状态**：Proposed
+- **状态**：Accepted
 - **日期**：2026-12-15
 - **关联**：
   - [ADR-0001](0001-product-source-of-truth.md)（产品正文与增量决策）
@@ -12,7 +12,7 @@
   - [ADR-0035](0035-slimming-guardrails-and-retirement.md)（精简护栏、ADR 生命周期与退役边界）
 - **需求锚点**：`REQ-FEATURE-GOAL-BINDING-1`、`REQ-GOAL-PLANNING-1`、`REQ-TODO-TRACE-1`、`REQ-NATIVE-1`、`REQ-STATUS-NEXT-1`、`REQ-EVIDENCE-1`、`REQ-EVIDENCE-FRESH-1`、`REQ-CAPSULE-1`、`REQ-CAPSULE-2`、`REQ-SLIMMING-1`、`REQ-SHORTCUT-1`、`REQ-ADR-LIFECYCLE-1`
 - **关联设计**：[详细设计](../design/loopx-workflow-design.md)
-- **关联胶囊**：`specs/features/loopx-native-adaptation/`（Phase 0 Spec Anchor，停在 Gate1）
+- **关联胶囊**：`specs/features/loopx-native-adaptation/`（Phase 0 Spec Anchor，Gate1 已由主人于 2026-12-15 批准冻结）
 
 ## 背景
 
@@ -86,7 +86,7 @@ LoopX 是 Goal、Todo、Lease、Gate、Receipt、Change Quality、Goal Acceptanc
    - Slice 2：原生 Todo 与 `user_gate` 幂等写投影（`todo project`、原生 `plan-batch`/`todo add`/`project-markdown`/`complete`）；
    - Slice 3：Evidence 原生 artifact 回挂（`evidence attach` + `register-authority-source`/`update-authority-source`）与隔离 registry 完整性 Canary。
 2. **L0 棘轮**：以 V1.2.2 当前生产面基线 **25,643L**（`slimming-baseline.json`，`current_wave=3`）为起点，后续每个 Slice 必须遵守逐模块单调不增（[ADR-0035](0035-slimming-guardrails-and-retirement.md) 与 `scripts/l0-ratchet.js`）；坚持 `delete-first` 删除硬编码旧路径，不得以新增并行路径绕过预算；任何必要的临时兼容必须以 `// shortcut: <reason>; target=ADR-0036; remove-by=Wave-N` 标注。
-3. 本 Phase 0 Spec Anchor 仅提交胶囊与 ADR 草案，零生产代码变更、零 registry 写入；实现 PR 必须按各自声明写范围执行，并在实现前按 `AGENTS.md` 更新本 ADR 的 PRD/设计归口。
+3. 本 Phase 0 Spec Anchor 仅提交胶囊与 ADR（Gate1 冻结后为 Accepted），零生产代码变更、零 registry 写入；实现 PR 必须按各自声明写范围执行，并在实现前按 `AGENTS.md` 更新本 ADR 的 PRD/设计归口。
 
 ## 否决
 
