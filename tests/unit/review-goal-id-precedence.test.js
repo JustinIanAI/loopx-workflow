@@ -107,8 +107,9 @@ test('P2：未传 --goal-id 时仍取 PR 正文 loopx-meta.goal_id', async () =>
   assert.strictEqual(packetGoalArgs(calls), 'thin-review-adapter-goal');
 });
 
-test('P2：既无显式值也无 meta 时不注入 --goal-id（交给分支推导）', async () => {
-  const { out, calls } = await prepareWith('no meta here', {});
-  assert.strictEqual(out.status, 'prepared', JSON.stringify(out));
-  assert.strictEqual(packetGoalArgs(calls), null);
+test('P2 / R1-F2：既无显式值也无 meta/契约时写路径 Fail-Closed，不再静默交给分支推导', async () => {
+  await assert.rejects(
+    () => prepareWith('no meta here', {}),
+    /GOAL_LEGACY_WRITE_FORBIDDEN|review Goal 身份解析失败/,
+  );
 });

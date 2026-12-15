@@ -135,8 +135,21 @@ test('1. Native Five-Section Review: loopx-flow review must render loopx pr-revi
     PATH: `${MOCK_BIN_DIR}:${process.env.PATH}`
   };
 
+  // R1-F2: review 写路径必须经统一 Resolver 且非空；为该 PR 提供显式目标 Goal。
+  const registryPath = path.join(sandbox.root, '.loopx/registry.json');
+  const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+  if (!registry.goals.some((g) => g.id === 'delivery-review-merge-lock-goal')) {
+    registry.goals.push({
+      id: 'delivery-review-merge-lock-goal',
+      display_name: 'Delivery Review Merge Lock Goal',
+      status: 'active',
+      repo: sandbox.root,
+    });
+    fs.writeFileSync(registryPath, JSON.stringify(registry, null, 2));
+  }
+
   try {
-    const res = spawnSync(LOOPX_FLOW, ['review', '123'], {
+    const res = spawnSync(LOOPX_FLOW, ['review', '123', '--goal-id', 'delivery-review-merge-lock-goal'], {
       cwd: PROJECT_ROOT,
       encoding: 'utf8',
       env: testEnv

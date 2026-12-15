@@ -394,7 +394,7 @@ async function runIntegration(mode, options = {}) {
   try {
     const code = await review.runHostDelegation(
       integrationCtx(fixture, calls, printed),
-      { pr: 193, submit: fixture.draftPath, json: true },
+      { pr: 193, submit: fixture.draftPath, json: true, goalId: 'v12-readable-evidence-goal' },
       { repo: 'o/r', head: HEAD, snap: { pr: { body: '', author: { login: fixture.author } } } },
     );
     const parsed = printed.length ? JSON.parse(printed.join('')) : {};
