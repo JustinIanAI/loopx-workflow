@@ -48,3 +48,6 @@
 ## 6. 需求追溯 (REQ-TRACE-3)
 
 - 无未追踪需求 WARN（02-prd.md 的 REQ 均已在 03-stories.md / 04-contract.md 追踪，或胶囊未提供）。
+
+## 7. 切片证据
+- Wave 3-C1（AC-9）：见 [evidence/wave3-c1.md](evidence/wave3-c1.md)。

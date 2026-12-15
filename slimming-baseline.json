@@ -4,7 +4,7 @@
   "reference_baseline_total_lines": 32457,
   "ratchet_initialized_wave": "wave-0",
   "baseline_note": "modules 为当前 Wave 棘轮快照（Wave 1 起随下降写回，含 Wave 0 新增 scripts/l0-ratchet.js），非提交 2211723 逐模块测量；2211723 仅作 AC-1 历史基线锚点（32,457 原始行）。",
-  "current_wave": 2,
+  "current_wave": 3,
   "scope": [
     "lib/**",
     "bin/loopx-flow",
@@ -127,22 +127,22 @@
       "functions": 73
     },
     "lib/review/body-format.js": {
-      "lines": 234,
+      "lines": 231,
       "top_level": 4,
       "functions": 26
     },
     "lib/review/budget.js": {
-      "lines": 57,
+      "lines": 56,
       "top_level": 10,
       "functions": 4
     },
     "lib/review/bundled-runner.js": {
-      "lines": 191,
+      "lines": 188,
       "top_level": 8,
       "functions": 33
     },
     "lib/review/cache-store.js": {
-      "lines": 168,
+      "lines": 162,
       "top_level": 10,
       "functions": 10
     },
@@ -152,9 +152,9 @@
       "functions": 1
     },
     "lib/review/host-delegation.js": {
-      "lines": 911,
+      "lines": 870,
       "top_level": 10,
-      "functions": 64
+      "functions": 56
     },
     "lib/review/job-handle.js": {
       "lines": 78,
@@ -162,7 +162,7 @@
       "functions": 14
     },
     "lib/review/model-runner.js": {
-      "lines": 252,
+      "lines": 247,
       "top_level": 11,
       "functions": 16
     },
@@ -172,9 +172,9 @@
       "functions": 1
     },
     "lib/review/packet.js": {
-      "lines": 335,
+      "lines": 324,
       "top_level": 8,
-      "functions": 38
+      "functions": 37
     },
     "lib/review/pipeline-steps.js": {
       "lines": 560,
@@ -182,24 +182,24 @@
       "functions": 33
     },
     "lib/review/pr-body.js": {
-      "lines": 95,
+      "lines": 90,
       "top_level": 10,
       "functions": 4
     },
     "lib/review/prompt-builder.js": {
-      "lines": 384,
+      "lines": 378,
       "top_level": 6,
       "functions": 29
     },
     "lib/review/receipt-store.js": {
-      "lines": 278,
-      "top_level": 9,
-      "functions": 33
+      "lines": 266,
+      "top_level": 8,
+      "functions": 32
     },
     "lib/review/result-normalizer.js": {
-      "lines": 524,
+      "lines": 506,
       "top_level": 9,
-      "functions": 43
+      "functions": 42
     },
     "lib/review/shell.js": {
       "lines": 15,
@@ -207,13 +207,13 @@
       "functions": 2
     },
     "lib/review/state-kernel.js": {
-      "lines": 730,
+      "lines": 699,
       "top_level": 18,
-      "functions": 33
+      "functions": 32
     },
     "lib/review/verify-fixes.js": {
-      "lines": 662,
-      "top_level": 11,
+      "lines": 642,
+      "top_level": 10,
       "functions": 69
     },
     "lib/workflows/approve.js": {
@@ -302,9 +302,9 @@
       "functions": 10
     },
     "lib/workflows/review.js": {
-      "lines": 878,
+      "lines": 856,
       "top_level": 17,
-      "functions": 48
+      "functions": 44
     },
     "lib/workflows/runtime.js": {
       "lines": 247,
