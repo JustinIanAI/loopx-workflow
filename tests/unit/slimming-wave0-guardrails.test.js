@@ -120,11 +120,12 @@ describe('AC-4 harness 快照与子进程退出码', () => {
 
 
 describe('AC-5/AC-6 ADR 生命周期收敛', () => {
-  test('真实仓库 Active=11、Archive=23，0028 归档为 Superseded by ADR-0035 且索引/引用一致', () => {
+  // PR #225 授权新增 ADR-0036（已 Accepted）：Active ADR 快照由 11 更新为 12（仍满足 ≤12 上限）。
+  test('真实仓库 Active=12、Archive=23，0028 归档为 Superseded by ADR-0035 且索引/引用一致', () => {
     const adrDir = path.join(PROJECT_ROOT, 'docs/adr');
     const active = fs.readdirSync(adrDir).filter((n) => ADR_NAME.test(n));
     const archived = fs.readdirSync(path.join(adrDir, 'archive')).filter((n) => ADR_NAME.test(n));
-    assert.strictEqual(active.length, 11);
+    assert.strictEqual(active.length, 12);
     assert.strictEqual(archived.length, 23);
     assert.ok(!active.includes('0028-async-review-execution.md'));
     assert.ok(archived.includes('0028-async-review-execution.md'));
