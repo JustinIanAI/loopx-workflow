@@ -88,11 +88,17 @@ function packetGoalArgs(calls) {
   return i >= 0 ? args[i + 1] : null;
 }
 
-test('P2：显式 --goal-id 优先于 PR 正文 loopx-meta', async () => {
-  const { out, calls } = await prepareWith(META_BODY, { goalId: 'override-goal' });
+test('P2：显式 --goal-id 与 PR 正文 loopx-meta 冲突时 Fail-Closed（不得静默覆盖）', async () => {
+  await assert.rejects(
+    () => prepareWith(META_BODY, { goalId: 'override-goal' }),
+    /GOAL_BINDING_CONFLICT|Goal 绑定冲突/,
+  );
+});
+
+test('P2：显式 --goal-id 与 PR 正文 loopx-meta 一致时使用显式值', async () => {
+  const { out, calls } = await prepareWith(META_BODY, { goalId: 'thin-review-adapter-goal' });
   assert.strictEqual(out.status, 'prepared', JSON.stringify(out));
-  assert.strictEqual(packetGoalArgs(calls), 'override-goal');
-  assert.ok(!calls.some((a) => a.includes('thin-review-adapter-goal')), '正文 meta 不得覆盖显式值');
+  assert.strictEqual(packetGoalArgs(calls), 'thin-review-adapter-goal');
 });
 
 test('P2：未传 --goal-id 时仍取 PR 正文 loopx-meta.goal_id', async () => {
@@ -101,8 +107,9 @@ test('P2：未传 --goal-id 时仍取 PR 正文 loopx-meta.goal_id', async () =>
   assert.strictEqual(packetGoalArgs(calls), 'thin-review-adapter-goal');
 });
 
-test('P2：既无显式值也无 meta 时不注入 --goal-id（交给分支推导）', async () => {
-  const { out, calls } = await prepareWith('no meta here', {});
-  assert.strictEqual(out.status, 'prepared', JSON.stringify(out));
-  assert.strictEqual(packetGoalArgs(calls), null);
+test('P2 / R1-F2：既无显式值也无 meta/契约时写路径 Fail-Closed，不再静默交给分支推导', async () => {
+  await assert.rejects(
+    () => prepareWith('no meta here', {}),
+    /GOAL_LEGACY_WRITE_FORBIDDEN|review Goal 身份解析失败/,
+  );
 });

@@ -11,6 +11,7 @@ const sandbox = require('./helpers/m0-sandbox');
 
 function setup(branch) {
   const dir = sandbox.makeSandbox('issue-check-');
+  sandbox.registryWithGoal(dir, 'issue-19-goal', '0'.repeat(64));
   sandbox.mockLoopx(dir, 'echo "[mock loopx] $*"; exit 0');
   execFileSync('git', ['checkout', '-q', '-b', branch], { cwd: dir });
   return dir;

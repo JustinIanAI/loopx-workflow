@@ -69,7 +69,7 @@
 
 ## 7. 切片证据与残余风险
 
-- Slice 1（Goal 身份 Resolver）：`unverified`（尚未实现；Gate1 后独立 PR，完成后补齐 resolver 单测、硬编码清零与完整元数据读回证据）。
+- Slice 1（Goal 身份 Resolver）：`passed`（实现提交 `9ad22bf1f16f7ed3cf295ee9878503af7e24830e`；见 §8。Gate1 已冻结，本证据不替代独立 PR 审查/合入）。
 - Slice 2（Todo/user_gate 投影）：`unverified`（尚未实现；完成后补齐 dry-run/execute/幂等/漂移/user_gate 授权证据与隔离 Canary）。
 - Slice 3（Evidence artifact + Canary）：`unverified`（尚未实现；完成后补齐 `authority-sources` 读回、新鲜度更新与隔离 registry 完整性 Canary 证据）。
 - **Gate1 冻结已闭环（2026-12-15）**：
@@ -83,3 +83,145 @@
   - `node scripts/docs-static-check.js --base origin/main` 对混合治理测试 diff 按设计返回 exit 3；纯文档子集复跑 exit 0，ADR 元数据/交叉引用/Markdown 三项通过。
   - Workbench v24 未消费 `goal_source_links`、无 change-quality 专用 UI、`status.py` 未填充 `goal_channel_projection.artifacts` 属上游边界，本仓不私改上游。
 - 本页只记录事实，不宣称任何未执行的 LoopX 原生审批、收据或合入通过。
+
+## 8. Slice 1 实现证据（Goal 身份统一 Resolver，2026-12-15）
+
+> 本页在实现提交 `9ad22bf1f16f7ed3cf295ee9878503af7e24830e`（基线 `origin/main @ 669fe6d26614811b582115ca37db3a3fe25c1805`）的干净工作树上采集；其后提交仅回填本证据页，不改变 `04-contract.md` 冻结字节、生产面或测试代码。未运行 `approve contract`、`release-approve`、`merge`，未写入任何真实 registry。
+
+### 8.1 变更范围与 AC 对应
+
+- **提交**：`9ad22bf1f16f7ed3cf295ee9878503af7e24830e`（`feat(resolver): unify Goal/Feature resolver for Slice 1`），相对 `origin/main`：`38 files changed, 840 insertions(+), 444 deletions(-)`；分类：`lib/**` 15 文件 `+337/-392`（净删除 55 行）、`tests/**` 21 文件 `+496/-45`、`docs/**` 2 文件 `+7/-7`。
+- **生产文件**：`lib/feature-identity.js`（唯一 Resolver 入口）、`lib/feature-closeout.js`、`lib/review-governance.js`、`lib/workflows/{approve,auth-gate,check,core,merge,pr,review,runtime,status,status-next,todo}.js`；另为验证夹具提交更新 `lib/workflows/prove-surface.js`（`lib/**` 属于冻结契约 Allowed Write Scope；仅同步 golden 契约/离线 fake registry 的 `LoopX Goal` 与完整 Goal 元数据，保证 verification-harness 真实 Step 4 Gate1 路径可运行，未弱化断言）。
+- **文档先改**：`docs/prd/loopx-workflow.md`（`REQ-FEATURE-GOAL-BINDING-1`/`REQ-STATUS-NEXT-1`）与 `docs/design/loopx-workflow-design.md` 对应节已先于代码更新；未修改冻结的 `specs/features/loopx-native-adaptation/01~04`。
+- **AC-2 / TR-1 / TR-2**：Resolver 优先级为显式 `--feature`/`--goal-id` > 冻结契约 `LoopX Goal` 与 PR `loopx-meta`（须一致）> 分支前缀 `feature/<name>[/<slice>]`（分支仅定 Feature/Slice，不推导 Goal）；支持原生 `goal-<uuid>`（含真实 `goal-d6ce7145-e3d8-4a68-8443-cc6f7fa923d5`）。冲突/缺失/歧义/元数据不完整分别返回 `GOAL_BINDING_CONFLICT`、`GOAL_NOT_FOUND`、`GOAL_AMBIGUOUS`、`GOAL_METADATA_INCOMPLETE` 等 fail-closed 非 0；读取 canonical registry 校验 `1 Feature:1 Goal` 并返回完整元数据 `id/display_name/status/role/repo/state_file/authority_sources/coordination/storage_target/registered_agents`。
+- **AC-3 / TR-3**：`grep -rn '\$\{feature\}-goal' lib bin scripts` 仅剩 `lib/feature-identity.js:78` 的唯一 legacy 只读兼容分支（带 `// shortcut: legacy read-only fallback; target=ADR-0036; remove-by=Wave-4`）；写路径使用 legacy 派生返回 `GOAL_LEGACY_WRITE_FORBIDDEN`；`status --next` 只读投影 Goal 元数据且失败标记 `NOT_VERIFIED`；worktree 不存在第二 `.loopx/registry.json`。边界说明：不在 Slice 1 14 文件清单内的 `lib/workflows/doctor.js`、`lib/workflows/quality-ingest.js` 仍有 `${ident.feature}-goal`/`${options.feature}-goal` 间接派生，按写范围约束未改动，留待后续收敛。
+- **AC-4 / AC-11**：新增 `tests/unit/goal-resolver-slice1.test.js` 15 用例（优先级、冲突、legacy 只读/写拒绝、真实 `goal-d6ce...` 只读完整元数据、registry 缺失/不完整/歧义、静态硬编码清零断言）；既有 Gate1/Gate2/review/issue 安全断言未弱化。
+
+### 8.2 本地硬门禁实测（实现提交干净工作树）
+
+- **Gate Results Source**：本地 `npm run typecheck` / `npm run lint` / `npm run build` / `npm run test` / `npm run verify` 实际输出（非 `loopx-flow check` 收据）
+- **执行时提交**：`9ad22bf1f16f7ed3cf295ee9878503af7e24830e`
+- **Gate Verdict**：`passed`
+- **L0 棘轮**：`node scripts/l0-ratchet.js` 输出 `[✓] 精简棘轮 PASS（逐模块只降不升 + shortcut 未到期 + 本地 Git 事实）`；当前生产代码行合计 `25,615`，较基线 `25,643` 净降 `28` 行；逐模块 lines/top_level/functions 均未上升。
+- **real-vs-mock**：resolver/registry/goal-projection 逻辑与新增测试为 real（隔离临时仓库/临时 `LOOPX_REGISTRY`）；既有 e2e 中的 loopx/gh 替身属既有 contract fake，未新增对真实 registry 的写路径。
+
+| 门禁动作 | 命令 | 退出码 | 实测状态 | 覆盖说明 | Oracle | Scope | Real-vs-Mock | 残余风险与假设 |
+|---|---|---|---|---|---|---|---|---|
+| `typecheck` | `npm run typecheck` | `0` | passed | `tsc --noEmit` 全量类型检查 | `npm run typecheck` | slice1-resolver | real | 无 |
+| `lint` | `npm run lint` | `0` | passed | 12 项 Lint + `[L0-ratchet] PASS`（约 451ms） | `npm run lint` | slice1-resolver | real | 仅有既有已合入本地分支 WARN，不阻断 |
+| `build` | `npm run build` | `0` | passed | 构建产物与 CLI 入口权限/健康度 100% | `npm run build` | slice1-resolver | real | 无 |
+| `test` | `npm run test` | `0` | passed | 主单测 1339：1331 pass / 0 fail / 8 skipped；verification-harness 24：24 pass / 0 fail / 0 skipped | `npm run test` | slice1-resolver | real+既有合同 fake | 跳过项均为既有环境/条件用例 |
+| `verify` | `npm run verify` | `0` | passed | typecheck + lint(L0 PASS) + build + test 全绿 | `npm run verify` | slice1-resolver | real+既有合同 fake | 未替代 Gate2 人工审批 |
+| `resolver-slice1` | `node --test tests/unit/goal-resolver-slice1.test.js` | `0` | passed | 15 tests / 15 pass / 0 fail，覆盖 AC-2/AC-3/AC-4 定点矩阵 | `node --test` | slice1-resolver | real | 单元隔离 |
+| `status-next(default)` | `bin/loopx-flow status --next loopx-native-adaptation --format json` | `1` | expected-blocked | `read_only=true`；默认 canonical main registry（20 goals）不含 `goal-d6ce...` → `result=NOT_VERIFIED`、`goal_id=""`、`goal_error=GOAL_NOT_FOUND`、`stage=gate1`、`blocked=[loopx_status_task_graph, change_quality_verify, pr-review, goal_identity]`、`recommendation.command=loopx-flow doctor` | `bin/loopx-flow status --next` | read-only projection | real | 未写 registry；说明真实 Goal 仅存在于 dev registry，非本 PR 改绑范围 |
+| `status-next(dev-registry)` | `LOOPX_REGISTRY=<loopx-runtime-root>/loopx-workflow-dev.registry.json bin/loopx-flow status --next loopx-native-adaptation --format json` | `1` | expected-blocked | `read_only=true`；`goal_id=goal-d6ce7145-e3d8-4a68-8443-cc6f7fa923d5`、`goal_source=contract`、`result=BLOCKED`；`goal_metadata` 完整投影 display_name/status=active/role=primary/repo/state_file/authority_sources=[]/coordination.registered_agents=[antigravity]/storage_target=sqlite+hard_lease；`blocked=[pr-review readiness ready=false]`；`recommendation.command=loopx-flow approve contract loopx-native-adaptation`；`drift_alarms=[pr_head_mismatch PR #225 head 8e1cd39394 != local HEAD 9ad22bf1f1]` | `bin/loopx-flow status --next` | read-only projection | real | 命令只读，未写任何 registry |
+| `registry-readonly` | 真实 registry SHA256/mtime/size 前后比对 | `0` | passed | 见 §8.3 哈希表；执行命令与全量测试前后三份真实 registry 均不变 | `shasum -a 256` 与 `stat` | real-registry-boundary | real | 未运行 `approve`/`release-approve`/`merge` |
+| `second-registry-absent` | `test ! -e .loopx/registry.json` | `0` | passed | worktree 无第二 `.loopx/registry.json`；新增/修改测试均使用隔离临时 `LOOPX_REGISTRY` | shell `test` | worktree-boundary | real | 无 |
+
+### 8.3 真实 registry 只读边界（前后一致）
+
+| Registry | SHA256 | mtime | size |
+|---|---|---|---|
+| `<repo-root>/.loopx/registry.json` | `2b41324d440cd52383251a79d667dd4ec73179c13f5c709cb22dd6d615a85c1b` | `1797324271` | `60486` |
+| `<loopx-runtime-root>/loopx-workflow-dev.registry.json` | `76636ea18a2ed966d8c86666f50a962941191be125c06fc409ddd793369f8c75` | `1797240190` | `15571` |
+| `<user-home>/.loopx/registry.global.json` | `9311db0795c0811b725fb2b061ebf4e04001186b0b4686c0f28e2e7031639932` | `1797324271` | `224653` |
+
+### 8.4 Slice 1 残余风险 / 未纳入本切片
+
+- Slice 2（Todo/user_gate 写投影）与 Slice 3（Evidence artifact 回挂）未实现；本切片不会执行任何 Todo/Evidence/registry 写操作。
+- `status --next` 对默认 canonical main registry 仍因目标 Goal 不在该 registry 返回 `NOT_VERIFIED`/`GOAL_NOT_FOUND`；使用只读 dev registry 时完整元数据投影成功但按既有 drift/readiness 事实返回 `BLOCKED`，未伪造 Gate 通过或 readiness。
+- `lib/workflows/doctor.js` / `lib/workflows/quality-ingest.js` 的间接 Goal 派生不在 Slice 1 14 文件写清单内，按约束未改动，需后续独立收敛。
+- Gate1/Gate2 授权与合入仍只由授权人执行；本 PR 不自行 merge、关闭 Goal、打 Tag 或发送外部消息。
+
+## 9. Slice 1 Codex Round 1 闭环证据（2026-12-16）
+
+> 本轮针对 PR #226 @ `e3a5000c12bf6952ad90d764d4ddb7add5b4f435` 的 Codex Round 1 2×P1 + 2×P2 审查意见，在实现提交 `9b6257474c2dbb7526b1760b799ddca872c983ba`（基线 `e3a5000`）的干净工作树上采集；其后提交仅回填本证据页，不改变冻结的 `specs/features/loopx-native-adaptation/01~04`、生产面或测试代码。未运行 `approve contract`、`release-approve`、`merge`，未写入任何真实 registry。
+
+### 9.1 4 项审查意见闭环
+
+- **R1-F1 / P1（`lib/workflows/merge.js`）**：`cmdMerge` 中显式 `--goal-id` 与契约/PR meta/分支输入统一经由 `lib/feature-identity.js` 的 `resolveFeatureIdentity(..., { mode: 'write' })` 解析；显式值与契约/PR meta 不一致立即 `GOAL_BINDING_CONFLICT` fail-closed，冲突时在任何 `gh pr merge` / `loopx goal-lifecycle` 调用之前退出。回归用例：`R1-F1：merge 显式 --goal-id 与契约/meta 冲突时 fail-closed，零 gh pr merge/goal-lifecycle`（`tests/unit/goal-resolver-slice1-round1.test.js`）。
+- **R1-F2 / P1（`lib/workflows/review.js`）**：`resolveGoalId` 不再条件式返回空串，所有 review 路径（模型审查、宿主委派、summary、`--verify-fixes` 前置）无条件走 Resolver，分支/PR meta 的 Feature 指向契约均读取并交叉校验；非 feature 分支也通过 PR meta 的 feature 定位 `04-contract.md`，写路径禁止空结果。`runHostDelegation` 与 `cmdReview` 的 `pr-review` 调用无条件携带 `--goal-id`。回归用例：`R1-F2：review 非 feature 分支仍按 PR meta 的 feature 读取契约并拦截 goal 冲突`、`R1-F2：review 无显式/meta/契约输入时写路径 Fail-Closed 且零 packet 拉取`；同步更新 `review-goal-id-precedence`、`review-host-delegation-gates` 夹具（未弱化安全断言）。
+- **R1-F3 / P2（`lib/workflows/todo.js`）**：只读 `todoPlan` 的 Resolver 与 `verifyContractStage` 均显式使用 `mode: 'read'`，合法 legacy 胶囊（无 `LoopX Goal`）可生成计划；`todoLease` / claim/done 等写路径仍以写模式拒绝并返回 `GOAL_LEGACY_WRITE_FORBIDDEN`。回归用例：`R1-F3：todo plan 只读 read 模式兼容 legacy 胶囊且零写调用；claim 写路径仍拒绝 GOAL_LEGACY_WRITE_FORBIDDEN`。
+- **R1-F4 / P2（`lib/workflows/pr.js`、`lib/workflows/review.js`）**：`createPr` / `buildTopic` / review 的 `resolveGoalId` 在 Resolver 前调用 `ctx.requireRegistry()`，复用既有 runtime-registry 合法回退链（`loopx --format json status` projection envelope 校验）；显式 `LOOPX_REGISTRY` 指向不存在路径或 linked worktree 仍按 ADR-0027 fail-closed。回归用例：`R1-F4：pr create 本地 registry 缺失时经 requireRegistry() runtime fallback 成功`、`R1-F4：显式 LOOPX_REGISTRY 不存在路径 fail-closed 且不回退 status`、`R1-F4：review 宿主委派在本地 registry 缺失时经 requireRegistry() runtime fallback 解析 Goal`。
+
+### 9.2 本地硬门禁实测（实现提交干净工作树）
+
+- **Gate Results Source**：本地 `npm run verify`（内含 `npm run typecheck` / `npm run lint` / `npm run build` / `npm run test`）实际输出（非 `loopx-flow check` 收据）
+- **执行时提交**：`9b6257474c2dbb7526b1760b799ddca872c983ba`
+- **Gate Verdict**：`passed`
+- **TDD 证据**：新增 `tests/unit/goal-resolver-slice1-round1.test.js` 7 用例先红后绿；专项复核 `node --test tests/unit/goal-resolver-slice1-round1.test.js tests/unit/delivery-review-merge-lock.test.js tests/unit/review-model-effort-passthrough.test.js tests/unit/mode-a-formal-review-switch.test.js tests/unit/review-goal-id-precedence.test.js tests/unit/review-host-delegation-gates.test.js` 为 42 tests / 42 pass / 0 fail；merge 相关回归 `adr-0022` / `adr-0020` / `verify-fixes-133` / `adr-0012` / `invariants-property` / `fastpath-protection` 为 121 tests / 121 pass / 0 fail。
+- **L0 棘轮**：`[L0-ratchet] 精简棘轮 PASS`；当前生产代码行合计 `25,608`，较基线 `25,643` 净降 `35` 行；修改模块逐项不升：`lib/workflows/merge.js` 818（基线 829）、`lib/workflows/pr.js` 399（基线 399）、`lib/workflows/review.js` 761（基线 761，functions 41≤42）、`lib/workflows/todo.js` 371（基线 373）。
+- **real-vs-mock**：4 项修复及新增回归使用隔离临时仓库 / 隔离临时 `LOOPX_REGISTRY`，未访问或写入真实 registry；既有 CLI 夹具中的 loopx/gh 替身属合同 fake，未新增真实写路径。
+
+| 门禁动作 | 命令 | 退出码 | 实测状态 | 覆盖说明 | Oracle | Scope | Real-vs-Mock | 残余风险与假设 |
+|---|---|---|---|---|---|---|---|---|
+| `typecheck` | `npm run typecheck` | `0` | passed | `tsc --noEmit` 全量类型检查 | `npm run typecheck` | slice1-r1 | real | 无 |
+| `lint` | `npm run lint` | `0` | passed | 12 项 Lint + `[L0-ratchet] PASS` | `npm run lint` | slice1-r1 | real | 仅有既有已合入本地分支 WARN，不阻断 |
+| `build` | `npm run build` | `0` | passed | 构建产物与 CLI 入口权限/健康度 100% | `npm run build` | slice1-r1 | real | 无 |
+| `test` | `npm run test` | `0` | passed | 主单测 1346：1338 pass / 0 fail / 8 skipped；verification-harness 24：24 pass / 0 fail / 0 skipped | `npm run test` | slice1-r1 | real+既有合同 fake | 跳过项均为既有环境/条件用例 |
+| `verify` | `npm run verify` | `0` | passed | typecheck + lint(L0 PASS) + build + test 全绿 | `npm run verify` | slice1-r1 | real+既有合同 fake | 未替代 Gate2 人工审批 |
+| `r1-regression` | `node --test tests/unit/goal-resolver-slice1-round1.test.js` | `0` | passed | 7 tests / 7 pass / 0 fail；4 项审查意见定点矩阵 | `node --test` | slice1-r1 | real | 单元隔离临时仓库 |
+| `merge-regression` | `node --test` merge/review 既有套件（见 §9.2） | `0` | passed | 42 + 121 tests 全绿；既有 Gate1/Gate2/review/issue 安全断言未弱化 | `node --test` | slice1-r1 | real+既有合同 fake | 无 |
+| `registry-readonly` | 真实 registry SHA256/mtime/size 前后比对 | `0` | passed | 见 §9.3；执行命令与全量测试前后三份真实 registry 均不变 | `shasum -a 256` 与 `stat` | real-registry-boundary | real | 未运行 `approve`/`release-approve`/`merge` |
+| `second-registry-absent` | `test ! -e .loopx/registry.json` | `0` | passed | worktree 无第二 `.loopx/registry.json`；所有新增/修改测试使用隔离临时 `LOOPX_REGISTRY` 或临时仓库 | shell `test` | worktree-boundary | real | 无 |
+
+### 9.3 真实 registry 只读边界（前后一致）
+
+| Registry | SHA256 | mtime | size |
+|---|---|---|---|
+| `<repo-root>/.loopx/registry.json` | `2b41324d440cd52383251a79d667dd4ec73179c13f5c709cb22dd6d615a85c1b` | `1797324271` | `60486` |
+| `<loopx-runtime-root>/loopx-workflow-dev.registry.json` | `76636ea18a2ed966d8c86666f50a962941191be125c06fc409ddd793369f8c75` | `1797240190` | `15571` |
+| `<user-home>/.loopx/registry.global.json` | `9311db0795c0811b725fb2b061ebf4e04001186b0b4686c0f28e2e7031639932` | `1797324271` | `224653` |
+
+### 9.4 残余风险 / 边界
+
+- 本轮未实现 Slice 2 Todo 写投影或 Slice 3 Evidence artifact 回挂；未修改冻结的 `specs/features/loopx-native-adaptation/01~04`。
+- 未弱化或删除既有 Gate1/Gate2/review/issue 安全测试；仅按新的 fail-closed 写路径契约补充测试夹具的显式 `--goal-id` / 隔离 registry Goal，以及更新 R1-F2 写路径空输入预期。
+- Gate1/Gate2 授权、PR 合入与 CI 复核由授权协调流程执行；本 PR 不自行 merge、关闭 Goal、打 Tag 或发送外部消息。
+
+## 10. Slice 1 Codex Round 2 闭环证据（2026-12-16）
+
+> 本轮针对 PR #226 @ `627e7b70e0b156a9fe3d0e1197d8f6bd3c87a428` 的 Codex Round 2 4×P2 审查意见（R2-F1..R2-F4），在实现提交 `8033b5d2d80a32345b8fac3ad8c90c7f4f6af24d`（基线 `627e7b7`）的干净工作树上采集；其后提交仅回填本证据页，不改变冻结的 `specs/features/loopx-native-adaptation/01~04`、生产面或测试代码。未运行 `approve contract`、`release-approve`、`merge`，未写入任何真实 registry。
+
+### 10.1 4 项审查意见闭环
+
+- **R2-F1 / P2（`lib/workflows/status.js`）**：`cmdStatusNext` 在 `terminal === 'active'` 首次调用 Resolver 前尝试 `ctx.requireRegistry()`，对齐既有 runtime-registry 回退链（`loopx --format json status` + `loopx_projection_envelope_v0` 校验），并用 `try/catch` 保持只读语义与不抛异常；回退不可用时 Resolver 仍按 `GOAL_NOT_FOUND`/`goal_identity` 降级为 `NOT_VERIFIED`，不伪造元数据。回归用例：`R2-F1：status --next 本地 registry 缺失时经 runtime-registry fallback 投影 Goal 元数据且只读`（`tests/unit/goal-resolver-slice1-round2.test.js`），断言 `read_only=true`、`goal_id`/完整 `goal_metadata`、`goal_error=null`、零 registry 写入、无本地 `.loopx/registry.json`、后续只读调用绑定 `--registry <runtime registry>`、无 `todo add/claim`。
+- **R2-F2 / P2（`lib/workflows/core.js`）**：`cmdArchive` 在「仅源归档」与「仅归档幂等重入」两个 Resolver 前均调用 `ctx.requireRegistry()`，复用 runtime-registry 回退链；显式 `LOOPX_REGISTRY` 不存在路径或 linked worktree 仍按 ADR-0027 fail-closed，不回退探询。回归用例：`R2-F2：archive 本地 registry 缺失时经 runtime-registry fallback 完成仅源归档与幂等重入，且保持 fail-closed`，断言两次回退各一次 `--format json status`、仅源归档与幂等重入均成功且不嵌套、runtime registry 字节不变、显式缺失路径非 0 且不再新增 status 探询。
+- **R2-F3 / P2（`lib/workflows/review.js`）**：新增单行 `reviewFeature(ctx, snap)`，本地分支优先，detached exact-head 时从 PR snapshot 的 `headRefName` 经 `parseBranchIdentity` 识别 feature 契约；已接入 `runHostDelegation`、`cmdReview`（preReview/模型路径）、`runVerifyFixesPreflight` 与 `emitSummary` 汇总路径，显式 `--goal-id` 与 PR `headRefName` 契约冲突仍由统一 Resolver fail-closed。回归用例：`R2-F3：detached exact-head + 无 loopx-meta 时按 PR headRefName 的 feature 读取契约并解析 Goal`、`R2-F3：detached exact-head 下 PR headRefName 契约与显式 --goal-id 冲突必须 fail-closed 且零 packet`。
+- **R2-F4 / P2（`lib/workflows/approve.js`、`lib/workflows/todo.js`、`lib/workflows/check.js`）**：`verifyContractStage` 接受并透传调用方显式/已解析 `goalId` 作为 `cliGoalId`；`todoPlan` 二次 Gate1 解析传 `goalId`，`cmdCheck` 统一传已解析 `resolvedGoal`，避免原生 Goal 被回退为 legacy 派生；legacy 契约 + 显式 native Goal 的只读兼容保持不变，写路径仍拒绝 legacy 派生。回归用例：`R2-F4：legacy 契约 + 显式 native Goal 的 todo plan 只读兼容，二次 Gate1 解析不得丢失 --goal-id`（断言 `read_only=true`、`goal_id=NATIVE_GOAL`、`todo list`/`todo plan` 均携带 `--goal-id`、零 registry 写入与零 `todo add`）。
+
+### 10.2 本地硬门禁实测（实现提交干净工作树）
+
+- **Gate Results Source**：本地 `npm run verify`（内含 `npm run typecheck` / `npm run lint` / `npm run build` / `npm run test`）实际输出（非 `loopx-flow check` 收据）
+- **执行时提交**：`8033b5d2d80a32345b8fac3ad8c90c7f4f6af24d`
+- **Gate Verdict**：`passed`
+- **TDD 证据**：新增 `tests/unit/goal-resolver-slice1-round2.test.js` 5 用例先红后绿（初始 5/5 失败，修复后 5/5 通过）；定向回归 19 个既有/新增相关套件共 229 tests / 229 pass / 0 fail；全量 verify 0 fail。
+- **L0 棘轮**：`[L0-ratchet] 精简棘轮 PASS`（`npm run lint` 内输出 `[L0-ratchet] 精简棘轮 PASS`）；当前生产代码行合计 `25,610`，较基线 `25,643` 净降 `33` 行；修改模块逐项不升：`lib/workflows/status.js` 231（基线 233）、`lib/workflows/core.js` 347（基线 348）、`lib/workflows/approve.js` 368（基线 368，同物理行扩展 JSDoc）、`lib/workflows/todo.js` 371（基线 373）、`lib/workflows/check.js` 320（基线 320）、`lib/workflows/review.js` 760（基线 761，functions 42≤42）。
+- **real-vs-mock**：4 项修复及新增回归使用隔离临时仓库 / 隔离临时 `LOOPX_REGISTRY` 或 mock loopx/gh 夹具，未访问或写入真实 registry；既有 CLI 夹具中的 loopx/gh 替身属合同 fake，未新增真实写路径。
+
+| 门禁动作 | 命令 | 退出码 | 实测状态 | 覆盖说明 | Oracle | Scope | Real-vs-Mock | 残余风险与假设 |
+|---|---|---|---|---|---|---|---|---|
+| `typecheck` | `npm run typecheck` | `0` | passed | `tsc --noEmit` 全量类型检查 | `npm run typecheck` | slice1-r2 | real | 无 |
+| `lint` | `npm run lint` | `0` | passed | 12 项 Lint + `[L0-ratchet] 精简棘轮 PASS` | `npm run lint` | slice1-r2 | real | 仅有既有已合入本地分支 WARN，不阻断 |
+| `build` | `npm run build` | `0` | passed | 构建产物与 CLI 入口权限/健康度 100% | `npm run build` | slice1-r2 | real | 无 |
+| `test` | `npm run test` | `0` | passed | 主单测 1351：1343 pass / 0 fail / 8 skipped；verification-harness 24：24 pass / 0 fail / 0 skipped | `npm run test` | slice1-r2 | real+既有合同 fake | 跳过项均为既有环境/条件用例 |
+| `verify` | `npm run verify` | `0` | passed | typecheck + lint(L0 PASS) + build + test 全绿 | `npm run verify` | slice1-r2 | real+既有合同 fake | 未替代 Gate2 人工审批 |
+| `r2-regression` | `node --test tests/unit/goal-resolver-slice1-round2.test.js` | `0` | passed | 5 tests / 5 pass / 0 fail；R2-F1..R2-F4 定点矩阵 | `node --test` | slice1-r2 | real | 单元隔离临时仓库 |
+| `targeted-regression` | `node --test` 19 个相关套件（见 §10.2） | `0` | passed | 229 tests / 229 pass / 0 fail；既有 Gate1/Gate2/status-next/archive/todo/review/check 安全断言未弱化 | `node --test` | slice1-r2 | real+既有合同 fake | 无 |
+| `registry-readonly` | 真实 registry SHA256/mtime/size 前后比对 | `0` | passed | 见 §10.3；执行命令与全量测试前后三份真实 registry 均不变 | `shasum -a 256` 与 `stat` | real-registry-boundary | real | 未运行 `approve`/`release-approve`/`merge` |
+| `second-registry-absent` | `test ! -e .loopx/registry.json` | `0` | passed | worktree 无第二 `.loopx/registry.json`；所有新增/修改测试使用隔离临时 `LOOPX_REGISTRY` 或临时仓库 | shell `test` | worktree-boundary | real | 无 |
+
+### 10.3 真实 registry 只读边界（前后一致）
+
+| Registry | SHA256 | mtime | size |
+|---|---|---|---|
+| `<repo-root>/.loopx/registry.json` | `2b41324d440cd52383251a79d667dd4ec73179c13f5c709cb22dd6d615a85c1b` | `1797324271` | `60486` |
+| `<loopx-runtime-root>/loopx-workflow-dev.registry.json` | `76636ea18a2ed966d8c86666f50a962941191be125c06fc409ddd793369f8c75` | `1797240190` | `15571` |
+| `<user-home>/.loopx/registry.global.json` | `9311db0795c0811b725fb2b061ebf4e04001186b0b4686c0f28e2e7031639932` | `1797324271` | `224653` |
+
+### 10.4 残余风险 / 边界
+
+- 本轮未实现 Slice 2 Todo 写投影或 Slice 3 Evidence artifact 回挂；未修改冻结的 `specs/features/loopx-native-adaptation/01~04`。
+- 未弱化或删除既有 Gate1/Gate2/review/issue 安全测试；新增测试仅使用隔离临时目录/临时 registry。
+- `reviewFeature` 在 detached exact-head 且 PR `headRefName` 非 `feature/<name>[/<slice>]` 时不推导 Feature，继续按既有 PR meta/显式 `--goal-id` 路径 fail-closed 或解析。
+- Gate1/Gate2 授权、PR 合入与 CI 复核由授权协调流程执行；本 PR 不自行 merge、关闭 Goal、打 Tag 或发送外部消息。

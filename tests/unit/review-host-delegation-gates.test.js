@@ -140,7 +140,7 @@ describe('P1-2：宿主委派通道严格执行 ADR-0026 复审轮次上限', ()
       // 当前 head 已有 marker：即使不同 head 轮次已达上限，同 head 幂等操作仍放行。
       const { ctx, outs } = makeCtx({ dir: s.dir, comments: [H1, H2, HEAD].map(reviewComment) });
       await withPreReviewOk(null, async () => {
-        const code = await review.cmdReview(ctx, [String(PR), '--prepare']);
+        const code = await review.cmdReview(ctx, [String(PR), '--prepare', '--goal-id', 'thin-review-adapter-goal']);
         assert.strictEqual(code, 0);
       });
       assert.ok(outs.some((m) => /只读评审工作包已物化/.test(m)), '同 head 必须放行到 prepare');
@@ -162,7 +162,7 @@ describe('P3-2：宿主 fetchDiff 显式 120s 超时', () => {
           : { ok: false, status: 1, stdout: '', stderr: 'unexpected' }),
       });
       await withPreReviewOk(null, async () => {
-        const code = await review.cmdReview(ctx, [String(PR), '--prepare']);
+        const code = await review.cmdReview(ctx, [String(PR), '--prepare', '--goal-id', 'thin-review-adapter-goal']);
         assert.strictEqual(code, 0);
       });
       const diffCall = ghCalls.find((c) => c.args[0] === 'pr' && c.args[1] === 'diff');

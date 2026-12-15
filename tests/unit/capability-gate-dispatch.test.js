@@ -93,7 +93,7 @@ test('P1: check 遇到未知 change-quality prepare schema_version 时阻断且�
     execSync('git add README.md && git commit -qm init', { cwd: repo });
     execSync('git update-ref refs/remotes/origin/main HEAD', { cwd: repo });
     fs.mkdirSync(path.join(repo, '.loopx'), { recursive: true });
-    fs.writeFileSync(path.join(repo, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [] }));
+    fs.writeFileSync(path.join(repo, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [h.fixtureGoalRecord(repo, 'gate-check-goal', '0'.repeat(64))] }));
     createFakeBin(bin, 'loopx', `args="$*"
 if [[ "$args" == "--version" ]]; then echo "loopx 2.3.0"; exit 0; fi
 if [[ "$args" == *"--help" ]]; then
@@ -113,7 +113,7 @@ exit 0
     const r = runFlow(path.join(h.PROJECT_ROOT, 'bin/loopx-flow'), ['check', '--goal-id', 'gate-check-goal'], {
       cwd: repo,
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LOOPX_REGISTRY: path.join(repo, '.loopx/registry.json') },
       timeout: 60000,
     });
     assert.notStrictEqual(r.status, 0, r.stdout + r.stderr);
