@@ -197,14 +197,14 @@ describe('3. 术语 / committed Proof 纠偏', () => {
     assert.ok(r.violations.some((v) => v.includes('skills/verification-harness/SKILL.md')));
   });
 
-  test('活跃 script 读取退役 Proof 会被拦截，legacy 新鲜度裁决器豁免', () => {
+  test('活跃 script（含 prove-freshness legacy 退役后）读取退役 Proof 一律被拦截', () => {
     const root = tmpRepo();
     write(root, 'scripts/read-proof.js', "const p = 'specs/archive/verification-harness/proofs/cli-surface-proof.json';\n");
     write(root, 'scripts/prove-freshness.js', "const p = 'specs/archive/verification-harness/proofs/cli-surface-proof.json';\n");
     const r = rules.checkRetiredCommittedProof(root);
     assert.strictEqual(r.ok, false);
     assert.ok(r.violations.some((v) => v.includes('scripts/read-proof.js')));
-    assert.ok(!r.violations.some((v) => v.includes('scripts/prove-freshness.js')));
+    assert.ok(r.violations.some((v) => v.includes('scripts/prove-freshness.js')));
   });
 
   test('全仓 ADR-NNNN 引用完整性：现存零违规，注入 ADR-9999 被拦截', () => {

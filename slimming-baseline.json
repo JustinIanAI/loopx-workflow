@@ -4,7 +4,7 @@
   "reference_baseline_total_lines": 32457,
   "ratchet_initialized_wave": "wave-0",
   "baseline_note": "modules 为当前 Wave 棘轮快照（Wave 1 起随下降写回，含 Wave 0 新增 scripts/l0-ratchet.js），非提交 2211723 逐模块测量；2211723 仅作 AC-1 历史基线锚点（32,457 原始行）。",
-  "current_wave": 1,
+  "current_wave": 2,
   "scope": [
     "lib/**",
     "bin/loopx-flow",
@@ -92,7 +92,7 @@
       "functions": 7
     },
     "lib/infra/acceptance-rules.js": {
-      "lines": 417,
+      "lines": 416,
       "top_level": 28,
       "functions": 45
     },
@@ -282,9 +282,9 @@
       "functions": 29
     },
     "lib/workflows/prove-surface.js": {
-      "lines": 1400,
+      "lines": 1200,
       "top_level": 21,
-      "functions": 52
+      "functions": 43
     },
     "lib/workflows/quality-ingest.js": {
       "lines": 814,
@@ -397,9 +397,9 @@
       "functions": 0
     },
     "scripts/prove-freshness.js": {
-      "lines": 474,
+      "lines": 308,
       "top_level": 19,
-      "functions": 35
+      "functions": 18
     },
     "scripts/run-ocr-audit.sh": {
       "lines": 64,

@@ -9,7 +9,7 @@ const { createFakeBin, createFakeNodeBin, runFlow } = require('./helpers/fake-ad
 const { countReviewRounds } = require('../../lib/review-governance');
 const { isModeAReviewOk, matchGateCommentAuthor } = require('../../lib/domain/decisions');
 const authGate = require('../../lib/workflows/auth-gate');
-const { evaluate: evaluateProofFreshness } = require('../../scripts/prove-freshness');
+const { validateProofLeafVerdict: validateProofLeafVerdictLive } = require('../../scripts/prove-freshness');
 
 const ROOT = path.resolve(__dirname, '../..');
 
@@ -185,47 +185,33 @@ test('V6 counterexample: re-entrant archive never nests specs/archive/<f>/<f>', 
 
 test('Property test (120 seeded transitions): VerifyTree L1 leaf verdicts fail closed on invalid proof states', () => {
   const rand = makePrng(20261208);
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vt-prop-'));
-  const proofFile = path.join(tmp, 'specs/archive/verification-harness/proofs/cli-surface-proof.json');
-  try {
-    execFileSync('git', ['init', '-q'], { cwd: tmp });
-    execFileSync('git', ['config', 'user.email', 't@example.com'], { cwd: tmp });
-    execFileSync('git', ['config', 'user.name', 't'], { cwd: tmp });
-    fs.mkdirSync(path.dirname(proofFile), { recursive: true });
-    fs.writeFileSync(proofFile, '{}');
-    execFileSync('git', ['add', '-A'], { cwd: tmp });
-    execFileSync('git', ['commit', '-qm', 'proof'], { cwd: tmp });
-    for (let i = 0; i < 120; i += 1) {
-      const hasSteps = rand() > 0.25;
-      const statusPool = ['passed', 'failed', 'unavailable', 'verified_unreachable', 'not_applicable', 'bogus'];
-      const overallPool = ['passed', 'failed', 'partial', 'unknown'];
-      const steps = hasSteps
-        ? Array.from({ length: 1 + Math.floor(rand() * 3) }, (_, idx) => {
-            const st = statusPool[Math.floor(rand() * statusPool.length)];
-            const hasReason = rand() > 0.5;
-            return { id: `s${idx}`, status: st, ...(hasReason ? { reason: 'cond' } : {}) };
-          })
-        : undefined;
-      const overall = rand() > 0.2 ? overallPool[Math.floor(rand() * overallPool.length)] : undefined;
-      const proof = {
-        scope_fingerprint: 'fp1',
-        bound_head: 'h1',
-        ...(steps ? { steps } : {}),
-        ...(overall !== undefined ? { overall_status: overall } : {}),
-      };
+  for (let i = 0; i < 120; i += 1) {
+    const hasSteps = rand() > 0.25;
+    const statusPool = ['passed', 'failed', 'unavailable', 'verified_unreachable', 'not_applicable', 'bogus'];
+    const overallPool = ['passed', 'failed', 'partial', 'unknown'];
+    const steps = hasSteps
+      ? Array.from({ length: 1 + Math.floor(rand() * 3) }, (_, idx) => {
+          const st = statusPool[Math.floor(rand() * statusPool.length)];
+          const hasReason = rand() > 0.5;
+          return { id: `s${idx}`, status: st, ...(hasReason ? { reason: 'cond' } : {}) };
+        })
+      : undefined;
+    const overall = rand() > 0.2 ? overallPool[Math.floor(rand() * overallPool.length)] : undefined;
+    const proof = {
+      ...(steps ? { steps } : {}),
+      ...(overall !== undefined ? { overall_status: overall } : {}),
+    };
 
-      const allStepsOk = Array.isArray(steps) && steps.length > 0 && steps.every((s) => (
-        s.status === 'passed' || (s.status === 'not_applicable' && Boolean(s.reason))
-      ));
-      const shouldPass = allStepsOk && overall === 'passed';
+    const allStepsOk = Array.isArray(steps) && steps.length > 0 && steps.every((s) => (
+      s.status === 'passed' || (s.status === 'not_applicable' && Boolean(s.reason))
+    ));
+    const shouldPass = allStepsOk && overall === 'passed';
 
-      fs.writeFileSync(proofFile, JSON.stringify(proof));
-      const res = evaluateProofFreshness(tmp, 'verification-harness');
-      if (!shouldPass) {
-        assert.notStrictEqual(res.exitCode, 0, `Invalid VerifyTree L1 proof must never pass: ${JSON.stringify(proof)}`);
-      }
-    }
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    const verdict = validateProofLeafVerdictLive(proof);
+    assert.strictEqual(
+      verdict.ok,
+      shouldPass,
+      `VerifyTree L1 verdict must match certifiability for ${JSON.stringify(proof)}: ${verdict.error || ''}`,
+    );
   }
 });
