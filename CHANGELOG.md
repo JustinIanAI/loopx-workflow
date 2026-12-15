@@ -2,6 +2,25 @@
 
 本文件记录 LoopX 应用编排层的对外交付。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [1.2.2] - 2026-12-15
+
+### 本次发版的主要目的
+
+随着前几个版本治理规则与校验能力快速沉淀，仓库积累了大量历史 ADR、过渡期脚本与冗余审查路径：它们既抬高日常维护与 AI 上下文成本，又容易产生文档/代码漂移，甚至把已经废止的旧路径继续当成现行入口。`v1.2.2` 围绕「**止血、瘦身、提效**」做三件事：用不可逆的 L0 确定性护栏锁住规模与退役边界，防止清理成果反弹；系统性退役三条历史过渡轨并归档已吸收 ADR；在不削弱任何一条安全门禁（`Never Cut`）的前提下，让仓库更轻、更快、更干净。
+
+### 基于上述目的，本版做了以下改动
+
+1. **止血护栏前置落锁，防回归反弹** — 新增单调代码棘轮（`l0-ratchet`）：以基线提交 `2211723` 的 `32,457L` 为锚点，逐模块统计去空行/纯注释后的生产代码行与 AST 节点，任何模块上升即 L0 失败，只允许随重构单调下降并写回基线；新增 `// shortcut:` 机械格式与到期阻断（缺少 `target=ADR-NNNN` / `remove-by=Wave-N` 或到期未删即失败）；新增 worktree / 已合入分支清理守卫（严格模式阻断，`doctor` 仅告警）；测试快照改为 `git archive HEAD` 解包，脏工作树与并发运行不再影响确定性。
+2. **ADR 生命周期治理，把“已吸收”变成可归档终态** — 引入 `Absorbed` 终态与 `docs/adr/archive/` 归档区，检查器同时校验 Active 与 Archive 双向索引、引用完整性与 `Superseded` 状态；批量归档 20 份已吸收 ADR，并将异步审查 ADR-0028 归档为 `Superseded by ADR-0035`，Active ADR 由 **34 份精简至 11 份（−67.6%）**，归档 23 份（20 `Absorbed` + 3 `Superseded`）。
+3. **三条历史过渡轨彻底退役，并配防回流守卫** — 退役 `scripts/fast-fix-push.sh`，Issue 修复统一走 `loopx-flow issue --execute` + `loopx-flow pr create --issue`；退役 `prove:freshness` 旧离线入库 Proof 分支，统一以 `--verify-live` 对当前 HEAD 实时验真，旧调用 fail-closed 退出 2 并给出修复命令；退役 `review --async/--status/--resume` 及 `review-job.js`、`job-handle.js` 与 `.loopx/jobs/`，旧参数 fail-closed 退出 2 并引导至 `--prepare/--submit` 薄宿主或同步 `review`；L0 棘轮对已删除路径回流直接阻断。
+4. **同步审查链路去重与契约锁死** — 先为原生 `loopx pr-review` 与同步 `review` 补齐契约黄金测试和差分测试，再实质收敛 12+ 个审查生产模块（审查编排、管线步骤、宿主委派与结果归一化等），五段式报告、精确 HEAD 绑定、失败退出码与防伪造 Approve 行为零漂移；审查后台作业相关死代码与测试夹具随之清零。
+
+### 兼容性、边界与中期 Gate 诚实结论
+
+- **兼容性**：CLI 破坏性变更仅限于已宣布退役的三条旧路径（`scripts/fast-fix-push.sh`、`prove:freshness` 无 `--verify-live` 调用、`review --async/--status/--resume`），全部返回明确退出码 2 并附带迁移指引；其余命令面、审查报告格式、Gate1/Gate2、防伪造 Approve、严格收据与写范围守卫保持兼容，依赖树零变更。
+- **中期 Gate 诚实结论**：生产代码由基线 `32,457L` 净降至 L0 口径 `25,643L`（累计 **−21.0%**，bench 物理口径 `27,824L → 27,264L`）。剩余 Top-15 生产模块中 11 个（72%）属于 `Never Cut` 的安全、授权与协议核心，继续压缩会削弱安全边界；因此按 `ADR-0035` 与契约 AC-13 的约定**诚实停在中期 Gate**，不以牺牲安全换取行数指标，不启动 Wave 4–6。
+- **发版准备边界**：本次发版准备 PR 严格只含版本号（`1.2.1 → 1.2.2`）、版本断言、CHANGELOG、Release Notes 与 `slimming-hardening` 胶囊归档，零运行时代码改动、零 ADR 改动、零依赖树变更，未打 Tag、未创建 Release；完整 7 个已合入 PR 的精确提交、审查 / Gate2 凭证与 6 项真实 E2E 实测见 `docs/releases/v1.2.2.md`。
+
 ## [1.2.1] - 2026-12-14
 
 ### 本次发版的主要目的

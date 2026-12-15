@@ -56,3 +56,9 @@
 - 每个 Slice PR 必须满足 `deletions > insertions`、四门禁、Real-CLI Canary、墙钟基准不退化、原生 `review` 通过。
 - 涉及原生 `loopx pr-review` 的删除，先加契约黄金测试与差分测试，再删除实现。
 - 中期 Gate 以 ≤23,000L 为硬线；未达标不进入 Wave 4–6。
+
+## D9 中期 Gate（AC-13）最终决策与 v1.2.2 收官（2026-12-15）
+
+- 2026-12-15 主人经飞书 Card 2.0 一键决策（`approve_c3_and_release_v122`）：批准合入 Wave 3-C3（PR `#223`）后**诚实停在中期 Gate（AC-13）**，归档本胶囊并发布 `v1.2.2`。
+- 事实依据：L0 生产面 `25,643L`（基线锚点 `32,457L`，累计净降 `6,814L` / `−21.0%`），距 AC-12 的 `≤23,000L` 硬线仍差 `2,643L`；剩余 Top-15 模块中 11 个（72%）为 `Never Cut` 的安全与协议核心，不以牺牲安全换取行数指标，不授权 Wave 4–6。
+- 因此按 `ADR-0035` 中期 Gate 约定停止继续瘦身，将 `specs/features/slimming-hardening/` 整包归档至 `specs/archive/slimming-hardening/`，并以本胶囊全部 7 个已合入 PR 的实证发布 `v1.2.2`（详见 [evidence/midpoint-gate.md](evidence/midpoint-gate.md) 与 [docs/releases/v1.2.2.md](../../../docs/releases/v1.2.2.md)）。这符合契约 AC-13「未通过则明确停在中期 Gate」。
