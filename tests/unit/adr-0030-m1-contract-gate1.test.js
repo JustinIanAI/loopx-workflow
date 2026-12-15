@@ -288,7 +288,9 @@ if [[ "$cmd" == "register-agent" || "$cmd" == "sync-global" ]]; then
   exit 0
 fi
 if [[ "$cmd" == "todo" ]]; then
-  if printf '%s' "$*" | grep -q 'complete'; then
+  if printf '%s' "$*" | grep -q 'list'; then
+    printf '{"projection_envelope":{"schema_version":"loopx_projection_envelope_v0"},"todos":[]}\\n'
+  elif printf '%s' "$*" | grep -q 'complete'; then
     printf '{"schema_version":"loopx_coordination_todo_terminal_lifecycle_result_v0","ok":true,"todo_id":"todo_123"}\\n'
   else
     printf '{"schema_version":"loopx_coordination_todo_create_result_v0","ok":true,"todo_id":"todo_123"}\\n'
