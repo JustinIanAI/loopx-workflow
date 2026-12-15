@@ -112,7 +112,7 @@ async function main() {
   else process.stdout.write(`    [2/12] JS AST 语法 PASS (${jsFiles.length} 个文件)\n`);
 
   // 3. Executable bits
-  const execTargets = ['bin/loopx-flow', 'scripts/preflight-check.sh', 'scripts/fast-fix-push.sh', 'scripts/verify.sh'];
+  const execTargets = ['bin/loopx-flow', 'scripts/preflight-check.sh', 'scripts/verify.sh'];
   let permErrors = 0;
   for (const rel of execTargets) {
     const abs = path.join(ROOT, rel);

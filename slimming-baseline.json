@@ -3,8 +3,8 @@
   "reference_baseline_commit": "2211723",
   "reference_baseline_total_lines": 32457,
   "ratchet_initialized_wave": "wave-0",
-  "baseline_note": "modules 为 Wave 0 棘轮初始化时的生产面快照（含 Wave 0 新增 scripts/l0-ratchet.js），非提交 2211723 的逐模块测量；2211723 仅作为 AC-1 历史基线锚点（32,457 原始行）。",
-  "current_wave": 0,
+  "baseline_note": "modules 为当前 Wave 棘轮快照（Wave 1 起随下降写回，含 Wave 0 新增 scripts/l0-ratchet.js），非提交 2211723 逐模块测量；2211723 仅作 AC-1 历史基线锚点（32,457 原始行）。",
+  "current_wave": 1,
   "scope": [
     "lib/**",
     "bin/loopx-flow",
@@ -257,9 +257,9 @@
       "functions": 16
     },
     "lib/workflows/issue.js": {
-      "lines": 204,
+      "lines": 203,
       "top_level": 10,
-      "functions": 8
+      "functions": 7
     },
     "lib/workflows/merge.js": {
       "lines": 829,
@@ -366,11 +366,6 @@
       "top_level": 6,
       "functions": 8
     },
-    "scripts/fast-fix-push.sh": {
-      "lines": 117,
-      "top_level": 0,
-      "functions": 0
-    },
     "scripts/gate-build.sh": {
       "lines": 25,
       "top_level": 0,
@@ -387,7 +382,7 @@
       "functions": 17
     },
     "scripts/lint-runner.js": {
-      "lines": 323,
+      "lines": 321,
       "top_level": 7,
       "functions": 13
     },

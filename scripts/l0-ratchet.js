@@ -144,6 +144,7 @@ function checkShortcuts(root, wave) {
       else if (wave > Number(removeBy[1])) violations.push(`${where} 已超过 remove-by=Wave-${removeBy[1]}（当前 Wave ${wave}），必须删除`);
     });
   }
+  if (fs.existsSync(path.join(root, 'scripts/fast-fix-push.sh'))) violations.push('退役路径回流: scripts/fast-fix-push.sh（ADR-0035 D3.2，Wave 1 已退役）；改用 loopx-flow issue <id> --execute + loopx-flow pr create --issue <id>');
   return violations;
 }
 /** @param {string} root @param {{strict?: boolean, retentionDays?: number}} [opts] */
@@ -197,18 +198,17 @@ function runRatchet(root = ROOT, opts = {}) {
   }
   const leaks = checkWorktreeLeaks(root, opts);
   if (opts.strict) violations.push(...leaks.warnings.map((w) => `[strict] ${w}`));
-  let updated = false;
-  if (opts.update && !violations.length && !skipped) {
+  const shouldUpdate = opts.update && !violations.length && !skipped;
+  if (shouldUpdate) {
     fs.writeFileSync(path.join(root, BASELINE), `${JSON.stringify({
       schema_version: 1,
-      reference_baseline_commit: (baseline && baseline.reference_baseline_commit) || '2211723', reference_baseline_total_lines: (baseline && baseline.reference_baseline_total_lines) || 32457, ratchet_initialized_wave: baseline ? baseline.ratchet_initialized_wave || `wave-${baseline.current_wave || 0}` : 'wave-0', baseline_note: (baseline && baseline.baseline_note) || 'modules 为 Wave 0 棘轮初始化时的生产面快照（含 Wave 0 新增 scripts/l0-ratchet.js），非提交 2211723 的逐模块测量；2211723 仅作为 AC-1 历史基线锚点（32,457 原始行）。',
-      current_wave: baseline ? baseline.current_wave : 0,
+      reference_baseline_commit: (baseline && baseline.reference_baseline_commit) || '2211723', reference_baseline_total_lines: (baseline && baseline.reference_baseline_total_lines) || 32457, ratchet_initialized_wave: baseline ? baseline.ratchet_initialized_wave || `wave-${baseline.current_wave || 0}` : 'wave-0', baseline_note: 'modules 为当前 Wave 棘轮快照（Wave 1 起随下降写回，含 Wave 0 新增 scripts/l0-ratchet.js），非提交 2211723 逐模块测量；2211723 仅作 AC-1 历史基线锚点（32,457 原始行）。',
+      current_wave: Number.isInteger(opts.wave) ? opts.wave : (baseline ? baseline.current_wave : 0),
       scope: ['lib/**', 'bin/loopx-flow', 'scripts/**'],
       modules: current,
     }, null, 2)}\n`);
-    updated = true;
   }
-  return { ok: violations.length === 0, violations, warnings: leaks.warnings, skipped, updated };
+  return { ok: violations.length === 0, violations, warnings: leaks.warnings, skipped, updated: shouldUpdate };
 }
 /** @param {string[]} argv @param {string} name @param {string} [def] */
 function arg(argv, name, def = '') {
@@ -226,7 +226,7 @@ function main(argv) {
   });
   for (const w of r.warnings) process.stdout.write(`[WARN] ${w}\n`);
   for (const v of r.violations) process.stdout.write(`[✗] ${v}\n`);
-  if (r.skipped) return process.stdout.write('[i] 精简棘轮跳过（无生产面或基线尚未建立）\n'), 0;
+  if (r.skipped && r.ok) return process.stdout.write('[i] 精简棘轮跳过（无生产面或基线尚未建立）\n'), 0;
   if (r.updated) process.stdout.write(`[✓] 已写回更低基线 ${BASELINE}\n`);
   if (!r.ok) return process.stdout.write(`[✗] 精简棘轮未通过（${r.violations.length} 项）\n`), 1;
   process.stdout.write('[✓] 精简棘轮 PASS（逐模块只降不升 + shortcut 未到期 + 本地 Git 事实）\n');
