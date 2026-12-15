@@ -17,9 +17,6 @@ const FEATURE_NAME = 'verification-harness';
 const CAPSULE_RELS = [`specs/features/${FEATURE_NAME}`, `specs/archive/${FEATURE_NAME}`];
 const PROOF_ARTIFACTS_DIRS = CAPSULE_RELS.map((rel) => `${rel}/proofs`);
 
-function firstExistingRel(root, rels) {
-  return rels.find((rel) => fs.existsSync(path.join(root, rel))) || rels[0];
-}
 // ADR-0034 retires the committed proofs/ directory, so resolve the capsule by
 // its contract rather than by the presence of a Proof artifact.
 function capsuleDirFor(root) {
@@ -84,22 +81,6 @@ function independentScopeFingerprint(root, rev = 'HEAD', env) {
   return crypto.createHash('sha256').update(diffRes.stdout, 'utf8').digest('hex');
 }
 
-function independentScopeManifest(root, rev = 'HEAD') {
-  const emptyTree = spawnSync('git', ['-C', root, 'hash-object', '-t', 'tree', '/dev/null'], { encoding: 'utf8' });
-  assert.strictEqual(emptyTree.status, 0, `git hash-object empty tree failed: ${emptyTree.stderr}`);
-  const res = spawnSync('git', ['-C', root, 'diff', '--raw', '-z', '--no-abbrev', '--no-color', emptyTree.stdout.trim(), rev, '--', '.', ...PROOF_ARTIFACTS_DIRS.map((rel) => `:(exclude)${rel}`), ':(exclude)docs/**', ':(exclude)*.md'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  assert.strictEqual(res.status, 0, `independent raw diff failed: ${res.stderr}`);
-  const fields = res.stdout.split('\0');
-  const entries = [];
-  for (let i = 0; i + 1 < fields.length; i += 2) {
-    if (!fields[i]) break;
-    const meta = fields[i].slice(1).split(' ');
-    entries.push({ path: fields[i + 1], mode: meta[1], blob: meta[3] });
-  }
-  entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return entries;
-}
-
 function commitAll(root, message) {
   git(root, ['add', '-A']);
   git(root, ['commit', '-qm', message]);
@@ -136,71 +117,6 @@ function prepareSourceCopy(scratchRoot) {
   return root;
 }
 
-function makeSquashMergedProofFixture(prefix) {
-  const scratchRoot = makeScratch(prefix);
-  const origin = path.join(scratchRoot, 'origin-repo');
-  const proofsRel = `specs/archive/${FEATURE_NAME}/proofs`;
-  const contractRel = `specs/archive/${FEATURE_NAME}/04-contract.md`;
-  fs.mkdirSync(path.join(origin, 'lib'), { recursive: true });
-  fs.mkdirSync(path.join(origin, 'bin'), { recursive: true });
-  fs.mkdirSync(path.join(origin, proofsRel), { recursive: true });
-  fs.writeFileSync(path.join(origin, 'lib/paths.js'), 'module.exports = 1;\n');
-  fs.writeFileSync(path.join(origin, 'bin/run.sh'), '#!/usr/bin/env bash\necho run\n');
-  fs.writeFileSync(path.join(origin, contractRel), '# Contract: fixture\n');
-  git(origin, ['init', '-q', '-b', 'main']);
-  git(origin, ['config', 'user.email', 'squash-fixture@example.com']);
-  git(origin, ['config', 'user.name', 'squash-fixture']);
-  git(origin, ['config', 'commit.gpgsign', 'false']);
-  const mainBase = commitAll(origin, 'chore: main baseline');
-
-  git(origin, ['checkout', '-q', '-b', 'feature/proof']);
-  fs.writeFileSync(path.join(origin, 'lib/paths.js'), 'module.exports = 2;\n');
-  const proofBase = commitAll(origin, 'feat: change source scope');
-  const proofTree = git(origin, ['rev-parse', 'HEAD^{tree}']);
-  const manifest = PROVE_MODULE.scopeManifestFromRev(origin, PROVE_MODULE.proofScopeRels(FEATURE_NAME), proofBase);
-  assert.ok(Array.isArray(manifest) && manifest.length > 0, 'fixture Proof must record a real scope manifest');
-  const proof = {
-    schema_version: 'loopx_verification_harness_proof_v1',
-    scope_manifest_schema: PROVE_MODULE.SCOPE_MANIFEST_SCHEMA,
-    bound_head: proofBase,
-    bound_tree: proofTree,
-    scope_fingerprint: independentScopeFingerprint(origin, proofBase),
-    scope_manifest: manifest,
-    contract_revision: sha256File(path.join(origin, contractRel)),
-    overall_status: 'passed',
-    steps: [{ id: 'fixture-step', status: 'passed' }],
-  };
-  const proofRel = `${proofsRel}/cli-surface-proof.json`;
-  fs.writeFileSync(path.join(origin, proofRel), `${JSON.stringify(proof, null, 2)}\n`);
-  const proofCommit = commitAll(origin, 'chore(verification-harness): refresh Proof');
-
-  git(origin, ['checkout', '-q', 'main']);
-  const squashCommit = git(origin, ['commit-tree', git(origin, ['rev-parse', `${proofCommit}^{tree}`]), '-p', mainBase, '-m', 'squash merge of feature/proof']);
-  git(origin, ['reset', '--hard', '-q', squashCommit]);
-  git(origin, ['branch', '-D', 'feature/proof']);
-
-  const fresh = path.join(scratchRoot, 'fresh-clone');
-  const clone = spawnSync('git', ['clone', '--no-local', '--quiet', origin, fresh], { encoding: 'utf8' });
-  assert.strictEqual(clone.status, 0, `fresh clone must succeed: ${clone.stderr}`);
-  git(fresh, ['config', 'user.email', 'squash-fixture@example.com']);
-  git(fresh, ['config', 'user.name', 'squash-fixture']);
-  git(fresh, ['config', 'commit.gpgsign', 'false']);
-
-  return {
-    scratchRoot,
-    origin,
-    fresh,
-    mainBase,
-    proofBase,
-    proofTree,
-    proofCommit,
-    squashCommit,
-    proof,
-    proofRel,
-    proofPath: path.join(fresh, proofRel),
-  };
-}
-
 module.exports = {
   PROJECT_ROOT,
   HARNESS_DIR,
@@ -213,7 +129,6 @@ module.exports = {
   PROOF_ARTIFACTS_DIR,
   tempDirs,
   cleanupTempDirs,
-  firstExistingRel,
   capsuleDirFor,
   sha256File,
   fileDigestOrNull,
@@ -222,10 +137,8 @@ module.exports = {
   git,
   outsideProofDirtyCount,
   independentScopeFingerprint,
-  independentScopeManifest,
   commitAll,
   buildSourceTemplate,
   prepareSourceCopy,
-  makeSquashMergedProofFixture,
   createFakeBin,
 };

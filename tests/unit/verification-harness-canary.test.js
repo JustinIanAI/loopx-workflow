@@ -11,8 +11,7 @@ const {
   FEATURE_NAME, PROOF_ARTIFACTS_DIRS, PROOF_ARTIFACTS_DIR, tempDirs,
   cleanupTempDirs, capsuleDirFor, sha256File, fileDigestOrNull, isHex64,
   makeScratch, git, outsideProofDirtyCount, independentScopeFingerprint,
-  independentScopeManifest, commitAll, prepareSourceCopy,
-  makeSquashMergedProofFixture, createFakeBin,
+  commitAll, prepareSourceCopy, createFakeBin,
 } = require('./helpers/verification-harness-helper');
 
 after(cleanupTempDirs);

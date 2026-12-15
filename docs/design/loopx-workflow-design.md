@@ -341,7 +341,7 @@ PR 正文的逐文件说明来自真实 diff hunk/符号或模型输出；无法
 
 `05-evidence.md` 由 `ingest` 生成：Evidence Ref 用既有 REQ/Story/AC/Test 拼接，不新开编号；六状态 `passed/failed/blocked/not_run/not_applicable/deferred`；四门禁不得标 `not_applicable`。`ingest` 只消费 `check` 的退出码，缺结果拒绝写 `passed`。
 
-LoopX `validation.status` 只映射 `passed/failed/skipped`：`not_run/blocked/deferred → skipped + required:true`（check 非 0）；`not_applicable` 只留 05-evidence。Freshness 对齐 `scope_fingerprint` / `headRefOid` / `contract_revision`。**ADR-0034 D2 之后**：机器生成的 `cli-surface-proof.{json,md}` 不再入库；本地回执只写 `.loopx/state/verify-tree/`，CI `Proof Freshness` Job 在 `$RUNNER_TEMP` 通过 `node scripts/prove-freshness.js --verify-live --output-dir "$RUNNER_TEMP/cli-surface-proof"` 实时生成并做只读叶节点裁决（`overall_status === 'passed'`、无 `failed`/`unavailable` 叶、`not_applicable` 必带理由，见 ADR-0011 决策 5 的 2026-12-08 增补）；纯 docs（全部在 `docs/**` 与非契约 `*.md`）不使代码证据失效；`package.json`/`package-lock.json` blob 变化使全部 Test 行失效。**ADR-0035（Accepted，Wave 2）**：`prove:freshness` 只保留 `--verify-live`；legacy 读取入库 Proof 的入口 fail-closed 退出 2，`npm run prove:freshness` 等价于 `--verify-live`，未给 `--output-dir` 时落 `$LOOPX_TMP_DIR/cli-surface-proof`。
+LoopX `validation.status` 只映射 `passed/failed/skipped`：`not_run/blocked/deferred → skipped + required:true`（check 非 0）；`not_applicable` 只留 05-evidence。Freshness 对齐 `scope_fingerprint` / `headRefOid` / `contract_revision`。**ADR-0034 D2 之后**：机器生成的 `cli-surface-proof.{json,md}` 不再入库；本地回执只写 `.loopx/state/verify-tree/`，CI `Proof Freshness` Job 在 `$RUNNER_TEMP` 通过 `node scripts/prove-freshness.js --verify-live --output-dir "$RUNNER_TEMP/cli-surface-proof"` 实时生成并做只读叶节点裁决（`overall_status === 'passed'`、无 `failed`/`unavailable` 叶、`not_applicable` 必带理由，见 ADR-0011 决策 5 的 2026-12-08 增补）；纯 docs（全部在 `docs/**` 与非契约 `*.md`）不使代码证据失效；`package.json`/`package-lock.json` blob 变化使全部 Test 行失效。**ADR-0035（Accepted，Wave 2 已落地）**：`prove:freshness` 只保留 `--verify-live`，legacy 读取入库 Proof 的分支已删除；无 `--verify-live` 调用 fail-closed 退出 2 并打印修复指令（`npm run prove:freshness` 或 `node scripts/prove-freshness.js --verify-live`），未给 `--output-dir` 时落 `$LOOPX_TMP_DIR/cli-surface-proof`（运行时目录，绝不写入 Git 工作树）；退出码 `0/1/2`（实证通过 / stale-dirty / indeterminate-fail-closed）与叶节点裁决不变。
 
 #### 8.2.1 证据核验清单投影与 Stage 2 Fail-Closed（ADR-0013 2026-11-25 增补）
 
@@ -583,7 +583,7 @@ Goal 标识：`cmd_feature` 使用 `<feature>-goal`。契约核验同时接受 `
 
 ## 13. 精简与硬化护栏（ADR-0035，Accepted）
 
-本节描述 Gate 1 通过后的 Wave 0–3 目标态；当前分支只交付规格，未实现任何代码。
+Wave 0–2 护栏与退役边界已按切片落地；Wave 3（C1/C2/C3）仍为待实现目标态。
 
 ### 13.1 生产面预算与单调棘轮（REQ-SLIMMING-1）
 
@@ -614,7 +614,7 @@ Goal 标识：`cmd_feature` 使用 `<feature>-goal`。契约核验同时接受 `
 
 | 对象 | 波次 | 删除内容 | 替代路径 | 退役后行为 |
 |---|---|---|---|---|
-| `scripts/prove-freshness.js` legacy 分支 | Wave 2 | 读取入库 Proof 的无 `--verify-live` 入口 | `--verify-live --output-dir <dir>` | 退出 2 并引导到 `--verify-live` |
+| `scripts/prove-freshness.js` legacy 分支 | Wave 2 | 读取入库 Proof 的无 `--verify-live` 入口 | `--verify-live [--output-dir <dir>]`（`npm run prove:freshness` 等价） | 退出 2 并打印 `npm run prove:freshness` / `--verify-live` 修复指令 |
 | `scripts/fast-fix-push.sh` | Wave 1 | 建分支 + `git add -A` + push + `gh pr create` | `loopx-flow issue <id> --execute` + `loopx-flow pr create --issue <id>` | 脚本不存在；同名回流由守卫阻断 |
 | `review --async/--status/--resume` | Wave 3 | 后台句柄、worker、`.loopx/jobs/` 轮询轨 | `review --prepare`/`--submit` 与同步 `review` | 旧参数退出 2 并引导到宿主委派 |
 
