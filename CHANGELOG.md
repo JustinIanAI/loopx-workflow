@@ -2,6 +2,27 @@
 
 本文件记录 LoopX 应用编排层的对外交付。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [1.2.3] - 2026-12-16
+
+### 本次发版的主要目的
+
+`v1.2.2` 给仓库止血瘦身之后，`loopx-workflow` 与原生 LoopX 执行链路之间仍横着一道断层：项目级 Goal 使用原生 UUID 形式（如 `goal-d6ce7145-e3d8-4a68-8443-cc6f7fa923d5`），而 workflow 多处仍按 `${feature}-goal` 拼接 Goal 身份，导致 `status --next`、Gate1 契约锁、`check`、`pr`、`merge` 等入口查不到真实 Goal；项目 registry 里的 Goal 也缺少 workflow 任务 Todo、待决 Gate 门禁，以及 PRD / 设计 / 契约 / 证据 / PR / 审查等权威来源（`authority_sources`）。结果是 LoopX 管家或 LoopX Workbench 切到 `loopx-workflow` 项目级后只能看到一个 Goal 名称，看不到完整的工作流状态。
+
+`v1.2.3` 是 V1.2 的后续小版本：不新造并行状态、不引入新的本地账本，而是把 workflow 已有的 Goal / Todo / Gate / Evidence 完整投影进 LoopX 原生状态，让 `loopx-workflow` 完整用上 LoopX 能力，也让 LoopX 能看见其 loop / goal / todo；并用真实 LoopX 2.4.2 隔离 Canary 证明整条链路可用。
+
+### 基于上述目的，本版做了以下改动
+
+1. **目的：让任何入口都能凭原生 Goal ID 找到同一个 Feature，不再依赖 `${feature}-goal` 假设** — 以 `lib/feature-identity.js` 作为唯一 Goal/Feature Resolver：综合显式 `--goal-id` / `--feature` / `--slice`、分支名、PR `loopx-meta`、当前与归档胶囊 `04-contract.md` 的 `LoopX Goal` 绑定、canonical 项目 registry 读回结果进行统一解析并在冲突/缺失时 fail-closed；`status`、`status --next`、`check`、`pr`、`review`、`merge`、`approve contract`、`todo plan`、`feature-closeout` 与 runtime registry 回退全部收敛到同一套解析规则，支持任意原生 Goal ID（含 `goal-<uuid>`），不再去查询不存在的派生 Goal。（PR #226，Slice 1）
+2. **目的：LoopX 任务列表能看到 workflow 的任务与待决门禁** — 新增 `loopx-flow todo project <feature> [--plan <file>] [--execute] [--goal-id <gid>] [--supersede <todo-id> ...]`：默认 dry-run 零写入，仅 `--execute` 写入；经原生 `todo plan-batch --dry-run` 预检、`todo add --operation-id` 与 `todo project-markdown --execute` 将契约任务幂等投影为 agent Todo（`wf-task:<feature>:<sha12>:<task_key>` 归属标记），将待决 Gate1/Gate2 以原生 `role=user`、`task_class=user_gate`、`--decision-scope`、`--global-gate` 投影；契约 SHA 或任务键漂移时旧 Todo 必须显式 `--supersede`（先 `todo claim` 再 `todo supersede`，保留历史），否则非 0 零写入；`approve contract` 与 `release-approve` 在授权后以原生 `todo complete --decision-outcome approve --evidence ...` 幂等闭环对应 Gate user_gate，重复一致结果幂等、reject/cancel 或 evidence 不一致 fail-closed，既有 Gate1 锁哈希、评论签名与 Gate2 head 绑定安全断言未弱化。（PR #227，Slice 2）
+3. **目的：让 PRD / 设计 / 契约 / 证据 / PR / 审查成为 LoopX 原生可读、可追溯且脱敏的权威来源** — 新增 `loopx-flow evidence attach <feature> [--execute] [--goal-id <gid>] [--pr <n>] [--slice <id>] [--dry-run]`：默认 dry-run 零写入，仅 `--execute` 经原生 `register-authority-source` / `update-authority-source` / `authority-sources` 投影六类 artifact（`prd` / `design` / `contract` / `evidence.<scope>` / `pr.<n>` / `review.<pr>.<head12>`），原生 source-id 统一使用 LoopX 2.4.2 合规点号 `wf.<feature>.<kind>`，本仓 JSON 同时输出单向确定性兼容字段 `logical_source_id=wf:<feature>:*`；`source_ref` 交给原生持久化为 `opaque_ref` + SHA256 并脱敏，命令不输出原始引用或正文，发现既有未脱敏来源立即 fail-closed；PRD / Design / Contract 按内容 SHA256、`05-evidence.md` 按 `${receiptHead}:${文件 SHA256}` 判定新鲜度，旧 PR / review 在解析出当前 PR 上下文时降级 `stale`、无 PR 上下文不误伤；`approve` / `check` / `pr` / `review` 接入非阻断投影钩子（失败仅 WARN），`status --next` 只读收集缺失/stale 告警并入 `drift_alarms`。真实 LoopX 2.4.2 隔离 Canary 实证：原生 CLI 拒绝含冒号 source-id，六类点号来源经 `authority-sources` 与 canonical registry `authority_registry.project_materials` 一致读回。（PR #228，Slice 3）
+4. **目的：用真实 LoopX 2.4.2 而不是 mock 证明整条链路可用** — 在隔离临时仓库与隔离 `LOOPX_REGISTRY` / `LOOPX_RUNTIME_ROOT` / `LOOPX_TMP_DIR` / `HOME` 中运行真实 `loopx` 2.4.2 CLI Canary：真实 `bootstrap`、`configure-goal`、`approve contract`、`todo project --execute`、`evidence attach --execute`、`status --goal-id --include-task-graph`、`todo list` 与 `authority-sources` 全链路读回任务、user_gate 与六类来源，二次执行幂等，沙箱仅单一 registry，且真实项目/全局 registry 前后 SHA256 / mtime / size 不变。
+
+### 兼容性、基线与发版边界
+
+- **兼容性**：新增 `todo project` 与 `evidence attach` 均为加法命令面，默认 dry-run 不写入；既有 `status`、`check`、`pr`、`review`、`merge`、`approve`、`release-approve` 的安全语义（Gate1/Gate2、防伪造 Approve、精确 HEAD 绑定、写范围守卫、fail-closed）保持不变；`todo project` / `evidence attach` 的 `--execute --dry-run`、未知参数与非法 `--pr` 均退出 2 且零写入。
+- **L0 诚实基线**：Slice 1 生产代码净降（基线保持 `25,643L`）；Slice 2 审查整改后显式调整至 `25,970L`（+327L）；Slice 2 Round 2 至 `25,972L`；Slice 3 原生投影、脱敏读回、新鲜度更新与四个非阻断钩子使总生产代码行达 **`26,682L`**（较 Slice 2 后 +710L / +2.73%，较 V1.2.2 基线 +1,039L / +4.05%），未新增生产模块（83 个）、未使用 `eslint-disable max-len`、未压行；`slimming-baseline.json` 已按逐模块实测同步，`[L0-ratchet] 精简棘轮 PASS`。该总行数对冻结 AC-11 的 `25,643L` 起点上限构成显式偏离，提请 Gate 2 审查/批准。
+- **发版准备边界**：本次发版准备 PR 严格只含 `loopx-native-adaptation` 胶囊归档（`specs/features/` → `specs/archive/`，`specs/features/` 仅余 `.gitkeep`）、版本号 `1.2.2 → 1.2.3`、CHANGELOG、Release Notes 以及版本断言同步；零 `lib/**`、`bin/**`、`scripts/**` 生产代码改动，零依赖树变更，未打 Tag、未创建 GitHub Release。完整 PR #225–#228 证据链、Gate1 契约修订授权与真实 E2E 实测见 `docs/releases/v1.2.3.md`。
+
 ## [1.2.2] - 2026-12-15
 
 ### 本次发版的主要目的
