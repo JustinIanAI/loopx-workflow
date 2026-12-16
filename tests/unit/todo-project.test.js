@@ -59,7 +59,7 @@ if (sub === 'complete') {
   const outcome = val('--decision-outcome'); const evidence = val('--evidence');
   if (t.decision_outcome && t.decision_outcome !== outcome) fail('coordination_operation_identity_mismatch');
   const same = t.decision_outcome === outcome;
-  if (!same) { t.decision_outcome = outcome; t.evidence = evidence; t.done = outcome === 'approve'; t.status = outcome === 'approve' ? 'done' : t.status; }
+  if (!same) { t.decision_outcome = outcome; t.evidence = evidence; t.done = outcome === 'approve' || outcome === 'cancel'; t.status = outcome === 'approve' || outcome === 'cancel' ? 'done' : t.status; }
   s.provider_revision = 'sqlite:rev:' + (s.todos.length + 1); save(s);
   out({ schema_version: 'loopx_coordination_todo_terminal_lifecycle_result_v0', ok: true, changed: !same, idempotent_replay: same, completed: t.done, status: t.status, todo_id: id, decision_outcome: t.decision_outcome, evidence: t.evidence });
 }
@@ -104,6 +104,7 @@ function setup(opts = {}) {
   sandboxes.push(dir);
   const feature = opts.feature || 'proj-demo';
   const goalId = opts.goalId || 'proj-demo-goal';
+  try { execSync(`git checkout -qb feature/${feature}`, { cwd: dir, stdio: 'ignore' }); } catch (_) {}
   const contract = opts.contract || CONTRACT_FROZEN.replace(/proj-demo-goal/g, goalId).replace(/proj-demo/g, feature);
   const capsule = h.writeCapsule(dir, feature, { contract, stories: opts.stories || STORIES });
   const sha = h.sha256(contract);
@@ -117,13 +118,25 @@ function setup(opts = {}) {
   const js = path.join(dir, 'fake-loopx.js');
   fs.writeFileSync(js, FAKE_LOOPX_JS);
   h.mockLoopx(dir, `exec node "${js}" "$@"`);
+  const prHead = opts.prHead || h.headSha(dir);
+  const prBranch = opts.prBranch || h.currentBranch(dir);
+  const defaultPrJson = JSON.stringify({ number: 42, state: 'OPEN', isDraft: false, url: 'https://example.test/pr/42', headRefOid: prHead, headRefName: prBranch, baseRefName: 'main' });
   h.mockGh(dir, opts.gh || `if [[ "$1" == "pr" && "$2" == "list" ]]; then echo "42"; exit 0; fi
-if [[ "$1" == "pr" && "$2" == "view" ]]; then echo "1%https://example.test/pr/1%OPEN%%%${'a'.repeat(40)}%feature/${feature}%main"; exit 0; fi
+if [[ "$1" == "pr" && "$2" == "view" ]]; then printf '%s\\n' '${defaultPrJson}'; exit 0; fi
 exit 0`);
   const runP = (args, envExtra = {}) => h.run(dir, args, { LOOPX_STATE_PATH: statePath, LOOPX_AGENT_ID: 'dev-agent', ...envExtra });
   const readState = () => JSON.parse(fs.readFileSync(statePath, 'utf8'));
   const setState = (mut) => { const s = readState(); mut(s); fs.writeFileSync(statePath, JSON.stringify(s, null, 2)); };
-  return { dir, feature, goalId, sha, capsule, contractPath: capsule.contractPath, statePath, js, runP, readState, setState };
+  const setPr = ({ number = 42, head = h.headSha(dir), branch = h.currentBranch(dir), commentsFile = '' } = {}) => {
+    const prJson = JSON.stringify({ number: Number(number), state: 'OPEN', isDraft: false, url: `https://example.test/pr/${number}`, headRefOid: head, headRefName: branch, baseRefName: 'main' });
+    h.mockGh(dir, `if [[ "$1" == "api" && "$2" == "user" ]]; then echo "owner"; exit 0; fi
+if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi
+if [[ "$1" == "pr" && "$2" == "list" ]]; then echo "${number}"; exit 0; fi
+if [[ "$1" == "pr" && "$2" == "view" ]]; then printf '%s\\n' '${prJson}'; exit 0; fi
+${commentsFile ? `if [[ "$1" == "api" && "$2" == "repos/owner/repo/issues/${number}/comments" ]]; then cat "${commentsFile}"; exit 0; fi` : ''}
+exit 0`);
+  };
+  return { dir, feature, goalId, sha, capsule, contractPath: capsule.contractPath, statePath, js, runP, readState, setState, setPr };
 }
 
 function callLog(dir) {
@@ -261,26 +274,30 @@ test('todo project 契约 SHA 漂移：无 --supersede 失败并列出 todo-id �
   const run1 = sb.runP(['todo', 'project', sb.feature, '--execute']);
   assert.equal(run1.status, 0, `${run1.stdout}\n${run1.stderr}`);
   const oldIds = sb.readState().todos.filter((t) => t.role === 'agent').map((t) => t.todo_id);
+  const oldGateIds = sb.readState().todos.filter((t) => t.task_class === 'user_gate' && !t.superseded_by).map((t) => t.todo_id);
   assert.equal(oldIds.length, 2);
+  assert.equal(oldGateIds.length, 2);
   // 契约漂移：新增 AC-3 并使契约重新冻结锁定
   const drifted = CONTRACT_FROZEN.replace('- **Contract-Status**: FROZEN & APPROVED', '- **Contract-Status**: FROZEN & APPROVED\n- **Revision**: r2').replace('| AC-2 | Story-2 | second behavior ok |', '| AC-2 | Story-2 | second behavior ok changed |\n| AC-3 | Story-2 | third behavior ok |');
   fs.writeFileSync(sb.contractPath, drifted);
   execSync('git add -A && git commit -qm "drift contract"', { cwd: sb.dir });
   const newSha = h.sha256(drifted);
   h.registryWithGoal(sb.dir, sb.goalId, newSha);
+  sb.setPr({ number: 42, head: h.headSha(sb.dir), branch: h.currentBranch(sb.dir) });
   const before = sb.readState();
   const blocked = sb.runP(['todo', 'project', sb.feature, '--execute']);
   assert.notEqual(blocked.status, 0);
   assert.match(blocked.stderr, /契约 SHA\/任务键漂移/);
-  for (const id of oldIds) assert.match(blocked.stderr, new RegExp(id));
+  for (const id of [...oldIds, ...oldGateIds]) assert.match(blocked.stderr, new RegExp(id));
   const mid = sb.readState();
   assert.equal(mid.todos.length, before.todos.length, '漂移未显式 supersede 时零新增');
   assert.ok(mid.todos.filter((t) => t.role === 'agent').every((t) => !t.done && !t.superseded_by));
 
-  const superseded = sb.runP(['todo', 'project', sb.feature, '--execute', ...oldIds.flatMap((id) => ['--supersede', id])]);
+  const allOldIds = [...oldIds, ...oldGateIds];
+  const superseded = sb.runP(['todo', 'project', sb.feature, '--execute', ...allOldIds.flatMap((id) => ['--supersede', id])]);
   assert.equal(superseded.status, 0, `${superseded.stdout}\n${superseded.stderr}`);
   const out = JSON.parse(superseded.stdout);
-  assert.deepEqual(out.supersede.applied.sort(), oldIds.slice().sort());
+  assert.deepEqual(out.supersede.applied.sort(), allOldIds.slice().sort());
   const st = sb.readState();
   for (const id of oldIds) {
     const old = st.todos.find((t) => t.todo_id === id);
@@ -288,6 +305,12 @@ test('todo project 契约 SHA 漂移：无 --supersede 失败并列出 todo-id �
     assert.equal(old.status, 'done');
     assert.ok(old.superseded_by, '旧 Todo 必须保留历史并指向 successor');
     assert.match(old.reason, /^wf-project-drift successor=/);
+  }
+  for (const id of oldGateIds) {
+    const old = st.todos.find((t) => t.todo_id === id);
+    assert.equal(old.decision_outcome, 'cancel');
+    assert.equal(old.done, true);
+    assert.match(old.evidence, /^wf-project-stale;gate=/);
   }
   const activeAgent = st.todos.filter((t) => t.role === 'agent' && !t.superseded_by);
   assert.equal(activeAgent.length, 3, '新契约 3 个 AC 对应 3 条新 Todo');
@@ -370,4 +393,217 @@ exit 0`);
   const r4 = sb.runP(['release-approve', '1']);
   assert.notEqual(r4.status, 0);
   assert.match(r4.stderr, /user_gate 冲突.*evidence/);
+});
+
+function setPrReadyAndGate1Done(sb) {
+  sb.setState((s) => {
+    for (const t of s.todos) {
+      if (t.role === 'agent') { t.done = true; t.status = 'done'; }
+      if (t.task_class === 'user_gate' && String(t.text || '').includes('Gate1 specification authorization:')) {
+        t.decision_outcome = 'approve'; t.evidence = 'gate1-approved'; t.done = true; t.status = 'done';
+      }
+    }
+  });
+}
+
+test('F1 Gate2 绑定 PR snapshot headRefOid：本地 HEAD 不一致失败关闭；匹配时 dry-run/execute 与 release-approve 命中同一 scope', () => {
+  const sb = setup();
+  const head = h.headSha(sb.dir);
+  const dry = sb.runP(['todo', 'project', sb.feature]);
+  assert.equal(dry.status, 0, `${dry.stdout}\n${dry.stderr}`);
+  assert.equal(JSON.parse(dry.stdout).gates.gate2.head, head);
+
+  const mismatch = setup({ prHead: 'd'.repeat(40) });
+  const mismatchDry = mismatch.runP(['todo', 'project', mismatch.feature]);
+  assert.notEqual(mismatchDry.status, 0);
+  assert.match(mismatchDry.stderr, /headRefOid|本地 HEAD/);
+  assert.equal(mismatch.readState().todos.length, 0);
+  const mismatchExec = mismatch.runP(['todo', 'project', mismatch.feature, '--execute']);
+  assert.notEqual(mismatchExec.status, 0);
+  assert.match(mismatchExec.stderr, /headRefOid|本地 HEAD/);
+  assert.equal(mismatch.readState().todos.length, 0);
+
+  const wrongBranch = setup({ prBranch: 'feature/other-branch' });
+  const branchDry = wrongBranch.runP(['todo', 'project', wrongBranch.feature]);
+  assert.notEqual(branchDry.status, 0);
+  assert.match(branchDry.stderr, /headRefName|分支/);
+  assert.equal(wrongBranch.readState().todos.length, 0);
+
+  const sb2 = setup();
+  const head2 = h.headSha(sb2.dir);
+  const branch2 = h.currentBranch(sb2.dir);
+  const commentsFile = path.join(sb2.dir, 'release-comments.json');
+  fs.writeFileSync(commentsFile, JSON.stringify([{ body: `<!-- loopx-flow:release-authorization:42@${head2} -->\ngate=2;mode=single_owner;head=${head2};contract_sha=${sb2.sha};principal=owner;risk_acceptance=owner@2026-12-04T00:00:00Z`, user: { login: 'owner' } }]));
+  sb2.setPr({ number: 42, head: head2, branch: branch2, commentsFile });
+  const exec = sb2.runP(['todo', 'project', sb2.feature, '--execute']);
+  assert.equal(exec.status, 0, `${exec.stdout}\n${exec.stderr}`);
+  const out = JSON.parse(exec.stdout);
+  const scopeNow = `${sb2.sha}:gate2:42:${head2.slice(0, 12)}`;
+  assert.equal(out.gates.gate2.scope_key, scopeNow);
+  assert.equal(out.gates.gate2.head, head2);
+  const gate2Before = sb2.readState().todos.find((t) => t.task_class === 'user_gate' && t.decision_scope.scope_key === scopeNow);
+  assert.ok(gate2Before);
+  const rel = sb2.runP(['release-approve', '42']);
+  assert.equal(rel.status, 0, `${rel.stdout}\n${rel.stderr}`);
+  const st = sb2.readState();
+  const gate2After = st.todos.find((t) => t.todo_id === gate2Before.todo_id);
+  assert.equal(gate2After.decision_outcome, 'approve');
+  assert.equal(gate2After.done, true);
+  assert.equal(st.todos.filter((t) => t.task_class === 'user_gate' && String(t.text || '').includes('Gate2 release authorization:')).length, 1, '同一 scope 不得新增重复 Gate2');
+});
+
+test('F2 Gate2 head 漂移：无 --supersede 列出旧 todo-id 并失败关闭；显式取消保留历史，release-approve 后 close 不被阻塞', () => {
+  const closeout = require('../../lib/feature-closeout');
+  const sb = setup();
+  const first = sb.runP(['todo', 'project', sb.feature, '--execute']);
+  assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
+  setPrReadyAndGate1Done(sb);
+  const oldGate2 = sb.readState().todos.find((t) => t.task_class === 'user_gate' && String(t.text || '').includes('Gate2 release authorization:'));
+  assert.ok(oldGate2 && !oldGate2.done && !oldGate2.decision_outcome);
+
+  fs.appendFileSync(path.join(sb.dir, 'README.md'), '\nhead advance\n');
+  execSync('git add -A && git commit -qm "advance head"', { cwd: sb.dir });
+  const head2 = h.headSha(sb.dir);
+  const branch2 = h.currentBranch(sb.dir);
+  sb.setPr({ number: 42, head: head2, branch: branch2 });
+
+  const beforeBlocked = sb.readState();
+  const blockedDry = sb.runP(['todo', 'project', sb.feature]);
+  assert.notEqual(blockedDry.status, 0);
+  assert.match(blockedDry.stderr, new RegExp(oldGate2.todo_id));
+  assert.ok(!blockedDry.stderr.includes('user_gate 冲突'));
+  const blockedExec = sb.runP(['todo', 'project', sb.feature, '--execute']);
+  assert.notEqual(blockedExec.status, 0);
+  assert.match(blockedExec.stderr, new RegExp(oldGate2.todo_id));
+  const mid = sb.readState();
+  assert.equal(mid.todos.length, beforeBlocked.todos.length, '未显式处理旧 Gate2 时零新增');
+  assert.equal(mid.todos.find((t) => t.todo_id === oldGate2.todo_id).decision_outcome, null);
+
+  const superseded = sb.runP(['todo', 'project', sb.feature, '--execute', '--supersede', oldGate2.todo_id]);
+  assert.equal(superseded.status, 0, `${superseded.stdout}\n${superseded.stderr}`);
+  const out = JSON.parse(superseded.stdout);
+  assert.ok(out.supersede.applied.includes(oldGate2.todo_id));
+  const st1 = sb.readState();
+  const oldAfter = st1.todos.find((t) => t.todo_id === oldGate2.todo_id);
+  assert.equal(oldAfter.decision_outcome, 'cancel');
+  assert.equal(oldAfter.done, true);
+  assert.equal(oldAfter.status, 'done');
+  const currentScope = `${sb.sha}:gate2:42:${head2.slice(0, 12)}`;
+  const openGate2 = st1.todos.filter((t) => t.task_class === 'user_gate' && String(t.text || '').includes('Gate2 release authorization:') && !t.superseded_by && !t.done && !['approve', 'cancel'].includes(String(t.decision_outcome || '')));
+  assert.equal(openGate2.length, 1, '仅当前 head 保留一条 open Gate2');
+  assert.equal(openGate2[0].decision_scope.scope_key, currentScope);
+  const cancelCall = callLog(sb.dir).find((l) => /\btodo complete\b/.test(l) && l.includes(`--todo-id ${oldGate2.todo_id}`) && l.includes('--decision-outcome cancel'));
+  assert.ok(cancelCall, '旧 Gate2 必须原生 complete cancel 保留历史');
+  assert.match(cancelCall, /--evidence wf-project/);
+
+  const commentsFile = path.join(sb.dir, 'release-comments.json');
+  fs.writeFileSync(commentsFile, JSON.stringify([{ body: `<!-- loopx-flow:release-authorization:42@${head2} -->\ngate=2;mode=single_owner;head=${head2};contract_sha=${sb.sha};principal=owner;risk_acceptance=owner@2026-12-04T00:00:00Z`, user: { login: 'owner' } }]));
+  sb.setPr({ number: 42, head: head2, branch: branch2, commentsFile });
+  const rel = sb.runP(['release-approve', '42']);
+  assert.equal(rel.status, 0, `${rel.stdout}\n${rel.stderr}`);
+  const finalState = sb.readState();
+  const current = finalState.todos.filter((t) => t.task_class === 'user_gate' && t.decision_scope.scope_key === currentScope && !t.superseded_by);
+  assert.equal(current.length, 1);
+  assert.equal(current[0].decision_outcome, 'approve');
+  assert.equal(finalState.todos.find((t) => t.todo_id === oldGate2.todo_id).decision_outcome, 'cancel');
+  assert.equal(closeout.checkOpenTodos(finalState.todos).ok, true, JSON.stringify(closeout.checkOpenTodos(finalState.todos)));
+});
+
+test('F2 release-approve 自动取消旧 head 的 open Gate2，仅当前 head 一条 approve 且 close 不被阻塞', () => {
+  const closeout = require('../../lib/feature-closeout');
+  const sb = setup();
+  const first = sb.runP(['todo', 'project', sb.feature, '--execute']);
+  assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
+  setPrReadyAndGate1Done(sb);
+  const oldGate2 = sb.readState().todos.find((t) => t.task_class === 'user_gate' && String(t.text || '').includes('Gate2 release authorization:'));
+  assert.ok(oldGate2 && !oldGate2.done && !oldGate2.decision_outcome);
+
+  fs.appendFileSync(path.join(sb.dir, 'README.md'), '\nhead advance for release\n');
+  execSync('git add -A && git commit -qm "advance head for release"', { cwd: sb.dir });
+  const head2 = h.headSha(sb.dir);
+  const branch2 = h.currentBranch(sb.dir);
+  const commentsFile = path.join(sb.dir, 'release-comments.json');
+  fs.writeFileSync(commentsFile, JSON.stringify([{ body: `<!-- loopx-flow:release-authorization:42@${head2} -->\ngate=2;mode=single_owner;head=${head2};contract_sha=${sb.sha};principal=owner;risk_acceptance=owner@2026-12-04T00:00:00Z`, user: { login: 'owner' } }]));
+  sb.setPr({ number: 42, head: head2, branch: branch2, commentsFile });
+
+  const rel = sb.runP(['release-approve', '42']);
+  assert.equal(rel.status, 0, `${rel.stdout}\n${rel.stderr}`);
+  const st = sb.readState();
+  const oldAfter = st.todos.find((t) => t.todo_id === oldGate2.todo_id);
+  assert.equal(oldAfter.decision_outcome, 'cancel');
+  assert.equal(oldAfter.done, true);
+  const scopeNow = `${sb.sha}:gate2:42:${head2.slice(0, 12)}`;
+  const current = st.todos.filter((t) => t.task_class === 'user_gate' && t.decision_scope.scope_key === scopeNow && !t.superseded_by);
+  assert.equal(current.length, 1);
+  assert.equal(current[0].decision_outcome, 'approve');
+  const activeOld = st.todos.filter((t) => t.task_class === 'user_gate' && String(t.text || '').includes('PR #42') && t.decision_scope.scope_key !== scopeNow && !t.done && !['approve', 'cancel'].includes(String(t.decision_outcome || '')));
+  assert.equal(activeOld.length, 0, '不得残留旧 open Gate2');
+  assert.equal(closeout.checkOpenTodos(st.todos).ok, true, JSON.stringify(closeout.checkOpenTodos(st.todos)));
+});
+
+test('F3 仅 wf-task:<feature>: 工作流标记 Todo 纳入漂移；无关原生 agent Todo 不被误判或 supersede', () => {
+  const sb = setup();
+  sb.setState((s) => {
+    s.todos.push({
+      todo_id: 'manual-001', role: 'agent', status: 'open', done: false, text: '[P1] manual native task',
+      task_class: null, action_kind: null, task_domain: 'code', task_repository: 'git:github.com/acme/demo',
+      required_write_scopes: ['lib/a.js'], decision_scope: null, decision_outcome: null, evidence: '',
+      note: null, priority: 'P1', global_gate: false, goal_bound: true, operation_id: null, superseded_by: null
+    });
+  });
+  const dry = sb.runP(['todo', 'project', sb.feature]);
+  assert.equal(dry.status, 0, `${dry.stdout}\n${dry.stderr}`);
+  const out = JSON.parse(dry.stdout);
+  assert.deepEqual(out.supersede.required, []);
+  assert.doesNotMatch(dry.stderr, /漂移/);
+  const badSup = sb.runP(['todo', 'project', sb.feature, '--supersede', 'manual-001']);
+  assert.notEqual(badSup.status, 0);
+  assert.match(badSup.stderr, /manual-001/);
+  const exec = sb.runP(['todo', 'project', sb.feature, '--execute']);
+  assert.equal(exec.status, 0, `${exec.stdout}\n${exec.stderr}`);
+  const manual = sb.readState().todos.find((t) => t.todo_id === 'manual-001');
+  assert.equal(manual.done, false);
+  assert.equal(manual.superseded_by, null);
+  assert.equal(manual.decision_outcome, null);
+  const manualWrites = callLog(sb.dir).filter((l) => !l.includes('--help') && /\btodo (claim|supersede|complete)\b/.test(l) && l.includes('manual-001'));
+  assert.deepEqual(manualWrites, []);
+});
+
+test('F5 --plan 仅接受 schema_version=loopx_planning_batch_proposal_v1；缺 schema_version 与 summary 输入拒绝', () => {
+  const sb = setup();
+  const missing = path.join(sb.dir, 'missing-version.json');
+  fs.writeFileSync(missing, JSON.stringify({
+    expected_provider_revision: 'sqlite:rev:1',
+    outcome: { objective: 'x', requirements: [{ id: 'REQ-1', description: 'req' }], source: { ref: 'contract:proj-demo', summary: 'x' } },
+    todos: [{ text: 'task one', action_kind: 'implement', target_key: 'T1' }]
+  }));
+  const r1 = sb.runP(['todo', 'project', sb.feature, '--plan', missing, '--execute']);
+  assert.notEqual(r1.status, 0);
+  assert.match(r1.stderr, /schema_version/);
+  assert.equal(sb.readState().todos.length, 0);
+  const summary = path.join(sb.dir, 'summary.json');
+  fs.writeFileSync(summary, JSON.stringify({ ok: true, read_only: true, feature: sb.feature, loopx_plan: { goal_acceptance: { provider_revision: 'sqlite:rev:1' } } }));
+  const r2 = sb.runP(['todo', 'project', sb.feature, '--plan', summary, '--execute']);
+  assert.notEqual(r2.status, 0);
+  assert.match(r2.stderr, /schema_version/);
+  assert.equal(sb.readState().todos.length, 0);
+  assert.ok(!callLog(sb.dir).filter((l) => !l.includes('--help')).some((l) => /\btodo add\b/.test(l)));
+});
+
+test('F4 投影实现无 eslint-disable max-len、无超长压行且源文件体量受控', () => {
+  const budgets = {
+    'lib/workflows/todo-helpers.js': { maxLine: 150, maxBytes: 11 * 1024 },
+    'lib/workflows/todo-project.js': { maxLine: 150, maxBytes: 42 * 1024 },
+  };
+  for (const [rel, budget] of Object.entries(budgets)) {
+    const file = path.join(PROJECT_ROOT, rel);
+    if (!fs.existsSync(file)) continue;
+    const src = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(src, /eslint-disable\s+max-len/, `${rel} 不得禁用 max-len`);
+    const long = src.split('\n').map((line, i) => ({ line, n: i + 1 })).filter((x) => x.line.length > budget.maxLine);
+    assert.deepEqual(long.map((x) => `${rel}:${x.n}:${x.line.length}`), [], `${rel} 不得压行超过 ${budget.maxLine} 列`);
+    assert.ok(Buffer.byteLength(src) <= budget.maxBytes, `${rel} 源文件体量 ${Buffer.byteLength(src)} > ${budget.maxBytes}`);
+  }
+  const guard = fs.readFileSync(path.join(PROJECT_ROOT, 'scripts/arch-guard.js'), 'utf8');
+  assert.match(guard, /todo-project\.js.*maxLine/s, 'npm run lint 静态检查必须包含源文件体量/行长护栏');
 });

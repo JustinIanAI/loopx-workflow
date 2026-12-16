@@ -17,9 +17,9 @@
       "functions": 0
     },
     "lib/adapters/gh.js": {
-      "lines": 601,
+      "lines": 585,
       "top_level": 8,
-      "functions": 18
+      "functions": 17
     },
     "lib/adapters/loopx.js": {
       "lines": 88,
@@ -82,12 +82,12 @@
       "functions": 5
     },
     "lib/feature-closeout.js": {
-      "lines": 402,
+      "lines": 400,
       "top_level": 9,
       "functions": 24
     },
     "lib/feature-identity.js": {
-      "lines": 192,
+      "lines": 181,
       "top_level": 3,
       "functions": 7
     },
@@ -212,14 +212,14 @@
       "functions": 69
     },
     "lib/workflows/approve.js": {
-      "lines": 368,
+      "lines": 364,
       "top_level": 8,
       "functions": 22
     },
     "lib/workflows/auth-gate.js": {
-      "lines": 1084,
+      "lines": 1056,
       "top_level": 15,
-      "functions": 116
+      "functions": 109
     },
     "lib/workflows/authentic-review.js": {
       "lines": 453,
@@ -232,7 +232,7 @@
       "functions": 17
     },
     "lib/workflows/core.js": {
-      "lines": 348,
+      "lines": 347,
       "top_level": 11,
       "functions": 21
     },
@@ -257,7 +257,7 @@
       "functions": 7
     },
     "lib/workflows/merge.js": {
-      "lines": 829,
+      "lines": 818,
       "top_level": 13,
       "functions": 34
     },
@@ -292,7 +292,7 @@
       "functions": 18
     },
     "lib/workflows/review.js": {
-      "lines": 761,
+      "lines": 760,
       "top_level": 16,
       "functions": 42
     },
@@ -302,22 +302,27 @@
       "functions": 1
     },
     "lib/workflows/status-next.js": {
-      "lines": 387,
+      "lines": 384,
       "top_level": 8,
       "functions": 22
     },
     "lib/workflows/status.js": {
-      "lines": 233,
+      "lines": 231,
       "top_level": 8,
       "functions": 11
     },
     "lib/workflows/todo-helpers.js": {
-      "lines": 370,
-      "top_level": 5,
-      "functions": 19
+      "lines": 195,
+      "top_level": 6,
+      "functions": 14
+    },
+    "lib/workflows/todo-project.js": {
+      "lines": 568,
+      "top_level": 13,
+      "functions": 63
     },
     "lib/workflows/todo.js": {
-      "lines": 373,
+      "lines": 372,
       "top_level": 9,
       "functions": 13
     },
@@ -337,9 +342,9 @@
       "functions": 41
     },
     "scripts/arch-guard.js": {
-      "lines": 64,
-      "top_level": 11,
-      "functions": 7
+      "lines": 78,
+      "top_level": 12,
+      "functions": 8
     },
     "scripts/bench-baseline.mjs": {
       "lines": 161,

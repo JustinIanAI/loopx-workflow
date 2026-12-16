@@ -101,11 +101,16 @@ test('AC-7（Real Isolated CLI Canary）：真实 loopx todo project 投影任�
     const lockedSha = h.lockedShaFile(contractPath);
     const commentsFile = path.join(tmpDir, 'gh-comments.json');
     fs.writeFileSync(commentsFile, JSON.stringify([{ body: `<!-- loopx-flow:gate1-authorization:${feature}@${lockedSha} -->\ngate=1;mode=single_owner;contract_sha=${lockedSha};spec_commit=${spec.head};approver=canary-owner`, user: { login: 'canary-owner' } }]));
-    const prJson = JSON.stringify({ number: 101, state: 'OPEN', isDraft: true, url: 'https://example.test/pr/101', headRefOid: spec.head });
+    const prJsonFile = path.join(tmpDir, 'gh-pr.json');
+    const writePrSnapshot = (head) => fs.writeFileSync(prJsonFile, JSON.stringify({
+      number: 101, state: 'OPEN', isDraft: true, url: 'https://example.test/pr/101',
+      headRefOid: head, headRefName: h.currentBranch(dir), baseRefName: 'main'
+    }));
+    writePrSnapshot(spec.head);
     h.mockGh(dir, `if [[ "$1" == "api" && "$2" == "user" ]]; then echo "canary-owner"; exit 0; fi
 if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "acme/${feature}"; exit 0; fi
 if [[ "$1" == "pr" && "$2" == "list" ]]; then echo "101"; exit 0; fi
-if [[ "$1" == "pr" && "$2" == "view" ]]; then printf '%s\\n' '${prJson}'; exit 0; fi
+if [[ "$1" == "pr" && "$2" == "view" ]]; then cat "${prJsonFile}"; exit 0; fi
 if [[ "$1" == "api" && "$2" == "repos/acme/${feature}/issues/101/comments" ]]; then cat "${commentsFile}"; exit 0; fi
 exit 0`);
     const approve = runRealFlow(['approve', 'contract', feature]);
@@ -114,6 +119,7 @@ exit 0`);
     spawnSync('git', ['remote', 'set-url', 'origin', `https://github.com/acme/${feature}.git`], { cwd: dir, encoding: 'utf8' });
     spawnSync('git', ['add', '-A'], { cwd: dir });
     spawnSync('git', ['commit', '-qm', 'freeze contract'], { cwd: dir });
+    writePrSnapshot(h.headSha(dir));
 
     // 隔离项目 registry 与真实宿主机/主仓 registry 快照
     const registryFiles = [regPath, hostGlobal, repoRegistry];
