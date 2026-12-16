@@ -212,7 +212,7 @@
       "functions": 69
     },
     "lib/workflows/approve.js": {
-      "lines": 364,
+      "lines": 365,
       "top_level": 8,
       "functions": 22
     },
@@ -227,7 +227,7 @@
       "functions": 29
     },
     "lib/workflows/check.js": {
-      "lines": 320,
+      "lines": 321,
       "top_level": 12,
       "functions": 17
     },
@@ -242,9 +242,9 @@
       "functions": 20
     },
     "lib/workflows/evidence-builder.js": {
-      "lines": 861,
-      "top_level": 14,
-      "functions": 69
+      "lines": 1526,
+      "top_level": 17,
+      "functions": 117
     },
     "lib/workflows/gate-cache.js": {
       "lines": 173,
@@ -262,12 +262,12 @@
       "functions": 34
     },
     "lib/workflows/pipeline.js": {
-      "lines": 271,
+      "lines": 274,
       "top_level": 6,
       "functions": 14
     },
     "lib/workflows/pr.js": {
-      "lines": 399,
+      "lines": 412,
       "top_level": 54,
       "functions": 18
     },
@@ -292,7 +292,7 @@
       "functions": 18
     },
     "lib/workflows/review.js": {
-      "lines": 760,
+      "lines": 771,
       "top_level": 16,
       "functions": 42
     },
@@ -302,12 +302,12 @@
       "functions": 1
     },
     "lib/workflows/status-next.js": {
-      "lines": 384,
+      "lines": 396,
       "top_level": 8,
-      "functions": 22
+      "functions": 24
     },
     "lib/workflows/status.js": {
-      "lines": 231,
+      "lines": 235,
       "top_level": 8,
       "functions": 11
     },
