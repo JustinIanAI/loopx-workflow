@@ -55,12 +55,13 @@
 
 - **原生接口**：统一经 `loopx register-authority-source` 与 `update-authority-source` 写项目级 registry 的 `authority_registry.project_materials`；默认 `--no-global-sync`，不自动刷新 global registry。
 - **稳定 artifact 目录**：
-  - `wf:<feature>:prd` → `00-prd.md`，`source_kind=doc`、`role=workflow_prd`；
-  - `wf:<feature>:design` → `02-design.md`，`source_kind=doc`、`role=workflow_design`；
-  - `wf:<feature>:contract` → `04-contract.md`，`source_kind=doc`、`role=workflow_contract`，`revision=sha256(contract)`；
-  - `wf:<feature>:evidence:<scope>` → `05-evidence.md` / `evidence/<slice>.md`，`source_kind=doc`、`role=workflow_evidence`，`revision=gate-results fingerprint`；
-  - `wf:<feature>:pr:<number>` → PR URL 摘要，`source_kind=github_pr`、`role=change_request`，`revision=<head40>`；
-  - `wf:<feature>:review:<pr>:<head12>` → review verdict 摘要，`source_kind=review`、`role=review_verdict`，`owner_status=<verdict>`、`gate_status=<gate summary>`。
+  - `wf.<feature>.prd` → `00-prd.md`，`source_kind=doc`、`role=workflow_prd`；
+  - `wf.<feature>.design` → `02-design.md`，`source_kind=doc`、`role=workflow_design`；
+  - `wf.<feature>.contract` → `04-contract.md`，`source_kind=doc`、`role=workflow_contract`，`revision=sha256(contract)`；
+  - `wf.<feature>.evidence.<scope>` → `05-evidence.md` / `evidence/<slice>.md`，`source_kind=doc`、`role=workflow_evidence`，`revision=gate-results fingerprint`；
+  - `wf.<feature>.pr.<number>` → PR URL 摘要，`source_kind=github_pr`、`role=change_request`，`revision=<head40>`；
+  - `wf.<feature>.review.<pr>.<head12>` → review verdict 摘要，`source_kind=review`、`role=review_verdict`，`owner_status=<verdict>`、`gate_status=<gate summary>`。
+  - 原生 source-id 采用 LoopX 2.4.2 合规点号编码（满足 `^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$`）；查询兼容遵循 `05-evidence.md` §14.7（原生 `loopx authority-sources --goal-id <gid>` 返回 `id=wf.<feature>.*`，本仓命令 JSON 兼容输出 `logical_source_id=wf:<feature>:*` 的单向确定性映射）。
 - **摘要脱敏**：`source_ref` 只传相对路径或 PR URL 给 LoopX 原生命令做哈希/脱敏；原文本不落 registry，不存放敏感绝对路径或凭据。`05-evidence.md` 仍是 Git 证据权威，registry 不复制正文。
 - **新鲜度**：`freshness` 使用 `current` / `stale` / `pending` / `unavailable`；文件 SHA/head/contract_revision 变化时通过 `update-authority-source` 更新 revision 与 freshness；review 按精确 `pr@head12` 绑定，旧 head 不保留为 `current`。
 - **命令与触发**：新增 `loopx-flow evidence attach <feature> [--slice <id>] [--pr <number>] [--dry-run|--execute]`；`approve contract`、`check`、`pr create/update/ready`、`review` 完成后调用同一幂等投影函数（写前 `--dry-run` 验证，失败产生 WARN 与 status 告警，不改 Gate/Receipt 结论）。`evidence attach` 默认 dry-run，显式 `--execute` 才写。

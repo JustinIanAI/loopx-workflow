@@ -120,6 +120,21 @@ test('AC-8: 默认 dry-run 零写入，六类 artifact 映射与脱敏输出', (
       `wf.${FEATURE}.prd`, `wf.${FEATURE}.review.101.${head12}`,
     ].sort());
     const byId = Object.fromEntries(out.artifacts.map((a) => [a.source_id, a]));
+    for (const a of out.artifacts) {
+      assert.match(a.source_id, /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/, '原生 source-id 必须满足 LoopX 2.4.2 字符集正则');
+    }
+    assert.deepEqual(
+      out.artifacts.map((a) => [a.source_id, a.logical_source_id]).sort(),
+      [
+        [`wf.${FEATURE}.contract`, `wf:${FEATURE}:contract`],
+        [`wf.${FEATURE}.design`, `wf:${FEATURE}:design`],
+        [`wf.${FEATURE}.evidence.full`, `wf:${FEATURE}:evidence:full`],
+        [`wf.${FEATURE}.pr.101`, `wf:${FEATURE}:pr:101`],
+        [`wf.${FEATURE}.prd`, `wf:${FEATURE}:prd`],
+        [`wf.${FEATURE}.review.101.${head12}`, `wf:${FEATURE}:review:101:${head12}`],
+      ].sort(),
+      '命令 JSON 的 logical_source_id 必须与点号原生 ID 单向确定性对应',
+    );
     assert.equal(byId[`wf.${FEATURE}.prd`].logical_source_id, `wf:${FEATURE}:prd`);
     assert.equal(byId[`wf.${FEATURE}.prd`].role, 'workflow_prd');
     assert.equal(byId[`wf.${FEATURE}.design`].role, 'workflow_design');

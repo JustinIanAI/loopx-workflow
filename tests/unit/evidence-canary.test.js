@@ -212,6 +212,11 @@ exit 0`);
       `wf.${feature}.review.101.${head.slice(0, 12)}`,
     ].sort();
     assert.deepEqual(Object.keys(byId).sort(), ids);
+    const sourceIdPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/;
+    for (const a of out1.artifacts) {
+      assert.match(a.source_id, sourceIdPattern, a.source_id);
+      assert.equal(a.logical_source_id, `wf:${feature}:${a.source_id.slice(`wf.${feature}.`.length).replace(/\./g, ':')}`);
+    }
     assert.equal(byId[`wf.${feature}.prd`].role, 'workflow_prd');
     assert.equal(byId[`wf.${feature}.design`].role, 'workflow_design');
     assert.equal(byId[`wf.${feature}.contract`].revision, lockedSha);
@@ -228,6 +233,7 @@ exit 0`);
     assert.equal((srcJson.sources || []).length, 6, JSON.stringify(srcJson));
     const cliById = Object.fromEntries(srcJson.sources.map((s) => [s.id, s]));
     for (const id of ids) {
+      assert.match(id, sourceIdPattern, `规范点号 source-id: ${id}`);
       assert.ok(cliById[id], `authority-sources 缺少 ${id}`);
       assert.equal(cliById[id].freshness, 'current', id);
       assert.equal(cliById[id].source_ref_redacted, true, id);

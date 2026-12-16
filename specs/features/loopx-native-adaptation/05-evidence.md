@@ -402,14 +402,14 @@
 
 ## 14. Slice 3 原生 Evidence 投影（TR-6 / TR-7，AC-8 / AC-9 / AC-10，2026-12-16）
 
-> 对应冻结契约 `04-contract.md` §1.2 / §2 / §6 与设计 `02-design.md` §5。实现提交 `558e89e270ec207a86706e3d4b158a1ebf56c8ec`（本文档随后独立 commit 落盘）；未改动冻结胶囊 01~04、Slice 1 resolver 优先级、Slice 2 Todo/user_gate 写语义、上游 loopx/Workbench 代码或任何真实 registry。
+> 对应冻结契约 `04-contract.md` §1.2 / §2 / §6 与设计 `02-design.md` §5。首轮实现提交 `558e89e270ec207a86706e3d4b158a1ebf56c8ec`（本文档随后独立 commit 落盘）；未改动 Slice 1 resolver 优先级、Slice 2 Todo/user_gate 写语义、上游 loopx/Workbench 代码或任何真实 registry。Codex R1 F1/F2/F4 修复提交 `aa39d42efbb94d311ff019f80ab22528d859afb7`；Codex R1-F3 的 source_id 命名条款修订由主人 Gate1 授权（见 §14.7），仅改命名/查询兼容条款，未改任何无关冻结条款。
 
 ### 14.1 实现与文档先行
 
 - **文档先行**：先修订 `docs/prd/loopx-workflow.md` 的 `REQ-EVIDENCE-1` / `REQ-EVIDENCE-FRESH-1` 与 `docs/design/loopx-workflow-design.md` §3.1 命令表、§8.2.4 原生 authority-sources 回挂契约、§10 失败矩阵，再实现代码（ADR-0036 已 Accepted，无新增/改绑 ADR）。
 - **命令入口**：`lib/workflows/pipeline.js` 新增 `evidence` 命令（`requiresRegistry: true`，handler `evidence.cmdEvidence`）与 `evidence attach <feature> [--execute] [--goal-id <gid>] [--pr <n>] [--slice <id>] [--dry-run]`；`bin/loopx-flow` 保持薄入口未变。默认 dry-run 零写入；仅 `--execute` 写入；`--execute --dry-run`、未知参数、非法 `--pr` 退出 2 且零写入。
 - **模块落点**：复用既有 evidence 模块 `lib/workflows/evidence-builder.js#cmdEvidence`（不新增未映射生产模块，保持 VerifyTree 反孤儿覆盖且不修改允许写范围外的 `lib/domain/verify-tree.js` / `scripts/**`）。投影只经原生 `register-authority-source` / `update-authority-source` / `authority-sources`，不直接改 registry JSON、不建本地账本、不自定义 registry schema。
-- **六类 artifact 与原生 source-id**：LoopX 2.4.2 校验原生 `source_id` 必须以字母数字开头且仅允许 `[A-Za-z0-9._-]`（冒号 `wf:<feature>:*` 会被原生 CLI 拒绝），因此原生落盘 ID 使用稳定映射 `wf.<feature>.prd` / `.design` / `.contract` / `.evidence.<scope>` / `.pr.<n>` / `.review.<pr>.<head12>`，同时在输出 `logical_source_id` 与文档中如实保留逻辑契约命名空间 `wf:<feature>:*`；不篡改原生 schema。Codex R1-F3 指出仅靠文档/逻辑字段不足以替代 Gate1 契约修订，该点号映射的独立 Gate1 最小修订方案见 §14.7，主人拍板前保持未闭环声明。六类 `role/source-kind` 为 `workflow_prd/doc`、`workflow_design/doc`、`workflow_contract/doc`、`workflow_evidence/doc`、`change_request/github_pr`、`review_verdict/review`。
+- **六类 artifact 与原生 source-id**：LoopX 2.4.2 校验原生 `source_id` 必须以字母数字开头且仅允许 `[A-Za-z0-9._-]`（正则 `^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$`，冒号会被原生 CLI 拒绝），因此原生 source-id 统一采用稳定合规点号编码 `wf.<feature>.prd` / `.design` / `.contract` / `.evidence.<scope>` / `.pr.<n>` / `.review.<pr>.<head12>`；经主人 Gate1 最小修订批准（`request_id=item22_pr228_r1_f3_gate1_amend_01`，`message_id=om_x100b7d14c014d0a4c48f24469d633ee`，`choice=approve_gate1_amend_dot_id`）已同步修订 `04-contract.md` TR-6/AC-8、ADR-0036、胶囊设计、PRD/设计文档与 §14.7。原生 `loopx authority-sources --goal-id` 返回 `id=wf.<feature>.*`，本仓命令 JSON 兼容输出 `logical_source_id=wf:<feature>:*` 的单向确定性映射，不篡改原生 schema。六类 `role/source-kind` 为 `workflow_prd/doc`、`workflow_design/doc`、`workflow_contract/doc`、`workflow_evidence/doc`、`change_request/github_pr`、`review_verdict/review`。
 - **脱敏与新鲜度**：`source_ref` 只传规范路径/URL 给原生 CLI，由 LoopX 持久化为 `source_ref_kind=opaque_ref`、`source_ref_sha256`、`source_ref_redacted=true`；命令 JSON 输出不含 `source_ref`，错误信息 scrub 原始引用，不复制正文/凭据。PRD/Design 按文件 blob SHA256 更新；Contract 按完整 SHA256 与 Goal 锁定 `contract_revision` 判定 `current/stale`；05-evidence 仍以四门禁 receipt head 判定 freshness（receipt head == 本地 head 为 `current`，否则 `stale`；缺 receipt 时取文件 SHA256 且存在为 `current`），并把文件内容 SHA256 纳入 revision 为 `${head}:${文件 SHA256}`，确保同 HEAD 下文件内容变化仍触发 `update-authority-source`；PR 按 PR headRefOid 与当前 head；review 按 `<head12>:<verdict>`。仅在解析出当前 PR 上下文时，才将既有不在期望集中、head 已切换的旧 PR / review 来源由 `update-authority-source --freshness stale` 降级；无 PR 上下文的 `check`/`approve` 钩子完全保留既有 PR/review freshness，不误标 `stale`。每次 `--execute`（包括零操作幂等重放）在列出来源后与读回后都校验 feature 前缀来源脱敏状态，发现既有 `source_ref_redacted=false` 或裸 `source_ref`/`raw_source_ref` 立即 fail-closed 并提示原生清理/迁移、零写入且不打印成功结果；重复同结果投影零写调用、registry 字节不变。
 - **原生调用与读回**：所有 register/update（含 `--dry-run` 预检）始终附带 `--no-global-sync`；`--execute` 先对全部动作原生 `--dry-run` 预检，再实写并经 `authority-sources --format json` 分页读回校验 role/source_kind/revision/freshness/owner_status/gate_status 与脱敏标志；任一失败非 0，不伪造成功；原生能力形状不支持时显式命令 fail-closed。
 - **非阻断钩子与告警**：`lib/workflows/approve.js`（Gate1 契约锁定后）、`check.js`（严格收据通过后）、`pr.js`（create/update/ready 成功后）、`review.js`（精确 head 提交/发布成功后）调用 `safeProjectEvidence`；钩子捕获所有异常，仅打印 `[WARN]`，不改退出码、不触碰 Gate/exact_review/change-quality/`05-evidence.md` 结论，旧 Fake CLI 不支持 `authority-sources` 形状时静默跳过不污染既有输出。`status --next` 由 `status.js` 只读调用 `collectArtifactAlerts`（分页读 `authority-sources`）并把缺失/stale 告警注入 `status-next.js` 顶层 `drift_alarms`（保持七段/五权威键契约不变，零写入）。
@@ -418,7 +418,7 @@
 
 | AC | 测试 | 断言摘要 | 结果 |
 |---|---|---|---|
-| AC-8 | `tests/unit/evidence-attach.test.js`（10 tests，状态机 Fake CLI；含 R1-F1/F2/F4 回归） | 参数互斥/未知参数/非法 PR 退出 2 零写入；默认 dry-run 零写入且六类 artifact 映射正确；输出无原始 `source_ref`/正文；`--execute` 原生 register + 读回校验；全部 register/update 调用均含 `--no-global-sync` 且无 `sync-global`；二次执行幂等零写调用/registry 字节不变；R1-F1 无 PR 钩子保留既有 current PR/review；R1-F2 零操作 `--execute` 检出既有裸引用/`redacted=false` 必须 fail-closed、零写入且不打印成功结果；R1-F4 同 HEAD 下 05-evidence 内容变更经 update 刷新 revision | 10 pass / 0 fail |
+| AC-8 | `tests/unit/evidence-attach.test.js`（10 tests，状态机 Fake CLI；含 R1-F1/F2/F4 回归） | 参数互斥/未知参数/非法 PR 退出 2 零写入；默认 dry-run 零写入且六类 artifact 映射正确（全部原生 `source_id` 匹配 `^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$`，且 `logical_source_id` 与点号原生 ID 单向确定性对应）；输出无原始 `source_ref`/正文；`--execute` 原生 register + 读回校验；全部 register/update 调用均含 `--no-global-sync` 且无 `sync-global`；二次执行幂等零写调用/registry 字节不变；R1-F1 无 PR 钩子保留既有 current PR/review；R1-F2 零操作 `--execute` 检出既有裸引用/`redacted=false` 必须 fail-closed、零写入且不打印成功结果；R1-F4 同 HEAD 下 05-evidence 内容变更经 update 刷新 revision | 10 pass / 0 fail |
 | AC-9 | 同上 + `tests/unit/evidence-canary.test.js` | PRD/Design 文件 SHA、Contract 锁定不一致、05-evidence `${head}:${文件 SHA256}` revision 与 receipt head freshness、新 head PR/review 更新 revision/freshness；旧 PR 101 与旧 review `head12` 均标 `stale`；无 PR 上下文不误标 `stale`；原生写失败与读回/既有未脱敏均 fail-closed；非阻断钩子仅 WARN；`status --next` 只读收集缺失/stale 告警且七段键不变 | 10 pass / 0 fail |
 | AC-10 | `tests/unit/evidence-canary.test.js`（1 test，真实 LoopX 2.4.2 CLI，无 mock LoopX） | 临时仓库 + 隔离 `LOOPX_REGISTRY`/`LOOPX_RUNTIME_ROOT`/`LOOPX_TMP_DIR`/`HOME`：真实 `bootstrap --goal-id --display-name --state-file --no-global-sync` + `configure-goal --registered-agent`；`approve contract` + 真实 `todo project --execute` 产生 2 条 agent Todo（AC-1/AC-2）与 2 条 user_gate（Gate1 approved、Gate2 pending open/global_gate）；`evidence attach --pr 101` dry-run 零写入、`--execute` 写入六类 source；`loopx status --goal-id --include-task-graph`、`loopx todo list --role agent/user`、`loopx authority-sources --goal-id --format json`、`ACTIVE_GOAL_STATE.md` 与 canonical registry JSON `authority_registry.project_materials` 全部读回一致；registry 无原始路径/URL/正文；第二次 `todo project` 与 `evidence attach` 幂等（0 新 Todo/source、attach registry 字节不变）；临时目录仅唯一 `.loopx/registry.json`；真实主仓/宿主机/真实项目 registry SHA256/mtime/size 前后一致 | 1 pass / 0 fail |
 
@@ -428,7 +428,7 @@ Canary 实测隔离环境里真实原生 `authority-sources` 返回 6 个 source
 
 | 文件 | 切片前基线代码行 | 本次后代码行 | 变化 |
 |---|---:|---:|---:|
-| `lib/workflows/evidence-builder.js` | 861 | 1,527 | +666（复用既有 evidence 模块新增 Slice 3 投影命令/钩子/告警及 Codex R1 F1/F2/F4 修复实现） |
+| `lib/workflows/evidence-builder.js` | 861 | 1,526 | +665（复用既有 evidence 模块新增 Slice 3 投影命令/钩子/告警及 Codex R1 F1/F2/F4 修复与 F3 兼容映射收敛） |
 | `lib/workflows/pr.js` | 399 | 412 | +13（PR 钩子 + 流程分支收敛） |
 | `lib/workflows/status-next.js` | 384 | 396 | +12（只读 artifact 告警注入 `drift_alarms`） |
 | `lib/workflows/review.js` | 760 | 771 | +11（submit/模型审查成功钩子） |
@@ -436,11 +436,11 @@ Canary 实测隔离环境里真实原生 `authority-sources` 返回 6 个 source
 | `lib/workflows/pipeline.js` | 271 | 274 | +3（`evidence` 命令注册） |
 | `lib/workflows/approve.js` | 364 | 365 | +1（非阻断钩子） |
 | `lib/workflows/check.js` | 320 | 321 | +1（非阻断钩子） |
-| **生产代码总行数** | **25,972** | **26,683** | **+711（+2.74%）** |
+| **生产代码总行数** | **25,972** | **26,682** | **+710（+2.73%）** |
 | 生产模块数 | 83 | 83 | 0（未新增模块） |
 
 - `slimming-baseline.json` 已按实测逐模块同步更新（仅上述 8 个模块变化；其余模块基线不变），`node scripts/l0-ratchet.js` 输出 `[L0-ratchet] 精简棘轮 PASS`。
-- **明确请求 Gate 2 审查/批准**：本次严格按“复用既有 evidence 模块 + 诚实更新基线 + 披露净增量”执行；`+711` 行中首轮 `+694` 为 AC-8/9/10 的原生投影、脱敏读回、幂等/新鲜度更新、真实 CLI Canary 与四个非阻断钩子/只读告警的真实逻辑，Codex R1 修复再增 17 行（既有脱敏校验、无 PR 保护与同 HEAD revision 绑定），未使用 `eslint-disable max-len`、未压行、未修改允许范围外文件。该总行数偏离冻结 AC-11 的 25,643L 起点上限，**请主人在 Gate 2 明确批准该基线调整**；未获批准前不应视为已豁免。
+- **明确请求 Gate 2 审查/批准**：本次严格按“复用既有 evidence 模块 + 诚实更新基线 + 披露净增量”执行；`+710` 行中首轮 `+694` 为 AC-8/9/10 的原生投影、脱敏读回、幂等/新鲜度更新、真实 CLI Canary 与四个非阻断钩子/只读告警的真实逻辑，Codex R1 F1/F2/F4 修复增 17 行，R1-F3 兼容映射修正复用既有 tail 变量净减 1 行（净 +16），未使用 `eslint-disable max-len`、未压行、未修改允许范围外文件。该总行数偏离冻结 AC-11 的 25,643L 起点上限，**请主人在 Gate 2 明确批准该基线调整**；未获批准前不应视为已豁免。
 
 ### 14.4 首轮实现验证结果（干净树 `558e89e270ec207a86706e3d4b158a1ebf56c8ec`，evidence 文档提交前；R1 修复后最新实跑见 §14.7）
 
@@ -469,8 +469,8 @@ Canary 实测隔离环境里真实原生 `authority-sources` 返回 6 个 source
 ### 14.6 上游边界与残余风险
 
 - **上游边界（客观记录，不修补）**：Workbench v24 尚未消费 registry `goal_source_links`；Workbench 无 `change-quality` 专用 UI；`status.py` 的 `goal_channel_projection.artifacts` 当前未填充，故本 Slice 只依赖原生 `authority_registry.project_materials` 与 `loopx authority-sources` 读回。
-- **原生 ID 字符集**：LoopX 2.4.2 拒绝含 `:` 的 `source_id`，因此原生落盘为 `wf.<feature>.*`，逻辑契约命名空间 `wf:<feature>:*` 保留于输出 `logical_source_id` 与文档表；本仓不修改上游校验。
-- **基线偏离待批**：见 §14.3（总生产行数 25,972 → 26,683，+711），需 Gate 2 明确批准。
+- **原生 ID 字符集**：LoopX 2.4.2 原生 `source_id` 校验正则为 `^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$`（拒绝含 `:`）；按主人 Gate1 修订（`request_id=item22_pr228_r1_f3_gate1_amend_01` / `message_id=om_x100b7d14c014d0a4c48f24469d633ee` / `choice=approve_gate1_amend_dot_id`），原生落盘与契约规范统一为 `wf.<feature>.<kind>[.<suffix>]`，查询兼容规则见 §14.7；本仓不修改上游校验。
+- **基线偏离待批**：见 §14.3（总生产行数 25,972 → 26,682，+710），需 Gate 2 明确批准。
 - **非阻断语义**：显式 `evidence attach` 失败 fail-closed 非 0；`approve`/`check`/`pr`/`review` 钩子失败仅 WARN 不回滚主命令；`status --next` 告警为只读 WARN，不替代 Gate/change-quality/exact_review 权威，`05-evidence.md` 仍是 Git 证据权威。
 
 
@@ -484,14 +484,17 @@ Canary 实测隔离环境里真实原生 `authority-sources` 返回 6 个 source
 |---|---|---|---|---|
 | R1-F1（P1） | 无 PR 上下文的 `check`/`approve` 钩子调用 `buildOps` 时把既有 current PR/review 误降 `stale` | `buildOps` 增加 `hasPrContext`：仅解析出当前 PR 上下文时比较并降级旧 PR/review；无 PR 上下文保留既有 PR/review 不变 | `tests/unit/evidence-attach.test.js` 新增 `R1-F1: 无 PR 上下文钩子保留既有 current PR/review，不误降 stale`（`safeProjectEvidence({autoPr:false})` 后 `changed=false`、零写调用、pr.101 与 review 仍 `current`）；既有 AC-9 新 head 切换仍验证旧 PR/review 降 `stale` | 已闭环 |
 | R1-F2（P1） | `--execute` 仅在 `ops.length > 0` 时读回校验脱敏，零操作重放放过既有裸 `source_ref` / `source_ref_redacted=false` | 列出来源后先对 feature 前缀全部既有来源执行脱敏断言；`--execute` 无论 ops 数量均执行完整读回与全量脱敏校验；检出未脱敏立即 fail-closed 并提示原生清理/迁移，不写不打印成功 | `tests/unit/evidence-attach.test.js` 新增 `R1-F2: 零操作 --execute 发现既有未脱敏 source 必须 fail-closed 且不打印成功结果`（覆盖裸 `source_ref` 与 `source_ref_redacted=false` 两种预置，均非 0、无 `"executed": true`、零新增写调用）；既有首轮泄漏测试保持通过 | 已闭环 |
-| R1-F3（P1） | 原生落盘 `wf.<feature>.*` 与冻结 AC-8 `wf:<feature>:*` source-id 不一致；仅设计文档映射不能替代 Gate1 契约修订 | **未擅改冻结 `04-contract.md`/`01~04`，未静默改 ID**。已实测 LoopX 2.4.2 硬拒冒号：原生源码 `authority.py` 的 `AUTHORITY_SOURCE_ID_RE = ^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$`，隔离临时目录实跑 `loopx ... register-authority-source --source-id 'wf:demo:prd' --dry-run --no-global-sync` 返回 `{"ok":false,...,"error":"source_id must start with an alphanumeric character and contain only letters, numbers, '.', '_' or '-'"}`（exit 1）。Codex 明确要求授权人走独立 Gate1 契约修订批准点号编码及迁移/查询兼容规则，或采用经契约认可的原生可接受可逆编码；本 PR 无权自行完成该契约修订，故如实保持待主人拍板 | 真实 LoopX 2.4.2 拒绝冒号实证（本文记录）；既有 canary 仍证明点号原生 ID 可读写；**待 Gate1 修订后按修订文本补契约一致性查询/断言测试** | 待主人拍板（F3 未闭环） |
+| R1-F3（P1） | 原生落盘 `wf.<feature>.*` 与冻结 AC-8 `wf:<feature>:*` source-id 不一致；仅设计文档映射不能替代 Gate1 契约修订 | 已实测 LoopX 2.4.2 硬拒冒号：原生源码 `authority.py` 的 `AUTHORITY_SOURCE_ID_RE = ^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$`，隔离临时目录实跑 `loopx ... register-authority-source --source-id 'wf:demo:prd' --dry-run --no-global-sync` 返回 `{"ok":false,...,"error":"source_id must start with an alphanumeric character and contain only letters, numbers, '.', '_' or '-'"}`（exit 1）。主人经飞书 Card 2.0 批准独立 Gate1 最小契约修订（`request_id=item22_pr228_r1_f3_gate1_amend_01`、`message_id=om_x100b7d14c014d0a4c48f24469d633ee`、`choice=approve_gate1_amend_dot_id`）：仅将 `04-contract.md` TR-6/AC-8 及对应 ADR-0036、`01-decisions.md` D4、`02-design.md` §5.2、PRD `REQ-EVIDENCE-1`、设计文档 §3.1/§8.2.4 中作为原生 source_id 的命名条款修订为合规点号 `wf.<feature>.<kind>`，明确点号原生 ID 规范与 §14.7 查询兼容；未改任何无关冻结条款。契约 SHA256 `49939a0db892a1d5cecfd7ada6496d4caeeebe0af6ce0c1419ba722d851a0c76` → `bf6e22f2df51636e018e63d743fecdd7d5b1e42e1c6f53462e1fa3564e36cbb4`；`sourceIds` 同步把后缀点号确定性映射为兼容冒号（review 兼容字段修正为 `wf:<feature>:review:<pr>:<head12>`），不修改原生 schema | 真实 LoopX 2.4.2 拒绝冒号实证（本文记录）；`evidence-attach.test.js` 断言六类原生 source_id 全部匹配 `^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$` 且 `logical_source_id` 与点号 ID 单向确定性对应；真实 LoopX 2.4.2 Canary 断言六个原生点号 ID 满足同一正则并经 `authority-sources`/canonical registry 读回一致；`node lib/contract-spec.js verify --contract specs/features/loopx-native-adaptation/04-contract.md --json` 输出 `ok=true` 0 errors | 已闭环（Gate1 最小修订授权 `item22_pr228_r1_f3_gate1_amend_01` / `om_x100b7d14c014d0a4c48f24469d633ee` / `approve_gate1_amend_dot_id`） |
 | R1-F4（P2） | receipt 存在时 evidence revision 固定为 `receipt.head`，同 HEAD 修改 `05-evidence.md` 返回 `changed=false` 不刷新 revision | 保留 receipt head 作为 freshness 维度，revision 改为 `${receiptHead}:${sha256File(evidenceFile)}`，同 HEAD 文件字节变化即触发原生 update | `tests/unit/evidence-attach.test.js` 新增 `R1-F4: 同 HEAD 下 05-evidence 内容变更经 update 刷新 evidence revision`（`planned_changes=1`、action `update`、revision 新 `<head>:<newSha>`、freshness 仍 `current`、registry 写入 1 次）；`evidence-canary.test.js` 与 AC-8 默认 dry-run 断言同步更新 | 已闭环 |
 
-- **R1-F3 最小修订方案（供主人拍板，未执行）**：
-  1. 授权人按 ADR-0030/Gate1 流程对 `specs/features/loopx-native-adaptation/04-contract.md` 的 AC-8/TR-6 做最小契约修订，明确批准：受 LoopX 2.4.2 原生 `source_id` 字符集（`[A-Za-z0-9._-]`）约束，六类 artifact 的原生落盘 ID 采用可逆点号编码 `wf.<feature>.<kind>[.<suffix>]`（与逻辑契约 ID `wf:<feature>:<kind>[:<suffix>]` 一一对应，其中 `<feature>` 已由 `[A-Za-z0-9._-]` 安全校验）；查询/兼容规则明确为：原生 `loopx authority-sources --goal-id <gid>` 返回 `id=wf.<feature>.*`，本仓库命令 JSON 同时输出 `logical_source_id=wf:<feature>:*`，下游映射为单向确定性替换（原生点号 → 逻辑冒号，仅按已定义字段段解析），无需修改原生 registry schema 或迁移真实 registry（真实 registry 尚未写入任何 Slice 3 source）。
-  2. 若主人不同意点号编码，可改为指定另一组原生可接受的可逆编码（仍需在契约文本中明确编码/解码与查询兼容规则）；当前代码保持点号原生 ID，不在 PR 内静默切换。
-  3. Gate1 契约修订获批后：更新冻结契约文本与绑定新契约 SHA/head 的 Gate1 授权评论、更新本证据页与相关验收断言（必要时补 `logical_source_id` 一致性/查询兼容单测）；随后再将 PR 送交复审。**在主人拍板前不声称 AC-8/TR-6 已满足冻结文本，不执行 merge。**
-- **R1 修复后本地实跑（干净树 `aa39d42efbb94d311ff019f80ab22528d859afb7`，本证据 docs commit 前）**：
+- **R1-F3 Gate1 最小契约修订执行记录（已闭环，2026-12-16）**：
+  - **授权凭据**：主人通过飞书 Card 2.0 一键批准（`request_id=item22_pr228_r1_f3_gate1_amend_01`；`message_id=om_x100b7d14c014d0a4c48f24469d633ee`；`choice=approve_gate1_amend_dot_id`），批准以 LoopX 原生点号约定 `wf.<feature>.<kind>` 完成 R1-F3 最小契约修订；worker 未自授权、未运行 `approve`/`release-approve`/`merge`。
+  - **修订范围（仅 source_id 命名与查询兼容条款）**：`04-contract.md` TR-6/AC-8（旧 SHA `49939a0d...` → 新 SHA `bf6e22f2df51636e018e63d743fecdd7d5b1e42e1c6f53462e1fa3564e36cbb4`）；`docs/adr/0036-native-loopx-project-state-completeness.md` D3；`specs/features/loopx-native-adaptation/01-decisions.md` D4；`02-design.md` §5.2；`docs/prd/loopx-workflow.md` `REQ-EVIDENCE-1`；`docs/design/loopx-workflow-design.md` §3.1/§8.2.4。未修改任何无关冻结条款、Goal 绑定、AC 范围或其他胶囊内容。`node lib/contract-spec.js verify --contract specs/features/loopx-native-adaptation/04-contract.md --json`：`ok=true`、`errors=[]`。
+  - **点号原生 ID 规范**：六类 artifact 原生 source-id 为 `wf.<feature>.prd`、`wf.<feature>.design`、`wf.<feature>.contract`、`wf.<feature>.evidence.<scope>`、`wf.<feature>.pr.<n>`、`wf.<feature>.review.<pr>.<head12>`，全部满足 LoopX 2.4.2 `^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$`（首字符字母数字，仅允许字母数字、`.`、`_`、`-`，最长 80 字符）。
+  - **查询兼容规则**：原生 `loopx authority-sources --goal-id <gid>` 返回 `id=wf.<feature>.*`；本仓命令 JSON 的 `logical_source_id` 暴露单向确定性映射 `wf:<feature>:<kind>[:<suffix>]`（原生点号 → 逻辑冒号，仅按已定义字段段解析，review 为 `wf:<feature>:review:<pr>:<head12>`）；无需修改原生 registry schema 或迁移真实 registry（真实 registry 未写入任何 Slice 3 source）。
+  - **代码/测试/Canary 对齐**：`lib/workflows/evidence-builder.js#sourceIds` 以点号生成原生 `source_id`、以确定性冒号生成兼容 `logical_source_id`；`evidence-attach.test.js` 断言六类原生 ID 全部匹配上述正则及 `logical_source_id` 映射；`evidence-canary.test.js` 对真实 LoopX 2.4.2 读回的六个点号 ID 做同一正则断言并验证原生 CLI/canonical registry 一致；修订后的 AC-8/ADR-0036 与实现、单测、Canary 完全一致。
+  - **后续复审**：R1-F3 由待决策更新为已闭环；未 amend / force-push，未自授权 Gate2、未 merge，由授权人按流程复审/决定。
+- **R1 F1/F2/F4 修复后本地实跑（历史，干净树 `aa39d42efbb94d311ff019f80ab22528d859afb7`，对应证据 docs commit 前）**：
   - `LANG=en_US.UTF-8 npm run typecheck`：exit 0。
   - `LANG=en_US.UTF-8 npm run lint`：exit 0，12 项静态检查 PASS + `[L0-ratchet] 精简棘轮 PASS`；`node scripts/arch-guard.js`：0 boundary violations。
   - `LANG=en_US.UTF-8 npm run build`：exit 0，`Build verification passed`。

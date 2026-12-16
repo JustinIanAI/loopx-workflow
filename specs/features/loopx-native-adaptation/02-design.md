@@ -156,12 +156,14 @@ resolveFeatureIdentity(input) -> {
 
 | source-id | source_ref（传给原生 CLI 后哈希脱敏） | source-kind | role | revision | freshness 规则 |
 |---|---|---|---|---|---|
-| `wf:<feature>:prd` | `specs/features/<feature>/00-prd.md`（或归档路径） | `doc` | `workflow_prd` | 文件 blob SHA | 文件 SHA 变化 → update；找不到 → `stale`/`unavailable` |
-| `wf:<feature>:design` | `specs/features/<feature>/02-design.md` | `doc` | `workflow_design` | 文件 blob SHA | 同上 |
-| `wf:<feature>:contract` | `specs/features/<feature>/04-contract.md` | `doc` | `workflow_contract` | 完整 SHA256（与 Gate1 锁一致） | SHA 变化且未重签 → `stale` |
-| `wf:<feature>:evidence:<scope>` | `05-evidence.md` 或 `evidence/<slice>.md` | `doc` | `workflow_evidence` | gate-results scope fingerprint / Head | 新 `check` 写入后 update 为 `current` |
-| `wf:<feature>:pr:<number>` | PR URL | `github_pr` | `change_request` | `<head40>` | 新 push/close 后更新 head/status；旧 head → `stale` |
-| `wf:<feature>:review:<pr>:<head12>` | review artifact / PR 评论定位摘要 | `review` | `review_verdict` | `<head12>` + verdict | 精确 head verdict；新 head 使旧条目 `stale` |
+| `wf.<feature>.prd` | `specs/features/<feature>/00-prd.md`（或归档路径） | `doc` | `workflow_prd` | 文件 blob SHA | 文件 SHA 变化 → update；找不到 → `stale`/`unavailable` |
+| `wf.<feature>.design` | `specs/features/<feature>/02-design.md` | `doc` | `workflow_design` | 文件 blob SHA | 同上 |
+| `wf.<feature>.contract` | `specs/features/<feature>/04-contract.md` | `doc` | `workflow_contract` | 完整 SHA256（与 Gate1 锁一致） | SHA 变化且未重签 → `stale` |
+| `wf.<feature>.evidence.<scope>` | `05-evidence.md` 或 `evidence/<slice>.md` | `doc` | `workflow_evidence` | gate-results scope fingerprint / Head | 新 `check` 写入后 update 为 `current` |
+| `wf.<feature>.pr.<number>` | PR URL | `github_pr` | `change_request` | `<head40>` | 新 push/close 后更新 head/status；旧 head → `stale` |
+| `wf.<feature>.review.<pr>.<head12>` | review artifact / PR 评论定位摘要 | `review` | `review_verdict` | `<head12>` + verdict | 精确 head verdict；新 head 使旧条目 `stale` |
+
+> 原生 source-id 采用 LoopX 2.4.2 合规点号编码（满足 `^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$`）；原生查询 `loopx authority-sources --goal-id <gid>` 返回 `id=wf.<feature>.*`，本仓命令 JSON 兼容输出 `logical_source_id=wf:<feature>:*`（单向确定性映射：原生点号 → 逻辑冒号，仅按已定义字段段解析），查询兼容规则见 `05-evidence.md` §14.7。
 
 调用模板（只读预检/写入均通过原生 CLI，不直接改 JSON）：
 

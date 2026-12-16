@@ -62,12 +62,13 @@ LoopX 是 Goal、Todo、Lease、Gate、Receipt、Change Quality、Goal Acceptanc
 
 1. **只用原生接口，不造自定义字段**：以 LoopX 2.4.2 原生 `register-authority-source` / `update-authority-source`（写入项目级 registry `goals[].authority_registry.project_materials`）作为 artifact 回挂机制；`--no-global-sync` 为默认，不强制刷新 global registry，也不把项目级状态复制到 global 作为第二权威。
 2. **稳定 artifact 清单与 source-id**：为每个 Feature/切片登记 PRD、Design、Contract、`05-evidence`（含切片证据）、PR 摘要、review 摘要六个类别：
-   - `wf:<feature>:prd` → `00-prd.md`（`source_kind=doc`、`role=workflow_prd`）；
-   - `wf:<feature>:design` → `02-design.md`（`source_kind=doc`、`role=workflow_design`）；
-   - `wf:<feature>:contract` → `04-contract.md`（`source_kind=doc`、`role=workflow_contract`，`revision=sha256`）；
-   - `wf:<feature>:evidence:<scope>` → `05-evidence.md` 或 `evidence/<slice>.md`（`source_kind=doc`、`role=workflow_evidence`，`revision=gate fingerprint`）；
-   - `wf:<feature>:pr:<number>` → PR URL 摘要（`source_kind=github_pr`、`role=change_request`，`revision=<head40>`）；
-   - `wf:<feature>:review:<pr>:<head12>` → review verdict 摘要（`source_kind=review`、`role=review_verdict`，`owner_status`/`gate_status` 记录 verdict）。
+   - `wf.<feature>.prd` → `00-prd.md`（`source_kind=doc`、`role=workflow_prd`）；
+   - `wf.<feature>.design` → `02-design.md`（`source_kind=doc`、`role=workflow_design`）；
+   - `wf.<feature>.contract` → `04-contract.md`（`source_kind=doc`、`role=workflow_contract`，`revision=sha256`）；
+   - `wf.<feature>.evidence.<scope>` → `05-evidence.md` 或 `evidence/<slice>.md`（`source_kind=doc`、`role=workflow_evidence`，`revision=gate fingerprint`）；
+   - `wf.<feature>.pr.<number>` → PR URL 摘要（`source_kind=github_pr`、`role=change_request`，`revision=<head40>`）；
+   - `wf.<feature>.review.<pr>.<head12>` → review verdict 摘要（`source_kind=review`、`role=review_verdict`，`owner_status`/`gate_status` 记录 verdict）。
+   原生 source-id 采用 LoopX 2.4.2 合规点号编码（满足 `^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$`）；查询兼容见 `05-evidence.md` §14.7：原生 `loopx authority-sources --goal-id <gid>` 返回 `id=wf.<feature>.*`，本仓命令 JSON 兼容输出 `logical_source_id=wf:<feature>:*`（单向确定性映射，仅按已定义字段段解析），不修改原生 registry schema。
 3. **摘要而非原文、脱敏由原生负责**：`source_ref` 传入仓库相对路径或 GitHub URL，由 LoopX CLI 哈希/脱敏后仅保存受管引用与元数据；本仓不把 PRD/证据正文、私有路径或凭据写入 registry。`05-evidence.md` 仍是 Git 证据正文权威（`REQ-EVIDENCE-1`），registry 中只保存稳定 `source-id`、类别、角色、revision、freshness、owner/gate 摘要状态，Workbench 可据此定位与校验。
 4. **新鲜度与更新**：定义连续性状态 `current` / `stale` / `pending` / `unavailable`（按原生 metadata 字段写入，非自定义 schema）：
    - 文件 SHA、`Head`、`contract_revision` 或 PR head 变化时，通过 `update-authority-source` 更新 `revision`/`freshness`，不得把旧 head 的 review 或过期证据保留为 `current`；
