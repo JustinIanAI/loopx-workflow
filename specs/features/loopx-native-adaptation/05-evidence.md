@@ -477,7 +477,7 @@ Canary 实测隔离环境里真实原生 `authority-sources` 返回 6 个 source
 ### 14.7 Codex Round 1 独立审查闭环记录（2026-12-16）
 
 - **审查对象**：精确 head `cd5ec7294a709f3f074fb41be73f484add53125c`（PR #228），Codex 评论 https://github.com/JustinIanAI/loopx-workflow/pull/228#issuecomment-7758110261 ，结论 `REQUEST_CHANGES`（3 P1 + 1 P2）。
-- **本轮代码提交**：`aa39d42efbb94d311ff019f80ab22528d859afb7`（`fix(evidence): close Codex R1 F1/F2/F4 projector defects`；本证据记录随后独立 docs commit 落盘；未 amend / force-push，未修改冻结胶囊 `01~04`）。
+- **本轮代码提交**：R1-F1/F2/F4 修复提交 `aa39d42efbb94d311ff019f80ab22528d859afb7`（`fix(evidence): close Codex R1 F1/F2/F4 projector defects`，该提交未修改冻结胶囊 `01~04`）；R1-F3 Gate1 契约修订、兼容映射修正与验收断言提交 `fed5a77e54766372ca6a6160a3110a843c9088a5`（`fix(evidence): close Codex R1 F3 with Gate1 dot source-id amendment`）；证据记录随后独立 docs commit 落盘；未 amend / force-push。
 - **逐项闭环状态**：
 
 | Finding | 原缺陷 | 修复/处置 | 回归证据 | 状态 |
@@ -502,3 +502,12 @@ Canary 实测隔离环境里真实原生 `authority-sources` 返回 6 个 source
   - 全量 `LANG=en_US.UTF-8 npm run test`：exit 0；前端/治理子套件 40 tests / 39 pass / 0 fail / 1 skipped；主单测 1376 tests / 1368 pass / 0 fail / 8 skipped；`verification-harness` bucket 24 tests / 24 pass / 0 fail / 0 skipped。
   - 显式 `LANG=en_US.UTF-8 node --test tests/unit/verification-harness*.test.js`：25 tests / 25 pass / 0 fail / 0 skipped。
   - 真实 registry 只读快照与本轮前一致（见 §14.5：真实项目 registry `76636ea1...` mtime `1797240190` size `15571`；global registry `9311db07...` mtime `1797324271` size `224653`；worktree 无 `.loopx/registry.json`），本轮未运行任何真实 registry 写入命令。
+- **R1-F3 Gate1 修订后本地实跑（干净树 `fed5a77e54766372ca6a6160a3110a843c9088a5`，本证据最终 docs commit 前）**：
+  - `LANG=en_US.UTF-8 npm run typecheck`：exit 0。
+  - `LANG=en_US.UTF-8 npm run lint`：exit 0，12 项静态检查 PASS + `[L0-ratchet] 精简棘轮 PASS`；`node scripts/arch-guard.js`：0 boundary violations。
+  - `LANG=en_US.UTF-8 npm run build`：exit 0，`Build verification passed`。
+  - `node lib/contract-spec.js verify --contract specs/features/loopx-native-adaptation/04-contract.md --json`：exit 0，`ok=true`、`errors=[]`（修订后契约 SHA256 `bf6e22f2df51636e018e63d743fecdd7d5b1e42e1c6f53462e1fa3564e36cbb4`）。
+  - 定向 `LANG=en_US.UTF-8 node --test tests/unit/evidence-attach.test.js tests/unit/evidence-canary.test.js`：11 tests / 11 pass / 0 fail / 0 skipped（10 Fake CLI + 1 真实 LoopX 2.4.2 隔离 Canary，约 31.1s）。
+  - 全量 `LANG=en_US.UTF-8 npm run test`：exit 0；前端/治理子套件 40 tests / 39 pass / 0 fail / 1 skipped；主单测 1376 tests / 1368 pass / 0 fail / 8 skipped；`verification-harness` bucket 24 tests / 24 pass / 0 fail / 0 skipped。
+  - 显式 `LANG=en_US.UTF-8 node --test tests/unit/verification-harness*.test.js`：25 tests / 25 pass / 0 fail / 0 skipped。
+  - 真实 registry 只读快照与修订前一致：真实项目 registry SHA256 `76636ea18a2ed966d8c86666f50a962941191be125c06fc409ddd793369f8c75` / mtime `1797240190` / size `15571`；global registry SHA256 `9311db0795c0811b725fb2b061ebf4e04001186b0b4686c0f28e2e7031639932` / mtime `1797324271` / size `224653`；worktree 无 `.loopx/registry.json`，未运行任何真实 registry 写入命令。
