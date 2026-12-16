@@ -352,3 +352,50 @@
 
 - **待批准项**：F4 L0 总基线由 25,643 显式调整为 25,970（见 §12.2），需审查人/授权人明确批准；若要求严格维持 25,643，需要进一步批准删减/复用范围或另行优化，不在未授权情况下继续压行或删无关功能。
 - 本轮未修改冻结 `specs/features/loopx-native-adaptation/01~04`、Slice 1 resolver 逻辑、Slice 3 evidence/authority-source 逻辑、上游 loopx/Workbench 代码或真实 registry；未自行 merge、关闭 Goal 或发送外部消息。
+
+## 13. Slice 2 Round 2 P2 精准整改（Gate2 PR 编号精确边界，2026-12-16）
+
+> 针对 PR #227 Codex Round 2 复审（已验证 Round 1 F1–F5 全部闭环）唯一遗留 P2：`lib/workflows/todo-project.js` 的 `gateMatches` 对 Gate2 `user_gate` 文本使用无边界 `text.includes("Gate2 release authorization: <feature> PR #<pr>")`，当同 Goal 下 PR `#4` 与 `#42` 并存时，`#4` 会误命中 `#42` 的 open `user_gate`，将其判为过期并可能在 `release-approve` 时错误取消。本轮仅做最小精准修复，实现提交 `129d02ffb5281472eecc147654ccb4c8efa504ae`（evidence 文档随后以独立 commit 落盘），未 amend / force-push / merge / 发飞书。
+
+### 13.1 根因与修复
+
+- **根因**：Gate2 文本匹配 `text.includes(... PR #${pr})` 无右边界，`PR #4` 是 `PR #42` 的前缀；`operation_id` 分支本身以冒号分隔（`wf-gate:${feature}:gate2:${pr}:`）无此问题。
+- **修复**：保留精确 `operation_id` 前缀匹配（带分隔符 `:`），文本分支改为转义 `feature` / `pr` 后的精确正则 `Gate2 release authorization: ${featureToken} PR #${prToken}(?!\\d)`，确保 `#4` 不匹配 `#42` 等同前缀编号；Gate1 匹配逻辑不变。
+- **回归测试**：`tests/unit/todo-project.test.js` 新增「R2 F2 Gate2 PR 编号精确边界：#4 不得误伤同 Goal 下 #42 的 open user_gate（project 与 release-approve）」。测试在隔离沙箱先由 `todo project --execute` 建 Gate1 与 Gate2 `#42`，将 `#42` 的 `operation_id` 置空以强制走文本匹配分支，再切到同 Goal 的 PR `#4`：
+  - `todo project` dry-run 退出 0，`gates.gate2.pr === '4'`、`state === 'pending_add'`、`supersede.required === []`，stderr 不含 `#42` todo id；
+  - `todo project --execute` 退出 0，`#42` `user_gate` 保持 open，新增 `#4` scope（`${sha}:gate2:4:${head12}`）文本精确为 `Gate2 release authorization: ${feature} PR #4`；
+  - `release-approve 4` 退出 0，`#42` 仍为 open（`decision_outcome === null`、`done === false`），`#4` Gate2 完成 approve/done，调用日志中无 `todo complete --todo-id <g42> --decision-outcome cancel`。
+- **先红后绿**：修复前仅运行该新测试失败（exit 1，`[-] [FAIL-CLOSED] 契约 SHA/任务键漂移或过期 user_gate 未显式处理: todo-004`，因 PR `#4` 误把 `#42` 判 stale）；matcher 修复后新测试通过；随后全量定向矩阵 `tests/unit/todo-project.test.js` + `tests/unit/todo-project-canary.test.js` 为 14 tests / 14 pass / 0 fail / 0 skipped。
+
+### 13.2 L0 棘轮 / 体量变化
+
+| 项 | Round 1 后（`effa918` 基线） | Round 2 修复后（`129d02f`） | 变化 |
+|---|---:|---:|---:|
+| `lib/workflows/todo-project.js` 代码行 / top_level / functions | 568 / 13 / 63 | 570 / 13 / 63 | +2 行（转义与精确正则边界逻辑） |
+| `slimming-baseline.json` 总基线 | 25,970 | 25,972 | +2（同步逐模块实际值） |
+
+- `node scripts/l0-ratchet.js` / `npm run lint` 中 `[L0-ratchet] 精简棘轮 PASS`；`arch-guard` 通过；`todo-project.js` 40,172 bytes（≤42 KiB）、max line 149（≤150）、零 `eslint-disable max-len`。
+- 冻结胶囊 `specs/features/loopx-native-adaptation/01~04`、Slice 1 resolver 逻辑、Slice 3 evidence/authority-source 逻辑、上游 loopx/Workbench 代码均未改动。
+
+### 13.3 本轮验证结果（干净树 `129d02f`，evidence 文档提交前）
+
+- **Gate Results Source**：本地 `npm run verify` 实际输出（非 `loopx-flow check` 收据）。
+- **Gate Verdict**：`passed`（exit 0）。
+- **命令与结果**：
+  - `npm run typecheck`：exit 0。
+  - `npm run lint`：exit 0，12 项静态检查全 PASS；`[L0-ratchet] 精简棘轮 PASS`；`arch-guard` 通过；零 `eslint-disable max-len`。
+  - `npm run build`：exit 0，`Build verification passed`。
+  - `npm run test`：exit 0；主单测 1,365 tests / 1,357 pass / 0 fail / 8 skipped；前端/治理子套件 40 tests / 39 pass / 0 fail / 1 skipped；`verification-harness` 24 tests / 24 pass / 0 fail / 0 skipped。
+  - `node --test tests/unit/todo-project.test.js tests/unit/todo-project-canary.test.js`：14 tests / 14 pass / 0 fail / 0 skipped（含新增 PR `#4`/`#42` 互不误伤回归与真实 LoopX 2.4.2 隔离 Canary）。
+  - `npm run verify`：exit 0（typecheck + lint + build + test 全绿）。
+- **real-vs-mock**：真实 CLI Canary 使用隔离临时目录与 `LOOPX_REGISTRY`/`LOOPX_TMP_DIR`/`LOOPX_RUNTIME_ROOT`/`HOME` 及真实 `loopx` 2.4.2；其余为合同 Fake CLI 状态机；真实 registry 未读写（仅只读哈希校验）。
+
+### 13.4 真实 registry 只读边界（Round 2 前后一致）
+
+| Registry | SHA256 | mtime | size |
+|---|---|---|---|
+| `<repo-root>/.loopx/registry.json`（主 checkout） | `2b41324d440cd52383251a79d667dd4ec73179c13f5c709cb22dd6d615a85c1b` | `1797324271` | `60486` |
+| `<loopx-runtime-root>/loopx-workflow-dev.registry.json`（`~/.loopx-2.4/`） | `76636ea18a2ed966d8c86666f50a962941191be125c06fc409ddd793369f8c75` | `1797240190` | `15571` |
+| `<user-home>/.loopx/registry.global.json` | `9311db0795c0811b725fb2b061ebf4e04001186b0b4686c0f28e2e7031639932` | `1797324271` | `224653` |
+
+- 三份真实 registry 在 Round 2 修改、定向测试、全量 `npm run verify` 前后 SHA256 / mtime / size 字节级一致；本 worktree 无 `.loopx/registry.json`；未运行任何真实 `approve` / `release-approve` / `merge`。
