@@ -242,9 +242,9 @@
       "functions": 20
     },
     "lib/workflows/evidence-builder.js": {
-      "lines": 1510,
+      "lines": 1527,
       "top_level": 17,
-      "functions": 114
+      "functions": 117
     },
     "lib/workflows/gate-cache.js": {
       "lines": 173,

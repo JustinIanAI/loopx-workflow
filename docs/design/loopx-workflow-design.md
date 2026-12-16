@@ -415,11 +415,11 @@ L1 准入采用**双源等价放行**：受影响 L1 节点由以下任一来源
 | PRD | `wf.<feature>.prd` | `wf:<feature>:prd` | `doc` | `workflow_prd` | 文件 blob SHA256 | 文件存在 `current`，缺失 `unavailable` |
 | Design | `wf.<feature>.design` | `wf:<feature>:design` | `doc` | `workflow_design` | 文件 blob SHA256 | 同上 |
 | Contract | `wf.<feature>.contract` | `wf:<feature>:contract` | `doc` | `workflow_contract` | 完整 SHA256（与 Gate1 锁定一致） | SHA 变化且未重签 `stale` |
-| 05-evidence | `wf.<feature>.evidence.<scope>` | `wf:<feature>:evidence:<scope>` | `doc` | `workflow_evidence` | 四门禁 head（缺 receipt 时文件 SHA256） | 文件存在 `current`，否则 `unavailable` |
+| 05-evidence | `wf.<feature>.evidence.<scope>` | `wf:<feature>:evidence:<scope>` | `doc` | `workflow_evidence` | `${head}:${文件 SHA256}`（缺 receipt 时文件 SHA256） | receipt head 与本地 head 一致 `current`，不一致 `stale`；缺 receipt 时文件存在 `current`，否则 `unavailable` |
 | PR | `wf.<feature>.pr.<n>` | `wf:<feature>:pr:<n>` | `github_pr` | `change_request` | PR headRefOid（40 位） | 当前 head `current`，旧 head/已关 `stale` |
 | review | `wf.<feature>.review.<pr>.<head12>` | `wf:<feature>:review:<pr>:<head12>` | `review` | `review_verdict` | `<head12>:<verdict>` | 缓存存在且 head 当前 `current`，旧 head `stale` |
 
-`source_ref` 传本地路径或 URL 前即只传规范引用，由 LoopX 原生持久化为 `source_ref_kind=opaque_ref`、`source_ref_sha256`、`source_ref_redacted=true`；命令输出不打印原始引用。`--execute` 先以 `--dry-run` 对各原生动作预检，再写入（始终 `--no-global-sync`）并分页读回 `authority-sources --format json` 校验 source-id/角色/revision/freshness。内容漂移时用 `update-authority-source` 更新 revision/freshness；已登记同 PR 但旧 `head12` 的 review 与旧 head 的 PR 来源一律降级 `stale`。同一结果重复执行不发写调用。投影失败只作为非阻断告警进入 `approve`/`check`/`pr`/`review` 摘要与 `status --next` 的 `drift_alarms`（`kind=authority_source_*`），不阻断主命令、不改写 Gate/exact_review/change-quality 或 `05-evidence.md` 结论。
+`source_ref` 传本地路径或 URL 前即只传规范引用，由 LoopX 原生持久化为 `source_ref_kind=opaque_ref`、`source_ref_sha256`、`source_ref_redacted=true`；命令输出不打印原始引用。`--execute` 先以 `--dry-run` 对各原生动作预检，再写入（始终 `--no-global-sync`）并分页读回 `authority-sources --format json` 校验 source-id/角色/revision/freshness。内容漂移时用 `update-authority-source` 更新 revision/freshness；仅在解析出当前 PR 上下文时，将已登记同 PR 但旧 `head12` 的 review 与旧 head 的 PR 来源降级 `stale`，无 PR 上下文的 `check`/`approve` 钩子保留既有 PR/review 来源不变。每次 `--execute`（含零操作幂等重放）均先校验既有来源并读回校验全部脱敏字段，发现既有未脱敏 `source_ref` 立即 fail-closed 并提示原生清理/迁移，不打印成功结果。同一结果重复执行不发写调用。投影失败只作为非阻断告警进入 `approve`/`check`/`pr`/`review` 摘要与 `status --next` 的 `drift_alarms`（`kind=authority_source_*`），不阻断主命令、不改写 Gate/exact_review/change-quality 或 `05-evidence.md` 结论。
 
 ### 8.3 原生 pr-review 能力消费矩阵（ADR-0017）
 

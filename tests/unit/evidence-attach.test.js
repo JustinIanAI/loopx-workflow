@@ -25,7 +25,8 @@ function setup(opts = {}) {
   const contractSha = h.sha256(fs.readFileSync(contractPath, 'utf8'));
   h.write(dir, `specs/features/${FEATURE}/00-prd.md`, '# PRD\n\n- REQ-EVIDENCE-1\n');
   h.write(dir, `specs/features/${FEATURE}/02-design.md`, '# Design\n\nNative projection.\n');
-  h.write(dir, `specs/features/${FEATURE}/05-evidence.md`, `# Evidence\n\n- **Head**: ${head}\n`);
+  const evidencePath = h.write(dir, `specs/features/${FEATURE}/05-evidence.md`, `# Evidence\n\n- **Head**: ${head}\n`);
+  const evidenceSha = h.sha256(fs.readFileSync(evidencePath, 'utf8'));
   h.registryWithGoal(dir, GOAL, contractSha);
 
   const receiptFile = path.join(dir, '.loopx/state/gate-results.json');
@@ -76,7 +77,7 @@ exit 0`);
     dir, ['evidence', 'attach', FEATURE, ...extra], { FAKE_AUTH_STATE: statePath, ...envExtra },
   );
   return {
-    dir, head, contractPath, contractSha, statePath, prFile,
+    dir, head, contractPath, contractSha, evidencePath, evidenceSha, statePath, prFile,
     writeReceipt, writePr, writeReview, readState, runAttach,
   };
 }
@@ -125,7 +126,7 @@ test('AC-8: 默认 dry-run 零写入，六类 artifact 映射与脱敏输出', (
     assert.equal(byId[`wf.${FEATURE}.contract`].role, 'workflow_contract');
     assert.equal(byId[`wf.${FEATURE}.contract`].revision, fx.contractSha);
     assert.equal(byId[`wf.${FEATURE}.evidence.full`].role, 'workflow_evidence');
-    assert.equal(byId[`wf.${FEATURE}.evidence.full`].revision, fx.head);
+    assert.equal(byId[`wf.${FEATURE}.evidence.full`].revision, `${fx.head}:${fx.evidenceSha}`);
     assert.equal(byId[`wf.${FEATURE}.evidence.full`].gate_status, 'gates_passed');
     assert.equal(byId[`wf.${FEATURE}.pr.101`].source_kind, 'github_pr');
     assert.equal(byId[`wf.${FEATURE}.pr.101`].role, 'change_request');
@@ -233,6 +234,98 @@ test('AC-9: 文件 SHA / 契约锁定 / 旧 head 漂移更新 freshness 与 stal
     assert.equal(sources[`wf.${FEATURE}.contract`].freshness, 'stale');
     assert.equal(sources[`wf.${FEATURE}.pr.102`].freshness, 'current');
     assert.equal(sources[reviewId].freshness, 'current');
+  } finally { h.cleanup(fx.dir); }
+});
+
+test('R1-F1: 无 PR 上下文钩子保留既有 current PR/review，不误降 stale', () => {
+  const fx = setup();
+  try {
+    assert.equal(fx.runAttach(['--pr', '101', '--execute']).status, 0);
+    const stateBefore = fx.readState();
+    assert.equal(stateBefore.sources.length, 6);
+    const writesBefore = stateBefore.writes.length;
+    const reviewId = `wf.${FEATURE}.review.101.${fx.head.slice(0, 12)}`;
+    for (const id of [`wf.${FEATURE}.pr.101`, reviewId]) {
+      assert.equal(stateBefore.sources.find((s) => s.id === id).freshness, 'current', id);
+    }
+    const { FlowContext } = require('../../lib/workflows/runtime');
+    const { safeProjectEvidence } = require('../../lib/workflows/evidence-builder');
+    const ctx = new FlowContext({
+      cwd: fx.dir,
+      env: {
+        ...process.env,
+        LOOPX_REGISTRY: path.join(fx.dir, '.loopx/registry.json'),
+        FAKE_AUTH_STATE: fx.statePath,
+      },
+      loopxBin: path.join(fx.dir, '.mockbin/loopx'),
+      stdout: () => {},
+      stderr: () => {},
+    });
+    const res = safeProjectEvidence(ctx, { feature: FEATURE, autoPr: false });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(res.changed, false, '无 PR 上下文且无文档变化时不得产生 stale 写动作');
+    const stateAfter = fx.readState();
+    assert.equal(stateAfter.writes.length, writesBefore, '不得对既有 PR/review 发 update 写调用');
+    for (const id of [`wf.${FEATURE}.pr.101`, reviewId]) {
+      assert.equal(stateAfter.sources.find((s) => s.id === id).freshness, 'current', id);
+    }
+  } finally { h.cleanup(fx.dir); }
+});
+
+test('R1-F2: 零操作 --execute 发现既有未脱敏 source 必须 fail-closed 且不打印成功结果', () => {
+  for (const mutation of ['raw_ref', 'redacted_false']) {
+    const fx = setup();
+    try {
+      const first = fx.runAttach(['--pr', '101', '--execute']);
+      assert.equal(first.status, 0, first.stdout + first.stderr);
+      const stateBefore = fx.readState();
+      const writesBefore = stateBefore.writes.length;
+      const targetId = `wf.${FEATURE}.prd`;
+      const target = stateBefore.sources.find((s) => s.id === targetId);
+      assert.ok(target, `缺少 ${targetId}`);
+      if (mutation === 'raw_ref') target.source_ref = `specs/features/${FEATURE}/00-prd.md`;
+      else target.source_ref_redacted = false;
+      fs.writeFileSync(fx.statePath, JSON.stringify(stateBefore, null, 2));
+
+      const rerun = fx.runAttach(['--pr', '101', '--execute']);
+      assert.notEqual(rerun.status, 0, `${mutation}: 既有未脱敏 source 必须 fail-closed`);
+      assert.equal(rerun.stdout.includes('"executed": true'), false, `${mutation}: 不得打印成功结果`);
+      assert.match(rerun.stderr + rerun.stdout, /未脱敏|cleaning|清理|迁移|FAIL-CLOSED/, mutation);
+      const stateAfter = fx.readState();
+      assert.equal(stateAfter.writes.length, writesBefore, `${mutation}: 不得发生任何写调用`);
+    } finally { h.cleanup(fx.dir); }
+  }
+});
+
+test('R1-F4: 同 HEAD 下 05-evidence 内容变更经 update 刷新 evidence revision', () => {
+  const fx = setup();
+  try {
+    const first = fx.runAttach(['--execute']);
+    assert.equal(first.status, 0, first.stdout + first.stderr);
+    const out1 = JSON.parse(first.stdout);
+    const evidenceId = `wf.${FEATURE}.evidence.full`;
+    const ev1 = out1.artifacts.find((a) => a.source_id === evidenceId);
+    assert.equal(ev1.revision, `${fx.head}:${fx.evidenceSha}`);
+    assert.equal(ev1.freshness, 'current');
+    const writesBefore = fx.readState().writes.length;
+
+    fs.appendFileSync(fx.evidencePath, '\n- additional same-head evidence line\n');
+    const newSha = h.sha256(fs.readFileSync(fx.evidencePath, 'utf8'));
+    assert.notEqual(newSha, fx.evidenceSha);
+    const second = fx.runAttach(['--execute']);
+    assert.equal(second.status, 0, second.stdout + second.stderr);
+    const out2 = JSON.parse(second.stdout);
+    assert.equal(out2.changed, true);
+    assert.equal(out2.planned_changes, 1);
+    const ev2 = out2.artifacts.find((a) => a.source_id === evidenceId);
+    assert.equal(ev2.action, 'update');
+    assert.equal(ev2.revision, `${fx.head}:${newSha}`);
+    assert.equal(ev2.freshness, 'current');
+    const state = fx.readState();
+    assert.equal(state.sources.find((s) => s.id === evidenceId).revision, `${fx.head}:${newSha}`);
+    assert.equal(state.sources.find((s) => s.id === evidenceId).freshness, 'current');
+    assert.equal(state.writes.length, writesBefore + 1);
+    assert.deepEqual(state.writes[state.writes.length - 1], { action: 'update', source_id: evidenceId });
   } finally { h.cleanup(fx.dir); }
 });
 
