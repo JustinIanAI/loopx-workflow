@@ -541,6 +541,58 @@ test('F2 release-approve 自动取消旧 head 的 open Gate2，仅当前 head �
   assert.equal(closeout.checkOpenTodos(st.todos).ok, true, JSON.stringify(closeout.checkOpenTodos(st.todos)));
 });
 
+test('R2 F2 Gate2 PR 编号精确边界：#4 不得误伤同 Goal 下 #42 的 open user_gate（project 与 release-approve）', () => {
+  const sb = setup();
+  const first = sb.runP(['todo', 'project', sb.feature, '--execute']);
+  assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
+  setPrReadyAndGate1Done(sb);
+  const head = h.headSha(sb.dir);
+  const branch = h.currentBranch(sb.dir);
+  const scope42 = `${sb.sha}:gate2:42:${head.slice(0, 12)}`;
+  const g42Before = sb.readState().todos.find((t) => t.task_class === 'user_gate' && t.decision_scope.scope_key === scope42);
+  assert.ok(g42Before && !g42Before.done && !g42Before.decision_outcome, 'PR #42 Gate2 应为 open');
+  // 模拟历史记录仅携带文本、无 operation_id，强制命中文本 matcher 的 PR 编号边界
+  sb.setState((s) => {
+    const row = s.todos.find((t) => t.todo_id === g42Before.todo_id);
+    row.operation_id = null;
+  });
+
+  sb.setPr({ number: 4, head, branch });
+  const dry = sb.runP(['todo', 'project', sb.feature]);
+  assert.equal(dry.status, 0, `${dry.stdout}\n${dry.stderr}`);
+  const out = JSON.parse(dry.stdout);
+  assert.equal(out.gates.gate2.pr, '4');
+  assert.equal(out.gates.gate2.state, 'pending_add');
+  assert.deepEqual(out.supersede.required, [], 'PR #4 投影不得把 #42 旧 Gate2 判为 stale');
+  assert.ok(!dry.stderr.includes(g42Before.todo_id));
+
+  const exec = sb.runP(['todo', 'project', sb.feature, '--execute']);
+  assert.equal(exec.status, 0, `${exec.stdout}\n${exec.stderr}`);
+  const scope4 = `${sb.sha}:gate2:4:${head.slice(0, 12)}`;
+  const stExec = sb.readState();
+  const g42AfterProject = stExec.todos.find((t) => t.todo_id === g42Before.todo_id);
+  assert.equal(g42AfterProject.decision_outcome, null, 'PR #4 project 不得取消 #42 open Gate2');
+  assert.equal(g42AfterProject.done, false);
+  const g4AfterProject = stExec.todos.find((t) => t.task_class === 'user_gate' && t.decision_scope.scope_key === scope4);
+  assert.ok(g4AfterProject && g4AfterProject.text === `Gate2 release authorization: ${sb.feature} PR #4`);
+  assert.equal(g4AfterProject.decision_outcome, null);
+
+  const commentsFile = path.join(sb.dir, 'release-comments-4.json');
+  fs.writeFileSync(commentsFile, JSON.stringify([{ body: `<!-- loopx-flow:release-authorization:4@${head} -->\ngate=2;mode=single_owner;head=${head};contract_sha=${sb.sha};principal=owner;risk_acceptance=owner@2026-12-04T00:00:00Z`, user: { login: 'owner' } }]));
+  sb.setPr({ number: 4, head, branch, commentsFile });
+  const rel = sb.runP(['release-approve', '4']);
+  assert.equal(rel.status, 0, `${rel.stdout}\n${rel.stderr}`);
+  const st = sb.readState();
+  const g42After = st.todos.find((t) => t.todo_id === g42Before.todo_id);
+  assert.equal(g42After.decision_outcome, null, 'PR #4 release-approve 不得取消 #42 open Gate2');
+  assert.equal(g42After.done, false);
+  const g4After = st.todos.find((t) => t.todo_id === g4AfterProject.todo_id);
+  assert.equal(g4After.decision_outcome, 'approve');
+  assert.equal(g4After.done, true);
+  const cancel42 = callLog(sb.dir).filter((l) => /\btodo complete\b/.test(l) && l.includes(`--todo-id ${g42Before.todo_id}`) && l.includes('--decision-outcome cancel'));
+  assert.deepEqual(cancel42, [], '不得对 #42 发起 cancel');
+});
+
 test('F3 仅 wf-task:<feature>: 工作流标记 Todo 纳入漂移；无关原生 agent Todo 不被误判或 supersede', () => {
   const sb = setup();
   sb.setState((s) => {
