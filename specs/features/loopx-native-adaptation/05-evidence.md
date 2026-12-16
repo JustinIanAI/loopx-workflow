@@ -399,3 +399,76 @@
 | `<user-home>/.loopx/registry.global.json` | `9311db0795c0811b725fb2b061ebf4e04001186b0b4686c0f28e2e7031639932` | `1797324271` | `224653` |
 
 - 三份真实 registry 在 Round 2 修改、定向测试、全量 `npm run verify` 前后 SHA256 / mtime / size 字节级一致；本 worktree 无 `.loopx/registry.json`；未运行任何真实 `approve` / `release-approve` / `merge`。
+
+## 14. Slice 3 原生 Evidence 投影（TR-6 / TR-7，AC-8 / AC-9 / AC-10，2026-12-16）
+
+> 对应冻结契约 `04-contract.md` §1.2 / §2 / §6 与设计 `02-design.md` §5。实现提交 `558e89e270ec207a86706e3d4b158a1ebf56c8ec`（本文档随后独立 commit 落盘）；未改动冻结胶囊 01~04、Slice 1 resolver 优先级、Slice 2 Todo/user_gate 写语义、上游 loopx/Workbench 代码或任何真实 registry。
+
+### 14.1 实现与文档先行
+
+- **文档先行**：先修订 `docs/prd/loopx-workflow.md` 的 `REQ-EVIDENCE-1` / `REQ-EVIDENCE-FRESH-1` 与 `docs/design/loopx-workflow-design.md` §3.1 命令表、§8.2.4 原生 authority-sources 回挂契约、§10 失败矩阵，再实现代码（ADR-0036 已 Accepted，无新增/改绑 ADR）。
+- **命令入口**：`lib/workflows/pipeline.js` 新增 `evidence` 命令（`requiresRegistry: true`，handler `evidence.cmdEvidence`）与 `evidence attach <feature> [--execute] [--goal-id <gid>] [--pr <n>] [--slice <id>] [--dry-run]`；`bin/loopx-flow` 保持薄入口未变。默认 dry-run 零写入；仅 `--execute` 写入；`--execute --dry-run`、未知参数、非法 `--pr` 退出 2 且零写入。
+- **模块落点**：复用既有 evidence 模块 `lib/workflows/evidence-builder.js#cmdEvidence`（不新增未映射生产模块，保持 VerifyTree 反孤儿覆盖且不修改允许写范围外的 `lib/domain/verify-tree.js` / `scripts/**`）。投影只经原生 `register-authority-source` / `update-authority-source` / `authority-sources`，不直接改 registry JSON、不建本地账本、不自定义 registry schema。
+- **六类 artifact 与原生 source-id**：LoopX 2.4.2 校验原生 `source_id` 必须以字母数字开头且仅允许 `[A-Za-z0-9._-]`（冒号 `wf:<feature>:*` 会被原生 CLI 拒绝），因此原生落盘 ID 使用稳定映射 `wf.<feature>.prd` / `.design` / `.contract` / `.evidence.<scope>` / `.pr.<n>` / `.review.<pr>.<head12>`，同时在输出 `logical_source_id` 与文档中如实保留逻辑契约命名空间 `wf:<feature>:*`；不篡改原生 schema。六类 `role/source-kind` 为 `workflow_prd/doc`、`workflow_design/doc`、`workflow_contract/doc`、`workflow_evidence/doc`、`change_request/github_pr`、`review_verdict/review`。
+- **脱敏与新鲜度**：`source_ref` 只传规范路径/URL 给原生 CLI，由 LoopX 持久化为 `source_ref_kind=opaque_ref`、`source_ref_sha256`、`source_ref_redacted=true`；命令 JSON 输出不含 `source_ref`，错误信息 scrub 原始引用，不复制正文/凭据。PRD/Design 按文件 blob SHA256 更新；Contract 按完整 SHA256 与 Goal 锁定 `contract_revision` 判定 `current/stale`；05-evidence 按四门禁 receipt head（缺 receipt 回退文件 SHA256）判定；PR 按 PR headRefOid 与当前 head；review 按 `<head12>:<verdict>`。旧 head 的 PR / review 来源由 `update-authority-source --freshness stale` 降级，绝不残留 `current`；重复同结果投影零写调用、registry 字节不变。
+- **原生调用与读回**：所有 register/update（含 `--dry-run` 预检）始终附带 `--no-global-sync`；`--execute` 先对全部动作原生 `--dry-run` 预检，再实写并经 `authority-sources --format json` 分页读回校验 role/source_kind/revision/freshness/owner_status/gate_status 与脱敏标志；任一失败非 0，不伪造成功；原生能力形状不支持时显式命令 fail-closed。
+- **非阻断钩子与告警**：`lib/workflows/approve.js`（Gate1 契约锁定后）、`check.js`（严格收据通过后）、`pr.js`（create/update/ready 成功后）、`review.js`（精确 head 提交/发布成功后）调用 `safeProjectEvidence`；钩子捕获所有异常，仅打印 `[WARN]`，不改退出码、不触碰 Gate/exact_review/change-quality/`05-evidence.md` 结论，旧 Fake CLI 不支持 `authority-sources` 形状时静默跳过不污染既有输出。`status --next` 由 `status.js` 只读调用 `collectArtifactAlerts`（分页读 `authority-sources`）并把缺失/stale 告警注入 `status-next.js` 顶层 `drift_alarms`（保持七段/五权威键契约不变，零写入）。
+
+### 14.2 AC-8 / AC-9 / AC-10 验证矩阵
+
+| AC | 测试 | 断言摘要 | 结果 |
+|---|---|---|---|
+| AC-8 | `tests/unit/evidence-attach.test.js`（7 tests，状态机 Fake CLI） | 参数互斥/未知参数/非法 PR 退出 2 零写入；默认 dry-run 零写入且六类 artifact 映射正确；输出无原始 `source_ref`/正文；`--execute` 原生 register + 读回校验；全部 register/update 调用均含 `--no-global-sync` 且无 `sync-global`；二次执行幂等零写调用/registry 字节不变 | 7 pass / 0 fail |
+| AC-9 | 同上 + `tests/unit/evidence-canary.test.js` | PRD/Design 文件 SHA、Contract 锁定不一致、05-evidence receipt head、新 head PR/review 更新 revision/freshness；旧 PR 101 与旧 review `head12` 均标 `stale`；原生写失败与读回未脱敏均 fail-closed；非阻断钩子仅 WARN；`status --next` 只读收集缺失/stale 告警且七段键不变 | 7 pass / 0 fail |
+| AC-10 | `tests/unit/evidence-canary.test.js`（1 test，真实 LoopX 2.4.2 CLI，无 mock LoopX） | 临时仓库 + 隔离 `LOOPX_REGISTRY`/`LOOPX_RUNTIME_ROOT`/`LOOPX_TMP_DIR`/`HOME`：真实 `bootstrap --goal-id --display-name --state-file --no-global-sync` + `configure-goal --registered-agent`；`approve contract` + 真实 `todo project --execute` 产生 2 条 agent Todo（AC-1/AC-2）与 2 条 user_gate（Gate1 approved、Gate2 pending open/global_gate）；`evidence attach --pr 101` dry-run 零写入、`--execute` 写入六类 source；`loopx status --goal-id --include-task-graph`、`loopx todo list --role agent/user`、`loopx authority-sources --goal-id --format json`、`ACTIVE_GOAL_STATE.md` 与 canonical registry JSON `authority_registry.project_materials` 全部读回一致；registry 无原始路径/URL/正文；第二次 `todo project` 与 `evidence attach` 幂等（0 新 Todo/source、attach registry 字节不变）；临时目录仅唯一 `.loopx/registry.json`；真实主仓/宿主机/真实项目 registry SHA256/mtime/size 前后一致 | 1 pass / 0 fail |
+
+Canary 实测隔离环境里真实原生 `authority-sources` 返回 6 个 source（`wf.slice3-canary.prd/design/contract/evidence.full/pr.101/review.101.<head12>`），`source_ref_redacted=true`，`source_ref_sha256` 为 64 位 hex，`authority_registry.project_materials` 同样 6 条；原始 PRD/Design/Contract/05-evidence 路径、PR URL、review cache 路径及四段唯一正文标记均未出现在 registry JSON 文本中。真实 `approve contract` 钩子先在隔离 registry 登记了 4 条基础来源（05-evidence 尚未生成时为 `unavailable`），随后 `check`/显式 attach 将其更新为 `current` 并补齐 PR/review，验证了新鲜度更新路径。
+
+### 14.3 L0 棘轮与基线诚实披露（请 Gate 2 决策）
+
+| 文件 | 切片前基线代码行 | 本次后代码行 | 变化 |
+|---|---:|---:|---:|
+| `lib/workflows/evidence-builder.js` | 861 | 1,510 | +649（复用既有 evidence 模块新增 Slice 3 投影命令/钩子/告警实现） |
+| `lib/workflows/pr.js` | 399 | 412 | +13（PR 钩子 + 流程分支收敛） |
+| `lib/workflows/status-next.js` | 384 | 396 | +12（只读 artifact 告警注入 `drift_alarms`） |
+| `lib/workflows/review.js` | 760 | 771 | +11（submit/模型审查成功钩子） |
+| `lib/workflows/status.js` | 231 | 235 | +4（只读 authority-sources 告警收集） |
+| `lib/workflows/pipeline.js` | 271 | 274 | +3（`evidence` 命令注册） |
+| `lib/workflows/approve.js` | 364 | 365 | +1（非阻断钩子） |
+| `lib/workflows/check.js` | 320 | 321 | +1（非阻断钩子） |
+| **生产代码总行数** | **25,972** | **26,666** | **+694（+2.67%）** |
+| 生产模块数 | 83 | 83 | 0（未新增模块） |
+
+- `slimming-baseline.json` 已按实测逐模块同步更新（仅上述 8 个模块变化；其余模块基线不变），`node scripts/l0-ratchet.js` 输出 `[L0-ratchet] 精简棘轮 PASS`。
+- **明确请求 Gate 2 审查/批准**：本次严格按“复用既有 evidence 模块 + 诚实更新基线 + 披露净增量”执行；+694 行均为 AC-8/9/10 的原生投影、脱敏读回、幂等/新鲜度更新、真实 CLI Canary 与四个非阻断钩子/只读告警的真实逻辑，未使用 `eslint-disable max-len`、未压行、未修改允许范围外文件。该总行数偏离冻结 AC-11 的 25,643L 起点上限，**请主人在 Gate 2 明确批准该基线调整**；未获批准前不应视为已豁免。
+
+### 14.4 本轮验证结果（干净树 `558e89e270ec207a86706e3d4b158a1ebf56c8ec`，evidence 文档提交前）
+
+- **Gate Results Source**：本地 `npm run verify`（typecheck + lint + build + test）实际输出，非 `loopx-flow check` 收据。
+- **Gate Verdict**：`passed`（exit 0）。
+- **命令与结果**：
+  - `npm run typecheck`：exit 0。
+  - `npm run lint`：exit 0，12 项静态检查全 PASS（含 VerifyTree 反孤儿覆盖、`[L0-ratchet] 精简棘轮 PASS`）；`node scripts/arch-guard.js` 0 boundary violations。
+  - `npm run build`：exit 0，`Build verification passed`。
+  - `npm run test`：exit 0；主单测 1,373 tests / 1,365 pass / 0 fail / 8 skipped；前端/治理子套件 40 tests / 39 pass / 0 fail / 1 skipped；`verification-harness` 24 tests / 24 pass / 0 fail / 0 skipped。
+  - 定向：`node --test tests/unit/evidence-attach.test.js`：7 tests / 7 pass / 0 fail（AC-8/AC-9 Fake CLI 矩阵 + 状态告警/非阻断钩子/脱敏失败关闭）；`node --test tests/unit/evidence-canary.test.js`：1 test / 1 pass / 0 fail（真实 LoopX 2.4.2 隔离完整性 Canary）。
+  - `npm run verify`：exit 0。
+- **real-vs-mock**：`evidence-canary.test.js` 使用隔离临时仓库/registry/runtime/tmp/HOME 与真实 `loopx` 2.4.2 CLI（bootstrap/configure-goal/approve contract/todo project/authority-sources/status/todo list）；仅 `gh` 使用 mock 返回 PR 快照与 Gate1 评论。`evidence-attach.test.js` 使用状态机 Fake CLI（不存 raw ref、模拟原生 ID 校验/脱敏/写读回）。无真实外部写入。
+
+### 14.5 真实 registry 只读边界（本轮前后一致）
+
+| Registry | SHA256 | mtime | size |
+|---|---|---|---|
+| `<worktree>/.loopx/registry.json` | 不存在（未创建） | — | — |
+| `<repo-root>/.loopx/registry.json`（主 checkout） | 不存在（未创建） | — | — |
+| `<loopx-home>/.loopx-2.4/loopx-workflow-dev.registry.json` | `76636ea18a2ed966d8c86666f50a962941191be125c06fc409ddd793369f8c75` | `1797240190573` | `15571` |
+| `<user-home>/.loopx/registry.global.json` | `9311db0795c0811b725fb2b061ebf4e04001186b0b4686c0f28e2e7031639932` | `1797324271536` | `224653` |
+
+- 本 worktree 与主 checkout 均无 `.loopx/registry.json`；真实项目 registry/global registry 的 SHA256/mtime/size 与 Slice 2 evidence 记录一致，本轮未运行任何真实 `approve` / `release-approve` / `merge`，未触碰真实 `goal-d6ce7145-e3d8-4a68-8443-cc6f7fa923d5` 状态。
+
+### 14.6 上游边界与残余风险
+
+- **上游边界（客观记录，不修补）**：Workbench v24 尚未消费 registry `goal_source_links`；Workbench 无 `change-quality` 专用 UI；`status.py` 的 `goal_channel_projection.artifacts` 当前未填充，故本 Slice 只依赖原生 `authority_registry.project_materials` 与 `loopx authority-sources` 读回。
+- **原生 ID 字符集**：LoopX 2.4.2 拒绝含 `:` 的 `source_id`，因此原生落盘为 `wf.<feature>.*`，逻辑契约命名空间 `wf:<feature>:*` 保留于输出 `logical_source_id` 与文档表；本仓不修改上游校验。
+- **基线偏离待批**：见 §14.3（总生产行数 25,972 → 26,666，+694），需 Gate 2 明确批准。
+- **非阻断语义**：显式 `evidence attach` 失败 fail-closed 非 0；`approve`/`check`/`pr`/`review` 钩子失败仅 WARN 不回滚主命令；`status --next` 告警为只读 WARN，不替代 Gate/change-quality/exact_review 权威，`05-evidence.md` 仍是 Git 证据权威。
