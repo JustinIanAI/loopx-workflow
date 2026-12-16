@@ -74,6 +74,22 @@ function main() {
     errors.push('lib/workflows/shell: retired shell workflow directory must not be recreated');
   }
 
+  // F4 源文件体量/最大行长护栏：禁止 eslint-disable max-len 与以压行换字节。
+  const sourceGuards = {
+    'lib/workflows/todo-helpers.js': { maxLine: 150, maxBytes: 11 * 1024 },
+    'lib/workflows/todo-project.js': { maxLine: 150, maxBytes: 42 * 1024 },
+  };
+  for (const [rel, guard] of Object.entries(sourceGuards)) {
+    const abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs)) continue;
+    const src = fs.readFileSync(abs, 'utf8');
+    if (/eslint-disable\s+max-len/.test(src)) errors.push(`${rel}: 禁止 eslint-disable max-len`);
+    const longest = Math.max(...src.split('\n').map((line) => line.length));
+    if (longest > guard.maxLine) errors.push(`${rel}: 最大行宽 ${longest} > ${guard.maxLine}`);
+    const bytes = Buffer.byteLength(src);
+    if (bytes > guard.maxBytes) errors.push(`${rel}: 文件体量 ${bytes} > ${guard.maxBytes} 字节`);
+  }
+
   // V1.1.2 KR1：单一裁决权威（Approve 真实性）。只有 auth-gate.js 可以定义
   // reviewGateOk / resolveReviewGate 或直接校验 review-summary / release-authorization 标记。
   const { checkSingleApprovalAuthority } = require('../lib/infra/acceptance-rules');
