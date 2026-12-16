@@ -292,5 +292,63 @@
 - **AC-5**：`todo plan` 只读回归通过；`todo project` 默认 dry-run 零写入 / 仅 `--execute` 写入 / `--execute --dry-run` 退出 2；原生 `todo plan-batch` 预检 + `todo add --operation-id` + `todo claim`+`supersede` + `todo project-markdown` 路径闭合；隔离三元组缺一非 0 零写入；二次执行幂等无重复；SHA 漂移未显式 `--supersede` 非 0 列 id 且零写入、显式 supersede 保留历史；无本地账本/Trace Registry。
 - **AC-6**：待决 Gate1/Gate2 以原生 `role=user`/`task_class=user_gate`/`decision_scope`/`--global-gate` open Todo 呈现；仅授权 `approve contract`/`release-approve` 路径调用 `--decision-outcome approve --evidence`；重复同结果幂等，reject/cancel/evidence 不一致 Fail-Closed；Gate1 锁/评论签名/Gate2 head rebind 安全断言未弱化。
 - **AC-7**：隔离 registry 真实 LoopX 2.4.2 CLI Canary 验证 `loopx status --goal-id --include-task-graph`、`loopx todo list` 与 `ACTIVE_GOAL_STATE.md` 可见完整任务与 user_gate；二次执行幂等；沙箱/主仓无第二 `.loopx/registry.json`；`todo plan` 只读与既有写范围守卫回归通过。
-- **AC-11**：`npm run verify` 全绿；L0 逐模块与总生产代码行 `25,560 ≤ 25,643` 基线（较切片前 `25,610` 再降 50L），无新增 shortcut 欠账；冻结胶囊 `01~04` 未修改。
+- **AC-11**：`npm run verify` 全绿；初始实现时 L0 总生产代码行 `25,560 ≤ 25,643` 基线。**Round 1 审查后状态见 §12**：恢复可读格式并保留 F1–F5 逻辑后基线显式调整为 `25,970L`（较 `25,643` +327L，待审查人批准）；无新增 shortcut 欠账；冻结胶囊 `01~04` 未修改。
 - **残余风险 / 边界**：Gate2 合入、Goal 关闭、Tag 与外部通知不在本切片范围，由授权协调流程执行；真实项目级 registry 不含目标 Goal 时 `status --next` 如实返回 `NOT_VERIFIED`/`GOAL_NOT_FOUND`，未伪造 Gate/readiness；`todo project` 对原生 `plan-batch` 仅支持普通路径/不支持错误降级为逐条 `todo add`，致命失败透传非 0。
+
+
+## 12. Slice 2 Round 1 独立审查整改闭环（F1–F5，2026-12-16）
+
+> 针对 PR #227 @ `1ff07124014e1f78662c2e71b3711824479cb80c` 的 Codex Round 1 审查（2×P1 + 2×P2 + 1×P3）逐项 TDD 先红后绿整改；实现提交 `d706317`（evidence 文档提交随后以独立 commit 落盘），在干净工作树执行 `npm run verify`。未执行 `approve contract` / `release-approve` / `merge`，未写入任何真实 registry。
+
+### 12.1 五项整改闭环
+
+| 项 | 级别 | 整改实现 | 回归测试（先红后绿） |
+|---|---|---|---|
+| F1 Gate2 PR head 绑定 | P1 | `resolveGate2Pr` 仅通过 `ctx.gh.getPrSnapshot(pr)` 读取 PR snapshot：要求 `snapshot.ok === true`、40 位十六进制 `headRefOid`、`headRefName === 当前分支`、本地 `git rev-parse HEAD === headRefOid`；任一缺失/不一致 Fail-Closed，禁止用本地 HEAD 代替；Gate2 `user_gate` scope 与 `release-approve` 使用同一 `gate2ScopeKey(contractSha, pr, head)` | `todo-project.test.js`「F1 Gate2 绑定 PR snapshot headRefOid」：不匹配本地 HEAD 的 dry-run/execute 均失败零写入、错误分支失败零写入、匹配时 dry-run/execute scope 与 `release-approve` 命中同一 scope 且不重复新增 Gate2；Canary 同步写 PR snapshot 文件并在 freeze commit 后更新精确 head |
+| F2 过期 open user_gate 漂移 | P1 | `todo project` 计算 Gate1 过期 scope 与当前 PR 旧 head Gate2 的 open user_gate 集合，并入 `supersede.required`；dry-run/execute 在未显式 `--supersede <id>` 时一律非 0、列出旧 todo-id、零写入；显式处理先原生 `todo complete --decision-outcome cancel --evidence wf-project-stale;...` 取消并保留历史，再投影当前 scope；读回确认旧 gate 为 terminal cancel 且无旧 open Gate2；`syncGate2UserGate`（`release-approve`）自动取消同 PR 旧 head open Gate2 并在完成后复核无残留，解除 `checkOpenTodos`/`close` 阻塞 | `todo-project.test.js`「F2 Gate2 head 漂移」与「F2 release-approve 自动取消旧 head 的 open Gate2」：无 `--supersede` dry-run/execute 均列出旧 id 且零写入；显式取消后旧记录 `decision_outcome=cancel,done=true`、仅当前 head 一条 active/approved、`checkOpenTodos` 通过；release-approve 自动取消旧 open Gate2 且 `checkOpenTodos` 通过 |
+| F3 仅工作流标记 Todo 纳入漂移 | P2 | `buildTasks` 仅把 `markerFromTodo(todo, feature)` 命中 `wf-task:<feature>:<sha12>:<key>`（`note` 或文本方括号标记）的未终态 agent Todo 视为漂移/可 supersede；无标记的原生 agent Todo 不纳入 required、不 claim、不 supersede、不改写 | `todo-project.test.js`「F3 仅 wf-task:<feature>: 工作流标记 Todo 纳入漂移」：预置 `manual-001` 无关原生 Todo，dry-run 无漂移错误且 `supersede.required=[]`，非法 `--supersede manual-001` 失败，execute 后该 Todo 保持 open 且零 claim/supersede/complete 写调用 |
+| F4 可读格式/去压行/L0 护栏 | P2 | 删除 `eslint-disable max-len`；`todo-helpers.js` 恢复既有函数多行正常格式（保留并重新导出原有 helpers，去除基线中已无调用的 `renderTodoPlan`/`writeScopeVerdict`/`checkScopeVerdict`/CLI 死代码）；新增逻辑拆入 `lib/workflows/todo-project.js`（04-contract §6 允许的 `lib/workflows/` 最小投影模块）并删除 `gh.js parsePrView` 与 `auth-gate.js` 3 个未使用导出等死代码；`scripts/arch-guard.js` 接入静态护栏：两文件禁止 `eslint-disable max-len`、最大行宽 ≤150、源文件字节上限（helpers ≤11 KiB、project ≤42 KiB）；`todo-project.test.js` 增加等价回归 | `todo-project.test.js`「F4 投影实现无 eslint-disable max-len、无超长压行且源文件体量受控」先红（旧实现有 `eslint-disable max-len`/超长行）后绿；`npm run lint` 中 `arch-guard` 与 `[L0-ratchet] 精简棘轮 PASS` 通过 |
+| F5 `--plan` schema 严格校验 | P3 | `validateProposal` 强制 `schema_version === 'loopx_planning_batch_proposal_v1'` 且仅接受该结构；`cmdTodoProject` 删除 undocumented summary/nested fallback，`--plan` 只读 JSON 文件并直接校验 proposal | `todo-project.test.js`「F5 --plan 仅接受 schema_version=loopx_planning_batch_proposal_v1；缺 schema_version 与 summary 输入拒绝」先红后绿：缺 `schema_version` 与旧 summary 输入均非 0、输出 schema 错误、零 `todo add` 写入 |
+
+### 12.2 F4 代码体量 / 基线对比（诚实披露）
+
+| 文件 | 切片前基线（`slimming-baseline.json`） | `1ff0712` 旧实现 | Round 1 整改后（`d706317`） | 说明 |
+|---|---:|---:|---:|---|
+| `lib/workflows/todo-helpers.js` | 370 代码行 / 17,297 bytes | 323 代码行 / 49,413 bytes（压行 + `eslint-disable max-len`） | 195 代码行 / 9,753 bytes（max line 136） | 恢复既有函数正常多行格式；仅保留仍被 `todo.js` 使用的 helpers 并 re-export 投影模块 |
+| `lib/workflows/todo-project.js` | —（新增） | 0（逻辑挤在 helpers） | 568 代码行 / 39,972 bytes（max line 149） | 允许的 `lib/workflows/` 最小投影模块，F1–F5 逻辑独立成模块，可读多行 |
+| 两文件合计 | 370 代码行 / 17,297 bytes | 323 代码行 / 49,413 bytes | 763 代码行 / 49,725 bytes | 字节数与旧实现基本持平（+312 bytes），不再以压行隐藏增长；行数真实反映新增逻辑 |
+| 其他生产删除 | — | — | `lib/adapters/gh.js` 601→585（-16）、`lib/workflows/auth-gate.js` 1084→1056（-28）、`scripts/arch-guard.js` 64→78（+14 护栏） | delete-first 去除无调用死代码；`lib/domain/verify-tree.js` 输入引用声明新增模块 |
+| L0 总生产代码行 | 25,643（V1.2.2 基线） | 25,560 | **25,970** | 显式调整基线 +327 行（+1.27%）；`slimming-baseline.json` 逐模块登记并写回当前实际（其他模块随下降下调） |
+
+- **明确请求批准**：按 F4 审查意见“通过真正的删除/复用控制新增生产代码量，或在申请批准后显式调整基线”，已采取 delete-first 删除死代码并拆分可复用共享 helpers；剩余 763 行/49.7 KiB 为 F1–F5 原生投影、读回与 fail-closed 校验的真实逻辑，无法在不牺牲安全/可读性的前提下压到 25,643L 内。本次已显式将 `slimming-baseline.json` 调整为逐模块当前实际、总基线 25,970L，**请审查人/授权人明确批准该基线调整**；未获批准前该项属于对冻结 AC-11 总行数上限的显式偏离，不应视为已豁免。
+- `npm run lint`：`[L0-ratchet] 精简棘轮 PASS`（逐模块 lines/top_level/functions 均不高于更新后基线）；`arch-guard` 最大行宽/体量护栏通过；零 `eslint-disable max-len`。
+
+### 12.3 本轮验证结果（干净树 `d706317`）
+
+- **Gate Results Source**：本地 `npm run verify` 实际输出（非 `loopx-flow check` 收据）。
+- **Gate Verdict**：`passed`（exit 0）。
+- **命令与结果**：
+  - `npm run typecheck`：exit 0。
+  - `npm run lint`：exit 0，12 项静态检查全 PASS；`[L0-ratchet] 精简棘轮 PASS`；`arch-guard` 通过；零 `eslint-disable max-len`。
+  - `npm run build`：exit 0，`Build verification passed`。
+  - `npm run test`：exit 0；主单测 1,364 tests / 1,356 pass / 0 fail / 8 skipped；前端/治理子套件 40 tests / 39 pass / 0 fail / 1 skipped；`verification-harness` 24 tests / 24 pass / 0 fail / 0 skipped。
+  - `node --test tests/unit/todo-project.test.js`：12 tests / 12 pass / 0 fail（F1–F5 定向矩阵 + 原有回归）。
+  - `node --test tests/unit/todo-project-canary.test.js`：1 test / 1 pass / 0 fail（真实 LoopX 2.4.2 隔离 Canary）。
+  - `npm run verify`：exit 0（typecheck + lint + build + test 全绿）。
+- **real-vs-mock**：真实 CLI Canary 使用隔离临时目录与 `LOOPX_REGISTRY`/`LOOPX_TMP_DIR`/`LOOPX_RUNTIME_ROOT`/`HOME` 及真实 `loopx` 2.4.2；其余为合同 Fake CLI 状态机；真实 registry 未读写（仅只读哈希校验）。
+- **文档先行**：本轮同步修订 `docs/prd/loopx-workflow.md`（`REQ-GOAL-PLANNING-1`）与 `docs/design/loopx-workflow-design.md`（`todo project` 行为与失败矩阵），覆盖 PR snapshot head 绑定、过期 user_gate 显式 supersede/cancel、仅标记 Todo 纳入漂移、`--plan` schema 严格输入。
+
+### 12.4 真实 registry 只读边界（Round 1 前后一致）
+
+| Registry | SHA256 | mtime | size |
+|---|---|---|---|
+| `<repo-root>/.loopx/registry.json`（主 checkout） | `2b41324d440cd52383251a79d667dd4ec73179c13f5c709cb22dd6d615a85c1b` | `1797324271` | `60486` |
+| `<loopx-runtime-root>/loopx-workflow-dev.registry.json`（`~/.loopx-2.4/`） | `76636ea18a2ed966d8c86666f50a962941191be125c06fc409ddd793369f8c75` | `1797240190` | `15571` |
+| `<user-home>/.loopx/registry.global.json` | `9311db0795c0811b725fb2b061ebf4e04001186b0b4686c0f28e2e7031639932` | `1797324271` | `224653` |
+
+- 三份真实 registry 在 Round 1 整改与全量 `npm run verify` 前后 SHA256 / mtime / size 字节级一致；本 worktree 无 `.loopx/registry.json`；未运行任何真实 `approve` / `release-approve` / `merge`。
+
+### 12.5 残余风险 / 边界
+
+- **待批准项**：F4 L0 总基线由 25,643 显式调整为 25,970（见 §12.2），需审查人/授权人明确批准；若要求严格维持 25,643，需要进一步批准删减/复用范围或另行优化，不在未授权情况下继续压行或删无关功能。
+- 本轮未修改冻结 `specs/features/loopx-native-adaptation/01~04`、Slice 1 resolver 逻辑、Slice 3 evidence/authority-source 逻辑、上游 loopx/Workbench 代码或真实 registry；未自行 merge、关闭 Goal 或发送外部消息。
