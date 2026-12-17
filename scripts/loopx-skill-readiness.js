@@ -15,7 +15,15 @@ const {
 
 function runDoctorCli() {
   const { spawnSync } = require('node:child_process');
-  const r = spawnSync('loopx', ['doctor', '--format', 'json'], { encoding: 'utf8' });
+  const { resolveLoopxAvailability } = require('../lib/paths');
+  const resolved = resolveLoopxAvailability(process.env);
+  if (!resolved.available) {
+    process.stdout.write(`      - LoopX skills/routes/新鲜度: \x1b[0;31mFAIL\x1b[0m (loopx 不可用, fail-closed)\n`);
+    process.stdout.write(`        \x1b[0;31m[FAIL-CLOSED] ${resolved.error || 'loopx CLI unavailable'}${'\x1b[0m'}\n`);
+    process.stdout.write('        修复指令: 检查 LOOPX_BIN 或 PATH / active runtime 中的 loopx 可执行文件\n');
+    process.exit(1);
+  }
+  const r = spawnSync(resolved.bin, ['doctor', '--format', 'json'], { encoding: 'utf8' });
   if (r.status !== 0) {
     process.stdout.write(`      - LoopX skills/routes/新鲜度: \x1b[0;31mFAIL\x1b[0m (loopx doctor 退出码 ${r.status ?? 1})\n`);
     process.stdout.write('        \x1b[0;31m[FAIL-CLOSED] loopx doctor 验证未通过，不得把环境标记为就绪。\x1b[0m\n');

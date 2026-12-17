@@ -281,6 +281,9 @@ describe('D2 safe workflow-init.sh', () => {
     assert.match(out1, /loopx-flow doctor/);
     assert.match(out1, /loopx-flow status --next <feature>/);
     assert.doesNotMatch(out1, /\.\/scripts\/preflight-check\.sh/);
+    const branchIdx = out1.indexOf('git checkout -b feature/<name>');
+    assert.ok(branchIdx >= 0, 'guidance must create a feature branch before committing');
+    assert.ok(out1.indexOf('git add', branchIdx) > branchIdx, 'git add guidance must follow feature branch checkout');
 
     const ignoreAfter = fs.readFileSync(ignore, 'utf8');
     assert.match(ignoreAfter, /node_modules\//);
@@ -373,6 +376,10 @@ describe('D2 loopx-flow init (cmdInit)', () => {
     assert.match(out, /未检测到 loopx，命令将使用本地降级\/只读模式/);
     assert.match(out, /1\. 审核变更: git status/);
     assert.match(out, /人工提交受控文件/);
+    const statusIdx = out.indexOf('1. 审核变更: git status');
+    const initBranchIdx = out.indexOf('git checkout -b feature/<name>', statusIdx);
+    assert.ok(initBranchIdx > statusIdx, 'init guidance must checkout a feature branch before add/commit');
+    assert.ok(out.indexOf('git add', initBranchIdx) > initBranchIdx, 'init guidance must add files only after feature branch checkout');
     assert.match(out, /loopx-flow doctor/);
     assert.match(out, /loopx-flow status --next <feature>/);
     assert.doesNotMatch(out, /\.\/scripts\/preflight-check\.sh/);
@@ -425,6 +432,7 @@ describe('D2 loopx-flow init (cmdInit)', () => {
     const out = `${r.stdout}${r.stderr}`;
     assert.match(out, /workflow-init\.sh 初始化失败 \(exit=/);
     assert.match(out, /修复指令: 按上方输出修复后重试 loopx-flow init/);
+    assert.strictEqual((out.match(/mkdir:/g) || []).length, 1, 'workflow-init stderr must not be printed twice');
     assert.strictEqual(fs.readFileSync(ignore, 'utf8'), original);
     assert.strictEqual(fs.readFileSync(cfg, 'utf8'), cfgBefore);
     for (const rel of ['specs', 'specs/features', 'specs/archive', '.loopx']) {
@@ -436,6 +444,9 @@ describe('D2 loopx-flow init (cmdInit)', () => {
 
   test('bootstrap failure fails closed, rolls back .loopx/tmp, and never claims completion', () => {
     const repo = makeRepo();
+    const ignore = path.join(repo, '.gitignore');
+    const originalIgnore = 'node_modules/\n# keep on bootstrap rollback\n';
+    fs.writeFileSync(ignore, originalIgnore);
     writeConfig(repo);
     commitAll(repo, 'initial');
     const fakeDir = mkTmp('slice1-fake-loopx-');
@@ -461,8 +472,12 @@ exit 0
     assert.match(out, /LoopX 本地项目状态初始化失败 \(exit=7\)/);
     assert.match(out, /BOOTSTRAP_BROKEN/);
     assert.doesNotMatch(out, /初始化完成！/);
-    assert.strictEqual(fs.existsSync(path.join(repo, '.loopx/tmp')), false);
-    assert.strictEqual(fs.existsSync(path.join(repo, '.loopx')), false);
+    assert.strictEqual(fs.readFileSync(ignore, 'utf8'), originalIgnore);
+    assert.ok(fs.existsSync(path.join(repo, 'loopx-workflow.config.json')), 'preexisting config must remain');
+    assert.strictEqual(fs.existsSync(path.join(repo, '.git/hooks/pre-commit')), false);
+    for (const rel of ['specs', 'specs/features', 'specs/archive', '.loopx']) {
+      assert.strictEqual(fs.existsSync(path.join(repo, rel)), false, `${rel} must be rolled back`);
+    }
   });
 });
 
@@ -655,6 +670,7 @@ describe('D4 unified loopx availability and gh classification', () => {
           CONDA_PREFIX: condaPrefix,
         }),
         expected: false,
+        source: 'EXPLICIT',
       },
     ];
 
@@ -764,5 +780,229 @@ describe('D4 status/merge empty goal-id boundary', () => {
     assert.deepStrictEqual(withGoal, [
       'change-quality', 'verify', '--goal-id', 'demo-goal', '--repo-path', '/repo', '--base-ref', 'main', '--format', 'json',
     ]);
+  });
+});
+
+
+describe('Round 1 P1/P2/P3 closure', () => {
+  const copyRuntime = require('./helpers/copy-workflow-runtime').copyWorkflowRuntime;
+  const { runL0Pipeline } = require('../../lib/workflows/pipeline');
+
+  function makeSourceCheckoutFixture(prefix = 'slice1-src-tree-') {
+    const repo = makeRepo(prefix);
+    fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({
+      name: 'loopx-workflow', version: '1.2.3',
+    }, null, 2) + '\n');
+    fs.mkdirSync(path.join(repo, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'bin/loopx-flow'), '#!/usr/bin/env node\n');
+    fs.chmodSync(path.join(repo, 'bin/loopx-flow'), 0o755);
+    fs.mkdirSync(path.join(repo, 'lib/workflows'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'lib/workflows/auth-gate.js'), "'use strict';\nmodule.exports = {};\n");
+    fs.mkdirSync(path.join(repo, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'scripts/lint-runner.js'), "'use strict';\n");
+    commitAll(repo, 'source fixture');
+    return repo;
+  }
+
+  function makeInstalledRuntime() {
+    const installed = mkTmp('slice1-installed-');
+    copyRuntime(PROJECT_ROOT, installed, {
+      extraFiles: [
+        'templates/gitignore.template',
+        'scripts/preflight-check.sh',
+        'scripts/loopx-skill-readiness.js',
+        'scripts/setup-branch-protection.sh',
+      ],
+    });
+    return installed;
+  }
+
+  test('P1-1 installed runtime detects source checkout and linked worktree, external still skips', () => {
+    const installed = makeInstalledRuntime();
+    const installedPre = require(path.join(installed, 'lib/workflows/pre-review-check.js'));
+    const src = makeSourceCheckoutFixture();
+    const wtParent = mkTmp('slice1-wt-parent-');
+    const wt = path.join(wtParent, 'linked');
+    git(src, ['worktree', 'add', '-q', '-b', 'round1-worktree', wt]);
+    const external = makeRepo('slice1-ext-still-');
+    commitAll(external, 'initial');
+
+    assert.strictEqual(installedPre.isWorkflowSourceTree(src), true);
+    assert.strictEqual(installedPre.isWorkflowSourceTree(wt), true);
+    assert.strictEqual(installedPre.isWorkflowSourceTree(external), false);
+    for (const target of [src, wt]) {
+      const l0 = installedPre.runL0Checks(target, { changedFiles: [] });
+      assert.notStrictEqual(l0['governance-invariants-lint'].skipped, true, `governance must run for ${target}`);
+      assert.notStrictEqual(l0['verify-tree-drift-guards'].skipped, true, `drift guard must run for ${target}`);
+    }
+    const extL0 = installedPre.runL0Checks(external, { changedFiles: [] });
+    assert.strictEqual(extL0['governance-invariants-lint'].skipped, true);
+    assert.strictEqual(extL0['verify-tree-drift-guards'].skipped, true);
+  });
+
+  test('P1-1 installed runtime doctor applies strict source preflight in a source checkout', () => {
+    const installed = makeInstalledRuntime();
+    const src = makeSourceCheckoutFixture('slice1-src-doctor-');
+    const r = spawnSync(process.execPath, [path.join(installed, 'bin/loopx-flow'), 'doctor'], {
+      cwd: src,
+      env: cleanEnv(),
+      encoding: 'utf8',
+      input: '',
+      timeout: 60000,
+    });
+    const out = `${r.stdout}${r.stderr}`;
+    assert.notStrictEqual(r.status, 0, out);
+    assert.match(out, /Preflight 前置体检失败/);
+    assert.match(out, /缺失门禁 scripts/);
+    assert.doesNotMatch(out, /Preflight 前置体检通过/);
+  });
+
+  test('P2-1 init guidance checks out a feature branch before add/commit', () => {
+    const repo = makeRepo('slice1-guidance-');
+    writeConfig(repo);
+    commitAll(repo, 'initial');
+    const r = runCli(repo, ['init']);
+    assert.strictEqual(r.status, 0, `${r.stdout}${r.stderr}`);
+    const out = `${r.stdout}${r.stderr}`;
+    const idx = out.indexOf('git checkout -b feature/<name>');
+    assert.ok(idx >= 0, out);
+    assert.ok(out.indexOf('git add', idx) > idx, out);
+  });
+
+  test('P2-3 workflow-init installs hook at git rev-parse --git-path hooks/pre-commit for worktree and custom hooksPath', () => {
+    const repo = makeRepo('slice1-hook-main-');
+    commitAll(repo, 'initial');
+    const wtParent = mkTmp('slice1-hook-wt-');
+    const wt = path.join(wtParent, 'linked');
+    git(repo, ['worktree', 'add', '-q', '-b', 'hook-worktree', wt]);
+    const r1 = runInitScript(wt);
+    assert.strictEqual(r1.status, 0, `${r1.stdout}${r1.stderr}`);
+    const gitPathRaw = git(wt, ['rev-parse', '--git-path', 'hooks/pre-commit']);
+    const gitPath = path.isAbsolute(gitPathRaw) ? gitPathRaw : path.resolve(wt, gitPathRaw);
+    assert.ok(fs.existsSync(gitPath), `hook must exist at git hooks path: ${gitPath}`);
+    assert.ok(fs.statSync(gitPath).mode & 0o111, 'installed hook must be executable');
+
+    const customRepo = makeRepo('slice1-hook-custom-');
+    git(customRepo, ['config', 'core.hooksPath', '.githooks']);
+    commitAll(customRepo, 'initial');
+    const r2 = runInitScript(customRepo);
+    assert.strictEqual(r2.status, 0, `${r2.stdout}${r2.stderr}`);
+    const customHook = path.join(customRepo, '.githooks/pre-commit');
+    assert.ok(fs.existsSync(customHook), 'hook must honor custom core.hooksPath');
+    assert.ok(fs.statSync(customHook).mode & 0o111);
+  });
+
+  test('P2-4 issue and merge probes pass unified ctx.loopx availability without PATH fallback', () => {
+    const issueSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/issue.js'), 'utf8');
+    const mergeSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/merge.js'), 'utf8');
+    const issueCall = issueSrc.match(/probeCapabilitiesAsync\(\{[^}]*\}\)/s);
+    const mergeCall = mergeSrc.match(/probeCapabilitiesAsync\(\{[^}]*\}\)/s);
+    assert.ok(issueCall, 'issue probe call must exist');
+    assert.ok(mergeCall, 'merge probe call must exist');
+    assert.match(issueCall[0], /loopxAvailable:\s*ctx\.loopx\.available/);
+    assert.match(mergeCall[0], /loopxAvailable:\s*ctx\.loopx\.available/);
+    assert.match(issueCall[0], /loopxBin:\s*ctx\.loopx\.available\s*\?\s*ctx\.loopx\.bin\s*:\s*''/);
+    assert.match(mergeCall[0], /loopxBin:\s*ctx\.loopx\.available\s*\?\s*ctx\.loopx\.bin\s*:\s*''/);
+  });
+
+  test('P3-1 applyGitignoreBlock preserves symlink target and fails closed on dangling symlink', () => {
+    const dir = mkTmp('slice1-symlink-ignore-');
+    const realTarget = path.join(dir, 'shared-gitignore');
+    const link = path.join(dir, '.gitignore');
+    fs.writeFileSync(realTarget, 'node_modules/\n# shared\n');
+    fs.symlinkSync('shared-gitignore', link);
+    const res = paths.applyGitignoreBlock(link, paths.readGitignoreTemplate());
+    assert.strictEqual(res.changed, true);
+    assert.strictEqual(fs.lstatSync(link).isSymbolicLink(), true, '.gitignore symlink must remain a symlink');
+    const targetBody = fs.readFileSync(realTarget, 'utf8');
+    assert.match(targetBody, /node_modules\//);
+    assert.match(targetBody, /\/\.loopx\//);
+
+    const danglingDir = mkTmp('slice1-dangling-ignore-');
+    const dangling = path.join(danglingDir, '.gitignore');
+    fs.symlinkSync('missing-shared-gitignore', dangling);
+    assert.throws(
+      () => paths.applyGitignoreBlock(dangling, paths.readGitignoreTemplate()),
+      /FAIL-CLOSED.*symlink/i,
+    );
+    assert.strictEqual(fs.existsSync(path.join(danglingDir, 'missing-shared-gitignore')), false);
+  });
+
+  test('P3-2 invalid env LOOPX_BIN is EXPLICIT and init fails closed with zero writes', () => {
+    const repo = makeRepo('slice1-invalid-env-bin-');
+    writeConfig(repo);
+    commitAll(repo, 'initial');
+    const before = snapshotTree(repo);
+    const headBefore = git(repo, ['rev-parse', 'HEAD']);
+    const fakeDir = mkTmp('slice1-invalid-bin-');
+    const missing = path.join(fakeDir, 'missing-loopx');
+    const env = cleanEnv({ LOOPX_BIN: missing, PATH: `${fakeDir}:${hostToolDir()}` });
+    const resolved = paths.resolveLoopxAvailability(env);
+    assert.strictEqual(resolved.available, false);
+    assert.strictEqual(resolved.source, 'EXPLICIT');
+    assert.match(resolved.error, /LOOPX_BIN/);
+    const r = runCli(repo, ['init'], env);
+    assert.notStrictEqual(r.status, 0, `${r.stdout}${r.stderr}`);
+    assert.match(`${r.stdout}${r.stderr}`, /LOOPX_BIN/);
+    assert.deepStrictEqual(snapshotTree(repo), before);
+    assert.strictEqual(git(repo, ['rev-parse', 'HEAD']), headBefore);
+  });
+
+  test('P3-3 preflight resolves loopx from LOOPX_BIN and CONDA_PREFIX and rejects invalid LOOPX_BIN', () => {
+    const repo = makeRepo('slice1-preflight-resolve-');
+    commitAll(repo, 'initial');
+    const ready = {
+      ok: true,
+      checks: [
+        { id: 'installed_required_skills', required: false, ok: true, applicable: true, detail: 'loopx-project' },
+        { id: 'installed_required_skill_routes', required: false, ok: true, applicable: true, detail: 'ok' },
+      ],
+      skills: { 'loopx-project': { exists: true, required_phrases: true, route_conflict: false } },
+      install_freshness: { status: 'fresh', requires_upgrade: false },
+      skill_delivery: { status: 'ready' },
+    };
+    const fixture = path.join(mkTmp('slice1-preflight-fixture-'), 'doctor.json');
+    fs.writeFileSync(fixture, JSON.stringify(ready));
+    const body = `if [[ "\${1:-}" == "doctor" ]]; then cat "${fixture}"; exit 0; fi
+exit 27
+`;
+    const envBinDir = mkTmp('slice1-preflight-bin-');
+    const envBin = createFakeBin(envBinDir, 'loopx', body);
+    const condaPrefix = mkTmp('slice1-preflight-conda-');
+    fs.mkdirSync(path.join(condaPrefix, 'bin'), { recursive: true });
+    const condaBin = createFakeBin(path.join(condaPrefix, 'bin'), 'loopx', body);
+
+    // LOOPX_BIN wins even when not on PATH
+    const rBin = spawnSync('/bin/bash', [PREFLIGHT], {
+      cwd: repo, encoding: 'utf8', timeout: 60000,
+      env: cleanEnv({ PATH: hostToolDir(), LOOPX_BIN: envBin }),
+    });
+    const outBin = `${rBin.stdout}${rBin.stderr}`;
+    assert.strictEqual(rBin.status, 0, outBin);
+    assert.match(outBin, /推荐工具 loopx: .*INSTALLED/);
+    assert.ok(outBin.includes(envBin), outBin);
+    assert.match(outBin, /skills\/routes\/新鲜度: .*PASS/);
+
+    // Active CONDA_PREFIX supplies loopx when PATH does not
+    const rConda = spawnSync('/bin/bash', [PREFLIGHT], {
+      cwd: repo, encoding: 'utf8', timeout: 60000,
+      env: cleanEnv({ PATH: hostToolDir(), CONDA_PREFIX: condaPrefix }),
+    });
+    const outConda = `${rConda.stdout}${rConda.stderr}`;
+    assert.strictEqual(rConda.status, 0, outConda);
+    assert.match(outConda, /推荐工具 loopx: .*INSTALLED/);
+    assert.ok(outConda.includes(condaBin), outConda);
+    assert.match(outConda, /skills\/routes\/新鲜度: .*PASS/);
+
+    // Invalid LOOPX_BIN fails closed and does not fall back to CONDA_PREFIX
+    const missingBin = path.join(envBinDir, 'missing-loopx');
+    const rInvalid = spawnSync('/bin/bash', [PREFLIGHT], {
+      cwd: repo, encoding: 'utf8', timeout: 60000,
+      env: cleanEnv({ PATH: hostToolDir(), CONDA_PREFIX: condaPrefix, LOOPX_BIN: missingBin }),
+    });
+    const outInvalid = `${rInvalid.stdout}${rInvalid.stderr}`;
+    assert.match(outInvalid, /推荐工具 loopx: .*NOT FOUND/);
+    assert.match(outInvalid, /LOOPX_BIN/);
+    assert.doesNotMatch(outInvalid, /skills\/routes\/新鲜度: .*PASS/);
   });
 });

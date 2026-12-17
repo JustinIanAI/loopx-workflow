@@ -102,9 +102,9 @@
       "functions": 4
     },
     "lib/paths.js": {
-      "lines": 464,
+      "lines": 502,
       "top_level": 13,
-      "functions": 35
+      "functions": 36
     },
     "lib/paths.sh": {
       "lines": 231,
@@ -232,9 +232,9 @@
       "functions": 17
     },
     "lib/workflows/core.js": {
-      "lines": 412,
+      "lines": 488,
       "top_level": 11,
-      "functions": 21
+      "functions": 24
     },
     "lib/workflows/doctor.js": {
       "lines": 479,
@@ -272,7 +272,7 @@
       "functions": 18
     },
     "lib/workflows/pre-review-check.js": {
-      "lines": 521,
+      "lines": 513,
       "top_level": 16,
       "functions": 30
     },
@@ -382,12 +382,12 @@
       "functions": 13
     },
     "scripts/loopx-skill-readiness.js": {
-      "lines": 69,
+      "lines": 77,
       "top_level": 3,
       "functions": 2
     },
     "scripts/preflight-check.sh": {
-      "lines": 199,
+      "lines": 261,
       "top_level": 0,
       "functions": 0
     },
@@ -422,7 +422,7 @@
       "functions": 0
     },
     "scripts/workflow-init.sh": {
-      "lines": 139,
+      "lines": 142,
       "top_level": 0,
       "functions": 0
     }

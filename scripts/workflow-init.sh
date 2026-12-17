@@ -112,18 +112,20 @@ else
     echo "==> [Workflow Init] .gitignore 管理块已就绪（${GITIGNORE_STATUS}）"
 fi
 
-# 3. 安装 Git pre-commit 主干保护钩子
-TARGET_GIT_DIR=""
+# 3. 安装 Git pre-commit 主干保护钩子（遵循 linked worktree 与 core.hooksPath）
 if [[ "$IS_GIT_REPO" -eq 1 ]]; then
-    TARGET_GIT_DIR="$(git -C "$REPO_ROOT" rev-parse --git-dir 2>/dev/null || true)"
-    if [[ -n "$TARGET_GIT_DIR" ]]; then
-        TARGET_GIT_DIR="$(cd "$REPO_ROOT" && cd "$TARGET_GIT_DIR" && pwd -P)"
+    RAW_HOOK_PATH="$(cd "$TARGET_DIR" && git rev-parse --git-path hooks/pre-commit 2>/dev/null || true)"
+    if [[ -n "$RAW_HOOK_PATH" ]]; then
+        if [[ "$RAW_HOOK_PATH" = /* ]]; then
+            HOOK_FILE="$RAW_HOOK_PATH"
+        else
+            HOOK_FILE="$TARGET_DIR/$RAW_HOOK_PATH"
+        fi
     fi
 fi
-if [[ -n "$TARGET_GIT_DIR" && -f "$WORKFLOW_ROOT/scripts/git-hooks/pre-commit" ]]; then
+if [[ -n "$HOOK_FILE" && -f "$WORKFLOW_ROOT/scripts/git-hooks/pre-commit" ]]; then
     echo "==> [Workflow Init] 正在安装 Git pre-commit 熔断守卫..."
-    mkdir -p "$TARGET_GIT_DIR/hooks"
-    HOOK_FILE="$TARGET_GIT_DIR/hooks/pre-commit"
+    mkdir -p "$(dirname "$HOOK_FILE")"
     if [[ -f "$HOOK_FILE" ]]; then
         HOOK_EXISTED=1
         HOOK_BACKUP="$HOOK_FILE.wf-bak.$$"
@@ -132,7 +134,7 @@ if [[ -n "$TARGET_GIT_DIR" && -f "$WORKFLOW_ROOT/scripts/git-hooks/pre-commit" ]
     cp "$WORKFLOW_ROOT/scripts/git-hooks/pre-commit" "${HOOK_FILE}.wf-tmp.$$"
     chmod +x "${HOOK_FILE}.wf-tmp.$$"
     mv -f "${HOOK_FILE}.wf-tmp.$$" "$HOOK_FILE"
-    echo "    - 已安装: .git/hooks/pre-commit"
+    echo "    - 已安装: ${HOOK_FILE#"$TARGET_DIR"/}"
 fi
 
 # 4. 可选：显式挂载本地技能软链接至全局（默认关闭，防多 worktree 污染）
@@ -157,6 +159,7 @@ echo "==> [✓] LoopX AI-Native 研发流水线初始化就绪！"
 if [[ "$IS_GIT_REPO" -eq 1 ]]; then
     echo "    - 未自动暂存或提交任何文件；请显式审核后人工提交："
     echo "        git status"
+    echo "        git checkout -b feature/<name>  # 若当前在 main/master，先切功能分支再提交"
     echo "        git add .gitignore && git commit -m \"chore(workflow): initialize LoopX workflow\""
 else
     echo "    - 当前目录不是 Git 仓库：请先 git init，再审核并人工提交变更。"
