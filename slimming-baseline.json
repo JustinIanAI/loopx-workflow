@@ -72,7 +72,7 @@
       "functions": 8
     },
     "lib/domain/verify-tree.js": {
-      "lines": 541,
+      "lines": 586,
       "top_level": 7,
       "functions": 28
     },
@@ -272,8 +272,8 @@
       "functions": 18
     },
     "lib/workflows/pre-review-check.js": {
-      "lines": 513,
-      "top_level": 16,
+      "lines": 535,
+      "top_level": 18,
       "functions": 30
     },
     "lib/workflows/prove-surface.js": {
@@ -377,7 +377,7 @@
       "functions": 17
     },
     "scripts/lint-runner.js": {
-      "lines": 321,
+      "lines": 348,
       "top_level": 7,
       "functions": 13
     },
@@ -424,6 +424,16 @@
     "scripts/workflow-init.sh": {
       "lines": 142,
       "top_level": 0,
+      "functions": 0
+    },
+    "scripts/package-metadata-guard.js": {
+      "lines": 219,
+      "top_level": 14,
+      "functions": 14
+    },
+    "scripts/user-docs-onboarding-guard.js": {
+      "lines": 94,
+      "top_level": 7,
       "functions": 0
     }
   }

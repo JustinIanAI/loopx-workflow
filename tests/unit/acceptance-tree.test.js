@@ -232,7 +232,7 @@ describe('testsForChangedFiles：反向测试映射', () => {
   });
 
   test('无交集返回空集', () => {
-    const r = testsForChangedFiles(['README.md']);
+    const r = testsForChangedFiles(['UNMAPPED.md']);
     assert.deepStrictEqual(r.surfaces, []);
     assert.deepStrictEqual(r.tests, []);
   });

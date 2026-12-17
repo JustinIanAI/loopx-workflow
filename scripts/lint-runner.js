@@ -289,6 +289,37 @@ async function main() {
     process.stdout.write('    [12/12] VerifyTree 漂移守卫（术语 / 退役 Proof / ADR 引用 / 反孤儿） PASS\n');
   }
 
+  // 12b. Slice 2 permanent L0 package/docs guards (package metadata + tarball
+  // whitelist, README/QUICKSTART onboarding docs).
+  /** @type {Array<{ id: string, file: string, run: () => { ok: boolean, violations: string[] } }>} */
+  const guardSpecs = [
+    { id: 'package-metadata-guard', file: 'scripts/package-metadata-guard.js', run: () => require('./package-metadata-guard').runPackageMetadataGuard(ROOT) },
+    { id: 'user-docs-onboarding-guard', file: 'scripts/user-docs-onboarding-guard.js', run: () => require('./user-docs-onboarding-guard').runUserDocsOnboardingGuard(ROOT) },
+  ];
+  for (const spec of guardSpecs) {
+    if (!fs.existsSync(path.join(ROOT, spec.file))) {
+      if (!fs.existsSync(path.join(ROOT, 'package.json'))) {
+        process.stdout.write(`    [L0-guard] ${spec.id}（部分夹具无 ${spec.file}，跳过） SKIP\n`);
+        continue;
+      }
+      errors += 1;
+      process.stdout.write(`      [!] ${spec.id}: 缺失 ${spec.file}\n`);
+      continue;
+    }
+    try {
+      const res = spec.run();
+      if (!res.ok) {
+        errors += 1;
+        process.stdout.write(res.violations.map((v) => `      [!] ${spec.id}: ${v}`).join('\n') + '\n');
+      } else {
+        process.stdout.write(`    [L0-guard] ${spec.id} PASS\n`);
+      }
+    } catch (err) {
+      errors += 1;
+      process.stdout.write(`      [!] ${spec.id} 执行异常: ${err instanceof Error ? err.message : String(err)}\n`);
+    }
+  }
+
   // 13. V1.2.2 Wave 0 slimming ratchet (ADR-0035 D1): per-module code lines and
   // function nodes may only fall; `// shortcut:` must carry target and expiry.
   let ratchet = null;
