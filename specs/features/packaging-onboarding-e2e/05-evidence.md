@@ -66,3 +66,26 @@
 
 - Slice 1 与 Slice 2 的测试矩阵、真实 `/tmp` tarball 外部仓 E2E、Node 22/25 CI 证据按 `04-contract.md` §4 执行后记录；不得以本 Phase 0 页面冒充实现证据。
 - `01-decisions.md` D8 的 ADR 命名/Active 索引偏离需在 Gate1 由授权人裁决；本 Phase 0 不改检查器/测试/既有 ADR。
+
+## 7. Slice 1 实现与验证证据（执行提交 `e100408`）
+
+- **执行时提交**: `e10040849ce77dfafc713ac0dda28d3abd0df4c5`（`feat/packaging-onboarding-e2e-slice1`，基于 `origin/main` @ `8e50be2a994f1f7bac9d761db2120c73cbfa9d6c`）；验证时 `git status --porcelain` 为空，回填本节属 docs-only 变更。
+- **实现范围**: 仅改动 Slice 1 契约内文件：`package.json`、`templates/gitignore.template`、`lib/paths.js`、`lib/adapters/loopx.js`、`lib/capability-probe.js`、`lib/workflows/{pipeline,core,runtime,doctor,pre-review-check,prove-surface,status,status-next,merge}.js`、`scripts/workflow-init.sh`、`scripts/preflight-check.sh`、`scripts/git-hooks/pre-commit`、`docs/prd/loopx-workflow.md`、`docs/design/loopx-workflow-design.md`、`slimming-baseline.json`、`tests/unit/packaging-slice1.test.js`、`tests/unit/helpers/{copy-workflow-runtime,verification-harness-helper}.js`、以及 `tests/unit/{fail-closed-remediation,integrate-configure}.test.js` 的最小环境隔离（移除测试进程继承的活动 `CONDA_*`/`LOOPX_BIN`，不弱化断言）。未改冻结的 `01-decisions.md`、`02-design.md`、`04-contract.md`、Phase 0 ADR、`README.md`、`docs/QUICKSTART.md` 或 Slice 2 VerifyTree 节点。
+- **本地四门禁 (`LANG=en_US.UTF-8 npm run verify`)**: exit 0。
+  - `npm run typecheck` → exit 0（`tsc --noEmit`）。
+  - `npm run lint` → exit 0；12/12 项 PASS（含治理不变量、审批真实性接线、VerifyTree 漂移守卫与精简棘轮 PASS）；`slimming-baseline.json` 已按实测生产面同步。
+  - `npm run build` → exit 0（CLI 入口与产物权限校验通过）。
+  - `npm run test` → exit 0：主单测 `tests 1402 / suites 123 / pass 1394 / fail 0 / cancelled 0 / skipped 8 / todo 0`；验证 harness `tests 24 / pass 24 / fail 0 / skipped 0`；附加套件 `tests 40 / pass 39 / fail 0 / skipped 1`。
+  - 聚焦矩阵 `node --test tests/unit/packaging-slice1.test.js` → exit 0：`tests 26 / suites 8 / pass 26 / fail 0 / skipped 0`（覆盖 D1/D2/D3/D4 与 D5/status 边界）。
+  - 契约自检 `node lib/contract-spec.js verify --contract specs/features/packaging-onboarding-e2e/04-contract.md --json` → exit 0，`ok=true`、`allowed_write_scopes` 13 项、`errors=[]`。
+- **真实 `/tmp` 隔离分发包与外部仓 smoke（均在临时 HOME/cache/registry 隔离、无宿主 loopx/gh PATH、无 `npm publish`/宿主全局安装/真实 registry 写入）**:
+  - `npm pack --dry-run --json`：105 files，packed 471,133 bytes，unpacked 1,575,924 bytes；实际 `npm pack` 产物 `loopx-workflow-1.2.3.tgz`（SHA256 `dec7b6a14d79e3b16e52a2e32ffd28c49911a614413f3bea850da43ee986a845`）含 `bin/loopx-flow`、`lib/**`、`scripts/**`、`skills/**`、`templates/gitignore.template`、`package.json`、`README.md`、`LICENSE`；零 `tests/`、`specs/`、`evals/`、`.github/`、`docs/` 与根 `.gitignore` 泄漏。
+  - 隔离 `npm install --prefix`：生成可执行 `.bin/loopx-flow`；`--version` 与 `-v` 均输出 `1.2.3` 且 exit 0；`--help` 版本头 `loopx-flow v1.2.3`（无 `v2.0`）。
+  - 隔离 `npm install -g --prefix`：生成 `bin/loopx-flow` shim；`--version` 输出 `1.2.3`；`--help` 版本头一致。
+  - `npx --yes --package <tgz> loopx-flow --help`：exit 0，输出含 `loopx-flow v1.2.3`。
+  - fresh Python-only 外部 git 仓（无 `package.json`）：非 TTY 首次 `init` exit 1、零写入且 HEAD 不变；预置 `independent` 授权配置后 `init` exit 0，HEAD 不变、暂存区为空、`.gitignore` 管理块含 `/.loopx/`、pre-commit hook 可执行、`.loopx/tmp` 创建、无 `.loopx/registry.json`、无空 `bin`/`scripts`/`skills`；重复 `init` 幂等（`unchanged`）且 HEAD 不变。
+  - fresh 轻量 Node 外部 git 仓（有 `package.json` 缺四门禁）：`init` 保留用户 `.gitignore` 并追加管理块（`updated`），HEAD/暂存区不变，`.loopx/registry.json` 不存在；`init --no-gitignore` 不改 `.gitignore`、不创建 `.loopx` 并输出真实未覆盖提示。
+  - 外部仓 `pre-review --l0-only --json --base main`：Python-only 与轻量 Node 均 exit 0、合法 JSON、`ok=true`、`status=passed`；`skipped_l0` 显式包含 `governance-invariants-lint` 与 `verify-tree-drift-guards`（`status=skipped`、原因 `external-target-repo:*`、零 violations），整体 violations 不含被跳过节点。
+  - 外部仓 `doctor`（无 loopx/gh）：exit 1（loopx 缺失 fail-closed），无崩溃；输出外部仓轻量 preflight WARN（缺失 package.json/四门禁、未安装 gh），未因缺门禁或空目录提前阻断；`--strict`/`LOOPX_PREFLIGHT_STRICT=1` 路径在同仓单测中验证 fail-closed。
+- **统一可用性与 `gh` 分级**: `tests/unit/packaging-slice1.test.js` D4 矩阵验证 `PATH` 有 loopx、仅 `CONDA_PREFIX` 有 loopx、无 loopx、有效 `LOOPX_BIN`、无效 `LOOPX_BIN` 五场景下 capability-probe 与 `FlowContext`/adapter 可用性同源（无效显式 bin fail-closed 不回退）；`gh` `missing`/`unauthenticated`/`ready` 在 preflight 与 doctor 按设计分级，doctor 对缺失/未认证均 WARN 并提示 `gh auth login`。
+- **零污染与边界**: 真实全局 registry（`~/.loopx/registry.global.json`）执行前后 SHA256 均为 `9311db0795c0811b725fb2b061ebf4e04001186b0b4686c0f28e2e7031639932`、mtime 不变；仓库内无 `.loopx/registry.json`；`package.json.version` 保持 `1.2.3`；未运行 `npm publish`、未在真实宿主执行 `npm install -g`/`npm link`、未自我批准/合并/触碰其它项目；临时 `/tmp/pack-slice1` 已清理。
