@@ -106,7 +106,8 @@ test('2. approve without loopx exits 1 and leaves contract unchanged', () => {
     const r = spawnSync(LOOPX_FLOW, ['approve', 'contract', feature], {
       cwd: PROJECT_ROOT,
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${onlyNode}:/usr/bin:/bin:/usr/sbin:/sbin`, LOOPX_REGISTRY: tmpRegistry },
+      env: { ...process.env, PATH: `${onlyNode}:/usr/bin:/bin:/usr/sbin:/sbin`, LOOPX_REGISTRY: tmpRegistry,
+        LOOPX_BIN: '', CONDA_PREFIX: '', CONDA_EXE: '', VIRTUAL_ENV: '', MAMBA_ROOT_PREFIX: '' },
     });
     assert.strictEqual(r.status, 1, r.stdout + r.stderr);
     assert.match(r.stderr + r.stdout, /未检测到 loopx/);
