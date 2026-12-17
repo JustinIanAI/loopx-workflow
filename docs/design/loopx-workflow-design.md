@@ -185,6 +185,16 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
   - `approve contract`：重跑以新 SHA 与新 `user_gate` 记录取代旧授权；
   - `todo done`：按 [ADR-0015](../adr/archive/0015-todo-managed-execution-and-capability-probe.md) Q1 双分流契约处理（有效同 Owner 补领 receipt；过期/释放/转让/`deferred` 一律 Fail-Closed 停机并原样透出 `recovery`）。
 
+### 3.2.2 分包、初始化与外部仓 L0 作用域（TR-1..TR-8 / TR-10）
+
+- **分发包**：`package.json` 保持现有 semver，移除 `private`，声明 `bin.loopx-flow`、`license`、`repository` 与 runtime-only `files`；`templates/gitignore.template` 提供最小运行态忽略规则。`pipeline.js` 在 FlowContext/capability/registry 之前处理 `--version`/`-v`（读取 `package.json.version`，exit 0），`USAGE` 头动态拼接版本。
+- **模板 helper**：`lib/paths.js#readGitignoreTemplate()` 优先读取 `templates/gitignore.template`；仅模板缺失且同根存在源码树 `.gitignore` 时回退并 stderr WARN；两者皆无 fail-closed 并指出路径。`workflow-init.sh` 通过同一 helper 幂等维护 `# >>> loopx-workflow >>>` / `# <<< loopx-workflow <<<` 标记块（仅替换块内，保留块外用户内容，`--no-gitignore` 跳过并提示）；`prove-surface.js` 两处 `.gitignore` 写入也使用该 helper。
+- **安全 init**：`cmdInit` 在 TTY 授权确认后调用 `workflow-init.sh`，完整收集并透传 stdout/stderr/退出码；失败回滚本进程新建的授权配置且不写 `.loopx/tmp`、不继续 bootstrap。`workflow-init.sh` 删除自动 `git add`/`git commit`，只写受控文件并输出 `git status`/人工提交/`loopx-flow doctor` 指引；失败时回滚本次写入的目录/hook/`.gitignore`。`--no-gitignore` 不创建 `.loopx/tmp` 且不声称已 gitignore。
+- **轻量 preflight**：`gh` 区分 missing/unauthenticated 均为 WARN；`loopx` WARN 且存在时执行 skill readiness；外部仓缺失 `package.json`/四门禁为 WARN（明确本地收据不可用），`--strict`/`LOOPX_PREFLIGHT_STRICT=1`/源码仓自身为 ERROR；必要目录仅 `specs/features`、`specs/archive`（`--fix` 可补），不创建空 `bin`/`scripts`/`skills`；结束提示使用全局 `loopx-flow init`/`doctor`。
+- **Scoped pre-review L0**：`isWorkflowSourceTree(root, opts)` 以 realpath 比对 `WORKFLOW_ROOT`/显式 `workflowRoot` 并要求治理面（`docs/adr/README.md` + `lib/workflows/auth-gate.js`）存在；仅此时执行 `governance-invariants-lint` 与 `verify-tree-drift-guards`。外部仓节点返回 `{ ok: true, violations: [], skipped: true, status: 'skipped', reason }`，`evaluatePreReview` 输出显式 skipped 行与结果字段，不记作治理 PASS。
+- **统一可用性**：`paths.resolveLoopxAvailability(env, explicitBin)` 作为 `resolveLoopxExecutable` 之上的薄封装（返回 `{ available, bin, source, error }`），供 adapter、`FlowContext`、capability-probe 与 doctor 共用；adapter/runtime 删除 PATH 二次覆写，显式 `LOOPX_BIN` 无效一致 fail-closed；capability-probe 未显式传 bin 时先经 resolver，显式 `--loopx-bin`/`loopxBin` 兼容测试注入。`paths.classifyGhCli` 统一 `missing`/`unauthenticated`/`ready` 三态（`gh auth status` 非 0 为 unauthenticated），preflight/doctor 按 WARN 呈现并提示 `gh auth login`，能力矩阵仍按现有 BLOCK 语义。
+- **只读投影边界**：`status --next` 与 `merge` 的 `change-quality verify` 仅在解析出非空 Goal 时附加 `--goal-id <id>`，不传空参数；`status --next` 继续保持零写入与 `not_verified` 语义。
+
 ### 3.3 环境治理与 API 预算前置检查 (ADR-0007)
 
 `doctor` 在原生 `loopx doctor` 之后追加 3 段检查，输出统一为“状态 + 原因 + 影响 + 修复指令”，
