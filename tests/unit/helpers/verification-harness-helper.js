@@ -89,7 +89,7 @@ function commitAll(root, message) {
 
 // ADR-0035 D1：源码快照只来自 `git archive HEAD`，绝不再复制活动工作树。
 // 脏工作树或并发测试因此不会污染快照；未跟踪文件也不会混入。
-const SOURCE_PATHS = ['bin', 'lib', 'scripts', 'skills', 'specs', 'package.json', '.gitignore'];
+const SOURCE_PATHS = ['bin', 'lib', 'scripts', 'skills', 'templates', 'specs', 'package.json', '.gitignore'];
 
 /** @param {string} [projectRoot] */
 function buildSourceTemplate(projectRoot = PROJECT_ROOT) {

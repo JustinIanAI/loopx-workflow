@@ -2,7 +2,21 @@
   "name": "loopx-workflow",
   "version": "1.2.3",
   "description": "LoopX AI-Native long-running task workflow for coding and automated delivery",
-  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JustinIanAI/loopx-workflow.git"
+  },
+  "bin": {
+    "loopx-flow": "bin/loopx-flow"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "scripts",
+    "skills",
+    "templates/gitignore.template"
+  ],
   "engines": {
     "node": ">=22.22.3"
   },

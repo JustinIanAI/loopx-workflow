@@ -166,7 +166,7 @@ test('AC5: missing loopx fails closed', () => {
     assert.equal(located.status, 0);
     fs.symlinkSync(located.stdout.trim(), path.join(noLoopx, command));
   }
-  const result = run(required, { PATH: noLoopx });
+  const result = run(required, { PATH: noLoopx, LOOPX_BIN: '', CONDA_PREFIX: '', CONDA_EXE: '', VIRTUAL_ENV: '', MAMBA_ROOT_PREFIX: '' });
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /未检测到 loopx CLI/);
   assert.deepEqual(calls(), []);

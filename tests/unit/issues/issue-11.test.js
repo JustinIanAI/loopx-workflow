@@ -215,10 +215,14 @@ exit "\${LOOPX_DOCTOR_EXIT:-0}"`);
 }
 
 function runPreflight(env) {
+  const base = { ...process.env };
+  for (const key of ['LOOPX_BIN', 'CONDA_PREFIX', 'CONDA_EXE', 'VIRTUAL_ENV', 'MAMBA_ROOT_PREFIX', 'LOOPX_DOCTOR_FIXTURE', 'LOOPX_DOCTOR_EXIT']) {
+    delete base[key];
+  }
   return spawnSync('/bin/bash', [PREFLIGHT], {
     cwd: PROJECT_ROOT,
     encoding: 'utf8',
-    env: { ...process.env, ...env },
+    env: { ...base, ...env },
   });
 }
 

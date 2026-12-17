@@ -62,6 +62,15 @@ function copyWorkflowRuntime(projectRoot, targetRoot, opts = {}) {
     copied.push(rel);
   }
 
+  // The CLI reads its version from the package manifest; keep it with the
+  // copied runtime so sandboxes match the real package behavior.
+  const packageSrc = path.join(srcRoot, 'package.json');
+  if (fs.existsSync(packageSrc)) {
+    const packageDst = path.join(dstRoot, 'package.json');
+    fs.copyFileSync(packageSrc, packageDst);
+    copied.push('package.json');
+  }
+
   for (const extra of opts.extraFiles || []) {
     const rel = String(extra).replace(/^\//, '');
     const src = path.join(srcRoot, rel);
