@@ -161,6 +161,69 @@ function initRepo(files, opts = {}) {
   return { repo, env, head: git(repo, ['rev-parse', 'HEAD'], env) };
 }
 
+function sourceFixtureFiles() {
+  const pkgJson = {
+    name: 'loopx-workflow',
+    version: '1.2.3',
+    license: 'MIT',
+    repository: { type: 'git', url: 'https://example.test/loopx-workflow.git' },
+    engines: { node: '>=22.22.3' },
+    bin: { 'loopx-flow': 'bin/loopx-flow' },
+    files: ['bin', 'lib', 'scripts', 'skills', 'templates/gitignore.template'],
+  };
+  const readme = [
+    '# LoopX',
+    '',
+    '## 安装 / Install',
+    '使用 `loopx-flow --help`。',
+    '',
+    '## 先决条件 / Prerequisites',
+    'Node >= 22.22.3；兼容 loopx 2.3.0 / 2.4.2。',
+    '',
+    '## 快速开始 / Quickstart',
+    '在外部仓执行 `loopx-flow init`。',
+    '',
+    '## 环境变量 / Environment Variables',
+    '`LOOPX_PREFLIGHT_STRICT=1` 强制严格前置体检。',
+    '',
+    '## Agent 指南 / Agent',
+    '使用只读 `loopx-flow status --next <name> --format json`。',
+    '',
+    '## 故障排查 / Troubleshooting',
+    '缺少 `loopx` 时参考 `loopx-flow doctor` 提示。',
+    '',
+  ].join('\n');
+  const quick = [
+    '# Quickstart',
+    '',
+    '使用全局 `loopx-flow`；兼容 loopx 2.3.0 / 2.4.2。',
+    '',
+  ].join('\n');
+  return {
+    'README.md': readme,
+    'docs/QUICKSTART.md': quick,
+    'package.json': JSON.stringify(pkgJson, null, 2) + '\n',
+    'LICENSE': 'MIT\n',
+    'bin/loopx-flow': '#!/usr/bin/env node\n\'use strict\';\n',
+    'lib/workflows/auth-gate.js': '\'use strict\';\nfunction inspectApprovalAuthenticity() { return { ok: true }; }\nfunction resolveReviewGate() { return true; }\nmodule.exports = { inspectApprovalAuthenticity, resolveReviewGate };\n',
+    'scripts/lint-runner.js': '\'use strict\';\n',
+    'scripts/workflow-init.sh': '#!/usr/bin/env bash\nexit 0\n',
+    'scripts/preflight-check.sh': '#!/usr/bin/env bash\nexit 0\n',
+    'scripts/git-hooks/pre-commit': '#!/usr/bin/env bash\nexit 0\n',
+    'templates/gitignore.template': '/.loopx/\n',
+    'skills/demo/SKILL.md': '# demo skill\n',
+  };
+}
+
+function initSourceFixture(overrides = {}) {
+  const files = { ...sourceFixtureFiles(), ...overrides };
+  const { repo, env } = initRepo(files, { config: true });
+  fs.chmodSync(path.join(repo, 'bin/loopx-flow'), 0o755);
+  git(repo, ['add', '-A'], env);
+  git(repo, ['commit', '-qm', 'source fixture mode'], env);
+  return { repo, env, head: git(repo, ['rev-parse', 'HEAD'], env) };
+}
+
 function snapshotTree(root) {
   const out = {};
   function walk(dir) {
@@ -460,14 +523,25 @@ describe('external repo doctor and L0 pre-review across lightweight repositories
       const result = parseJsonOutput(pre);
       assert.strictEqual(result.ok, true, JSON.stringify(result.violations));
       assert.strictEqual(result.status, 'passed');
-      assert.deepStrictEqual(result.skipped_l0.map((x) => x.id).sort(), ['governance-invariants-lint', 'verify-tree-drift-guards']);
+      assert.deepStrictEqual(
+        result.skipped_l0.map((x) => x.id).sort(),
+        ['governance-invariants-lint', 'package-metadata-guard', 'user-docs-onboarding-guard', 'verify-tree-drift-guards'],
+      );
       for (const item of result.skipped_l0) {
         assert.strictEqual(item.status, 'skipped');
         assert.match(item.reason, /^external-target-repo:/);
       }
+      for (const id of ['package-metadata-guard', 'user-docs-onboarding-guard']) {
+        assert.strictEqual(result.l0[id].ok, true, `${id} must be non-blocking externally`);
+        assert.strictEqual(result.l0[id].skipped, true, `${id} must be explicitly skipped externally`);
+        assert.strictEqual(result.l0[id].status, 'skipped');
+        assert.match(result.l0[id].reason, /^external-target-repo:/);
+        assert.ok(result.lines.some((line) => line.includes(`[i] L0 ${id}: skipped (`)), `${id} skipped line missing`);
+        assert.ok(!result.lines.some((line) => line.includes(`[✓] L0 ${id}`)), `${id} must not print PASS externally`);
+      }
       assert.strictEqual(result.l0['governance-invariants-lint'].skipped, true);
       assert.strictEqual(result.l0['verify-tree-drift-guards'].skipped, true);
-      assert.ok(!result.violations.some((v) => /governance-invariants-lint|verify-tree-drift-guards/.test(v)));
+      assert.ok(!result.violations.some((v) => /governance-invariants-lint|verify-tree-drift-guards|package-metadata-guard|user-docs-onboarding-guard/.test(v)));
       assert.strictEqual(fs.existsSync(path.join(repo, '.loopx/registry.json')), false);
       const statusLines = git(repo, ['status', '--porcelain'], env).split('\n').filter(Boolean);
       assert.ok(statusLines.length >= 1, 'init must leave the controlled .gitignore visible for human review');
@@ -609,30 +683,27 @@ describe('feature and status --next on missing vs fake loopx', () => {
 
 describe('installed runtime governance scope in source checkouts and worktrees', () => {
   test('installed tarball runs source-repo governance L0 in checkout and linked worktree while external skips', () => {
-    const { repo, env, head } = initRepo({
-      'README.md': '# source fixture\n',
-      'package.json': JSON.stringify({ name: 'loopx-workflow', version: '1.2.3' }, null, 2) + '\n',
-      'bin/loopx-flow': '#!/usr/bin/env node\n',
-      'lib/workflows/auth-gate.js': "'use strict';\nmodule.exports = {};\n",
-      'scripts/lint-runner.js': "'use strict';\n",
-    }, { config: true });
-    fs.chmodSync(path.join(repo, 'bin/loopx-flow'), 0o755);
-    // Commit mode change separately to keep repo clean for pre-review.
-    git(repo, ['add', '-A'], env);
-    git(repo, ['commit', '--allow-empty', '-qm', 'source fixture'], env);
-    const srcHead = git(repo, ['rev-parse', 'HEAD'], env);
+    const { repo, env, head: srcHead } = initSourceFixture();
     const wtParent = mkTmp('slice2-wt-parent-');
     const wt = path.join(wtParent, 'linked');
     git(repo, ['worktree', 'add', '-q', '-b', 'linked-worktree', wt], env);
 
     for (const target of [repo, wt]) {
       const r = runFlow(shared.globalBin, ['pre-review', '--l0-only', '--json', '--base', 'main'], target, env);
+      assert.strictEqual(r.status, 0, `${r.stdout}${r.stderr}`);
       const result = parseJsonOutput(r);
+      assert.strictEqual(result.ok, true, JSON.stringify(result.violations));
+      assert.strictEqual(result.status, 'passed');
+      assert.deepStrictEqual(result.skipped_l0, []);
       for (const id of ['governance-invariants-lint', 'verify-tree-drift-guards', 'package-metadata-guard', 'user-docs-onboarding-guard']) {
         assert.ok(result.l0[id], `${id} missing in source verdict`);
         assert.notStrictEqual(result.l0[id].skipped, true, `${id} must run in source checkout/worktree`);
       }
-      assert.ok(!result.skipped_l0.some((x) => x.id === 'governance-invariants-lint'));
+      for (const id of ['package-metadata-guard', 'user-docs-onboarding-guard']) {
+        assert.strictEqual(result.l0[id].ok, true, `${id} must actually pass: ${JSON.stringify(result.l0[id].violations)}`);
+        assert.deepStrictEqual(result.l0[id].violations, []);
+        assert.ok(result.lines.some((line) => line.includes(`[✓] L0 ${id}`)), `${id} PASS line missing`);
+      }
     }
     assert.strictEqual(git(repo, ['rev-parse', 'HEAD'], env), srcHead);
 
@@ -646,6 +717,39 @@ describe('installed runtime governance scope in source checkouts and worktrees',
     assert.strictEqual(extResult.ok, true, JSON.stringify(extResult.violations));
     assert.strictEqual(extResult.l0['governance-invariants-lint'].skipped, true);
     assert.strictEqual(extResult.l0['verify-tree-drift-guards'].skipped, true);
+    for (const id of ['package-metadata-guard', 'user-docs-onboarding-guard']) {
+      assert.strictEqual(extResult.l0[id].skipped, true);
+      assert.strictEqual(extResult.l0[id].ok, true);
+      assert.match(extResult.l0[id].reason, /^external-target-repo:/);
+      assert.ok(extResult.skipped_l0.some((x) => x.id === id && x.status === 'skipped'));
+      assert.ok(!extResult.lines.some((line) => line.includes(`[✓] L0 ${id}`)));
+    }
+  });
+
+  test('installed runtime enforces package-metadata-guard and user-docs-onboarding-guard failures in source fixtures', () => {
+    const base = sourceFixtureFiles();
+    const badPkg = JSON.parse(base['package.json']);
+    badPkg.private = true;
+    const pkgRepo = initSourceFixture({ 'package.json': JSON.stringify(badPkg, null, 2) + '\n' });
+    const r1 = runFlow(shared.globalBin, ['pre-review', '--l0-only', '--json', '--base', 'main'], pkgRepo.repo, pkgRepo.env);
+    assert.notStrictEqual(r1.status, 0, `package guard failure must block: ${r1.stdout}${r1.stderr}`);
+    const res1 = parseJsonOutput(r1);
+    assert.strictEqual(res1.ok, false);
+    assert.strictEqual(res1.l0['package-metadata-guard'].skipped === true, false);
+    assert.strictEqual(res1.l0['package-metadata-guard'].ok, false);
+    assert.ok(res1.l0['package-metadata-guard'].violations.some((v) => /private/.test(v)), JSON.stringify(res1.l0['package-metadata-guard'].violations));
+    assert.ok(res1.violations.some((v) => /^package-metadata-guard:/.test(v)), JSON.stringify(res1.violations));
+
+    const badReadme = `${base['README.md']}\n运行 ./bin/${'loopx-flow'} init\n`;
+    const docsRepo = initSourceFixture({ 'README.md': badReadme });
+    const r2 = runFlow(shared.globalBin, ['pre-review', '--l0-only', '--json', '--base', 'main'], docsRepo.repo, docsRepo.env);
+    assert.notStrictEqual(r2.status, 0, `docs guard failure must block: ${r2.stdout}${r2.stderr}`);
+    const res2 = parseJsonOutput(r2);
+    assert.strictEqual(res2.ok, false);
+    assert.strictEqual(res2.l0['user-docs-onboarding-guard'].skipped === true, false);
+    assert.strictEqual(res2.l0['user-docs-onboarding-guard'].ok, false);
+    assert.ok(res2.l0['user-docs-onboarding-guard'].violations.some((v) => /README\.md:\d+.*禁止仓库相对入口/.test(v)), JSON.stringify(res2.l0['user-docs-onboarding-guard'].violations));
+    assert.ok(res2.violations.some((v) => /^user-docs-onboarding-guard:/.test(v)), JSON.stringify(res2.violations));
   });
 });
 

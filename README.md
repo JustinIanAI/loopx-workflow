@@ -96,7 +96,7 @@ loopx-flow pre-review --l0-only --json
 `loopx-flow init` 的安全边界：
 
 - 首次 `init` 需要在 TTY 中确认 `authorization_mode`；非 TTY 环境会 fail-closed 且零写入。自动化/CI 可预先提交 `loopx-workflow.config.json`（包含 `schema_version: "loopx_workflow_config_v0"` 与 `authorization_mode`）后再运行 `init`。
-- 仅写入受控内容：`specs/features/`、`specs/archive/`、`.gitignore` 托管块（覆盖 `/.loopx/`、`qa-acceptance/` 等运行态）、pre-commit hook 与 `.loopx/tmp`。
+- 仅写入受控内容：首次 TTY 确认 `authorization_mode` 时写入 `loopx-workflow.config.json`（已有配置时保留），以及 `specs/features/`、`specs/archive/`、`.gitignore` 托管块（覆盖 `/.loopx/`、`qa-acceptance/` 等运行态）、pre-commit hook 与 `.loopx/tmp`。
 - **不会**自动 `git add` 或 `git commit`，不创建空 `bin` / `scripts` / `skills` 目录，也不会在外部仓创建本地 `.loopx/registry.json`。
 - 传入 `--no-gitignore` 时只跳过 `.gitignore` 托管块和 `.loopx/tmp` 创建，其余受控初始化不变；此时 `.loopx/` 运行态可能出现在 `git status`，请勿提交。
 - 重复执行 `init` 是幂等安全的（托管块未变化时报告 `unchanged`）。
@@ -135,7 +135,7 @@ loopx-flow pre-review --l0-only --json
 
 ## 环境变量 / Environment Variables
 
-以下变量均为工具实际读取项；未列出的变量不会被本工具解释。
+下表列出面向用户的主要稳定环境变量；工具也会读取少量内部/高级覆盖变量以及标准 `TMPDIR`/`TEMP`、`CODEX_HOME`、`CONDA_*`/`VIRTUAL_ENV` 等路径发现变量（例如 `LOOPX_ALLOW_UNVERIFIED_GATES`、`LOOPX_GATE_CACHE`、`LOOPX_CAPABILITY_CACHE_BY_CONTENT`、`LOOPX_STRICT_WORKTREE_GUARD`、`LOOPX_KEEP_TMP`、`LOOPX_REVIEW_MODEL`/`LOOPX_REVIEW_PROVIDER` 等内部/适配器调优项）。这些内部/高级变量不承诺稳定接口，集成时请以本表与 `loopx-flow --help` 为准。
 
 | 变量 | 作用 |
 | --- | --- |
@@ -144,7 +144,7 @@ loopx-flow pre-review --l0-only --json
 | `LOOPX_TMP_DIR` | 覆盖运行工件临时目录（默认在目标仓 `.loopx/tmp`；使用 `--no-gitignore` 时不会自动创建） |
 | `CODEX_HOME` | 覆盖 Codex 配置/技能发现目录（默认 `~/.codex`） |
 | `LOOPX_PREFLIGHT_STRICT` | 设为 `1` 时强制前置体检使用严格模式：外部仓缺四门禁/缺 `package.json` 也按错误 fail-closed |
-| `LOOPX_AGENT_ID` | 受管 Todo 与审批记录中使用的 Agent 标识；未设置时使用默认 `loopx-flow-agent` |
+| `LOOPX_AGENT_ID` | Todo 租约/领取与 Gate1/Gate2 审批记录使用的 Agent 标识。`approve`/`release-approve` 未设置时使用默认 `loopx-flow-agent`；`todo` 租约路径在 Goal 有多个已注册 Agent 时必须设置唯一 `LOOPX_AGENT_ID`，否则 fail-closed；`todo` 子命令可用 `--agent-id`（或兼容 `--owner`）显式覆盖该变量 |
 | `LOOPX_CAPABILITY_CACHE` | 设为 `off` 关闭能力探针缓存，或设为文件路径指定缓存位置 |
 
 registry 的唯一真相源是 LoopX 全局 registry；`loopx-flow` 不会在外部仓默认创建本地 `.loopx/registry.json`。
@@ -171,12 +171,12 @@ Agent 在本仓库或外部仓中操作时请遵守：
 | `loopx-flow: command not found` | npm 全局 `bin` 目录不在 `PATH`。运行 `npm prefix -g` 找到前缀，把 `<prefix>/bin` 加入 `PATH`，或重新执行 `npm install -g loopx-workflow`；也可临时用 `npx --yes --package loopx-workflow loopx-flow ...` |
 | 提示未检测到 `loopx` / 能力探针 fail-closed | 安装兼容版本 LoopX（实测 `2.3.0` / `2.4.2`）并确认 `loopx --version` 可用；若使用 `LOOPX_BIN`，确认它指向可执行文件，无效显式路径不会回退 `PATH`。无 `loopx` 时 `init`、`pre-review --l0-only` 仍可用，依赖控制面的命令会明确阻断 |
 | 体检提示 `gh` 缺失或未认证 | 两者都按 WARN 处理且修复不同：缺失需安装 GitHub CLI；已安装但未认证需运行 `gh auth login`。修复前 `pr` / `review` / `merge` / `issue` / `release-approve` 不可用，本地 `init` / `doctor` / `pre-review --l0-only` 不受影响 |
-| preflight / doctor 出现 WARN（缺四门禁、缺 `package.json`、缺目录等） | 外部仓默认轻量模式：缺四门禁、缺 `package.json`、缺空目录只为 WARN，不阻断 `init` 或 `pre-review --l0-only`；补齐 `typecheck`/`lint`/`build`/`test` 后 `loopx-flow check` 才可用。如需严格阻断，设置 `LOOPX_PREFLIGHT_STRICT=1` 或使用 `--strict` |
+| preflight / doctor 出现 WARN（缺四门禁、缺 `package.json`、缺目录等） | 外部仓默认轻量模式：缺四门禁、缺 `package.json`、缺空目录只为 WARN，不阻断 `init` 或 `pre-review --l0-only`；补齐 `typecheck`/`lint`/`build`/`test` 后 `loopx-flow check` 才可用。如需严格阻断，设置环境变量 `LOOPX_PREFLIGHT_STRICT=1` |
 | `git status` 出现 `.loopx/` 运行态文件 | `.loopx/` 是本地运行态，不应提交。检查 `.gitignore` 是否包含 `loopx-flow` 托管块（覆盖 `/.loopx/`）；若使用了 `--no-gitignore`，请手工忽略或删除运行态目录，不要 `git add` |
 | `EACCES` / 全局安装权限不足 | 不要用 `sudo` 改系统目录。可将 npm 全局前缀改到用户可写目录（如 `npm config set prefix ~/.npm-global` 并把 `~/.npm-global/bin` 加入 `PATH`），或临时使用 `npx` |
 | 非 TTY 运行 `loopx-flow init` 被拒绝 | 首次 `init` 必须在 TTY 中确认 `authorization_mode`，非 TTY 会 fail-closed 且零写入。请在交互终端运行，或先提交合法的 `loopx-workflow.config.json` 再初始化 |
 | `feature` / `status --next` 在无 `loopx` 时无法推进 | 工具不会静默降级：`feature` 会在能力探针处明确阻断，`status --next --format json` 会输出 `not_verified` 并给出权威查询诊断。安装并配置 `loopx`（或 `LOOPX_BIN`）后重跑 |
-| 外部仓 `pre-review` 显示 governance/drift `skipped` | 这是外部目标仓的预期行为（原因 `external-target-repo:*`），不应当作源码仓治理 PASS；源码仓（含 linked worktree）中这些检查会实际执行 |
+| 外部仓 `pre-review` 显示 governance/drift `skipped` | 这是外部目标仓的预期行为（原因 `external-target-repo:*`），不应当作源码仓治理 PASS；源码仓（含 linked worktree）中这些检查会实际执行。源码仓专属的 `package-metadata-guard` 与 `user-docs-onboarding-guard` 在外部仓同样显式输出 `skipped`（`external-target-repo:*`）且不阻断，不会被误报为 PASS |
 
 ---
 

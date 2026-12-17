@@ -29,7 +29,9 @@ const REQUIRED_PREFIX_FILES = [
 ];
 const FORBIDDEN_PREFIXES = ['tests/', 'specs/', 'evals/', '.github/', 'docs/'];
 const FORBIDDEN_EXACT = ['.gitignore'];
-const ALLOWED_FILES_ENTRY = /^(?:package\.json|README\.md|LICENSE|bin(?:\/.*)?|lib(?:\/.*)?|scripts(?:\/.*)?|skills(?:\/.*)?|templates(?:\/.*)?)$/;
+const ALLOWED_FILES_ENTRY = /^(?:package\.json|README\.md|LICENSE|bin(?:\/.*)?|lib(?:\/.*)?|scripts(?:\/.*)?|skills(?:\/.*)?|templates\/gitignore\.template)$/;
+const ALLOWED_PACK_EXACT = new Set(['package.json', 'README.md', 'LICENSE', 'templates/gitignore.template']);
+const ALLOWED_PACK_PREFIX = /^(?:bin|lib|scripts|skills)\//;
 
 /** @param {string} root @returns {string[]} */
 function guardViolations(root) {
@@ -112,8 +114,8 @@ function guardViolations(root) {
     const leaked = files.filter((file) => FORBIDDEN_PREFIXES.some((prefix) => file.startsWith(prefix)));
     if (leaked.length) violations.push(`npm pack 清单泄漏禁止打包前缀路径: ${leaked.slice(0, 20).join(', ')}${leaked.length > 20 ? ` 等 ${leaked.length} 项` : ''}`);
     const outside = files.filter((file) => {
-      if (file === 'package.json' || file === 'README.md' || file === 'LICENSE') return false;
-      return !/^(?:bin|lib|scripts|skills|templates)\//.test(file);
+      if (ALLOWED_PACK_EXACT.has(file)) return false;
+      return !ALLOWED_PACK_PREFIX.test(file);
     });
     if (outside.length) violations.push(`npm pack 清单包含运行时白名单之外的路径: ${outside.slice(0, 20).join(', ')}${outside.length > 20 ? ` 等 ${outside.length} 项` : ''}`);
   }

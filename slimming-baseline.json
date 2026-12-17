@@ -272,8 +272,8 @@
       "functions": 18
     },
     "lib/workflows/pre-review-check.js": {
-      "lines": 527,
-      "top_level": 16,
+      "lines": 535,
+      "top_level": 18,
       "functions": 30
     },
     "lib/workflows/prove-surface.js": {
@@ -427,12 +427,12 @@
       "functions": 0
     },
     "scripts/package-metadata-guard.js": {
-      "lines": 217,
-      "top_level": 13,
+      "lines": 219,
+      "top_level": 14,
       "functions": 14
     },
     "scripts/user-docs-onboarding-guard.js": {
-      "lines": 93,
+      "lines": 94,
       "top_level": 7,
       "functions": 0
     }

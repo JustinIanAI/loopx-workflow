@@ -15,6 +15,7 @@ const ADR_PATH = new RegExp('docs[\\\\/]adr', 'i');
 const STALE_LOOPX_FLOOR = new RegExp('loopx\\s*>=\\s*2\\.0\\.0', 'i');
 const LOCAL_REGISTRY_NEEDLE = ['.loopx', 'registry.json'].join('/');
 const NEGATION = /(不创建|不会|不再|并非|没有|未创建|禁止|not create|does not|doesn't|no local|never)/i;
+const STALE_REPO_SCRIPT_COMMAND = new RegExp('(?:^|[^A-Za-z0-9_.\\/-])(?:bash\\s+)?(?:\\.\\/)?scripts\\/[A-Za-z0-9._\\/-]+');
 
 const README_SECTIONS = [
   { label: 'Install / 安装', re: /^#{1,6}\s+.*(?:install|安装)/im },
@@ -34,6 +35,12 @@ function checkCommon(file, label, text, violations) {
     }
     if (STALE_LOOPX_FLOOR.test(line)) {
       violations.push(`${file}:${idx + 1} 过时的兼容声明；请改为实测兼容基线 2.3.0 / 2.4.2`);
+    }
+    if (STALE_REPO_SCRIPT_COMMAND.test(line)) {
+      violations.push(`${file}:${idx + 1} 禁止仓库相对脚本命令（外部仓不存在该路径，请使用全局 loopx-flow）`);
+    }
+    if (line.includes(LOCAL_REGISTRY_NEEDLE) && !NEGATION.test(line)) {
+      violations.push(`${file}:${idx + 1} 不得宣称创建本地 .loopx/registry.json 作为默认（registry 真相源在全局，仅通过 LOOPX_REGISTRY 显式覆盖）`);
     }
   });
   if (!/\bloopx-flow\b/.test(text)) violations.push(`${file} 必须包含全局 loopx-flow 命令用法`);
@@ -73,12 +80,6 @@ function guardViolations(root) {
   const quick = texts[quickRel];
   if (quick !== undefined) {
     checkCommon(quickRel, 'QUICKSTART', quick, violations);
-    quick.split('\n').forEach((line, idx) => {
-      if (!line.includes(LOCAL_REGISTRY_NEEDLE)) return;
-      if (!NEGATION.test(line)) {
-        violations.push(`${quickRel}:${idx + 1} 不得宣称创建本地 .loopx/registry.json 作为默认（registry 真相源在全局，仅通过 LOOPX_REGISTRY 显式覆盖）`);
-      }
-    });
   }
   return violations;
 }

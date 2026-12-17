@@ -145,6 +145,20 @@ describe('package-metadata-guard', () => {
     assert.match(text, /templates\/gitignore\.template/);
   });
 
+  test('arbitrary templates/** entries are rejected; only templates/gitignore.template is allowed', () => {
+    const root = makePackageFixture();
+    const pkgPath = path.join(root, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    pkg.files.push('templates/extra.txt');
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
+    writeFile(root, 'templates/extra.txt', 'extra template\n');
+    const result = packageGuard.runPackageMetadataGuard(root);
+    assert.strictEqual(result.ok, false, JSON.stringify(result.violations));
+    const text = result.violations.join('\n');
+    assert.match(text, /templates\/extra\.txt/);
+    assert.match(text, /白名单|非 runtime/);
+  });
+
   test('non-executable bin and wrong shebang are rejected', () => {
     const root = makePackageFixture();
     const binPath = path.join(root, 'bin/loopx-flow');
@@ -219,12 +233,61 @@ describe('user-docs-onboarding-guard', () => {
     }
   });
 
-  test('negated local-registry statement in QUICKSTART is accepted', () => {
-    const root = makeDocsFixture();
-    const quickPath = path.join(root, 'docs/QUICKSTART.md');
-    fs.appendFileSync(quickPath, '\n本工具不会在外部仓创建本地 `.loopx/registry.json`。\n');
-    const result = docsGuard.runUserDocsOnboardingGuard(root);
-    assert.strictEqual(result.ok, true, JSON.stringify(result.violations));
+  test('README local-registry default and stale repo-relative script commands are rejected (counterfactual)', () => {
+    for (const injected of [
+      '运行 init 会在本地初始化 `.loopx/registry.json`。',
+      '先执行 `bash scripts/preflight-check.sh` 检查环境。',
+      '先执行 `./scripts/preflight-check.sh` 检查环境。',
+    ]) {
+      const root = makeDocsFixture();
+      const readmePath = path.join(root, 'README.md');
+      fs.appendFileSync(readmePath, `\n${injected}\n`);
+      const result = docsGuard.runUserDocsOnboardingGuard(root);
+      assert.strictEqual(result.ok, false, `README injection must fail: ${injected}\n${JSON.stringify(result.violations)}`);
+      assert.ok(result.violations.some((v) => /^README\.md:\d+/.test(v)), JSON.stringify(result.violations));
+    }
+  });
+
+  test('QUICKSTART stale repo-relative script commands are rejected', () => {
+    for (const injected of [
+      '先执行 `bash scripts/preflight-check.sh` 检查环境。',
+      '先执行 `./scripts/preflight-check.sh` 检查环境。',
+    ]) {
+      const root = makeDocsFixture();
+      const quickPath = path.join(root, 'docs/QUICKSTART.md');
+      fs.appendFileSync(quickPath, `\n${injected}\n`);
+      const result = docsGuard.runUserDocsOnboardingGuard(root);
+      assert.strictEqual(result.ok, false, `QUICKSTART injection must fail: ${injected}\n${JSON.stringify(result.violations)}`);
+      assert.ok(result.violations.some((v) => /QUICKSTART\.md:\d+/.test(v)), JSON.stringify(result.violations));
+    }
+  });
+
+  test('negated local-registry statement in README and QUICKSTART is accepted', () => {
+    for (const rel of ['README.md', 'docs/QUICKSTART.md']) {
+      const root = makeDocsFixture();
+      fs.appendFileSync(path.join(root, rel), '\n本工具不会在外部仓创建本地 `.loopx/registry.json`。\n');
+      const result = docsGuard.runUserDocsOnboardingGuard(root);
+      assert.strictEqual(result.ok, true, `${rel}: ${JSON.stringify(result.violations)}`);
+    }
+  });
+
+  test('onboarding docs document only supported strict env var, config written file and honest env scope', () => {
+    const readme = fs.readFileSync(path.join(PROJECT_ROOT, 'README.md'), 'utf8');
+    const quick = fs.readFileSync(path.join(PROJECT_ROOT, 'docs/QUICKSTART.md'), 'utf8');
+    assert.doesNotMatch(readme, /--strict\b/, 'README must not claim unsupported --strict CLI flag');
+    assert.doesNotMatch(quick, /--strict\b/, 'QUICKSTART must not claim unsupported --strict CLI flag');
+    assert.match(readme, /LOOPX_PREFLIGHT_STRICT=1/);
+    assert.match(quick, /LOOPX_PREFLIGHT_STRICT=1/);
+    assert.doesNotMatch(readme, /未列出的变量不会被本工具解释/);
+    assert.match(readme, /(?:内部|高级)/);
+    const readmeInitBlock = readme.match(/仅写入受控内容[\s\S]*?不会\*\*自动/);
+    assert.ok(readmeInitBlock, 'README should describe controlled init writes');
+    assert.match(readmeInitBlock[0], /loopx-workflow\.config\.json/);
+    const agentRow = readme.split('\n').find((line) => line.includes('`LOOPX_AGENT_ID`'));
+    assert.ok(agentRow, 'README env table must document LOOPX_AGENT_ID');
+    assert.match(agentRow, /todo/i);
+    assert.match(agentRow, /多个已注册 Agent|租约/);
+    assert.match(agentRow, /loopx-flow-agent/);
   });
 });
 
@@ -268,7 +331,7 @@ describe('VerifyTree registration and pre-review L0 wiring', () => {
     assert.ok(tree.testsForChangedFiles(['tests/unit/packaging-install-e2e.test.js']).surfaces.includes('packaging-and-onboarding'));
   });
 
-  test('source repo pre-review L0 executes both guards; external repo reports non-skipped clean verdicts', () => {
+  test('source repo pre-review L0 executes both guards; external repo reports explicit skipped/not_applicable verdicts', () => {
     const source = preReview.runL0Checks(PROJECT_ROOT, { changedFiles: [] });
     for (const id of ['package-metadata-guard', 'user-docs-onboarding-guard']) {
       assert.ok(source[id], `missing source L0 verdict ${id}`);
@@ -280,7 +343,26 @@ describe('VerifyTree registration and pre-review L0 wiring', () => {
     const external = preReview.runL0Checks(externalDir, { changedFiles: [] });
     for (const id of ['package-metadata-guard', 'user-docs-onboarding-guard']) {
       assert.strictEqual(external[id].ok, true);
-      assert.strictEqual(external[id].skipped === true, false);
+      assert.strictEqual(external[id].skipped, true, `${id} must be explicitly skipped externally`);
+      assert.strictEqual(external[id].status, 'skipped');
+      assert.strictEqual(external[id].applicable, false);
+      assert.match(external[id].reason, /^external-target-repo:/);
+      assert.deepStrictEqual(external[id].violations, []);
+    }
+    const l0 = {
+      ...external,
+      'syntax-and-hygiene': { ok: true, violations: [] },
+      'arch-layer-boundary': { ok: true, violations: [] },
+      'adr-and-context-index': { ok: true, violations: [] },
+      'write-scope-guard': { ok: true, violations: [] },
+      'pr-structured-consistency': { ok: true, violations: [] },
+    };
+    const evaluated = preReview.evaluatePreReview({ root: externalDir, changedFiles: [], l0, enforceL1: false });
+    assert.strictEqual(evaluated.ok, true, JSON.stringify(evaluated.violations));
+    for (const id of ['package-metadata-guard', 'user-docs-onboarding-guard']) {
+      assert.ok(evaluated.skipped_l0.some((item) => item.id === id && item.status === 'skipped' && /^external-target-repo:/.test(item.reason)), JSON.stringify(evaluated.skipped_l0));
+      assert.ok(evaluated.lines.some((line) => line.includes(`[i] L0 ${id}: skipped (`)), JSON.stringify(evaluated.lines));
+      assert.ok(!evaluated.lines.some((line) => line.includes(`[✓] L0 ${id}`)), `external ${id} must not print PASS: ${JSON.stringify(evaluated.lines)}`);
     }
   });
 

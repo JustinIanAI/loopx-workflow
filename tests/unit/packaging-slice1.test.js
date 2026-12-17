@@ -574,7 +574,12 @@ describe('D3 scoped external-repo L0', () => {
     assert.strictEqual(result.ok, true, JSON.stringify(result.violations));
     assert.strictEqual(result.status, 'passed');
     const skipped = result.skipped_l0.map((item) => item.id).sort();
-    assert.deepStrictEqual(skipped, ['governance-invariants-lint', 'verify-tree-drift-guards']);
+    assert.deepStrictEqual(skipped, [
+      'governance-invariants-lint',
+      'package-metadata-guard',
+      'user-docs-onboarding-guard',
+      'verify-tree-drift-guards',
+    ]);
     for (const item of result.skipped_l0) {
       assert.strictEqual(item.status, 'skipped');
       assert.match(item.reason, /^external-target-repo:/);
@@ -583,8 +588,14 @@ describe('D3 scoped external-repo L0', () => {
     assert.strictEqual(result.l0['governance-invariants-lint'].status, 'skipped');
     assert.deepStrictEqual(result.l0['governance-invariants-lint'].violations, []);
     assert.strictEqual(result.l0['verify-tree-drift-guards'].skipped, true);
-    assert.ok(!result.violations.some((v) => /governance-invariants-lint|verify-tree-drift-guards/.test(v)));
+    assert.strictEqual(result.l0['package-metadata-guard'].skipped, true);
+    assert.strictEqual(result.l0['user-docs-onboarding-guard'].skipped, true);
+    assert.ok(!result.violations.some((v) => /governance-invariants-lint|verify-tree-drift-guards|package-metadata-guard|user-docs-onboarding-guard/.test(v)));
     assert.ok(result.lines.some((line) => /L0 governance-invariants-lint: skipped/.test(line)));
+    assert.ok(result.lines.some((line) => /L0 package-metadata-guard: skipped/.test(line)));
+    assert.ok(result.lines.some((line) => /L0 user-docs-onboarding-guard: skipped/.test(line)));
+    assert.ok(!result.lines.some((line) => /\[✓\] L0 package-metadata-guard/.test(line)));
+    assert.ok(!result.lines.some((line) => /\[✓\] L0 user-docs-onboarding-guard/.test(line)));
   });
 
   test('external repo skipped governance does not mask syntax-and-hygiene failures', () => {

@@ -64,17 +64,17 @@ loopx-flow pre-review --l0-only --json
 ### `init` 行为与安全边界
 
 - 首次 `init` 必须在 TTY 中确认 `authorization_mode`；非 TTY 会 fail-closed 且零写入。自动化场景可预先提交 `loopx-workflow.config.json`（`schema_version: "loopx_workflow_config_v0"` + `authorization_mode`）后再运行。
-- 仅创建/维护受控内容：`specs/features/`、`specs/archive/`、`.gitignore` 托管块（含 `/.loopx/` 等运行态）、pre-commit hook 与 `.loopx/tmp`。
+- 仅创建/维护受控内容：首次 TTY 确认 `authorization_mode` 时写入 `loopx-workflow.config.json`（已有配置时保留），以及 `specs/features/`、`specs/archive/`、`.gitignore` 托管块（含 `/.loopx/` 等运行态）、pre-commit hook 与 `.loopx/tmp`。
 - 不自动暂存或提交，不创建空 `bin` / `scripts` / `skills` 目录，也不在外部仓创建本地 `.loopx/registry.json`。
 - 使用 `--no-gitignore` 时跳过 `.gitignore` 托管块与 `.loopx/tmp`；此时 `.loopx/` 运行态可能出现在 `git status`，请勿提交。
 - 重复执行 `init` 幂等；托管块无变化时提示 `unchanged`。
 
 ### 轻量仓库与 `gh` / `loopx` 缺失说明
 
-- 轻量 Node 仓（有 `package.json` 但缺 `typecheck`/`lint`/`build`/`test` 四门禁）或 Python-only 仓（无 `package.json`）可正常 `init`：缺失门禁/目录在外部仓轻量模式下只显示 **WARN**，不阻断 `init` 与 `pre-review --l0-only`。`loopx-flow check` 的本地四门禁收据需补齐门禁后才可用；设置 `LOOPX_PREFLIGHT_STRICT=1` 或 `--strict` 可强制 fail-closed。
+- 轻量 Node 仓（有 `package.json` 但缺 `typecheck`/`lint`/`build`/`test` 四门禁）或 Python-only 仓（无 `package.json`）可正常 `init`：缺失门禁/目录在外部仓轻量模式下只显示 **WARN**，不阻断 `init` 与 `pre-review --l0-only`。`loopx-flow check` 的本地四门禁收据需补齐门禁后才可用；设置环境变量 `LOOPX_PREFLIGHT_STRICT=1` 可强制 fail-closed。
 - `gh` 缺失与未认证是两类 WARN：缺失需安装 `gh`，未认证需 `gh auth login`。两者都不会阻断本地初始化与预审。
 - 未安装 `loopx` 时 `doctor` 明确提示控制面不可用（按设计 fail-closed），不会因缺失门禁/`gh` 而崩溃；安装实测兼容的 `loopx 2.3.0` / `2.4.2` 后体检可完整通过。
-- 外部仓 `pre-review --l0-only --json` 的 `governance-invariants-lint` 与 `verify-tree-drift-guards` 会显式输出 `skipped`（原因 `external-target-repo:*`），零违规；源码仓及 linked worktree 中这些治理检查仍会实际执行。
+- 外部仓 `pre-review --l0-only --json` 的 `governance-invariants-lint`、`verify-tree-drift-guards`、`package-metadata-guard` 与 `user-docs-onboarding-guard` 会显式输出 `skipped`（原因 `external-target-repo:*`），零违规且不阻断；源码仓及 linked worktree 中这些检查仍会实际执行并按结果给出 PASS/失败。
 
 ### registry 真相源
 
