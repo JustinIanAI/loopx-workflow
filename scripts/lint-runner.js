@@ -289,6 +289,29 @@ async function main() {
     process.stdout.write('    [12/12] VerifyTree 漂移守卫（术语 / 退役 Proof / ADR 引用 / 反孤儿） PASS\n');
   }
 
+  // 12b. Slice 2 permanent L0 package/docs guards (package metadata + tarball
+  // whitelist, README/QUICKSTART onboarding docs).
+  try {
+    const { runPackageMetadataGuard } = require('./package-metadata-guard');
+    const { runUserDocsOnboardingGuard } = require('./user-docs-onboarding-guard');
+    /** @type {Array<{ id: string, ok: boolean, violations: string[] }>} */
+    const guards = [
+      { id: 'package-metadata-guard', ...runPackageMetadataGuard(ROOT) },
+      { id: 'user-docs-onboarding-guard', ...runUserDocsOnboardingGuard(ROOT) },
+    ];
+    for (const res of guards) {
+      if (!res.ok) {
+        errors += 1;
+        process.stdout.write(res.violations.map((v) => `      [!] ${res.id}: ${v}`).join('\n') + '\n');
+      } else {
+        process.stdout.write(`    [L0-guard] ${res.id} PASS\n`);
+      }
+    }
+  } catch (err) {
+    errors += 1;
+    process.stdout.write(`      [!] L0-guard 执行异常: ${err instanceof Error ? err.message : String(err)}\n`);
+  }
+
   // 13. V1.2.2 Wave 0 slimming ratchet (ADR-0035 D1): per-module code lines and
   // function nodes may only fall; `// shortcut:` must carry target and expiry.
   let ratchet = null;
