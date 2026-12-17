@@ -1,6 +1,6 @@
 {
   "name": "loopx-workflow",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "LoopX AI-Native long-running task workflow for coding and automated delivery",
   "license": "MIT",
   "repository": {

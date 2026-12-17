@@ -2,6 +2,28 @@
 
 本文件记录 LoopX 应用编排层的对外交付。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [1.2.4] - 2026-12-17
+
+### 本次发版的主要目的
+
+`v1.2.3` 已让 `loopx-workflow` 完整接入 LoopX 原生状态，但工具仍只能在克隆本仓后按仓库内路径使用：`package.json` 仍是私有包、没有可执行 `bin` 与 runtime-only `files` 白名单，`npm pack` 会把 `docs/`、`specs/`、`tests/`、`evals/`、`.github/` 一并打进 535 个文件的 tarball，无法作为标准 CLI 安装；外部仓库 `init` 会自动 `git add -A` 并尝试提交，失败时还可能留下暂存态；外部仓 `pre-review --l0-only` 固定误报两条只属于本仓治理的违规；`loopx` 可用性存在两套真相源，`gh` 缺失与未认证的严重级也不一致；用户文档仍写仓库相对入口、内部 ADR 链接与过期兼容基线。
+
+`v1.2.4` 的发版目的，是把已经具备完整编排能力的 `loopx-workflow` 变成**可全局安装、经真实外部仓验证的独立 CLI 包**：让本机所有仓库与外部用户都能直接通过 `npm install -g loopx-workflow`（或 `npx`、本地 tarball）开箱运行 `loopx-flow`，在任意 git 仓库安全 `init`、`doctor` 并获得可信、零误报的 L0 准入结果，同时用永久 VerifyTree L0/L1 守卫把“可分发包 + 正确文档口径”锁成不可回退的机器门禁。
+
+### 基于上述目的，本版做了以下改动
+
+1. **目的：让 `loopx-flow` 成为可安装、可分发、可离线验证的标准 CLI 包** — `package.json` 移除 `private`，声明 MIT `license`、`repository`、`bin.loopx-flow` 与 runtime-only `files` 白名单（`bin`、`lib`、`scripts`、`skills`、`templates/gitignore.template`）；新增随包 `.gitignore` 模板，`prove-surface` 在安装态不再因缺根 `.gitignore` 报错；CLI 新增 `--version`/`-v` 并动态读取 `package.json.version`，`--help` 版本头不再硬编码 `v2.0`。真实 `npm pack` 产物由基线 **535 个文件 / 5.04 MB（unpacked；packed 1.52 MB）** 精简为 **107 个文件 / 约 481 KB（packed；unpacked 1.61 MB）**，仅含运行时分发白名单，零 `tests/`、`specs/`、`evals/`、`.github/`、`docs/` 与根 `.gitignore` 泄漏。
+2. **目的：让外部仓库 `init` 安全、幂等、失败可回滚，不再替用户暂存或提交** — `workflow-init.sh` 与 `cmdInit` 移除自动 `git add -A` 与 `git commit`，只写受控文件并给出人工检查/提交指引；`.gitignore` 改为 marker 管理块幂等更新（保留用户内容、支持 `--no-gitignore`、跟随 symlink 原子写入，异常形态 fail-closed）；bootstrap 任一步失败时完整回滚本次创建的 `.gitignore`、hook、`specs` 与 `.loopx` 工件并保留既有配置与 HEAD/暂存区；非 TTY 首次 `init` 仍 fail-closed 零写入；轻量化外部 preflight 对缺失 `package.json`/四门禁默认 WARN，明确区分 `gh` 缺失与未认证并均按 WARN 处理，严格模式统一由 `LOOPX_PREFLIGHT_STRICT=1` 控制；不再创建空的 `bin`/`scripts`/`skills` 目录，也不创建本地 `.loopx/registry.json`。
+3. **目的：让外部仓 L0 准入可信、零误报，并统一 `loopx` / `gh` 口径** — `pre-review` 只在目标仓确为本仓库源码树（含 linked worktree）时执行 `governance-invariants-lint`、`verify-tree-drift-guards` 与打包/文档守卫；外部仓对这些仅限源码树的节点显式标记 `skipped` 并写入 `skipped_l0`，保持非阻断且零误报，安装态 CLI 在源码 checkout 与 linked worktree 仍完整执行治理。新增 `resolveLoopxAvailability` 作为 adapter、能力探针、`FlowContext`、doctor 与 preflight 的唯一 `loopx` 解析口径（显式无效 `LOOPX_BIN` 一致 fail-closed，不回退 PATH；`PATH` 与活动运行时同源）；`classifyGhCli` 统一 `missing`/`unauthenticated`/`ready` 分级。
+4. **目的：让外部用户与 Agent 按文档就能完成安装与首次外部仓接入** — 重写 `README.md` 与 `docs/QUICKSTART.md` 为全局 `loopx-flow` 使用面，覆盖安装/升级/卸载、先决条件（Node `>=22.22.3`、git/bash、实测兼容 LoopX `2.3.0` / `2.4.2`、`gh` 缺失与未认证区别）、外部仓安全 `init`、`doctor` 的 WARN/skipped 解释、命令面与 Gate1/Gate2 授权人边界、环境变量、Agent 指引与故障排查；文档零内部 ADR 路径链接、零仓库相对 `bin/loopx-flow`/`scripts/**` 命令、无过期 `loopx >= 2.0.0` 口径、无本地 `.loopx/registry.json` 正向默认。
+5. **目的：把分发包与文档口径变成永久机器门禁，并用真实 tarball + 外部仓 E2E 锁住** — VerifyTree 新增 L0 节点 `package-metadata-guard`（包元数据、`bin` shebang/755、`npm pack` 白名单与泄漏拒绝）与 `user-docs-onboarding-guard`（README/QUICKSTART 必需章节、全局命令、兼容基线与禁词），以及 L1-Quick 节点 `packaging-and-onboarding`；两 L0 守卫接入 `npm run lint`、源码树 `pre-review` 与 `npm run verify`（lint 保持 12/12 后叠加两守卫与 L0 棘轮）；新增真实 `/tmp` 隔离 tarball E2E，覆盖真实 `npm pack` → 隔离本地/全局 prefix 安装与 `npx` → fresh 外部 git 仓（轻量 Node、Python-only、rich 四门禁）的 `init`/`doctor`/`pre-review` 旅程，以及源码 checkout 与 linked worktree 治理范围、失败回滚和零污染断言。
+
+### 兼容性、基线与发版边界
+
+- **兼容性**：既有本地命令面、Gate1/Gate2、防伪造 Approve、严格收据、写范围守卫与 fail-closed 语义保持不变；行为变化集中在外部分发与外部仓接入：`init` 不再自动 `git add`/`commit`（改为明确人工指引，非 TTY 首次仍零写入 fail-closed）、外部仓 `pre-review` 对源码树专属节点显式 `skipped`、`loopx` 可用性统一到单一解析入口、`gh` 缺失与未认证均为 WARN。`npm install -g loopx-workflow` / `npx` / 本地 tarball 成为正式支持的分发方式。
+- **VerifyTree 与 L0 诚实基线**：VerifyTree 共 **30 节点**（L0 **10** / L1-Quick **16** / L1-Premerge **4**），新增上述 2 个 L0 守卫与 1 个 L1-Quick 节点；`slimming-baseline.json` 当前为 **27,661L / 85 个生产模块**（历史参考基线 `32,457L`；新增 `scripts/package-metadata-guard.js`、`scripts/user-docs-onboarding-guard.js` 两个守卫模块已按实测同步），`[L0-ratchet] 精简棘轮 PASS`，无 `eslint-disable max-len`、无压行，既有安全断言零弱化。
+- **发版准备边界**：本次发版准备 PR 严格只含 `packaging-onboarding-e2e` 胶囊纯 `git mv` 归档（`specs/features/` 仅余 `.gitkeep`，归档后 `04-contract.md` SHA256 不变）、版本号 `1.2.3 → 1.2.4`、版本断言同步、目的驱动 `CHANGELOG.md` 与本 Release Notes；零 `lib/**`、`bin/**`、`scripts/**`、`docs/adr/**` 生产代码或 ADR 改动，零依赖树变更，未打 Tag、未创建 GitHub Release、未执行 `npm publish`、未在真实宿主 `npm install -g`、未修改真实/Workbench registry、未自批 Gate 2、未合并 PR。完整 PR #230–#232 证据链、真实外部仓验证与发版准备实测见 `docs/releases/v1.2.4.md`。
+
 ## [1.2.3] - 2026-12-16
 
 ### 本次发版的主要目的
