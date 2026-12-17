@@ -120,6 +120,43 @@ function guardViolations(root) {
   return violations;
 }
 
+/** @returns {Array<{ command: string, prefix: string[] }>} */
+function npmCandidates() {
+  /** @type {Array<{ command: string, prefix: string[] }>} */
+  const candidates = [{ command: 'npm', prefix: [] }];
+  const execPath = process.env.npm_execpath;
+  if (execPath && fs.existsSync(execPath) && /\.(?:c?js)$/i.test(execPath)) {
+    candidates.push({ command: process.execPath, prefix: [execPath] });
+  }
+  try {
+    const sibling = path.join(path.dirname(process.execPath), process.platform === 'win32' ? 'npm.cmd' : 'npm');
+    if (fs.existsSync(sibling)) {
+      const real = fs.realpathSync(sibling);
+      if (/\.(?:c?js)$/i.test(real) && !candidates.some((candidate) => candidate.prefix[0] === real)) {
+        candidates.push({ command: process.execPath, prefix: [real] });
+      }
+    }
+  } catch (_) {}
+  return candidates;
+}
+
+/** @param {import('node:child_process').SpawnSyncReturns<string>} res @returns {string[] | null} */
+function parsePackFiles(res) {
+  const raw = String(res.stdout || '').trim();
+  let parsed = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (_) {
+    const start = raw.indexOf('[');
+    const end = raw.lastIndexOf(']');
+    if (start >= 0 && end > start) {
+      try { parsed = JSON.parse(raw.slice(start, end + 1)); } catch (_) {}
+    }
+  }
+  if (!Array.isArray(parsed) || !parsed[0] || !Array.isArray(parsed[0].files)) return null;
+  return parsed[0].files.map((entry) => String((entry && (entry.path || entry.name)) || '').replace(/\\/g, '/')).filter(Boolean);
+}
+
 /** @param {string} root @returns {{ files?: string[], error?: string }} */
 function inspectPack(root) {
   const base = process.env.LOOPX_TMP_DIR || process.env.TMPDIR || process.env.TEMP || '/tmp';
@@ -142,34 +179,32 @@ function inspectPack(root) {
       npm_config_fund: 'false',
       npm_config_offline: 'true',
     };
-    const res = spawnSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
-      cwd: root,
-      env,
-      encoding: 'utf8',
-      timeout: 60000,
-      maxBuffer: 16 * 1024 * 1024,
-    });
-    if (res.error) return { error: `npm pack --dry-run 执行失败: ${res.error.message}` };
-    if (res.status !== 0) {
-      const detail = `${res.stderr || ''}${res.stdout || ''}`.trim().split('\n').slice(-5).join(' | ');
-      return { error: `npm pack --dry-run 退出码 ${res.status}: ${detail}` };
-    }
-    let parsed = null;
-    const raw = String(res.stdout || '').trim();
-    try {
-      parsed = JSON.parse(raw);
-    } catch (_) {
-      const start = raw.indexOf('[');
-      const end = raw.lastIndexOf(']');
-      if (start >= 0 && end > start) {
-        try { parsed = JSON.parse(raw.slice(start, end + 1)); } catch (_) {}
+    let lastError = '';
+    for (const candidate of npmCandidates()) {
+      const res = spawnSync(candidate.command, [...candidate.prefix, 'pack', '--dry-run', '--json', '--ignore-scripts'], {
+        cwd: root,
+        env,
+        encoding: 'utf8',
+        timeout: 60000,
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      if (res.error) {
+        lastError = `npm pack --dry-run 执行失败: ${res.error.message}`;
+        continue;
       }
+      if (res.status !== 0) {
+        const detail = `${res.stderr || ''}${res.stdout || ''}`.trim().split('\n').slice(-5).join(' | ');
+        lastError = `npm pack --dry-run 退出码 ${res.status}: ${detail}`;
+        continue;
+      }
+      const files = parsePackFiles(res);
+      if (!files) {
+        lastError = 'npm pack --dry-run 输出无法解析为文件清单 JSON';
+        continue;
+      }
+      return { files };
     }
-    if (!Array.isArray(parsed) || !parsed[0] || !Array.isArray(parsed[0].files)) {
-      return { error: 'npm pack --dry-run 输出无法解析为文件清单 JSON' };
-    }
-    const files = parsed[0].files.map((entry) => String((entry && (entry.path || entry.name)) || '').replace(/\\/g, '/')).filter(Boolean);
-    return { files };
+    return { error: lastError || 'npm pack --dry-run 输出无法解析为文件清单 JSON' };
   } catch (err) {
     return { error: `npm pack --dry-run 检查异常: ${err instanceof Error ? err.message : String(err)}` };
   } finally {

@@ -377,7 +377,7 @@
       "functions": 17
     },
     "scripts/lint-runner.js": {
-      "lines": 340,
+      "lines": 348,
       "top_level": 7,
       "functions": 13
     },
@@ -427,9 +427,9 @@
       "functions": 0
     },
     "scripts/package-metadata-guard.js": {
-      "lines": 187,
+      "lines": 217,
       "top_level": 13,
-      "functions": 11
+      "functions": 14
     },
     "scripts/user-docs-onboarding-guard.js": {
       "lines": 93,
