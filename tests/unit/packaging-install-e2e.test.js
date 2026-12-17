@@ -164,7 +164,7 @@ function initRepo(files, opts = {}) {
 function sourceFixtureFiles() {
   const pkgJson = {
     name: 'loopx-workflow',
-    version: '1.2.3',
+    version: '1.2.4',
     license: 'MIT',
     repository: { type: 'git', url: 'https://example.test/loopx-workflow.git' },
     engines: { node: '>=22.22.3' },
@@ -347,7 +347,7 @@ describe('packaged distribution', () => {
       assert.ok(!file.startsWith('docs/'), `docs leaked: ${file}`);
       assert.notStrictEqual(file, '.gitignore', 'root .gitignore leaked');
     }
-    assert.strictEqual(pkg.version, '1.2.3');
+    assert.strictEqual(pkg.version, '1.2.4');
     assert.strictEqual(shared.packInfo.version, pkg.version);
 
     const env = cleanEnv();
@@ -757,7 +757,7 @@ describe('zero pollution boundaries', () => {
   test('real global registry and project/package invariants are unchanged; no local registry', () => {
     assert.deepStrictEqual(snapshotFile(REAL_GLOBAL_REGISTRY), globalRegistryBefore, 'real global registry must remain unchanged');
     assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, '.loopx/registry.json')), false, 'project local registry must not exist');
-    assert.strictEqual(pkg.version, '1.2.3');
+    assert.strictEqual(pkg.version, '1.2.4');
     assert.strictEqual(shared.globalPrefix.startsWith(os.tmpdir()), true);
     assert.strictEqual(shared.localPrefix.startsWith(os.tmpdir()), true);
   });

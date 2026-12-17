@@ -150,9 +150,9 @@ function snapshotTree(root) {
 }
 
 describe('D1 package metadata and version command', () => {
-  test('package.json is publishable, keeps 1.2.3, and declares bin/files/templates', () => {
+  test('package.json is publishable, keeps 1.2.4, and declares bin/files/templates', () => {
     assert.strictEqual(pkg.private, undefined);
-    assert.strictEqual(pkg.version, '1.2.3');
+    assert.strictEqual(pkg.version, '1.2.4');
     assert.strictEqual(pkg.license, 'MIT');
     assert.match(pkg.repository.url, /loopx-workflow\.git$/);
     assert.deepStrictEqual(pkg.bin, { 'loopx-flow': 'bin/loopx-flow' });
@@ -802,7 +802,7 @@ describe('Round 1 P1/P2/P3 closure', () => {
   function makeSourceCheckoutFixture(prefix = 'slice1-src-tree-') {
     const repo = makeRepo(prefix);
     fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({
-      name: 'loopx-workflow', version: '1.2.3',
+      name: 'loopx-workflow', version: '1.2.4',
     }, null, 2) + '\n');
     fs.mkdirSync(path.join(repo, 'bin'), { recursive: true });
     fs.writeFileSync(path.join(repo, 'bin/loopx-flow'), '#!/usr/bin/env node\n');
