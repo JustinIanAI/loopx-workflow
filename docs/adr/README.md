@@ -69,8 +69,9 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 | 编号 | 文件 | 标题 | 状态 |
 |------|------|------|------|
 | 0037 | <a href="ADR%2D0037-global-packaging-and-external-onboarding.md">任务指定的 Proposed ADR</a> | 标准可分发包与外部仓库安全接入 | Proposed |
+| 0038 | <a href="ADR%2D0038-thin-shell-capability-adapter.md">薄接入壳与能力自适应适配契约</a> | 薄接入壳、能力协商、Polyfill 载体与仓库 pack 治理边界（Phase 0 Spec Anchor） | Proposed |
 
-> 说明：Phase 0 任务指定使用带 `ADR-` 前缀的文件名并新增本 Proposed ADR；仓库机械校验只统计 `NNNN-` 命名的顶层文件，Active 热读索引当前 12/12 份已满。本行仅登记 Proposed 待决项，不计入 Active；Gate1 接受时须由授权人裁决 Active 名额与 `NNNN-` 迁移，Phase 0 不移动既有 ADR、不修改测试或检查器。
+> 说明：Phase 0 任务指定使用带 `ADR-` 前缀的文件名并新增 Proposed ADR（0037、0038）；仓库机械校验只统计 `NNNN-` 命名的顶层文件，Active 热读索引当前 12/12 份已满。本区仅登记 Proposed 待决项，不计入 Active；Gate1 接受时须由授权人裁决 Active 名额与 `NNNN-` 迁移，Phase 0 不移动既有 ADR、不修改测试或检查器。
 
 ## Archive 归档索引（23 份，仅追溯）
 
