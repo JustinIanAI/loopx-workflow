@@ -959,3 +959,51 @@ test('F22: offline strict repo with deleted 04-contract.md and README decoy cann
     assert.equal(JSON.parse(r.stdout).l0['write-scope-guard'].ok, false);
   }
 });
+
+test('F23: offline strict repo with replaced marker-less contract cannot downgrade to legacy_main', () => {
+  const offline = fresh('S1', 's0-f23-offline-rewritten-contract-');
+  f.git(offline, ['remote', 'remove', 'origin']);
+  for (const ref of ['refs/remotes/origin/HEAD', 'refs/remotes/origin/main', 'refs/remotes/origin/master']) {
+    try { f.git(offline, ['update-ref', '-d', ref]); } catch (_) { /* already absent */ }
+  }
+  const featureDir = path.join(offline, 'specs', 'features', world.feature);
+  fs.rmSync(featureDir, { recursive: true, force: true });
+  f.write(offline, `specs/features/${world.feature}/04-contract.md`, f.mainContract(world.feature, {
+    marker: '', goal: world.goal, scopes: '`lib/paths.js`',
+  }));
+  f.git(offline, ['add', '-A']);
+  f.git(offline, ['commit', '-qm', 'test: delete strict capsule and recreate markerless contract']);
+  fs.rmSync(path.join(offline, '.loopx/state', `gate1-freeze-${world.feature}.json`), { force: true });
+  f.git(offline, ['branch', '-f', 'main', 'HEAD']);
+  f.commitFile(offline, 'lib/paths.js', 'module.exports = { rewritten: true };\n', 'feat: modify candidate path');
+  f.makeMocks(offline, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  for (const extra of [[], ['--base', 'main']]) {
+    const r = f.run(offline, ['pre-review', '--l0-only', '--json', '--goal-id', world.goal, ...extra]);
+    assert.notEqual(r.status, 0, `${extra.join(' ') || '(default)'}: ${r.stdout}\n${r.stderr}`);
+    assert.match(`${r.stdout}\n${r.stderr}`, /SLICE_ANCHOR_UNVERIFIED/);
+    assert.equal(JSON.parse(r.stdout).l0['write-scope-guard'].ok, false);
+  }
+
+  // Truly legacy feature never opted in with a strict marker stays legacy offline.
+  const legacy = f.makeBaseRepo('s0-f23-offline-legacy-');
+  dirs.push(legacy.dir);
+  f.write(legacy.dir, 'specs/features/billing/04-contract.md', f.mainContract('billing', {
+    marker: '', goal: 'billing-goal', scopes: '`lib/billing/**`',
+  }));
+  f.git(legacy.dir, ['add', '-A']);
+  f.git(legacy.dir, ['commit', '-qm', 'docs: legacy billing capsule']);
+  f.makeBranch(legacy.dir, 'feature/billing/S1');
+  f.git(legacy.dir, ['remote', 'remove', 'origin']);
+  for (const ref of ['refs/remotes/origin/HEAD', 'refs/remotes/origin/main', 'refs/remotes/origin/master']) {
+    try { f.git(legacy.dir, ['update-ref', '-d', ref]); } catch (_) { /* already absent */ }
+  }
+  const legacySel = binding.resolveScopeContract({
+    repoRoot: legacy.dir, feature: 'billing', branch: 'feature/billing/S1',
+    cliSlice: 'S1', cliRole: 'slice',
+  });
+  assert.equal(legacySel.ok, true, JSON.stringify(legacySel));
+  assert.equal(legacySel.source, 'legacy_main');
+  assert.equal(legacySel.strictScope, false);
+});
