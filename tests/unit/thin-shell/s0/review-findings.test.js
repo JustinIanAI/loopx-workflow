@@ -808,6 +808,8 @@ test('F20: trunk default-branch repo resolves cmdPr default base instead of hard
   const preJson = JSON.parse(pre.stdout);
   assert.equal(preJson.ok, true, JSON.stringify(preJson.violations));
   assert.equal(preJson.l0['write-scope-guard'].ok, true);
+  const preExplicitTrunk = f.run(clone, ['pre-review', '--l0-only', '--json', '--goal-id', world.goal, '--base', 'trunk']);
+  assert.equal(preExplicitTrunk.status, 0, `${preExplicitTrunk.stdout}\n${preExplicitTrunk.stderr}`);
 
   const pr = f.run(clone, [
     'pr', 'create', world.feature, '--slice', 'S1', '--role', 'slice',
@@ -816,4 +818,119 @@ test('F20: trunk default-branch repo resolves cmdPr default base instead of hard
   assert.equal(pr.status, 0, `${pr.stdout}\n${pr.stderr}`);
   assert.match(pr.stdout, /PR 创建成功/);
   assert.doesNotMatch(`${pr.stdout}\n${pr.stderr}`, /SLICE_ANCHOR_UNVERIFIED/);
+});
+
+test('F21: pushed alias branches and offline baseline moves cannot impersonate a trusted baseline', () => {
+  const branchName = `feature/${world.feature}/S1`;
+
+  // Scenario 1: local alias branch is even pushed to the real origin, but it is
+  // neither the authenticated remote default branch nor a trusted PR base.
+  const pushed = fresh('S1', 's0-f21-pushed-alias-');
+  const originDir = fs.mkdtempSync(path.join(os.tmpdir(), 's0-f21-pushed-origin-'));
+  dirs.push(originDir);
+  const pushedBare = path.join(originDir, 'origin.git');
+  fs.cpSync(world.bare, pushedBare, { recursive: true });
+  f.git(pushed, ['remote', 'set-url', 'origin', pushedBare]);
+  f.commitFile(pushed, 'lib/paths.js', 'module.exports = {};\n');
+  fs.rmSync(path.join(pushed, 'specs', 'features', world.feature), { recursive: true, force: true });
+  f.git(pushed, ['add', '-A']);
+  f.git(pushed, ['commit', '-qm', 'test: delete capsule before pushed alias']);
+  fs.rmSync(path.join(pushed, '.loopx/state', `gate1-freeze-${world.feature}.json`), { force: true });
+  f.git(pushed, ['branch', 'baseline-temp', 'HEAD']);
+  f.git(pushed, ['push', '-q', 'origin', 'baseline-temp']);
+  assert.equal(f.git(pushedBare, ['rev-parse', 'refs/heads/baseline-temp']), f.git(pushed, ['rev-parse', 'HEAD']));
+  f.makeMocks(pushed, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  const pushedRun = f.run(pushed, ['pre-review', '--l0-only', '--json', '--goal-id', world.goal, '--base', 'baseline-temp']);
+  assert.notEqual(pushedRun.status, 0, `${pushedRun.stdout}\n${pushedRun.stderr}`);
+  assert.match(`${pushedRun.stdout}\n${pushedRun.stderr}`, /SLICE_ANCHOR_UNVERIFIED/);
+  const pushedJson = JSON.parse(pushedRun.stdout);
+  assert.equal(pushedJson.l0['write-scope-guard'].ok, false);
+  const pushedSel = binding.resolveScopeContract({
+    repoRoot: pushed, feature: world.feature, branch: branchName,
+    baseBranch: 'baseline-temp', cliSlice: 'S1', cliRole: 'slice',
+  });
+  assert.equal(pushedSel.ok, false, JSON.stringify(pushedSel));
+  assert.equal(pushedSel.code, 'SLICE_ANCHOR_UNVERIFIED');
+
+  // Scenario 2a: offline repo without origin rejects any non-default --base alias.
+  const offlineAlias = fresh('S1', 's0-f21-offline-alias-');
+  f.git(offlineAlias, ['remote', 'remove', 'origin']);
+  for (const ref of ['refs/remotes/origin/HEAD', 'refs/remotes/origin/main', 'refs/remotes/origin/master']) {
+    try { f.git(offlineAlias, ['update-ref', '-d', ref]); } catch (_) { /* already absent */ }
+  }
+  f.commitFile(offlineAlias, 'lib/paths.js', 'module.exports = {};\n');
+  fs.rmSync(path.join(offlineAlias, 'specs', 'features', world.feature), { recursive: true, force: true });
+  f.git(offlineAlias, ['add', '-A']);
+  f.git(offlineAlias, ['commit', '-qm', 'test: delete capsule behind offline alias']);
+  fs.rmSync(path.join(offlineAlias, '.loopx/state', `gate1-freeze-${world.feature}.json`), { force: true });
+  f.git(offlineAlias, ['branch', 'alias-base', 'HEAD']);
+  f.makeMocks(offlineAlias, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  const aliasRun = f.run(offlineAlias, ['pre-review', '--l0-only', '--json', '--goal-id', world.goal, '--base', 'alias-base']);
+  assert.notEqual(aliasRun.status, 0, `${aliasRun.stdout}\n${aliasRun.stderr}`);
+  assert.match(`${aliasRun.stdout}\n${aliasRun.stderr}`, /SLICE_ANCHOR_UNVERIFIED/);
+  assert.equal(JSON.parse(aliasRun.stdout).l0['write-scope-guard'].ok, false);
+
+  // Scenario 2b: offline repo where local main is moved onto the capsule-deleting
+  // candidate HEAD; history proves the capsule existed, so it must not be
+  // misclassified as "no applicable capsule" and skipped.
+  const offlineMain = fresh('S1', 's0-f21-offline-main-');
+  f.git(offlineMain, ['remote', 'remove', 'origin']);
+  for (const ref of ['refs/remotes/origin/HEAD', 'refs/remotes/origin/main', 'refs/remotes/origin/master']) {
+    try { f.git(offlineMain, ['update-ref', '-d', ref]); } catch (_) { /* already absent */ }
+  }
+  f.commitFile(offlineMain, 'lib/paths.js', 'module.exports = {};\n');
+  fs.rmSync(path.join(offlineMain, 'specs', 'features', world.feature), { recursive: true, force: true });
+  f.git(offlineMain, ['add', '-A']);
+  f.git(offlineMain, ['commit', '-qm', 'test: delete capsule then move main']);
+  fs.rmSync(path.join(offlineMain, '.loopx/state', `gate1-freeze-${world.feature}.json`), { force: true });
+  f.git(offlineMain, ['branch', '-f', 'main', 'HEAD']);
+  f.makeMocks(offlineMain, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  for (const extra of [[], ['--base', 'main']]) {
+    const r = f.run(offlineMain, ['pre-review', '--l0-only', '--json', '--goal-id', world.goal, ...extra]);
+    assert.notEqual(r.status, 0, `${extra.join(' ') || '(default)'}: ${r.stdout}\n${r.stderr}`);
+    assert.match(`${r.stdout}\n${r.stderr}`, /SLICE_ANCHOR_UNVERIFIED|SLICE_ANCHOR_MODIFIED/);
+    assert.equal(JSON.parse(r.stdout).l0['write-scope-guard'].ok, false);
+  }
+
+  // Positive: explicit --base main on a normal repo still matches the
+  // authenticated origin/HEAD default branch.
+  const okClone = fresh('S1', 's0-f21-origin-default-ok-');
+  f.makeMocks(okClone, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  const okRun = f.run(okClone, ['pre-review', '--l0-only', '--json', '--goal-id', world.goal, '--base', 'main']);
+  assert.equal(okRun.status, 0, `${okRun.stdout}\n${okRun.stderr}`);
+  const okJson = JSON.parse(okRun.stdout);
+  assert.equal(okJson.ok, true, JSON.stringify(okJson.violations));
+  assert.equal(okJson.l0['write-scope-guard'].ok, true);
+
+  // Trusted PR snapshot baseRefName is accepted only when explicitly supplied
+  // as prBaseRef; the same pushed non-default branch alone is still rejected.
+  const prBaseClone = fresh('S1', 's0-f21-pr-base-');
+  const prBaseOriginDir = fs.mkdtempSync(path.join(os.tmpdir(), 's0-f21-pr-base-origin-'));
+  dirs.push(prBaseOriginDir);
+  const prBaseBare = path.join(prBaseOriginDir, 'origin.git');
+  fs.cpSync(world.bare, prBaseBare, { recursive: true });
+  f.git(prBaseClone, ['remote', 'set-url', 'origin', prBaseBare]);
+  f.git(prBaseClone, ['branch', 'release/fake', 'HEAD']);
+  f.git(prBaseClone, ['push', '-q', 'origin', 'release/fake']);
+  const selNoPrBase = binding.resolveScopeContract({
+    repoRoot: prBaseClone, feature: world.feature, branch: branchName,
+    baseBranch: 'release/fake', cliSlice: 'S1', cliRole: 'slice',
+    approvedBaseRevision: world.P, frozenAnchorDigests: world.digests,
+  });
+  assert.equal(selNoPrBase.ok, false, JSON.stringify(selNoPrBase));
+  assert.equal(selNoPrBase.code, 'SLICE_ANCHOR_UNVERIFIED');
+  const selTrustedPrBase = binding.resolveScopeContract({
+    repoRoot: prBaseClone, feature: world.feature, branch: branchName,
+    baseBranch: 'release/fake', prBaseRef: 'release/fake', cliSlice: 'S1', cliRole: 'slice',
+    approvedBaseRevision: world.P, frozenAnchorDigests: world.digests,
+  });
+  assert.equal(selTrustedPrBase.ok, true, JSON.stringify(selTrustedPrBase));
 });

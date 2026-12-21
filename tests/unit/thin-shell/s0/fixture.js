@@ -184,6 +184,7 @@ function makeBaseRepo(prefix = 's0-') {
   git(dir, ['commit', '-qm', 'base']);
   const bare = `${dir}.git`;
   git(dir, ['init', '-q', '--bare', bare]);
+  git(bare, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
   git(dir, ['remote', 'add', 'origin', bare]);
   git(dir, ['push', '-q', '-u', 'origin', 'main']);
   return { dir, bare };
