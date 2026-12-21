@@ -419,3 +419,68 @@ test('F10: pr update/ready reject cross-mode feature requests targeting an issue
   assert.match(`${ready.stdout}\n${ready.stderr}`, /跨模式冲突|issue-delivery/);
   assert.equal(fs.existsSync(readyFile), false, 'feature checkout must not flip issue PR to Ready');
 });
+
+test('F11: strict pre-review fails closed with SLICE_ANCHOR_MODIFIED when candidate deletes the entire feature capsule', () => {
+  const clone = fresh('S1', 's0-f11-delete-capsule-');
+  f.commitFile(clone, 'lib/paths.js', 'module.exports = {};\n');
+  fs.rmSync(path.join(clone, 'specs', 'features', world.feature), { recursive: true, force: true });
+  f.git(clone, ['add', '-A']);
+  f.git(clone, ['commit', '-qm', 'test: delete entire feature capsule']);
+  f.makeMocks(clone, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  const r = f.run(clone, ['pre-review', '--l0-only', '--json', '--goal-id', world.goal]);
+  assert.notEqual(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(`${r.stdout}\n${r.stderr}`, /SLICE_ANCHOR_MODIFIED/);
+});
+
+test('F12: issue-delivery draft on a custom head branch can become ready only with matching local HEAD', () => {
+  const impact = '<!-- loopx-impact: {"level":"R1","issue":99,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-99.test.js"],"rollback":"revert"} -->';
+
+  const clone = fresh('S1', 's0-f12-custom-ready-ok-');
+  f.commitFile(clone, 'lib/paths.js', 'module.exports = {};\n');
+  f.git(clone, ['checkout', '-qb', 'bugfix/payment']);
+  const head = f.git(clone, ['rev-parse', 'HEAD']);
+  const okSnap = setupPrSnapshot(clone, {
+    headRefName: 'bugfix/payment',
+    headRefOid: head,
+    body: `issue delivery body\n\n${impact}`,
+    isDraft: true,
+  });
+  const crossArg = f.run(clone, ['pr', 'ready', '77', '--feature', world.feature]);
+  assert.notEqual(crossArg.status, 0, `${crossArg.stdout}\n${crossArg.stderr}`);
+  assert.match(`${crossArg.stdout}\n${crossArg.stderr}`, /跨模式冲突|issue-delivery/);
+  assert.equal(fs.existsSync(okSnap.readyFile), false, 'feature parameter conflict must not flip issue PR to Ready');
+
+  const ready = f.run(clone, ['pr', 'ready', '77']);
+  assert.equal(ready.status, 0, `${ready.stdout}\n${ready.stderr}`);
+  assert.equal(fs.existsSync(okSnap.readyFile), true, 'matching custom-branch issue draft should become ready');
+
+  const clone2 = fresh('S1', 's0-f12-custom-ready-mismatch-');
+  f.commitFile(clone2, 'lib/paths.js', 'module.exports = {};\n');
+  f.git(clone2, ['checkout', '-qb', 'bugfix/payment']);
+  const badSnap = setupPrSnapshot(clone2, {
+    headRefName: 'bugfix/payment',
+    headRefOid: 'd'.repeat(40),
+    body: `issue delivery body\n\n${impact}`,
+    isDraft: true,
+  });
+  const mismatch = f.run(clone2, ['pr', 'ready', '77']);
+  assert.notEqual(mismatch.status, 0, `${mismatch.stdout}\n${mismatch.stderr}`);
+  assert.match(`${mismatch.stdout}\n${mismatch.stderr}`, /HEAD 不一致|headRefOid/);
+  assert.equal(fs.existsSync(badSnap.readyFile), false, 'HEAD mismatch must stay fail-closed');
+
+  const clone3 = fresh('S1', 's0-f12-custom-ready-cross-mode-');
+  f.commitFile(clone3, 'lib/paths.js', 'module.exports = {};\n');
+  const head3 = f.git(clone3, ['rev-parse', 'HEAD']);
+  const crossSnap = setupPrSnapshot(clone3, {
+    headRefName: 'bugfix/payment',
+    headRefOid: head3,
+    body: `issue delivery body\n\n${impact}`,
+    isDraft: true,
+  });
+  const cross = f.run(clone3, ['pr', 'ready', '77']);
+  assert.notEqual(cross.status, 0, `${cross.stdout}\n${cross.stderr}`);
+  assert.match(`${cross.stdout}\n${cross.stderr}`, /跨模式冲突|issue-delivery/);
+  assert.equal(fs.existsSync(crossSnap.readyFile), false, 'feature checkout must stay cross-mode rejected');
+});
