@@ -25,8 +25,8 @@
 
 | 决策 | 锁定内容 | 决策记录 |
 |---|---|---|
-| A1 | 能力真相源：原生目录优先（`loopx capability list/show --format json`）+ 现有三层探针确认 flag 与 payload 契约；fail-closed；旧版 LoopX 2.3.0 自然回退现有探针；原生存在但不兼容时阻断，绝不允许 polyfill 静默覆盖 | `01-decisions.md` D1；ADR 0038 D1；PRD `REQ-CAPABILITY-NEGOTIATION-1` |
-| B1 | Polyfill 载体与退役：delete-first 清理遗留同步评审回退双轨、空 re-export 壳、重复 LoopX/registry 解析与重叠检查；剩余外部仓核心缺口收进包内 `lib/polyfills/<id>/` manifest 模块 + 对等测试 + 机器可判 `retire_when`；不新增第二套能力注册表 | `01-decisions.md` D2；ADR 0038 D2；PRD `REQ-POLYFILL-CARRIER-1` |
+| A1 | 能力真相源：原生目录优先（`loopx capability list/show --format json`）+ 现有三层探针确认 flag 与 payload 契约；fail-closed；旧版 LoopX 2.3.0 **先运行现有三层探针**（兼容→`native` 即使 polyfill 开启、不兼容→`blocked`、仅明确缺失才按开关裁决、探针失败/未知→`blocked`）；原生存在但不兼容时阻断，绝不允许 polyfill 静默覆盖 | `01-decisions.md` D1；ADR 0038 D1；PRD `REQ-CAPABILITY-NEGOTIATION-1` |
+| B1 | Polyfill 载体与退役：`04-contract.md` §7.2 是唯一 `wf_polyfill_manifest_v0` schema（`status_floor` 枚举 `experimental` < `compatibility-facade` < `active-preview`）；delete-first 清理遗留同步评审回退双轨、空 re-export 壳、重复 LoopX/registry 解析与重叠检查；剩余外部仓核心缺口收进包内 `lib/polyfills/<id>/` manifest 模块 + 对等测试 + 机器可判 `retire_when` + 删除前不可变基线回执；P1/P2 退役保留通用引擎/pack 的无 LoopX 离线 L0/L1 与 fail-closed 写范围守卫；不新增第二套能力注册表 | `01-decisions.md` D2；ADR 0038 D2；PRD `REQ-POLYFILL-CARRIER-1` |
 | C1 | 仓库级治理归属：通用治理引擎 + 仓库 pack（`lib/packs/loopx-workflow/` 与外部仓通用 pack）；移除外部路径上的源码仓硬编码；外部仓获得有意义的通用离线 L0/L1；保留 v1.2.4 D6 源码检出安装态治理；统一 registry 解析消除本地 `.loopx/registry.json` 默认冲突 | `01-decisions.md` D3；ADR 0038 D3；PRD `REQ-GOVERNANCE-PACK-1` |
 
 ## Phase 0 边界速览
@@ -47,7 +47,7 @@
 | `resolution` | 协商结果机器字段：`impl`（`native`/`polyfill`/`blocked`/`warn`）、`target_native`、`retire_when`、原因与缓存/指纹信息 |
 | Polyfill | 位于 `lib/polyfills/<id>/` 的包内清单模块：声明目标原生能力/协议外键、开关、实现、`owned_paths`、对等测试、回放夹具与机器可判 `retire_when` |
 | 仓库 pack | 声明仓库级节点/扫描器/文档契约/写范围白名单/核心技能/工具入口的治理包；通用引擎按 pack 执行，外部仓默认使用通用 pack |
-| 无损退役 | 以原生协议 schema 与归一化 verdict/receipt/错误码/退出码/副作用为对等基准；`retire_when` 求值 true 后在同一 PR 内 delete-first 删除整个 polyfill 目录与开关/测试 |
+| 无损退役 | 以原生协议 schema 与归一化 verdict/receipt/错误码/退出码/副作用为对等基准；删除前在不可变基线提交 R 提交 `wf_polyfill_retirement_receipt_v0` 回执，退役提交 D 校验 R 祖先/回执摘要/diff 完整 delete-first 与 D 零引用，不在 D HEAD 重算已删套件；P1/P2 还须无 LoopX 安装态旅程证明通用引擎/pack 离线面保留 |
 | D6 承诺 | v1.2.4 的永久保证：在 `loopx-workflow` 源码 checkout 中，通过已安装的全局 `loopx-flow` 运行仍执行完整严格治理检查 |
 
 ## 阅读顺序
