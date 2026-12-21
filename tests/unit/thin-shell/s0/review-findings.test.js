@@ -690,3 +690,35 @@ test('F17: candidate branch cannot impersonate trusted baseline via --base or or
   assert.equal(preOkJson.ok, true, JSON.stringify(preOkJson.violations));
   assert.equal(preOkJson.l0['write-scope-guard'].ok, true);
 });
+
+test('F18: implicit root-commit SHA fallback without --base is not rejected as a candidate baseline; explicit SHA --base still fails closed', () => {
+  const repo = f.makeBaseRepo('s0-f18-implicit-root-fallback-');
+  dirs.push(repo.dir);
+  f.git(repo.dir, ['remote', 'remove', 'origin']);
+  for (const ref of ['refs/remotes/origin/main', 'refs/remotes/origin/master', 'refs/remotes/origin/HEAD']) {
+    try { f.git(repo.dir, ['update-ref', '-d', ref]); } catch (_) { /* already absent */ }
+  }
+  f.git(repo.dir, ['branch', '-m', 'main', 'feature/x']);
+  const fallbackRef = preReview.resolveBaseRef(repo.dir);
+  assert.match(fallbackRef, /^[0-9a-f]{40}$/, `expected implicit root SHA fallback, got ${fallbackRef}`);
+  assert.equal(f.git(repo.dir, ['rev-parse', '--abbrev-ref', 'HEAD']), 'feature/x');
+
+  const ctx = { projectRoot: repo.dir, out: () => {}, errt: () => {} };
+  const direct = preReview.runPreReviewCheck(ctx, { quiet: true, enforceL1: false, branch: 'feature/x' });
+  assert.equal(direct.ok, true, JSON.stringify(direct.violations));
+  assert.equal(direct.l0['write-scope-guard'].ok, true, JSON.stringify(direct.l0['write-scope-guard']));
+
+  const implicit = f.run(repo.dir, ['pre-review', '--l0-only', '--json']);
+  assert.equal(implicit.status, 0, `${implicit.stdout}\n${implicit.stderr}`);
+  const implicitJson = JSON.parse(implicit.stdout);
+  assert.equal(implicitJson.ok, true, JSON.stringify(implicitJson.violations));
+  assert.equal(implicitJson.l0['write-scope-guard'].ok, true);
+  assert.doesNotMatch(`${implicit.stdout}\n${implicit.stderr}`, /SLICE_ANCHOR_UNVERIFIED|不可信基线/);
+
+  // Explicit --base <40-hex SHA> remains an untrusted baseline assertion and fails closed.
+  const explicitSha = f.run(repo.dir, ['pre-review', '--l0-only', '--json', '--base', fallbackRef]);
+  assert.notEqual(explicitSha.status, 0, `${explicitSha.stdout}\n${explicitSha.stderr}`);
+  assert.match(`${explicitSha.stdout}\n${explicitSha.stderr}`, /SLICE_ANCHOR_UNVERIFIED/);
+  const explicitJson = JSON.parse(explicitSha.stdout);
+  assert.equal(explicitJson.l0['write-scope-guard'].ok, false);
+});
