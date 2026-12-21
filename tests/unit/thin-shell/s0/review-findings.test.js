@@ -722,3 +722,98 @@ test('F18: implicit root-commit SHA fallback without --base is not rejected as a
   const explicitJson = JSON.parse(explicitSha.stdout);
   assert.equal(explicitJson.l0['write-scope-guard'].ok, false);
 });
+
+test('F19: local alias branch or locally forged origin/HEAD cannot impersonate a trusted baseline', () => {
+  const branchName = `feature/${world.feature}/S1`;
+
+  // Scenario A: candidate makes a local alias baseline-temp at candidate HEAD
+  // (after deleting capsule and local freeze) and passes --base baseline-temp.
+  // The local alias has no matching remote branch on origin => fail closed.
+  const aliasClone = fresh('S1', 's0-f19-local-alias-');
+  f.commitFile(aliasClone, 'lib/paths.js', 'module.exports = {};\n');
+  fs.rmSync(path.join(aliasClone, 'specs', 'features', world.feature), { recursive: true, force: true });
+  f.git(aliasClone, ['add', '-A']);
+  f.git(aliasClone, ['commit', '-qm', 'test: delete capsule behind local alias baseline']);
+  fs.rmSync(path.join(aliasClone, '.loopx/state', `gate1-freeze-${world.feature}.json`), { force: true });
+  f.git(aliasClone, ['branch', 'baseline-temp', 'HEAD']);
+  f.makeMocks(aliasClone, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  const aliasRun = f.run(aliasClone, [
+    'pre-review', '--l0-only', '--json', '--goal-id', world.goal, '--base', 'baseline-temp',
+  ]);
+  assert.notEqual(aliasRun.status, 0, `${aliasRun.stdout}\n${aliasRun.stderr}`);
+  assert.match(`${aliasRun.stdout}\n${aliasRun.stderr}`, /SLICE_ANCHOR_UNVERIFIED/);
+  const aliasJson = JSON.parse(aliasRun.stdout);
+  assert.equal(aliasJson.ok, false);
+  assert.equal(aliasJson.l0['write-scope-guard'].ok, false);
+  const aliasSel = binding.resolveScopeContract({
+    repoRoot: aliasClone, feature: world.feature, branch: branchName,
+    baseBranch: 'baseline-temp', cliSlice: 'S1', cliRole: 'slice',
+  });
+  assert.equal(aliasSel.ok, false, JSON.stringify(aliasSel));
+  assert.equal(aliasSel.code, 'SLICE_ANCHOR_UNVERIFIED');
+
+  // Scenario B: candidate forges local refs/remotes/origin/release/baseline and
+  // points local symbolic origin/HEAD at it, all at candidate HEAD. Provenance
+  // must be verified against the real origin default branch => fail closed.
+  const headClone = fresh('S1', 's0-f19-forged-origin-head-');
+  f.commitFile(headClone, 'lib/paths.js', 'module.exports = {};\n');
+  fs.rmSync(path.join(headClone, 'specs', 'features', world.feature), { recursive: true, force: true });
+  f.git(headClone, ['add', '-A']);
+  f.git(headClone, ['commit', '-qm', 'test: delete capsule behind forged origin/HEAD']);
+  fs.rmSync(path.join(headClone, '.loopx/state', `gate1-freeze-${world.feature}.json`), { force: true });
+  f.git(headClone, ['update-ref', 'refs/remotes/origin/release/baseline', 'HEAD']);
+  f.git(headClone, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/release/baseline']);
+  f.makeMocks(headClone, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  const headRun = f.run(headClone, ['pre-review', '--l0-only', '--json', '--goal-id', world.goal]);
+  assert.notEqual(headRun.status, 0, `${headRun.stdout}\n${headRun.stderr}`);
+  assert.match(`${headRun.stdout}\n${headRun.stderr}`, /SLICE_ANCHOR_UNVERIFIED/);
+  const headJson = JSON.parse(headRun.stdout);
+  assert.equal(headJson.ok, false);
+  assert.equal(headJson.l0['write-scope-guard'].ok, false);
+  const headSel = binding.resolveScopeContract({
+    repoRoot: headClone, feature: world.feature, branch: branchName, cliSlice: 'S1', cliRole: 'slice',
+  });
+  assert.equal(headSel.ok, false, JSON.stringify(headSel));
+  assert.equal(headSel.code, 'SLICE_ANCHOR_UNVERIFIED');
+});
+
+test('F20: trunk default-branch repo resolves cmdPr default base instead of hardcoded main', () => {
+  const clone = fresh('S1', 's0-f20-trunk-default-');
+  const trunkOriginDir = fs.mkdtempSync(path.join(os.tmpdir(), 's0-f20-trunk-origin-'));
+  dirs.push(trunkOriginDir);
+  const trunkBare = path.join(trunkOriginDir, 'origin.git');
+  fs.cpSync(world.bare, trunkBare, { recursive: true });
+  f.git(trunkBare, ['branch', '-m', 'main', 'trunk']);
+  f.git(trunkBare, ['symbolic-ref', 'HEAD', 'refs/heads/trunk']);
+  f.git(clone, ['remote', 'set-url', 'origin', trunkBare]);
+  f.git(clone, ['branch', '-m', 'main', 'trunk']);
+  f.git(clone, ['fetch', '-q', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*']);
+  f.git(clone, ['remote', 'set-head', 'origin', 'trunk']);
+  for (const ref of ['refs/remotes/origin/main', 'refs/remotes/origin/master', 'refs/heads/main', 'refs/heads/master']) {
+    try { f.git(clone, ['update-ref', '-d', ref]); } catch (_) { /* already absent */ }
+  }
+  assert.equal(f.git(clone, ['symbolic-ref', 'refs/remotes/origin/HEAD']), 'refs/remotes/origin/trunk');
+  assert.equal(preReview.resolveBaseRef(clone), 'origin/HEAD');
+  f.commitFile(clone, 'lib/paths.js', 'module.exports = { trunk: true };\n');
+  f.makeMocks(clone, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+
+  const pre = f.run(clone, ['pre-review', '--l0-only', '--json', '--goal-id', world.goal]);
+  assert.equal(pre.status, 0, `${pre.stdout}\n${pre.stderr}`);
+  const preJson = JSON.parse(pre.stdout);
+  assert.equal(preJson.ok, true, JSON.stringify(preJson.violations));
+  assert.equal(preJson.l0['write-scope-guard'].ok, true);
+
+  const pr = f.run(clone, [
+    'pr', 'create', world.feature, '--slice', 'S1', '--role', 'slice',
+    '--covers-ac', 'AC-S1-ANCHOR', '--write-scope', 'lib/paths.js',
+  ]);
+  assert.equal(pr.status, 0, `${pr.stdout}\n${pr.stderr}`);
+  assert.match(pr.stdout, /PR 创建成功/);
+  assert.doesNotMatch(`${pr.stdout}\n${pr.stderr}`, /SLICE_ANCHOR_UNVERIFIED/);
+});
