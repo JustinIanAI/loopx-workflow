@@ -18,7 +18,7 @@
 
 ## Scope
 
-本锚点只授权 `Story-S6` 的机器写范围（共 27 个 token）。主契约 `04-contract.md` 只声明 Phase 0 的 17 个文档范围 token（16 精确路径 + 1 个受限 ADR 文件名模式 token `docs/adr/ADR-003*8-thin-shell-capability-adapter.md`，仅在规范 `ADR-NNNN` 命名与同后缀内匹配 Proposed ADR 0038 并拒绝 `ADR-003*9-...`，是受限模式而非任意全路径单文件排他），不覆盖本锚点的实现/测试/回执路径；本锚点不授权其它切片（`S1`–`S6` 中除自身外的切片）或 `S0` 预置范围；Phase 0 文档中**仅额外例外允许 `Story-S6` 最终证据汇总更新 `specs/features/thin-shell-capability-adapter/05-evidence.md`**（本锚点 `Allowed Write Scope` 已列该文件），其它 Phase 0 文档（`00`–`04`、`slices/S*-contract.md`）仍不授权。切片 PR 必须使用本锚点执行 `write-scope-guard check-subset`/`contract-spec verify` 并在 `PR Declared Slice Scope` 声明自身精确范围；发现额外路径须先经 Spec 修订 PR 重过 Gate1。
+本锚点只授权 `Story-S6` 的机器写范围（共 27 个 token）。主契约 `04-contract.md` 只声明 Phase 0 的 17 个文档范围 token（16 精确路径 + 1 个受限 ADR 文件名模式 token `docs/adr/ADR-003*8-thin-shell-capability-adapter.md`，仅在规范 `ADR-NNNN` 命名与同后缀内匹配 Proposed ADR 0038 并拒绝 `ADR-003*9-...`，是受限模式而非任意全路径单文件排他），不覆盖本锚点的实现/测试/回执路径；本锚点不授权其它切片（`S1`–`S6` 中除自身外的切片）或 `S0` 预置范围；Phase 0 文档中**仅额外例外允许 `Story-S6` 最终证据汇总更新 `specs/features/thin-shell-capability-adapter/05-evidence.md`**（本锚点 `Allowed Write Scope` 已列该文件），其它 Phase 0 胶囊文档（`00`–`04`、`slices/S*-contract.md`）仍不授权；S6 不授权删除任何 `lib/polyfills/**` 或执行 P1–P10 的 D 提交（该删除由所属 S3–S5 锚点在自身 scope 内完成；S6 仅最终核验与汇总）。`slimming-baseline.json` 与 S0–S5 共享（见 `04-contract.md` §6.2 显式共享表）：S6 在全部实现切片合并后做最终基线审计/写回，不改变他片已声明的自有模块归属。切片 PR 必须使用本锚点执行 `write-scope-guard check-subset`/`contract-spec verify` 并在 `PR Declared Slice Scope` 声明自身精确范围；发现额外路径须先经 Spec 修订 PR 重过 Gate1。
 
 ## Verification Plan
 
@@ -26,6 +26,7 @@
 - `node lib/contract-spec.js write-scopes --contract specs/features/thin-shell-capability-adapter/slices/S6-contract.md` 期望输出与 §6.1 `Story-S6` 行逐 token 一致（27 个）。
 - `node lib/write-scope-guard.js check-subset --contract specs/features/thin-shell-capability-adapter/slices/S6-contract.md --slice-scopes '<本锚点精确 token 列表>'` 期望 exit 0；与任意其它切片 token 组合（全部有序跨片 `Si ∪ Sj`，`i ≠ j`）或未列入路径负例均期望 exit 1。
 - 实现阶段按主契约 §4.2/§4.3 对应专项验证执行 clean tree `loopx-flow doctor`、`npm run verify`、对应决策矩阵/回归/离线旅程；不修改冻结 `00`–`04`。
+- 最终核验全部 S0–S5 基线行合法（仅自身锚点内模块行、只降不升、不改他片行），并最终审计/校正写回 `slimming-baseline.json`；Phase 0 文档仅允许最终汇总更新 `specs/features/thin-shell-capability-adapter/05-evidence.md`（不修改 `00`–`04`/PRD/Design/ADR）；不执行 D 删除、不删除 `lib/polyfills/**`。
 
 ## Dependency Order（依赖顺序）
 

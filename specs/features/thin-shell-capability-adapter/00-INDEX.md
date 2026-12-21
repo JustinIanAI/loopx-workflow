@@ -18,7 +18,7 @@
 | `01-decisions.md` | 决策记录 | D0 Phase 0 边界；D1 [A1] 能力真相源；D2 [B1] Polyfill 载体与无损退役；D3 [C1] 仓库级治理归属；D4 不变量与永久职责；D5 切片与验收纪律 |
 | `02-prd.md` | 本 Feature 的产品需求背景 | 现状证据 C1–C10、目标结果、用户故事需求、离线面、非目标、可观察成功标准 |
 | `03-stories.md` | 实现切片故事 | 强制前置非 Story 预置 `S0` + `Story-S1`–`Story-S6`：目标、边界、delete-first 目标、polyfill 映射、对等/验证要求、AC 关联 |
-| `04-contract.md` | 可审计冻结契约 | 结构化 Requirement、AC 矩阵、Scope、Phase 0 写范围、互斥 Slice 写范围、Verification Plan、Dependency Order、`retire_when` 机器契约、delete-first 目标、硬约束 |
+| `04-contract.md` | 可审计冻结契约 | 结构化 Requirement、AC 矩阵、Scope、Phase 0 写范围、单契约绑定 Slice 写范围与显式共享 token 有序写权、Verification Plan、Dependency Order、`retire_when` 机器契约、delete-first 目标、硬约束 |
 | `05-evidence.md` | Phase 0 证据 | 输入/源码实证、本地验证命令与结果、边界与零污染证据、只读 Gate1 `--prepare`/契约 SHA（如执行）、Slice 证据计划指针 |
 
 ## 锁定 Owner 决策速览
@@ -31,7 +31,7 @@
 
 ## Phase 0 边界速览
 
-1. 本 PR 只改 17 个 docs/specs Markdown 文件（主契约以 17 个 Phase 0 文档范围 token 声明：16 个精确路径 + 1 个受限 ADR 文件名模式 token `docs/adr/ADR-003*8-thin-shell-capability-adapter.md`；仅在规范 `ADR-NNNN` 命名与同后缀内匹配 Proposed ADR 0038、拒绝 `ADR-003*9-...`，是受限模式而非任意全路径单文件排他）：`specs/features/thin-shell-capability-adapter/{00-INDEX,01-decisions,02-prd,03-stories,04-contract,05-evidence}.md`、`specs/features/thin-shell-capability-adapter/slices/S1-contract.md`…`S6-contract.md`、`docs/adr/ADR-003*8-thin-shell-capability-adapter.md`、`docs/adr/README.md`、`docs/prd/loopx-workflow.md`、`docs/design/loopx-workflow-design.md`；零 `package.json` / `bin/` / `lib/` / `scripts/` / `tests/` / `slimming-baseline.json` 改动；主契约 `04-contract.md` 只声明上述 17 个 Phase 0 文档范围 token（无 `specs/features/thin-shell-capability-adapter/**`、`docs/adr/**` 等目录级/`**` 宽通配、不覆盖回执/实现），七个 `slices/S0-contract.md`…`S6-contract.md` 是独立切片机器锚点（单契约文件绑定，拒绝跨片混合/并集）。
+1. 本 PR 只改 17 个 docs/specs Markdown 文件（主契约以 17 个 Phase 0 文档范围 token 声明：16 个精确路径 + 1 个受限 ADR 文件名模式 token `docs/adr/ADR-003*8-thin-shell-capability-adapter.md`；仅在规范 `ADR-NNNN` 命名与同后缀内匹配 Proposed ADR 0038、拒绝 `ADR-003*9-...`，是受限模式而非任意全路径单文件排他）：`specs/features/thin-shell-capability-adapter/{00-INDEX,01-decisions,02-prd,03-stories,04-contract,05-evidence}.md`、`specs/features/thin-shell-capability-adapter/slices/S0-contract.md`…`S6-contract.md`（七个独立锚点）、`docs/adr/ADR-003*8-thin-shell-capability-adapter.md`、`docs/adr/README.md`、`docs/prd/loopx-workflow.md`、`docs/design/loopx-workflow-design.md`；零 `package.json` / `bin/` / `lib/` / `scripts/` / `tests/` / `slimming-baseline.json` 改动；主契约 `04-contract.md` 只声明上述 17 个 Phase 0 文档范围 token（无 `specs/features/thin-shell-capability-adapter/**`、`docs/adr/**` 等目录级/`**` 宽通配、不覆盖回执/实现），七个 `slices/S0-contract.md`…`S6-contract.md` 是独立切片机器锚点（单契约文件绑定，拒绝跨片混合/并集）。
 2. 不触碰 `~/.loopx/registry.global.json` 或任何 live `.runtime/`；不在本 worktree 创建 `.loopx/registry.json`；不创建/切换 LoopX Goal、不写 registry。
 3. 不运行实际 `approve contract`（Gate1）、`release-approve`（Gate2）或未授权 `merge`；不向 `main` 直接推送；不自我审查/自我批准；不合并 PR。
 4. 不发明任何未来版本号、发布日期或排期；仅用 `S0` 预置与 `S1`–`S6` 标识实现切片及依赖顺序。
@@ -47,8 +47,8 @@
 | `resolution` | 协商结果机器字段：`impl`（`native`/`polyfill`/`blocked`/`warn`）、`target_native`、`retire_when`、原因与缓存/指纹信息 |
 | Polyfill | 位于 `lib/polyfills/<id>/` 的包内清单模块：声明目标原生能力/协议外键、开关、实现、`owned_paths`、对等测试、回放夹具与机器可判 `retire_when`；能力未确认只允许 `capability_id: null`+`protocols: []`+`must_be_declared: true` 唯一形态且禁止原生委派/`retire_when` false |
 | 仓库 pack | 声明仓库级节点/扫描器/文档契约/写范围白名单/核心技能/工具入口的治理包；通用引擎按 pack 执行，外部仓默认使用通用 pack |
-| 无损退役 | 以原生协议 schema 与归一化 verdict/receipt/错误码/退出码/副作用为对等基准；采用 §7.5 B→R→D→E 可构造回执链：B 为已存在不可变测试基线（含实现/fixtures），回执提交 R 只新增引用 B 的 `wf_polyfill_retirement_receipt_v0`（不含自身哈希、不预填未来 D 结果），白名单 delete-first 删除提交 D（`git diff R..D --name-status` 仅期望删除集合 `D` + R 树既有白名单伴随清理 `M`）且保留 R 回执，验证提交 E 只新增 `wf_polyfill_deletion_verification_v0` 绑定 B/R/D 提交、R 字节摘要、D tree/diff 摘要、D 零引用与 P1/P2 D 上无 LoopX 安装态旅程实跑结果 `no_loopx_installed_package_journey: "pass"`；合入前校验为权威边界，持久 `refs/loopx/retirements/<id>/{B,R,D,E}`（或回退 tags）+ squash `S^{tree} == E^{tree}` 审计，不在 squash 后 main 重放 R/D/E 祖先；不在 D HEAD 重算已删套件；P1/P2 通用引擎/仓库 pack 离线 L0/L1 与 fail-closed 写范围守卫永久保留且所有退役规则统一适用 |
-| S0 Pre-S1 集成预置 | 强制前置、非 Story 的 Phase 0 后/S1 前独立 PR：`lib/contract-binding.js` 单一选择器按分支/PR/CLI 身份选择对应 `slices/<Sn>-contract.md` 或主 `04-contract.md`，接入 `pr`/`pre-review`/`todo`/`check`/`review` 实时 scope guard；不 union、不回退，主契约保持 Phase 0 身份并拒绝实现路径，跨片拒绝；S0 锚点仅 7 精确 token，S0 未合并不得开始 S1 |
+| 无损退役 | 以原生协议 schema 与归一化 verdict/receipt/错误码/退出码/副作用为对等基准；采用 §7.5 B→R→D→E 可构造回执链：B 为已存在不可变测试基线（含实现/fixtures），回执提交 R 只新增引用 B 的 `wf_polyfill_retirement_receipt_v0`（不含自身哈希、不预填未来 D 结果），白名单 delete-first 删除提交 D（`git diff R..D --name-status` 仅期望删除集合 `D` + R 树既有且属于所属 S3/S4/S5 锚点内的白名单伴随清理 `M`，不改 `05-evidence.md`/ADR/Design）且保留 R 回执，验证提交 E 只新增 `wf_polyfill_deletion_verification_v0` 绑定 B/R/D 提交、R 字节摘要、D tree/diff 摘要、D 零引用与 P1/P2 D 上无 LoopX 安装态旅程实跑结果 `no_loopx_installed_package_journey: "pass"`；合入前校验为权威边界，持久 `refs/loopx/retirements/<id>/{B,R,D,E}`（或回退 tags）+ squash `S^{tree} == E^{tree}` 审计，不在 squash 后 main 重放 R/D/E 祖先；不在 D HEAD 重算已删套件；P1/P2 通用引擎/仓库 pack 离线 L0/L1 与 fail-closed 写范围守卫永久保留且所有退役规则统一适用 |
+| S0 Pre-S1 集成预置 | 强制前置、非 Story 的 Phase 0 后/S1 前独立 PR：`lib/contract-binding.js` 单一选择器按分支/PR/CLI 身份选择对应 `slices/<Sn>-contract.md` 或主 `04-contract.md`，接入 `pr`/`pre-review`/`todo`/`check`/`review` 实时 scope guard；不 union、不回退，主契约保持 Phase 0 身份并拒绝实现路径，跨片拒绝；S0 在自身 `lib/write-scope-guard.js` token 内实现切片锚点严格模式（禁用 `buildCheckVerdict` 全部隐式 allowlist，仅接受锚点显式 token，切片分支改 04/05/PRD/Design/ADR/其它锚点 exit 1），S0 锚点 9 精确 token（含 `lib/write-scope-guard.js` 与 `slimming-baseline.json` 有限写权），S0 未合并不得开始 S1 |
 | D6 承诺 | v1.2.4 的永久保证：在 `loopx-workflow` 源码 checkout 中，通过已安装的全局 `loopx-flow` 运行仍执行完整严格治理检查 |
 
 ## 阅读顺序

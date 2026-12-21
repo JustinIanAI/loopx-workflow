@@ -4,7 +4,7 @@
 - **Slice**: `Story-S2`
 - **Contract-Status**: DRAFT（Phase 0 Spec Anchor；Gate1 待授权人审批冻结）
 - **主契约**: [04-contract.md](../04-contract.md) §6.1、§6.2、§6.3
-- **Allowed Write Scope**: `lib/adapters/loopx.js`, `lib/capability-probe.js`, `lib/negotiation/**`, `lib/workflows/doctor.js`, `lib/workflows/status-next.js`, `lib/workflows/pipeline.js`, `tests/unit/capability-probe.test.js`, `tests/unit/capability-gate-dispatch.test.js`, `tests/unit/env-governance.test.js`, `tests/unit/status-next-archive.test.js`, `tests/unit/thin-shell/s2/**`（仅 `Story-S2` 自身机器范围；单契约文件绑定，不取并集；与主契约 §6.1 `Story-S2` 行逐 token 一致）
+- **Allowed Write Scope**: `lib/adapters/loopx.js`, `lib/capability-probe.js`, `lib/negotiation/**`, `lib/workflows/doctor.js`, `lib/workflows/status-next.js`, `lib/workflows/pipeline.js`, `slimming-baseline.json`, `tests/unit/capability-probe.test.js`, `tests/unit/capability-gate-dispatch.test.js`, `tests/unit/env-governance.test.js`, `tests/unit/status-next-archive.test.js`, `tests/unit/thin-shell/s2/**`（仅 `Story-S2` 自身机器范围；单契约文件绑定，不取并集；与主契约 §6.1 `Story-S2` 行逐 token 一致）
 
 ## 关联 Requirement
 
@@ -18,14 +18,14 @@
 
 ## Scope
 
-本锚点只授权 `Story-S2` 的机器写范围（共 11 个 token）。主契约 `04-contract.md` 只声明 Phase 0 的 17 个文档范围 token（16 精确路径 + 1 个受限 ADR 文件名模式 token `docs/adr/ADR-003*8-thin-shell-capability-adapter.md`，仅在规范 `ADR-NNNN` 命名与同后缀内匹配 Proposed ADR 0038 并拒绝 `ADR-003*9-...`，是受限模式而非任意全路径单文件排他），不覆盖本锚点的实现/测试/回执路径；本锚点也不授权其它切片（`S1`–`S6` 中除自身外的切片）、`S0` 预置范围或任何 Phase 0 文档（S0 预置已于 S1 前独立合并；切片对锚点内共享文件的修改不得回退 §6.4 实时选择规则）。切片 PR 必须使用本锚点执行 `write-scope-guard check-subset`/`contract-spec verify` 并在 `PR Declared Slice Scope` 声明自身精确范围；发现额外路径须先经 Spec 修订 PR 重过 Gate1。
+本锚点只授权 `Story-S2` 的机器写范围（共 12 个 token）。主契约 `04-contract.md` 只声明 Phase 0 的 17 个文档范围 token（16 精确路径 + 1 个受限 ADR 文件名模式 token `docs/adr/ADR-003*8-thin-shell-capability-adapter.md`，仅在规范 `ADR-NNNN` 命名与同后缀内匹配 Proposed ADR 0038 并拒绝 `ADR-003*9-...`，是受限模式而非任意全路径单文件排他），不覆盖本锚点的实现/测试/回执路径；本锚点也不授权其它切片（`S1`–`S6` 中除自身外的切片）、`S0` 预置范围或任何 Phase 0 胶囊文档（`00`–`05`、`slices/S*-contract.md`；S0 预置已于 S1 前独立合并；切片对锚点内共享文件的修改不得回退 §6.4 实时选择规则）。`slimming-baseline.json` 仅限登记/删除/收紧本片自有生产模块条目并在自身锚点内跑通 `npm run verify`，不得提高既有阈值或改写他片模块行。切片 PR 必须使用本锚点执行 `write-scope-guard check-subset`/`contract-spec verify` 并在 `PR Declared Slice Scope` 声明自身精确范围；发现额外路径须先经 Spec 修订 PR 重过 Gate1。
 
 ## Verification Plan
 
 - `node lib/contract-spec.js verify --contract specs/features/thin-shell-capability-adapter/slices/S2-contract.md --json` 期望 exit 0。
-- `node lib/contract-spec.js write-scopes --contract specs/features/thin-shell-capability-adapter/slices/S2-contract.md` 期望输出与 §6.1 `Story-S2` 行逐 token 一致（11 个）。
+- `node lib/contract-spec.js write-scopes --contract specs/features/thin-shell-capability-adapter/slices/S2-contract.md` 期望输出与 §6.1 `Story-S2` 行逐 token 一致（12 个）。
 - `node lib/write-scope-guard.js check-subset --contract specs/features/thin-shell-capability-adapter/slices/S2-contract.md --slice-scopes '<本锚点精确 token 列表>'` 期望 exit 0；与任意其它切片 token 组合（全部有序跨片 `Si ∪ Sj`，`i ≠ j`）或未列入路径负例均期望 exit 1。
-- 实现阶段按主契约 §4.2/§4.3 对应专项验证执行 clean tree `loopx-flow doctor`、`npm run verify`、对应决策矩阵/回归/离线旅程；不修改冻结 `00`–`04`。
+- 实现阶段按主契约 §4.2/§4.3 对应专项验证执行 clean tree `loopx-flow doctor`、`npm run verify`、对应决策矩阵/回归/离线旅程；不修改冻结 `00`–`04`；`slimming-baseline.json` 受限更新权仅用于本片自有模块登记/收紧且不提高阈值。
 
 ## Dependency Order（依赖顺序）
 
