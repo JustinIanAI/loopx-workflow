@@ -484,3 +484,52 @@ test('F12: issue-delivery draft on a custom head branch can become ready only wi
   assert.match(`${cross.stdout}\n${cross.stderr}`, /跨模式冲突|issue-delivery/);
   assert.equal(fs.existsSync(crossSnap.readyFile), false, 'feature checkout must stay cross-mode rejected');
 });
+
+test('F13: pre-review detects a deleted capsule from origin/HEAD default branch (origin/trunk, no main/master, no local freeze)', () => {
+  const clone = fresh('S1', 's0-f13-origin-head-trunk-');
+  f.commitFile(clone, 'lib/paths.js', 'module.exports = {};\n');
+  const trunkOriginDir = fs.mkdtempSync(path.join(os.tmpdir(), 's0-f13-trunk-origin-'));
+  dirs.push(trunkOriginDir);
+  const trunkBare = path.join(trunkOriginDir, 'origin.git');
+  fs.cpSync(world.bare, trunkBare, { recursive: true });
+  f.git(trunkBare, ['branch', '-m', 'main', 'trunk']);
+  f.git(trunkBare, ['symbolic-ref', 'HEAD', 'refs/heads/trunk']);
+  f.git(clone, ['remote', 'set-url', 'origin', trunkBare]);
+  f.git(clone, ['branch', '-m', 'main', 'trunk']);
+  f.git(clone, ['fetch', '-q', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*']);
+  f.git(clone, ['remote', 'set-head', 'origin', 'trunk']);
+  for (const ref of ['refs/remotes/origin/main', 'refs/remotes/origin/master', 'refs/heads/main', 'refs/heads/master']) {
+    try { f.git(clone, ['update-ref', '-d', ref]); } catch (_) { /* already absent */ }
+  }
+  fs.rmSync(path.join(clone, '.loopx/state', `gate1-freeze-${world.feature}.json`), { force: true });
+  assert.equal(f.git(clone, ['symbolic-ref', 'refs/remotes/origin/HEAD']), 'refs/remotes/origin/trunk');
+  assert.equal(binding.isFeatureCapsuleApplicable({ repoRoot: clone, feature: world.feature }), true);
+
+  fs.rmSync(path.join(clone, 'specs', 'features', world.feature), { recursive: true, force: true });
+  f.git(clone, ['add', '-A']);
+  f.git(clone, ['commit', '-qm', 'test: delete capsule without local freeze record']);
+  f.makeMocks(clone, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  const r = f.run(clone, ['pre-review', '--l0-only', '--json', '--goal-id', world.goal]);
+  assert.notEqual(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(`${r.stdout}\n${r.stderr}`, /SLICE_ANCHOR_UNVERIFIED|SLICE_ANCHOR_MODIFIED/);
+});
+
+test('F14: invalid explicit or branch-derived feature identity fails closed before no-capsule skip', () => {
+  const clone = fresh('S1', 's0-f14-invalid-feature-');
+  f.commitFile(clone, 'lib/paths.js', 'module.exports = {};\n');
+  f.makeMocks(clone, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  for (const bad of ['demo/', '../demo']) {
+    const r = f.run(clone, ['pre-review', '--l0-only', '--json', '--feature', bad, '--goal-id', world.goal]);
+    assert.notEqual(r.status, 0, `${bad}: ${r.stdout}\n${r.stderr}`);
+    assert.match(`${r.stdout}\n${r.stderr}`, /FEATURE_IDENTITY_INVALID|非法 feature/);
+  }
+  const fromBranch = preReview.runWriteScopeGuard(clone, {
+    feature: '', branch: 'feature/../S1', changedFiles: ['lib/paths.js'],
+  });
+  assert.equal(fromBranch.ok, false, JSON.stringify(fromBranch));
+  assert.match(fromBranch.violations.join('\n'), /FEATURE_IDENTITY_INVALID|非法 feature/);
+});
