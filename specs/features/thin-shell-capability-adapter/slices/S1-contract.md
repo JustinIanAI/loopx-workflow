@@ -14,7 +14,7 @@
 
 | AC | Story / 切片 | 可观测验收标准 |
 |---|---|---|
-| AC-S1-ANCHOR | `Story-S1` | registry 与路径解析统一、paths.sh 薄包装、worktree/全局 registry 隔离：仅声明本锚点 `Allowed Write Scope` 的精确 token 范围；实现须满足主契约 `Story-S1` 对应 AC-SS1-*、§7.0 权威 A1 表、§7.2 manifest/`capability_id` 唯一形态与 §7.5 B→R→D→E 回执链（如适用）；本锚点自身范围 `write-scope-guard check-subset` 正例 exit 0，与任何其它切片范围或 Phase 0 实现路径混合负例 exit 1。 |
+| AC-S1-ANCHOR | `Story-S1` | registry 与路径解析统一、paths.sh 薄包装、worktree/全局 registry 隔离：仅声明本锚点 `Allowed Write Scope` 的精确 token 范围；实现须满足主契约 `Story-S1` 对应 AC-S1-1..AC-S1-3、§7.0 权威 A1 表、§7.2 manifest/`capability_id` 唯一形态与 §7.5 B→R→D→E 回执链（如适用）；本锚点自身范围 `write-scope-guard check-subset` 正例 exit 0，与任何其它切片范围或 Phase 0 实现路径混合负例 exit 1。 |
 
 ## Scope
 

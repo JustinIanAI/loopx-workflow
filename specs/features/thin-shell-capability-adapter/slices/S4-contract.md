@@ -14,11 +14,11 @@
 
 | AC | Story / 切片 | 可观测验收标准 |
 |---|---|---|
-| AC-S4-ANCHOR | `Story-S4` | 评审/PR 双轨 delete-first、单一宿主委派、P7/P3/P4：仅声明本锚点 `Allowed Write Scope` 的精确 token 范围；实现须满足主契约 `Story-S4` 对应 AC-SS4-*、§7.0 权威 A1 表、§7.2 manifest/`capability_id` 唯一形态与 §7.5 B→R→D→E 回执链（如适用）；本锚点自身范围 `write-scope-guard check-subset` 正例 exit 0，与任何其它切片范围或 Phase 0 实现路径混合负例 exit 1。 |
+| AC-S4-ANCHOR | `Story-S4` | 评审/PR 双轨 delete-first、单一宿主委派、P7/P3/P4：仅声明本锚点 `Allowed Write Scope` 的精确 token 范围；实现须满足主契约 `Story-S4` 对应 AC-S4-1..AC-S4-3、§7.0 权威 A1 表、§7.2 manifest/`capability_id` 唯一形态与 §7.5 B→R→D→E 回执链（如适用）；本锚点自身范围 `write-scope-guard check-subset` 正例 exit 0，与任何其它切片范围或 Phase 0 实现路径混合负例 exit 1。 |
 
 ## Scope
 
-本锚点只授权 `Story-S4` 的机器写范围（共 32 个 token）。主契约 `04-contract.md` 只声明 Phase 0 的 16 个文档范围 token（15 精确路径 + 1 单文件窄 token），不覆盖本锚点的实现/测试/回执路径；本锚点也不授权 `Story-S2`–`Story-S6` 或 Phase 0 文档。切片 PR 必须使用本锚点执行 `write-scope-guard check-subset`/`contract-spec verify` 并在 `PR Declared Slice Scope` 声明自身精确范围；发现额外路径须先经 Spec 修订 PR 重过 Gate1。
+本锚点只授权 `Story-S4` 的机器写范围（共 32 个 token）。主契约 `04-contract.md` 只声明 Phase 0 的 16 个文档范围 token（15 精确路径 + 1 单文件窄 token），不覆盖本锚点的实现/测试/回执路径；本锚点也不授权其它切片（`S1`–`S6` 中除自身外的切片）或 Phase 0 文档。切片 PR 必须使用本锚点执行 `write-scope-guard check-subset`/`contract-spec verify` 并在 `PR Declared Slice Scope` 声明自身精确范围；发现额外路径须先经 Spec 修订 PR 重过 Gate1。
 
 ## Verification Plan
 
