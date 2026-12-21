@@ -40,21 +40,25 @@
 
 1. **发现层（可选、廉价）**：当 LoopX 可用且支持 `capability list/show --format json` 时，由唯一 adapter `lib/adapters/loopx.js` 读取并对目录/详情 schema（`loopx_capability_catalog_v0` / `loopx_capability_detail_v0`）做白名单校验，获取能力存在性、status、provider `ready`、`implemented_protocols` 与 entry command。目录仅用于发现与状态；读取失败或旧版无该命令不得被误判为“无能力”，而是交给下一层。
 2. **执行契约层（权威）**：保留并迁移现有三层探针 `lib/capability-probe.js` 语义：① 子命令 `--help` 必填 Flag/子命令签名探针；② JSON 载荷 `schema_version` 白名单与 payload 契约（含未在白名单内的可选 `goal-acceptance` 结构校验）；③ `--version` 软提示（仅告警，不阻断）。缓存键必须包含真实 `loopx` 二进制路径/版本、目录摘要、协议 schema 版本集合与探针实现版本；任何一项变化即失效重算。
-3. **裁决表（fail-closed，无静默降级）**：
+3. **裁决表（fail-closed，无静默降级；与 `04-contract.md` §7.0 13 行逐行等价）**：
 
-| 原生状态 | 探针/契约 | Polyfill 开关/自检 | 裁决 |
+| 场景 | 原生目录/探针事实 | 裁决 | 开关与修复 |
 |---|---|---|---|
-| 目录可用：能力存在且 provider `ready`、协议已声明 | 签名、schema 与 payload 契约全部通过 | 任意（即使开启） | `native`（原生永远优先） |
-| 目录可用：能力存在且 provider `ready`、协议已声明 | 任一探针/契约不兼容 | 任意 | `blocked`（fail-closed，**禁止**由 polyfill 静默覆盖；输出缺失协议与升级/修复命令） |
-| 目录可用：能力不存在或目标协议未声明 | 不适用（无原生执行契约） | 已开启且 polyfill 自身校验通过 | `polyfill`，输出 `resolution: { impl: "polyfill", target_native, retire_when, reason }` |
-| 目录可用：能力不存在或目标协议未声明 | 不适用 | 未开启/不可用 | 必需能力 → `blocked`；可选能力 → WARN 并披露降级 |
-| 目录不可用（旧版 2.3.0 无 `capability` 命令、读取失败、未知目录 schema） | **先运行旧三层探针**，确认原生存在且兼容 | 任意（含 polyfill 开启） | `native`（旧版先探针、原生优先；不得因目录缺失新增阻断） |
-| 目录不可用（同上） | 旧三层探针确认原生存在但不兼容 | 任意 | `blocked`（fail-closed；不得重试、不得被 polyfill 覆盖） |
-| 目录不可用（同上） | 旧三层探针明确确认能力/协议缺失（`absent`/`not_declared`，非执行错误/未知） | 已开启且 polyfill 自身校验通过；否则未开启/不可用 | 已开启 → `polyfill` 并输出 `resolution`；否则必需 `blocked` / 可选 WARN |
-| 目录不可用（同上） | 探针执行失败、结果未知或无法判定 | 任意 | `blocked`（fail-closed；不得把未知当缺失） |
-| 能力状态未达显式 `status_floor`（含 experimental、默认关闭或枚举外状态） | 任意 | 任意 | 不得判 `native`；已声明原生协议或状态未知/不兼容 → `blocked`；仅当目录明确能力/协议未声明且按上一行开关规则才可 `polyfill` |
+| 目录可用，能力已声明，status 有效且 rank ≥ `status_floor`，已启用（`default_enabled: true`，或 `default_enabled: false/未知` 且有显式启用证据），`provider_state.ready: true`，协议探针通过 | 兼容 | `native`（永远优先；含 `status_floor: experimental` + 能力 status `experimental` + 显式启用 + ready + 探针通过；即使 polyfill 开关开启） | 不启用 polyfill；任何 polyfill 不得接管 |
+| 目录可用，能力已声明，已启用，`provider_state.ready: true`，status 有效且 rank ≥ `status_floor`，但协议/签名/payload 不兼容、失败或未知 | 不兼容/未知 | `blocked`（fail-closed） | 禁止 polyfill 接管；不自动重试 polyfill；输出缺失协议与升级/修复命令 |
+| 目录可用，能力已声明，status 有效且 rank ≥ `status_floor`，`provider_state.ready: true`，但 `default_enabled: false/未知` 且无显式启用证据 | 未启用/无显式启用证据 | `blocked`（fail-closed；不得判 `native`，也不得当作能力缺失走 polyfill） | 提示显式启用或配置修复；polyfill 开关不得接管 |
+| 目录可用，能力已声明，status 有效且 rank ≥ `status_floor`，已启用（`default_enabled: true` 或显式启用证据），但 `provider_state.ready: false/缺失/未知` | provider 未就绪 | `blocked`（fail-closed；不得判定为能力缺失、不得走 polyfill、不自动重试） | 输出 provider 就绪修复/等待诊断；polyfill 开关不得接管 |
+| 目录可用，能力已声明，已启用且 `provider_state.ready: true`，但 status 有效且 rank < `status_floor` | 低于显式 floor | `blocked`（不得判 `native`；不得被 polyfill 覆盖） | 提示升级原生或合规调整显式 floor；不得当缺失 |
+| 目录可用，能力已声明，但 status 缺失/未知/枚举外，无法确认 rank | 状态未知/枚举外 | `blocked`（fail-closed） | 不得推断为缺失或低于门槛；输出未知状态诊断 |
+| manifest 的 `status_floor` 缺失或不在枚举内 | 不适用 | manifest 校验失败并 fail-closed，不进入 native/polyfill 裁决 | 拒绝加载；不得默认 ready |
+| 目录可用，能力已声明，status 有效且 rank ≥ `status_floor`，已启用，`provider_state.ready: true`，目录/探针明确目标协议 `not_declared`（非执行错误/未知） | 目标协议未声明 | polyfill 开启且自检通过 → `polyfill`；否则必需 `blocked`、可选 `WARN` | 仅明确未声明才按 `switch` 裁决；必需能力关闭开关不得静默降级 |
+| 目录可用，能力明确不存在/未声明 | 缺失 | polyfill 开启且自检通过 → `polyfill`；否则必需 `blocked`、可选 `WARN` | 仅在明确缺失时按 `switch` 裁决 |
+| 目录不可用（旧版 2.3.0 无目录、读取失败、未知目录 schema）且旧三层探针确认原生存在且兼容 | 探针兼容 | `native`（即使 polyfill 开关开启；不得因缺目录判缺失） | 不启用 polyfill；不因目录缺失新增阻断 |
+| 目录不可用且旧三层探针确认原生存在但不兼容 | 探针不兼容 | `blocked`（fail-closed） | 禁止 polyfill 接管覆盖 |
+| 目录不可用且旧三层探针明确报告目标能力/协议缺失（未声明/`not_declared`，非错误/未知） | 仅明确缺失 | polyfill 开启且自检通过 → `polyfill`；否则必需 `blocked`、可选 `WARN` | 按开关裁决；必需能力关闭开关阻断 |
+| 目录不可用且旧三层探针执行失败、结果未知或无法判定 | 未知 | `blocked`（fail-closed） | 禁止推断为缺失，禁止 polyfill 接管 |
 
-本表与 `04-contract.md` §7.0 的权威 A1 裁决表逐行等价；`status_floor` 的唯一允许值与顺序见 `04-contract.md` §7.2（`experimental` < `compatibility-facade` < `active-preview`，枚举外状态按未达门槛 fail-closed）。
+本表 13 行是权威 A1 裁决表；`status_floor` 的唯一允许值与顺序见 `04-contract.md` §7.2（`experimental`(0) < `compatibility-facade`(1) < `active-preview`(2)，manifest 缺失/枚举外 fail-closed）。`status_floor` rank、`default_enabled`/显式启用证据、`provider_state.ready` 与探针兼容性为相互独立维度：`status_floor: experimental` + 显式启用 + `provider_state.ready: true` + 探针通过必须判 `native`；能力已声明 + `provider_state.ready: false/未知` 必须判 `blocked`（不得当缺失/走 polyfill）；已声明 + `default_enabled: false/未知` 且无显式启用证据必须判 `blocked`（不得判 native/缺失）。只有能力明确不存在/未声明或目标协议明确 `not_declared` 才按开关进入 polyfill；`capability_id: null` 的未确认能力不得当作已声明原生能力。禁止以“experimental/默认关闭/枚举外”一句概括阻断，禁止把 provider 未就绪归类为缺失。
 
 4. **旧版兼容**：LoopX `2.3.0` 等无 `capability list/show` 的版本**先运行现有三层探针**：探针确认原生存在且兼容 → `native`（即使 polyfill 开启）；原生存在但不兼容 → `blocked`（禁止 polyfill 覆盖）；只有探针明确确认能力/协议缺失（`absent`/`not_declared`，非执行错误、未知或无法判定）才按 polyfill 开关裁决为 `polyfill` 或 `blocked`/WARN；探针失败/未知一律 `blocked` fail-closed。不得因目录命令缺失新增阻断，不得弱化既有 BLOCK/WARN 分级与行为。
 5. **无拆分权威**：绝不在原生执行失败后自动改用 polyfill 重试；只有原生完全没有声明该契约时 polyfill 才可接管。原生负责的写入、Gate、change-quality 严格收据与 Goal 验收永远只由原生写。
@@ -75,9 +79,9 @@
   "schema_version": "wf_polyfill_manifest_v0",
   "id": "<polyfill-id>",
   "target_native": {
-    "capability_id": "<native-capability-id-from-catalog-or-empty-when-unconfirmed>",
+    "capability_id": "<native-capability-id-from-catalog>",
     "protocols": [
-      { "id": "<native-protocol-id-or-empty-when-undeclared>", "schema_version": "<native-protocol-schema-version-or-empty-when-undeclared>" }
+      {"id": "<native-protocol-id-from-catalog-or-probe>", "schema_version": "<native-protocol-schema-version-or-empty-when-must-be-declared>"}
     ],
     "status_floor": "active-preview",
     "must_be_declared": true
@@ -101,17 +105,17 @@
 }
 ```
 
-字段约束：`switch.kind` 仅允许 `env` 或 `config`，`default` 仅允许 `enabled` 或 `disabled`，开关只影响原生缺失/未声明时 polyfill 是否可接管，不改变原生优先、不关闭必需能力的 fail-closed、不关闭离线安全断言；`protocols` 非空，未声明目标协议时仅允许空字符串占位并必须 `must_be_declared: true`；`impl.owned_paths` 是退役时随目录一并 delete-first 的仓内路径数组。
+字段约束：`target_native.capability_id` 只有两种合法形态：目标能力已确认时必须为目录/探针可验证的非空字符串（禁止空串、占位/猜测/伪造 ID）；目标能力整体未确认时唯一合法形态为 JSON `null` 且同时 `protocols: []`、`must_be_declared: true`（禁止原生委派、`retire_when` 恒 false，validator 必须接受唯一 null 形态并拒绝空串/占位/null 配非空 protocols/缺 must_be_declared）。能力已确认时 `protocols` 非空对象数组，未声明目标协议仅允许 `must_be_declared: true` 且 `schema_version` 空字符串占位；能力未确认时 `protocols` 必须为 `[]`。`switch.kind` 仅允许 `env` 或 `config`，`default` 仅允许 `enabled` 或 `disabled`，开关只影响原生明确缺失/未声明时 polyfill 是否可接管，不改变原生优先、不关闭必需能力的 fail-closed、不关闭离线安全断言；`impl.owned_paths` 是退役时随目录一并 delete-first 的仓内路径数组。
 
 3. **不新增第二套能力注册表**：manifest 只把本包实现映射到原生 capability/protocol 外键（或显式标记原生尚未声明的目标协议），不定义新的领域能力目录；能力 ID、status 与 readiness 以 LoopX 原生目录与探针为唯一真相源。`// shortcut:` 继续管理 polyfill 内部行内临时分支（`REQ-SHORTCUT-1`），不替代模块级 manifest 与 `retire_when`。
-4. **`retire_when` 机器可判**：采用结构化条件（`wf_polyfill_retire_when_v0`），条件类型限定为：① 原生能力达到 `status_floor` 枚举门槛且 provider `ready`；② 所需原生协议/命令已声明且签名+payload 探针通过；③ 对等测试 `parity_suite` 全绿；④ 真实/代表性 replay fixtures 无回归；⑤ `loopx-flow doctor --format json`（或等价 CI resolver）求值 `retire_ready === true`。③④不得在删除后的 HEAD 重跑已删除套件，必须消费删除前不可变基线提交 `baseline_revision` 上已提交的 `wf_polyfill_retirement_receipt_v0` 回执（绑定 manifest/fixtures/protocol 指纹与归一化对等/回放结果）；退役 PR 校验回执与 delete-first diff。⑤的 resolver 由非循环条件与回执有效性合取得出，输入指纹变化须在删除前重新生成回执。原生未声明目标协议时条件必须为 false；禁止到期日期或人工口头判断；具体回执与校验规则见 `04-contract.md` §7.3/§7.5/§8.2。
-5. **无损退役协议（两阶段回执 + 离线底线）**：
+4. **`retire_when` 机器可判**：采用结构化条件（`wf_polyfill_retire_when_v0`），条件类型限定为：① 原生能力按 §7.0 满足声明门槛（status 有效且达显式 `status_floor`，含 floor=experimental+status=experimental、`provider_state.ready: true`、已启用/显式启用证据成立，且 `capability_id` 非 null/已确认；未确认能力恒 false）；② 所需原生协议/命令已明确声明且签名+payload 探针通过；③ 对等测试 `parity_suite` 全绿；④ 真实/代表性 replay fixtures 无回归；⑤ `loopx-flow doctor --format json`（或等价 CI resolver）求值 `retire_ready === true`。③④必须消费既有不可变测试基线提交 **B**（为 R 的严格祖先，包含实现/manifest/fixtures）对应的 `wf_polyfill_retirement_receipt_v0`（提交于 R，`baseline_revision` = B，不得写 R/D/E 自身哈希，不得预填未来 D 结果）；回执以 B 树重算 digest/指纹并固化归一化对等/回放结果，R 自身提交身份由 E 验证回执 `receipt_commit`/`receipt_digest` 外部绑定。⑤的 resolver 由非循环条件与新鲜回执有效性合取得出，输入指纹变化须在删除前重取基线回执。原生未声明目标协议或能力未确认时条件必须为 false；禁止到期日期或人工口头判断；具体 schema 与校验规则见 `04-contract.md` §7.3/§7.5/§8.2。
+5. **无损退役协议（B→R→D→E 回执链 + 离线底线）**：
    - **对等基准是原生协议而非内部函数**：同一组 golden fixtures 分别跑 native 与 polyfill，比较归一化后的 verdict / receipt / 错误码 / 退出码 / 只读或显式写入副作用；差异必须为零，或登记书面豁免并在退役前消解。
    - **影子比对不双写**：原生可用但尚未切换时，可在 doctor/测试中对同一输入只读跑两路并报告差异；权威执行始终只选一路，绝不双写。
-   - **先对等、后删除、再验证**：在删除前形成不可变基线提交 R，提交 `specs/features/<feature>/retirement-receipts/<polyfill-id>.json` 回执（`wf_polyfill_retirement_receipt_v0`，含 `baseline_revision`、manifest/fixtures/protocol 指纹、原生状态/协议探针、归一化对等/回放结果与 `retire_ready`）；退役提交 D 只删除 delete-first 范围。退役 PR 在 D 上校验 R 为祖先且回执字节/摘要绑定、`git diff R..D` 完整覆盖删除范围、再做 D 上零引用检查；不在 D HEAD 重算已删除 manifest/测试，也不把 R 的旧测试结果当过期。回执缺失、摘要不符、指纹漂移或回执陈旧必须拒绝，须在删除前刷新基线。
-   - **P1/P2 离线价值保留**：通用治理引擎与仓库 pack 永久保留无 LoopX 的本地离线 L0/L1 执行与规则；P2 的本地写范围守卫在离线时仍 fail-closed（不得弱化为 WARN 或仅在线）。P1/P2 退役前置条件包括回执 `offline_value_check.required: true` 且 `no_loopx_installed_package_journey: "pass"`，并在删除提交 D 上实跑无 LoopX 的安装态外部仓旅程证明通用引擎/pack 仍提供离线 L0/L1 与守卫；任一失败即使原生能力可用也禁止退役，不得把离线路径留给原生。
-   - **退役动作 delete-first**：在删除提交 D 内删除整个 `lib/polyfills/<id>/` 目录、manifest 中 `impl.owned_paths`、开关/配置分支、专属测试与文档条目（保留不可变退役回执与审计记录），并更新 `slimming-baseline.json`；不留兼容 shim、不保留第二实现、不靠到期注释掩盖未对等。
-   - **可观测性**：退役前后 `doctor` / `status --next --format json` / `pre-review --json` 必须明确显示该能力当前实现、`baseline_revision` 与退役条件求值结果。
+   - **先对等、后删除、再无 LoopX 验证（可构造、非自指）**：测试基线 **B** 是已存在且不可变的祖先提交（含 polyfill 实现/manifest/对等套件/fixtures）。回执提交 **R** 只新增 `specs/features/<feature>/retirement-receipts/<polyfill-id>.json`（`wf_polyfill_retirement_receipt_v0`），其 `baseline_revision` = B（不是 R 自身），记录可由 B 重算的 manifest/fixtures/protocol 指纹、原生状态/协议探针、归一化对等/回放结果与 `retire_ready`；R 文件不含自身提交哈希、不预填未来 D 结果；R 身份由 PR/提交记录与 E 的 `receipt_commit`/`receipt_digest` 外部绑定。删除提交 **D** 是 R 的严格后代，只做完整 delete-first 删除并保留 R 回执；删除后验证提交 **E** 是 D 的严格后代，只新增 `retirement-receipts/<polyfill-id>.verification.json`（`wf_polyfill_deletion_verification_v0`，绑定实际 B/R/D 提交、R 回执摘要、D tree/diff 摘要、零引用与 `delete_first_verified: true`、以及 P1/P2 的 D 上无 LoopX 旅程实跑结果）。退役 PR 机械校验 B→R→D→E 祖先链、R/D 回执字节与摘要、B 重算指纹、`git diff R..D --name-status` 完整覆盖删除范围与 D 上零引用；不在 D HEAD 重算已删除 manifest/测试，也不以 R 预填结果代替 D 实际验证。回执缺失、摘要不符、指纹漂移、自哈希占位或 E 缺失均拒绝，须在删除前刷新基线回执。
+   - **P1/P2 离线价值保留（所有退役规则统一）**：通用治理引擎与仓库 pack 永久保留无 LoopX 的本地离线 L0/L1 执行与规则；P2 的本地写范围守卫在离线时仍 fail-closed（不得弱化为 WARN 或仅在线）。P1/P2 退役要求 R 回执 `offline_value_check.required: true`，并在 D 提交树真实执行安装态无 LoopX 外部仓旅程，其结果只由 E 验证回执记录 `no_loopx_installed_package_journey: "pass"`（附真实 command/exit_code/observed）证明通用引擎/pack 仍提供离线 L0/L1 与写范围守卫；R 不得填写未来 D 的 pass；D 后旅程失败/未执行/未知或 E 缺失即使原生能力可用也禁止退役，不得把离线路径留给原生。该要求贯穿 §7、§8、§9 与所有 P1/P2 退役路径。
+   - **退役动作 delete-first**：在删除提交 D 内删除整个 `lib/polyfills/<id>/` 目录、manifest 中 `impl.owned_paths`、开关/配置分支、专属测试与文档条目（保留不可变基线回执 R 与 D-bound 验证回执 E 审计记录），并更新 `slimming-baseline.json`；不留兼容 shim、不保留第二实现、不靠到期注释掩盖未对等。
+   - **可观测性**：退役前后 `doctor` / `status --next --format json` / `pre-review --json` 必须明确显示该能力当前实现、`baseline_revision`（B）与退役条件求值结果。
 6. **Polyfill 目录映射初始清单（P1–P10）**：具体目标原生协议与 `retire_when` 以 `04-contract.md` 的机器可判契约为准；目标原生协议若当前不存在，manifest 必须标 `must_be_declared: true` 并在真实目录/探针中确认，禁止伪造“已存在协议”。P1 仓库本地三层 VerifyTree 引擎 + 通用 L0/L1 节点；P2 Write-scope 切片子集守卫；P3 PR 主题冲突/重复主题检测（`loopx_topic_v2`）；P4 启动前语义查重只读建议（非阻断）；P5 工作流文档规范检查（归仓库 pack，仅当上游声明通用文档引用协议后可退役）；P6 仓库级架构/棘轮/shortcut/包元数据/单批准权威守卫（通用引擎 + 仓库 pack；delete-first 子集优先委托原生 `anti-entropy`）；P7 薄宿主评审委托包装（`--prepare`/`--submit`、归一化、verify-fixes）；P8 本地四门禁收据桥接与 gate-cache（缓存键含能力协商指纹与原生版本/协议版本）；P9 证据组装器（六问、验证矩阵、sources、05-evidence）；P10 Feature 多 PR 生命周期/归档/closeout 判定。
 
 ### D3 [C1] 仓库级治理归属：通用治理引擎 + 仓库 pack
@@ -122,7 +126,7 @@
 4. **源码仓 pack 完整保留 v1.2.4 D6**：`loopx-workflow` 源码 checkout（含通过已安装的全局 `loopx-flow` 运行）仍执行全部严格治理检查（ADR 索引/引用完整性、治理不变量、VerifyTree 漂移/孤儿覆盖、包元数据、用户文档守卫、L0 棘轮、单批准权威、既有安全测试等），不得因为 pack 拆分或包裁剪而降低；`prove-surface`、`blind-review`、分支保护与 freshness 工具迁入源码仓 pack 工具目录后，仍须能由源码 checkout 的已安装 CLI 解析到，且不在外部仓默认执行路径中。迁移归属固定：`lint-runner`、`docs-static-check`、`l0-ratchet` 由 S3 迁入；`prove-surface`、`blind-review`、`branch-protection`、`setup-branch-protection.sh`、`prove-freshness` 由 S6 迁入；旧路径由所属切片保留无业务逻辑的薄委托入口并删除重复实现，调用方、CI、测试与旧路径 owner 逐项列于 `04-contract.md` §6.3（含 `auth-gate`/`merge`、Proof CI、`agent-context-eval`、packaging 与 verification-harness 测试），不得出现断引用或第二实现。
 5. **Pack 信任边界**：pack 加载 fail-closed；只允许显式启用/已提交且在仓内解析的规则与脚本路径，不静默执行目标仓任意未声明代码；pack manifest 版本与必填字段校验失败即阻断并给出诊断。不得让仓库 pack 演变为绕过 Gate/审批/安全红线的通道。
 6. **统一 registry 与路径解析**：Node 侧单一解析入口（`lib/paths.js` + `runtime.js` 使用）遵循 `LOOPX_REGISTRY` 显式 > 现有 LoopX 运行时/全局默认解析，外部仓不再默认 `<root>/.loopx/registry.json`；显式路径无效与无法解析一律 fail-closed；linked worktree 绑定主 checkout canonical registry 的既有行为（ADR-0027，并入 ADR-0008）保持不变；本地残留 registry 仍由诊断显式报告，不新建第二份。`lib/paths.sh` 收缩为调用 Node 的最小薄包装，`scripts/preflight-check.sh` 的 `resolve_loopx_bin` 删除并复用同一 Node 解析器。`LOOPX_REGISTRY`/`LOOPX_BIN` 的既有安全语义不得放宽。
-7. **逐项委托原生**：`change-quality` 为交付质量收据唯一所有者；`anti-entropy` 覆盖的 delete-first 退役 diff 校验只在原生 capability 满足消费门槛时委托，experimental/默认关闭或未通过探针时明确走已声明 polyfill 或给出阻断诊断，绝不伪造原生结论。
+7. **逐项委托原生**：`change-quality` 为交付质量收据唯一所有者；`anti-entropy` 覆盖的 delete-first 退役 diff 校验只在原生 capability 按 §7.0 全部条件满足消费门槛（status 有效且达显式 floor，含 floor=experimental+status=experimental、已启用/显式启用证据、`provider_state.ready: true`、探针通过）时委托；默认关闭无显式启用或 provider 未就绪为 `blocked`，不视为缺失，未满足时明确走已声明 polyfill 或给出阻断诊断，绝不伪造原生结论。
 
 ### D4 不变量与永久薄壳职责
 

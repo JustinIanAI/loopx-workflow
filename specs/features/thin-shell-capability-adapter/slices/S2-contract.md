@@ -1,0 +1,32 @@
+# thin-shell-capability-adapter — S2 切片契约锚点
+
+- **Feature**: `thin-shell-capability-adapter`
+- **Slice**: `Story-S2`
+- **Contract-Status**: DRAFT（Phase 0 Spec Anchor；Gate1 待授权人审批冻结）
+- **主契约**: [04-contract.md](../04-contract.md) §6.1、§6.2、§6.3
+- **Allowed Write Scope**: `lib/adapters/loopx.js`, `lib/capability-probe.js`, `lib/negotiation/**`, `lib/workflows/doctor.js`, `lib/workflows/status-next.js`, `lib/workflows/pipeline.js`, `tests/unit/capability-probe.test.js`, `tests/unit/capability-gate-dispatch.test.js`, `tests/unit/env-governance.test.js`, `tests/unit/status-next-archive.test.js`, `tests/unit/thin-shell/s2/**`（仅 `Story-S2` 自身机器范围；单契约文件绑定，不取并集；与主契约 §6.1 `Story-S2` 行逐 token 一致）
+
+## 关联 Requirement
+
+- `REQ-THIN-SHELL-1`、`REQ-QUALITY-1`、`REQ-FAILCLOSED-1`
+
+## Acceptance Criteria（AC 矩阵）
+
+| AC | Story / 切片 | 可观测验收标准 |
+|---|---|---|
+| AC-S2-ANCHOR | `Story-S2` | A1 目录发现与三层探针、协商裁决、manifest 与 retire_when 基础：仅声明本锚点 `Allowed Write Scope` 的精确 token 范围；实现须满足主契约 `Story-S2` 对应 AC-SS2-*、§7.0 权威 A1 表、§7.2 manifest/`capability_id` 唯一形态与 §7.5 B→R→D→E 回执链（如适用）；本锚点自身范围 `write-scope-guard check-subset` 正例 exit 0，与任何其它切片范围或 Phase 0 实现路径混合负例 exit 1。 |
+
+## Scope
+
+本锚点只授权 `Story-S2` 的机器写范围（共 11 个 token）。主契约 `04-contract.md` 只声明 Phase 0 的 16 个文档范围 token（15 精确路径 + 1 单文件窄 token），不覆盖本锚点的实现/测试/回执路径；本锚点也不授权 `Story-S2`–`Story-S6` 或 Phase 0 文档。切片 PR 必须使用本锚点执行 `write-scope-guard check-subset`/`contract-spec verify` 并在 `PR Declared Slice Scope` 声明自身精确范围；发现额外路径须先经 Spec 修订 PR 重过 Gate1。
+
+## Verification Plan
+
+- `node lib/contract-spec.js verify --contract specs/features/thin-shell-capability-adapter/slices/S2-contract.md --json` 期望 exit 0。
+- `node lib/contract-spec.js write-scopes --contract specs/features/thin-shell-capability-adapter/slices/S2-contract.md` 期望输出与 §6.1 `Story-S2` 行逐 token 一致（11 个）。
+- `node lib/write-scope-guard.js check-subset --contract specs/features/thin-shell-capability-adapter/slices/S2-contract.md --slice-scopes '<本锚点精确 token 列表>'` 期望 exit 0；与任意其它切片 token 组合（全部有序跨片 `Si ∪ Sj`，`i ≠ j`）或未列入路径负例均期望 exit 1。
+- 实现阶段按主契约 §4.2/§4.3 对应专项验证执行 clean tree `loopx-flow doctor`、`npm run verify`、对应决策矩阵/回归/离线旅程；不修改冻结 `00`–`04`。
+
+## Dependency Order（依赖顺序）
+
+依赖 Phase 0 本锚点与 Gate1 冻结；按主契约 §5 依赖顺序执行（Phase 0 → S1 → S2 → S3 → S4 → S5 → S6），后片不得夹带前片未合并工作；语义变化先走 Spec 修订 PR 与 Gate1。
