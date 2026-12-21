@@ -595,3 +595,98 @@ test('F16: cross-feature branch cannot modify or delete another strict opt-in fe
   });
   assert.equal(legacyGuard.ok, true, JSON.stringify(legacyGuard));
 });
+
+test('F17: candidate branch cannot impersonate trusted baseline via --base or origin/HEAD; default branches and zero-commit new branches still pass', () => {
+  const branchName = `feature/${world.feature}/S1`;
+
+  // Attack 1: --base <own candidate branch> while deleting the whole capsule
+  // and writing an allowed path. Without baseline validation the diff is empty
+  // and the guard has no applicable feature, returning exit 0.
+  const explicitAttack = fresh('S1', 's0-f17-explicit-base-');
+  f.commitFile(explicitAttack, 'lib/paths.js', 'module.exports = {};\n');
+  fs.rmSync(path.join(explicitAttack, 'specs', 'features', world.feature), { recursive: true, force: true });
+  f.git(explicitAttack, ['add', '-A']);
+  f.git(explicitAttack, ['commit', '-qm', 'test: delete capsule under self base']);
+  fs.rmSync(path.join(explicitAttack, '.loopx/state', `gate1-freeze-${world.feature}.json`), { force: true });
+  f.makeMocks(explicitAttack, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  const explicitRun = f.run(explicitAttack, ['pre-review', '--l0-only', '--json', '--base', branchName, '--goal-id', world.goal]);
+  assert.notEqual(explicitRun.status, 0, `${explicitRun.stdout}\n${explicitRun.stderr}`);
+  assert.match(`${explicitRun.stdout}\n${explicitRun.stderr}`, /SLICE_ANCHOR_UNVERIFIED/);
+  const explicitJson = JSON.parse(explicitRun.stdout);
+  assert.equal(explicitJson.ok, false);
+  assert.equal(explicitJson.l0['write-scope-guard'].ok, false);
+
+  for (const baseBranch of [branchName, `origin/${branchName}`, `refs/heads/${branchName}`]) {
+    const sel = binding.resolveScopeContract({
+      repoRoot: explicitAttack, feature: world.feature, branch: branchName,
+      baseBranch, cliSlice: 'S1', cliRole: 'slice',
+    });
+    assert.equal(sel.ok, false, `${baseBranch}: ${JSON.stringify(sel)}`);
+    assert.equal(sel.code, 'SLICE_ANCHOR_UNVERIFIED', `${baseBranch}: ${JSON.stringify(sel)}`);
+  }
+  // Even a trusted freeze claim must not override baseline branch validation.
+  const selClaim = binding.resolveScopeContract({
+    repoRoot: explicitAttack, feature: world.feature, branch: branchName,
+    baseBranch: branchName, cliSlice: 'S1', cliRole: 'slice',
+    approvedBaseRevision: world.P, frozenAnchorDigests: world.digests,
+  });
+  assert.equal(selClaim.ok, false, JSON.stringify(selClaim));
+  assert.equal(selClaim.code, 'SLICE_ANCHOR_UNVERIFIED');
+
+  // Attack 2: local origin/HEAD symbolic ref points at the candidate branch.
+  const headAttack = fresh('S1', 's0-f17-origin-head-');
+  f.commitFile(headAttack, 'lib/paths.js', 'module.exports = {};\n');
+  fs.rmSync(path.join(headAttack, 'specs', 'features', world.feature), { recursive: true, force: true });
+  f.git(headAttack, ['add', '-A']);
+  f.git(headAttack, ['commit', '-qm', 'test: delete capsule under candidate origin/HEAD']);
+  fs.rmSync(path.join(headAttack, '.loopx/state', `gate1-freeze-${world.feature}.json`), { force: true });
+  f.git(headAttack, ['update-ref', `refs/remotes/origin/${branchName}`, 'HEAD']);
+  f.git(headAttack, ['symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${branchName}`]);
+  f.makeMocks(headAttack, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  const headRun = f.run(headAttack, ['pre-review', '--l0-only', '--json', '--goal-id', world.goal]);
+  assert.notEqual(headRun.status, 0, `${headRun.stdout}\n${headRun.stderr}`);
+  assert.match(`${headRun.stdout}\n${headRun.stderr}`, /SLICE_ANCHOR_UNVERIFIED/);
+  const headJson = JSON.parse(headRun.stdout);
+  assert.equal(headJson.ok, false);
+  assert.equal(headJson.l0['write-scope-guard'].ok, false);
+  const selHead = binding.resolveScopeContract({
+    repoRoot: headAttack, feature: world.feature, branch: branchName, cliSlice: 'S1', cliRole: 'slice',
+  });
+  assert.equal(selHead.ok, false, JSON.stringify(selHead));
+  assert.equal(selHead.code, 'SLICE_ANCHOR_UNVERIFIED');
+
+  // A custom branch may not use itself as its own trusted baseline either.
+  const customAttack = fresh('S1', 's0-f17-custom-self-');
+  f.git(customAttack, ['checkout', '-qb', 'candidate-custom']);
+  const selCustom = binding.resolveScopeContract({
+    repoRoot: customAttack, feature: world.feature, branch: 'candidate-custom',
+    baseBranch: 'candidate-custom', cliSlice: 'S1', cliRole: 'slice',
+  });
+  assert.equal(selCustom.ok, false, JSON.stringify(selCustom));
+  assert.equal(selCustom.code, 'SLICE_ANCHOR_UNVERIFIED');
+
+  // Positive: a freshly cut branch with 0 commits ahead of main, normal default
+  // baselines (main/master/develop), and explicit --base main still pass.
+  const okClone = fresh('S1', 's0-f17-default-ok-');
+  f.makeMocks(okClone, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  for (const baseBranch of [undefined, 'main', 'origin/main']) {
+    const r = binding.resolveScopeContract({
+      repoRoot: okClone, feature: world.feature, branch: branchName,
+      baseBranch, cliSlice: 'S1', cliRole: 'slice',
+      approvedBaseRevision: world.P, frozenAnchorDigests: world.digests,
+    });
+    assert.equal(r.ok, true, `${baseBranch || '(default)'}: ${JSON.stringify(r)}`);
+    assert.equal(r.strictScope, true);
+  }
+  const preOk = f.run(okClone, ['pre-review', '--l0-only', '--json', '--goal-id', world.goal]);
+  assert.equal(preOk.status, 0, `${preOk.stdout}\n${preOk.stderr}`);
+  const preOkJson = JSON.parse(preOk.stdout);
+  assert.equal(preOkJson.ok, true, JSON.stringify(preOkJson.violations));
+  assert.equal(preOkJson.l0['write-scope-guard'].ok, true);
+});
