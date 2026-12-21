@@ -102,7 +102,9 @@ test('F1: strict opt-in is decided only by read-only baseline (candidate worktre
   assert.equal(liveCommitted.source, 'legacy_main');
   assert.equal(liveCommitted.strictScope, false);
 
-  // Baseline unavailable (no origin/main or local main/master ref) fails closed.
+  // Single-branch offline checkout without origin/main or local main/master:
+  // legacy compatibility applies WITHOUT reading the candidate marker, so a
+  // marked candidate still resolves legacy (strictScope=false), never opt-in.
   const orphan = fs.mkdtempSync(path.join(os.tmpdir(), 's0-f1-no-baseline-'));
   dirs.push(orphan);
   f.git(orphan, ['init', '-q', '-b', 'feature/demo/S1']);
@@ -111,11 +113,28 @@ test('F1: strict opt-in is decided only by read-only baseline (candidate worktre
   f.write(orphan, 'specs/features/demo/04-contract.md', f.mainContract('demo', { goal: 'demo-goal' }));
   f.git(orphan, ['add', '-A']);
   f.git(orphan, ['commit', '-qm', 'feat: only candidate branch exists']);
-  const unavailable = binding.resolveScopeContract({
+  const singleBranch = binding.resolveScopeContract({
     repoRoot: orphan, feature: 'demo', branch: 'feature/demo/S1', cliSlice: 'S1', cliRole: 'slice',
   });
-  assert.equal(unavailable.ok, false, JSON.stringify(unavailable));
-  assert.equal(unavailable.code, 'SLICE_ANCHOR_UNVERIFIED');
+  assert.equal(singleBranch.ok, true, JSON.stringify(singleBranch));
+  assert.equal(singleBranch.source, 'legacy_main');
+  assert.equal(singleBranch.strictScope, false);
+
+  // An explicit baseBranch is a trusted-baseline assertion: missing -> fail closed.
+  const explicitMissing = binding.resolveScopeContract({
+    repoRoot: orphan, feature: 'demo', branch: 'feature/demo/S1', cliSlice: 'S1', cliRole: 'slice', baseBranch: 'trunk',
+  });
+  assert.equal(explicitMissing.ok, false, JSON.stringify(explicitMissing));
+  assert.equal(explicitMissing.code, 'SLICE_ANCHOR_UNVERIFIED');
+
+  // More than one branch without any main/master baseline is not a single-branch
+  // legacy checkout -> fail closed instead of guessing.
+  f.git(orphan, ['branch', 'feature/other']);
+  const multiBranch = binding.resolveScopeContract({
+    repoRoot: orphan, feature: 'demo', branch: 'feature/demo/S1', cliSlice: 'S1', cliRole: 'slice',
+  });
+  assert.equal(multiBranch.ok, false, JSON.stringify(multiBranch));
+  assert.equal(multiBranch.code, 'SLICE_ANCHOR_UNVERIFIED');
 });
 
 test('F2: local freeze ref/tag requires trusted-origin publication proof; missing/unreachable origin fails closed', () => {
@@ -304,4 +323,57 @@ test('F7: strict buildCheckVerdict rejects legacy Story-table scopes while legac
   assert.equal(legacy.ok, true, JSON.stringify(legacy));
   assert.equal(legacy.source, 'legacy_story_table');
   assert.deepEqual(legacy.effective_scopes.includes('lib/paths.js'), true);
+});
+
+
+test('F8: pr ready exempts HEAD equality only when the target snapshot is an issue-delivery PR', () => {
+  const clone = fresh('S1', 's0-f8-ready-issue-exemption-');
+  f.commitFile(clone, 'lib/paths.js', 'module.exports = {};\n');
+  f.git(clone, ['checkout', '-qb', 'fix/issue-99']);
+  const remoteHead = 'e'.repeat(40);
+  const { readyFile } = setupPrSnapshot(clone, {
+    headRefName: `feature/${world.feature}/S1`,
+    headRefOid: remoteHead,
+    body: '',
+    isDraft: true,
+  });
+  const ready = f.run(clone, ['pr', 'ready', '77']);
+  assert.notEqual(ready.status, 0, `${ready.stdout}\n${ready.stderr}`);
+  assert.match(`${ready.stdout}\n${ready.stderr}`, /HEAD 不一致|headRefOid/);
+  assert.equal(fs.existsSync(readyFile), false, 'local fix/issue branch must not exempt a remote feature PR');
+
+  const withIssueFlag = f.run(clone, ['pr', 'ready', '77', '--issue', '99']);
+  assert.notEqual(withIssueFlag.status, 0, `${withIssueFlag.stdout}\n${withIssueFlag.stderr}`);
+  assert.match(`${withIssueFlag.stdout}\n${withIssueFlag.stderr}`, /HEAD 不一致|headRefOid/);
+  assert.equal(fs.existsSync(readyFile), false, '--issue alone must not exempt an unverified feature target');
+});
+
+test('F9: pr update reuses loopx-meta goal_id for Gate1-evidence-only strict binding', () => {
+  const clone = fresh('S1', 's0-f9-update-goal-reuse-');
+  f.commitFile(clone, 'lib/paths.js', 'module.exports = {};\n');
+  fs.rmSync(path.join(clone, '.loopx/state', `gate1-freeze-${world.feature}.json`), { force: true });
+  const head = f.git(clone, ['rev-parse', 'HEAD']);
+  const oldMeta = { feature: world.feature, goal_id: world.goal, contract_sha: world.contractSha, slice_id: 'S1', pr_role: 'slice' };
+  const evidence = [
+    'authorization_mode=independent',
+    `feature=${world.feature}`,
+    `approved_base_revision=${world.P}`,
+    `frozen_anchor_digests=${encodeURIComponent(JSON.stringify(world.digests))}`,
+  ].join(';');
+  const { editFile } = setupPrSnapshot(clone, {
+    headRefOid: head,
+    body: `old body\n\n<!-- loopx-meta: ${JSON.stringify(oldMeta)} -->`,
+    isDraft: true,
+    evidence,
+  });
+  // No repeated --goal-id: the existing PR meta goal_id must feed resolveLiveBinding.
+  const update = f.run(clone, ['pr', 'update', '77', world.feature]);
+  assert.equal(update.status, 0, `${update.stdout}\n${update.stderr}`);
+  const edited = fs.readFileSync(editFile, 'utf8');
+  const marker = (edited.match(/<!--\s*loopx-meta:\s*\{[\s\S]*?\}\s*-->/g) || []).pop();
+  assert.ok(marker, edited);
+  const meta = JSON.parse(marker.replace(/^<!--\s*loopx-meta:\s*/, '').replace(/\s*-->$/, ''));
+  assert.equal(meta.goal_id, world.goal);
+  assert.equal(meta.slice_id, 'S1');
+  assert.equal(meta.pr_role, 'slice');
 });

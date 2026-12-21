@@ -32,9 +32,9 @@
       "functions": 59
     },
     "lib/contract-binding.js": {
-      "lines": 603,
+      "lines": 619,
       "top_level": 12,
-      "functions": 48
+      "functions": 51
     },
     "lib/contract-spec.js": {
       "lines": 212,
@@ -272,9 +272,9 @@
       "functions": 15
     },
     "lib/workflows/pr.js": {
-      "lines": 683,
+      "lines": 710,
       "top_level": 75,
-      "functions": 24
+      "functions": 25
     },
     "lib/workflows/pre-review-check.js": {
       "lines": 597,
