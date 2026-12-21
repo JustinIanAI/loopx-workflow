@@ -31,6 +31,11 @@
       "top_level": 20,
       "functions": 59
     },
+    "lib/contract-binding.js": {
+      "lines": 921,
+      "top_level": 15,
+      "functions": 77
+    },
     "lib/contract-spec.js": {
       "lines": 212,
       "top_level": 3,
@@ -227,9 +232,9 @@
       "functions": 29
     },
     "lib/workflows/check.js": {
-      "lines": 321,
+      "lines": 329,
       "top_level": 12,
-      "functions": 17
+      "functions": 18
     },
     "lib/workflows/core.js": {
       "lines": 488,
@@ -267,14 +272,14 @@
       "functions": 15
     },
     "lib/workflows/pr.js": {
-      "lines": 412,
-      "top_level": 54,
-      "functions": 18
+      "lines": 767,
+      "top_level": 75,
+      "functions": 26
     },
     "lib/workflows/pre-review-check.js": {
-      "lines": 535,
-      "top_level": 18,
-      "functions": 30
+      "lines": 681,
+      "top_level": 19,
+      "functions": 31
     },
     "lib/workflows/prove-surface.js": {
       "lines": 1205,
@@ -292,7 +297,7 @@
       "functions": 18
     },
     "lib/workflows/review.js": {
-      "lines": 771,
+      "lines": 782,
       "top_level": 16,
       "functions": 42
     },
@@ -322,12 +327,12 @@
       "functions": 63
     },
     "lib/workflows/todo.js": {
-      "lines": 372,
-      "top_level": 9,
+      "lines": 402,
+      "top_level": 10,
       "functions": 13
     },
     "lib/write-scope-guard.js": {
-      "lines": 371,
+      "lines": 392,
       "top_level": 6,
       "functions": 26
     },
