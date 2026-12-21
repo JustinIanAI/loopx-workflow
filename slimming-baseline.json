@@ -32,9 +32,9 @@
       "functions": 59
     },
     "lib/contract-binding.js": {
-      "lines": 903,
+      "lines": 913,
       "top_level": 15,
-      "functions": 75
+      "functions": 76
     },
     "lib/contract-spec.js": {
       "lines": 212,

@@ -934,3 +934,28 @@ test('F21: pushed alias branches and offline baseline moves cannot impersonate a
   });
   assert.equal(selTrustedPrBase.ok, true, JSON.stringify(selTrustedPrBase));
 });
+
+test('F22: offline strict repo with deleted 04-contract.md and README decoy cannot downgrade to legacy_main', () => {
+  const offline = fresh('S1', 's0-f22-offline-readme-decoy-');
+  f.git(offline, ['remote', 'remove', 'origin']);
+  for (const ref of ['refs/remotes/origin/HEAD', 'refs/remotes/origin/main', 'refs/remotes/origin/master']) {
+    try { f.git(offline, ['update-ref', '-d', ref]); } catch (_) { /* already absent */ }
+  }
+  f.commitFile(offline, 'lib/paths.js', 'module.exports = {};\n');
+  const featureDir = path.join(offline, 'specs', 'features', world.feature);
+  fs.rmSync(featureDir, { recursive: true, force: true });
+  f.write(offline, `specs/features/${world.feature}/README.md`, '# decoy feature directory\n');
+  f.git(offline, ['add', '-A']);
+  f.git(offline, ['commit', '-qm', 'test: delete contract but keep README decoy']);
+  fs.rmSync(path.join(offline, '.loopx/state', `gate1-freeze-${world.feature}.json`), { force: true });
+  f.git(offline, ['branch', '-f', 'main', 'HEAD']);
+  f.makeMocks(offline, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  for (const extra of [[], ['--base', 'main']]) {
+    const r = f.run(offline, ['pre-review', '--l0-only', '--json', '--goal-id', world.goal, ...extra]);
+    assert.notEqual(r.status, 0, `${extra.join(' ') || '(default)'}: ${r.stdout}\n${r.stderr}`);
+    assert.match(`${r.stdout}\n${r.stderr}`, /SLICE_ANCHOR_UNVERIFIED|SLICE_ANCHOR_MODIFIED/);
+    assert.equal(JSON.parse(r.stdout).l0['write-scope-guard'].ok, false);
+  }
+});
