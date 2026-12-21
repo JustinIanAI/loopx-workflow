@@ -18,7 +18,7 @@
 
 ## Scope
 
-本锚点只授权 `Story-S6` 的机器写范围（共 27 个 token）。主契约 `04-contract.md` 只声明 Phase 0 的 16 个文档范围 token（15 精确路径 + 1 单文件窄 token），不覆盖本锚点的实现/测试/回执路径；本锚点也不授权其它切片（`S1`–`S6` 中除自身外的切片）或 Phase 0 文档。切片 PR 必须使用本锚点执行 `write-scope-guard check-subset`/`contract-spec verify` 并在 `PR Declared Slice Scope` 声明自身精确范围；发现额外路径须先经 Spec 修订 PR 重过 Gate1。
+本锚点只授权 `Story-S6` 的机器写范围（共 27 个 token）。主契约 `04-contract.md` 只声明 Phase 0 的 17 个文档范围 token（16 精确路径 + 1 个受限 ADR 文件名模式 token `docs/adr/ADR-003*8-thin-shell-capability-adapter.md`，仅在规范 `ADR-NNNN` 命名与同后缀内匹配 Proposed ADR 0038 并拒绝 `ADR-003*9-...`，是受限模式而非任意全路径单文件排他），不覆盖本锚点的实现/测试/回执路径；本锚点不授权其它切片（`S1`–`S6` 中除自身外的切片）或 `S0` 预置范围；Phase 0 文档中**仅额外例外允许 `Story-S6` 最终证据汇总更新 `specs/features/thin-shell-capability-adapter/05-evidence.md`**（本锚点 `Allowed Write Scope` 已列该文件），其它 Phase 0 文档（`00`–`04`、`slices/S*-contract.md`）仍不授权。切片 PR 必须使用本锚点执行 `write-scope-guard check-subset`/`contract-spec verify` 并在 `PR Declared Slice Scope` 声明自身精确范围；发现额外路径须先经 Spec 修订 PR 重过 Gate1。
 
 ## Verification Plan
 
@@ -29,4 +29,4 @@
 
 ## Dependency Order（依赖顺序）
 
-依赖 Phase 0 本锚点与 Gate1 冻结；按主契约 §5 依赖顺序执行（Phase 0 → S1 → S2 → S3 → S4 → S5 → S6），后片不得夹带前片未合并工作；语义变化先走 Spec 修订 PR 与 Gate1。
+依赖 Phase 0 本锚点、Gate1 冻结与 S0 Pre-S1 集成预置；按主契约 §5 依赖顺序执行（Phase 0 → Gate1 → S0 → S1 → S2 → S3 → S4 → S5 → S6），后片不得夹带前片未合并工作；语义变化先走 Spec 修订 PR 与 Gate1。
