@@ -60,7 +60,7 @@ flowchart LR
 | `check [feature] [--goal-id] [--with-ocr]` | `cmd_check` | `REQ-GATE-1`、`REQ-QUALITY-1`、`REQ-QUALITY-3`、`REQ-EVIDENCE-1`、`REQ-CHECK-IDENTITY-1`、`REQ-FAILCLOSED-1` | 无 feature 且无 `--goal-id` 则非 0；有胶囊时先 `gate verify contract`；工作区必须干净（`.loopx/` 运行态除外；未提交改动无法被凭据覆盖，脏树 fail-closed）；前置解析真实远程基线并诊断 Goal 资格；四门禁后必须收据 `ok=true` 才打印成功 |
 | `todo list/claim/done` | `cmd_todo` | `REQ-NATIVE-1`、`REQ-LEASE-1`、`REQ-CAPABILITY-1` | 没有 `loopx` 或三层能力/`schema_version` 探针不通过则退出。`claim` 先按 `next_cursor` 完整分页读完 `agent-directory` 解析已注册 owner（缺失、歧义、游标异常或 `LOOPX_AGENT_ID` 未注册时非 0 且不申领），随后直接委托受管 `loopx --format json todo claim --goal-id --todo-id --agent-id --claimed-by`，将 `claim_operation_id` 与五元组（`goal_id`/`todo_id`/`agent_id`/`registry_path`/`handoff_mode`）缓存至 `$LOOPX_TMP_DIR/claims/<gid>--<tid>.json`（透明适配 `hard_lease`/`soft_claim`）。`done` 委托 `loopx --format json todo complete` 原子完成并释放租约，执行 Q1 双分流停机恢复：缓存缺失或五元组不匹配时仅在租约有效且同 Owner 自动补领 receipt；已过期（`lease_state=expired`）/已释放/已转让/`deferred` 一律 Fail-Closed 非 0 停机并原样透出 LoopX `recovery` 指引，严禁静默重 `claim`（见 ADR-0015）。`done` 还在委托 `todo complete` **之前**做单任务增量写范围守卫：越界非 0 中止，租约/完成状态仍以 LoopX 输出为唯一权威，编排器不改写结论（见 ADR-0016 决策 9） |
 | `todo plan <feature>` | `cmdTodo`（`plan` 分支，`lib/workflows/todo.js`） | `REQ-GOAL-PLANNING-1`、`REQ-FACADE-1`、`REQ-TODO-SYNC-1`（退役指针） | 只读规划检查点：契约存在且 Gate1 冻结、`todo.plan`/`todo.lease`/`todo.user_gate` 能力与 `loopx_task_planning_v0` 可用、解析唯一已注册 Agent；调用原生 `loopx todo plan` 输出契约 `Allowed Write Scope`、Story（允许 0 Story）与隔离三元组供原生 `loopx todo add` 使用，零 Todo 写入；`todo sync` 已按 ADR-0030 决策 5 退役并返回退出码 2（见 ADR-0016） |
-| `todo project <feature> [--plan <file>] [--execute] [--goal-id <gid>] [--supersede <todo-id> ...]` | 原生 `status --include-task-graph` + `todo plan`（只读检查点）、`todo plan-batch` 预检、逐条 `todo add --operation-id wf-task:<feature>:<sha12>:<task_key>`、必要 `todo supersede`（先受管 claim）、`todo project-markdown --provider-revision --execute`、`todo list`/`status` 读回 | 默认 dry-run 零写入，`--execute` 与 `--dry-run` 互斥（同时给出退出 2）；统一 Resolver（写路径拒绝 legacy 派生）解析 Goal；契约 `FROZEN & APPROVED` 且 SHA256 等于 Goal 锁定 `contract_revision`；`--plan` 仅接受 `loopx_planning_batch_proposal_v1`；隔离三元组 `task_domain=code`/真实 remote `task_repository`/契约非空 `required_write_scopes` 缺一 Fail-Closed；契约 SHA 或任务键漂移的旧 open/claimed Todo 未显式 `--supersede` 非 0 且列出 todo-id，不覆盖历史；待决 Gate1/Gate2 以原生 `role=user`/`task_class=user_gate`/`decision_scope`/`--global-gate` open Todo 投影（Gate2 严格绑定 PR snapshot 的 `headRefOid`/`headRefName` 且本地 HEAD 必须一致，禁止以本地 HEAD 代替；Gate1 过期 scope 或 Gate2 head 漂移的旧 open user_gate 与漂移旧 Todo 一样须显式 `--supersede`，先原生 `todo complete --decision-outcome cancel` 保留历史再投影当前 scope；`release-approve` 自动取消同 PR 旧 head 的 open Gate2 并复核无残留；仅 `wf-task:<feature>:` 工作流标记 Todo 纳入漂移，无关原生 agent Todo 不误判/不 supersede）；不建本地账本或 Trace Registry | **前置**：`loopx` 与受管 Todo 能力可用；canonical 项目 registry 可读；契约已冻结并锁定；Agent 身份解析成功。<br>**后置**：`todo add --operation-id` 幂等重放（`already_exists`）无重复；旧任务经原生 claim+supersede 保留历史；`ACTIVE_GOAL_STATE.md` 由 LoopX 原生渲染；`status` 与 `todo list` 读回完整任务与 user_gate | 未冻结/锁不匹配/Fake 能力缺失/非法 `--plan`/缺隔离三元组/漂移未显式 `--supersede` 一律非 0 且零写入；原生 `plan-batch`/`todo add`/`supersede`/`project-markdown` 失败透传非 0；重复同结果投影返回 0（原生重放）；Gate user_gate 拒绝/取消/证据不一致 Fail-Closed | LoopX 原生 Todo 载荷（`todo_domain_record_v0`/`todo list`/`status` 任务图）、`ACTIVE_GOAL_STATE.md` Todo 区、`user_gate` `decision_outcome=approve` + 固定 `evidence` 串；无第二份 Todo/Trace 账本 |
+| `todo project <feature> [--plan <file>] [--execute] [--goal-id <gid>] [--supersede <todo-id> ...]` | 原生 `status --include-task-graph` + `todo plan`（只读检查点）、`todo plan-batch` 预检、逐条 `todo add --operation-id wf-task:<feature>:<sha12>:<task_key>`、必要 `todo supersede`（先受管 claim）、`todo project-markdown --provider-revision --execute`、`todo list`/`status` 读回 | 默认 dry-run 零写入，`--execute` 与 `--dry-run` 互斥（同时给出退出 2）；统一 Resolver（写路径拒绝 legacy 派生）解析 Goal；契约 `FROZEN & APPROVED` 且 SHA256 等于 Goal 锁定 `contract_revision`；`--plan` 仅接受 `loopx_planning_batch_proposal_v1`；隔离三元组 `task_domain=code`/真实 remote `task_repository`/契约非空 `required_write_scopes` 缺一 Fail-Closed；契约 SHA 或任务键漂移的旧 open/claimed Todo 未显式 `--supersede` 非 0 且列出 todo-id，不覆盖历史；待决 Gate1/Gate2 以原生 `role=user`/`task_class=user_gate`/`decision_scope`/`--global-gate` open Todo 投影（Gate2 严格绑定 PR snapshot 的 `headRefOid`/`headRefName` 且本地 HEAD 必须一致，禁止以本地 HEAD 代替；Gate1 过期 scope 或 Gate2 head 漂移的旧 open user_gate 与漂移旧 Todo 一样须显式 `--supersede`，先原生 `todo complete --decision-outcome cancel` 保留历史再投影当前 scope；`release-approve` 自动取消同 PR 旧 head 的 open Gate2 并复核无残留；仅 `wf-task:<feature>:` 工作流标记 Todo 纳入漂移，无关原生 agent Todo 不误判/不 supersede）；不建本地账本或 Trace Registry |**前置**：`loopx` 与受管 Todo 能力可用；canonical 项目 registry 可读；契约已冻结并锁定；Agent 身份解析成功。<br>**后置**：`todo add --operation-id` 幂等重放（`already_exists`）无重复；旧任务经原生 claim+supersede 保留历史；`ACTIVE_GOAL_STATE.md` 由 LoopX 原生渲染；`status` 与 `todo list` 读回完整任务与 user_gate<br>未冻结/锁不匹配/Fake 能力缺失/非法 `--plan`/缺隔离三元组/漂移未显式 `--supersede` 一律非 0 且零写入；原生 `plan-batch`/`todo add`/`supersede`/`project-markdown` 失败透传非 0；重复同结果投影返回 0（原生重放）；Gate user_gate 拒绝/取消/证据不一致 Fail-Closed<br>LoopX 原生 Todo 载荷（`todo_domain_record_v0`/`todo list`/`status` 任务图）、`ACTIVE_GOAL_STATE.md` Todo 区、`user_gate` `decision_outcome=approve` + 固定 `evidence` 串；无第二份 Todo/Trace 账本|
 | `evidence attach <feature> [--execute] [--goal-id <gid>] [--pr <n>] [--slice <id>] [--dry-run]` | `cmdEvidence`（`attach` 分支，`lib/workflows/evidence-builder.js`） | `REQ-EVIDENCE-1`、`REQ-EVIDENCE-FRESH-1`、`REQ-FAILCLOSED-1` | 默认 dry-run 零写入；`--execute --dry-run` 互斥退出 2；经统一 Resolver 解析 Goal（写路径拒绝 legacy 派生）并校验项目 registry；六类资料（PRD/Design/Contract/05-evidence/PR/review）经原生 `register-authority-source` / `update-authority-source`（始终 `--no-global-sync`）写入 `authority_registry.project_materials`，稳定 source-id 为 `wf.<feature>.<kind>[...]`（满足 LoopX 2.4.2 校验 `^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$`；点号原生 ID 规范及查询兼容见本节 §8.2.4 与 `05-evidence.md` §14.7，绝不篡改原生 schema）；`source_ref` 仅存哈希/脱敏引用，禁止正文/凭据入 registry；revision/freshness 随文件 SHA、PR head、`contract_revision` 更新，旧 head 的 PR/review 来源经 `update-authority-source --freshness stale` 降级，绝不残留 `current`；`--execute` 先对全部动作原生 `--dry-run` 预检再写入并读回 `authority-sources` 校验；失败非 0；同一结果重复执行幂等零写入；投影不阻断 `approve`/`check`/`pr`/`review` 主流程，仅 WARN 告警且不触碰 Gate/exact_review/change-quality/05-evidence 结论 |
 | `issue <id>` | `cmd_issue` | `REQ-NATIVE-1`、`REQ-ISSUE-PIPELINE-1`、`REQ-FAILCLOSED-1` | 读取 `decision.route`；`fix_pr` 走同一 Goal/Evidence/Gate2；不得直推 main |
 | `integrate [--execute] [--status]` | `cmd_integrate` | `REQ-NATIVE-1` | 默认 preview，不落盘。`--execute` 才 sync 落盘 |
@@ -653,3 +653,84 @@ Wave 0–3 护栏与退役边界已按切片落地（Wave 3-C1/C2/C3 含中期 G
 ### 13.6 切片与验收铁律
 
 Wave 3 的 C1/C2/C3 拆为 3 个独立 Slice PR，各自绑定同一 Feature/Goal/Contract 并独立 Gate 2。每个 Slice PR 必须同时满足：`deletions > insertions`、四门禁全绿、Real-CLI Canary、墙钟基准不退化、原生 `loopx pr-review` 契约黄金测试与差分测试通过、安全断言无删除。四门禁与 Real-CLI Canary 的命令面写入 `04-contract.md` 的 Verification Plan。
+
+## 14. 薄接入壳与能力自适应架构契约（ADR 0038，Proposed；Phase 0 仅规格，未实现）
+
+> 本节是 Phase 0 规格锚点，描述目标架构契约；当前实现仍是第 2、3、8 节所述的现有结构。ADR 0038 被授权接受且对应实现切片合入前，不得把本节当作已实现行为，也不得据此删除或改写现有命令语义。目标需求见 PRD 的 `REQ-THIN-SHELL-1`、`REQ-CAPABILITY-NEGOTIATION-1`、`REQ-POLYFILL-CARRIER-1`、`REQ-GOVERNANCE-PACK-1`；完整切片、AC 与机器契约见 [契约胶囊](../../specs/features/thin-shell-capability-adapter/04-contract.md)。
+
+### 14.1 目标分层与不变量
+
+建议在现有代码上重组边界，目录名为目标形态，不表示当前已存在：
+
+```text
+bin/loopx-flow                         # 薄入口（保留）
+lib/shell/                             # 永久薄壳：命令路由、策略、投影、呈现、错误/退出码
+lib/adapters/{loopx,gh}.js             # 唯一外部执行边界（保留/增强）
+lib/negotiation/                       # 能力协商：原生目录读取 + 三层探针确认 + resolver + cache
+lib/polyfills/<capability-id>/         # 每个 polyfill：manifest + impl + parity tests
+lib/packs/<repo-or-project-pack>/      # 仓库/项目治理 pack（如 loopx-workflow 自身）
+  ├─ manifest / rules / nodes / checks
+  └─ tools/                            # 仅源码仓 CLI 工具（源码检出安装态可解析）
+```
+
+六条不变量必须在每个切片保持：① 单一原生执行边界（只有 `lib/adapters/loopx.js` 执行 `loopx`、只有 `gh.js` 执行 `gh`，由 `scripts/arch-guard.js` 守护）；② 不建第二状态权威（权威仍在 LoopX/Git/GitHub，本地仅可丢弃运行态）；③ fail-closed、绝不静默降级（无原生且无启用 polyfill 阻断并给修复命令；原生存在但不兼容阻断且不允许 polyfill 覆盖；可选能力缺失才 WARN）；④ Polyfill 先声明、后可退役（同一能力同一时刻只允许一个生效实现，退役 delete-first）；⑤ 保留离线价值面（无 LoopX/无 gh 时 `init`、`doctor`、`pre-review --l0-only`、只读 `status` 与本地 todo 投影仍可用）；⑥ 不新增第二套能力注册表（能力 ID 以原生目录为准，manifest 只做目标原生 capability/protocol 外键映射）。
+
+### 14.2 能力协商决策规程（A1）
+
+1. **发现层**：LoopX 可用且支持 `capability list/show --format json` 时，经 `lib/adapters/loopx.js` 读取并校验 `loopx_capability_catalog_v0` / `loopx_capability_detail_v0`，获取能力存在性、status、provider readiness 与 `implemented_protocols`。目录仅用于发现；读取失败或旧版无命令不得误判为“无能力”。目录不提供 flag/字段级契约，不能替代执行契约层。
+2. **执行契约层**：保留现有三层探针（`--help` 签名 → JSON `schema_version` 白名单/payload 契约 → `--version` 软提示）作为权威。缓存键包含 `loopx` 真实二进制路径/版本、目录摘要、协议 schema 集合与探针实现版本；任一项变化即失效。
+3. **裁决表**：
+
+| 原生状态 | 探针/契约 | Polyfill 开关 | 裁决 |
+|---|---|---|---|
+| 能力存在且 provider `ready`、协议已声明 | 签名与 payload 契约全部通过 | 任意（即使开启） | `native`（原生永远优先） |
+| 能力存在但协议/签名/schema 不兼容 | 不兼容 | 任意 | `blocked`（fail-closed；不允许 polyfill 静默覆盖；列出缺失协议与修复命令） |
+| 能力不存在、旧版目录不可用或目标协议未声明 | 不适用 | 已开启且自身校验通过 | `polyfill`，输出 `resolution: { impl, target_native, retire_when, reason }` |
+| 能力不存在或协议未声明 | 不适用 | 未开启/不可用 | 必需能力 → `blocked`；可选能力 → WARN 并披露降级 |
+| experimental / 默认关闭 | 即使命令存在 | 任意 | 按显式声明的 `status_floor`；未达门槛视同不可用，只有显式启用且满足门槛才可为 `native` |
+
+4. **旧版兼容与无拆分权威**：LoopX `2.3.0` 等无目录命令的版本自然回退现有探针，不新增阻断；绝不在原生执行失败后自动改用 polyfill 重试。原生负责的写入、Gate、change-quality 严格收据与 Goal 验收永远只由原生写。
+5. **可观测性与版本**：`doctor`、`status --next --format json`、`pre-review --json` 输出机器可读解析清单（实现、原因、目标原生契约、`retire_when` 求值状态）；不另造版本体系，只消费原生 `requires_loopx_api`、协议 `schema_version` 与目录 schema。
+
+### 14.3 Polyfill 载体、清单与无损退役（B1）
+
+1. **单元形态**：`lib/polyfills/<id>/` 含 `manifest.js`（`schema_version: wf_polyfill_manifest_v0`、`id`、`target_native`、`enabled_by_default`、`switch`、`impl`、`owned_paths`、`parity_suite`、`replay_fixtures`、`retire_when`）与实现入口；对等测试位于 `tests/unit/polyfills/<id>-*.test.js`。
+2. **不新增第二能力注册表**：manifest 仅做目标原生 capability/protocol 外键映射与本包实现声明；目标协议当前不存在时必须标 `must_be_declared: true`，不得伪造已存在协议。`// shortcut:` 继续管理内部行内临时分支（`REQ-SHORTCUT-1`），不替代 manifest。
+3. **`retire_when` 机器可判**：`schema_version: wf_polyfill_retire_when_v0`，由 `all` 条件数组组成，支持：`native_capability`（达到 `status_floor` 且 provider ready）、`native_protocol`（协议/命令已声明且签名+payload 探针通过）、`parity_suite`（全绿）、`replay_fixtures`（无回归）、`resolver_ci`（`loopx-flow doctor --format json` 求值 `retire_ready === true`）。原生未声明目标协议时条件必须 false；不得用到期日或人工口头判断代替。
+4. **无损退役协议**：对等基准是原生协议 schema 与归一化 verdict/receipt/错误码/退出码/只读或显式写入副作用，差异必须为零或有书面豁免；影子比对不双写，权威执行只选一路；`retire_when` 求值 true 后，退役 PR 在同一 PR 内 delete-first 删除整个 polyfill 目录、`owned_paths`、开关/分支、专属测试与文档条目并写回 `slimming-baseline.json`，不留兼容 shim 或第二实现。
+5. **Delete-first 初始清理**：遗留同步评审回退双轨（`authentic-review` 同步模型审查路径及 `pipeline-steps`/`state-kernel`/`model-runner`/`bundled-runner`/`prompt-builder` 等专属模块；PR 正文生成迁至既有 body generator 路径）；空 re-export 壳 `lib/domain/acceptance-tree.js`/`lib/domain/acceptable-tree.js` 及引用；重复 LoopX/registry 解析默认；与原生重叠且原生已可承担的检查（delete-first 校验优先委托 `anti-entropy` 等满足消费门槛的原生能力，未就绪时不伪造结论）。
+
+### 14.4 Polyfill 映射（P1–P10）
+
+| ID | Polyfill | 目标原生边界/缺口 | 归属切片 | 退役触发要点 |
+|---|---|---|---|---|
+| P1 | 仓库本地三层 VerifyTree 引擎 + 通用 L0/L1 节点 | 原生 VerifyTree 挂载 pack 为 L2/L3、Goal AcceptanceTree 在 Goal 级，不含外部普通仓本地离线 L0/L1 | S3 | 原生声明并探针通过“仓库本地离线 L0/L1 节点/收据”协议 + 对等测试 + 回放 |
+| P2 | Write-scope 切片子集守卫 | change-quality 校验 exact diff 质量，不校验“PR declared slice scope ⊆ 合约 Allowed Write Scope” | S3 | 原生声明一致 scope 关系校验协议或胶囊模型被原生日志契约取代 |
+| P3 | PR 主题冲突/重复主题检测（`loopx_topic_v2`） | pr-review 提供评审包/合并就绪，不含跨 PR topic 冲突比较 | S4 | 原生 pr-review/控制面声明跨 PR 主题冲突协议并覆盖相同输入 |
+| P4 | 启动前语义查重只读建议（非阻断） | 无通用 Goal/Todo 启动前语义查重（仅 issue-fix 证据、同文本 Todo 去重、operation_id 幂等） | S4 | 原生提供只读既有 goal/issue/PR 意图候选查询协议；未提供时仅提示不阻断 |
+| P5 | 工作流文档规范检查（归仓库 pack） | 原生不检查项目自定义 docs 结构 | S3 | 仅当原生声明通用文档引用检查协议并探针通过 |
+| P6 | 仓库级架构/棘轮/shortcut/包元数据/单批准权威守卫 | 原生 anti-entropy 为任务级 delete-first 校验，不含架构/棘轮/元数据等守卫 | S3 | 通用引擎 + 仓库 pack；逐项在原生等价协议探针通过且对等后退役，delete-first 子集优先委托 anti-entropy |
+| P7 | 薄宿主评审委托包装（`--prepare`/`--submit`、归一化、verify-fixes） | 原生提供 packet/结果检查/执行契约，宿主草稿/提交/carryover/复核封装仍在 workflow | S4 | 原生提供等价宿主提交/复核协议 + 对等测试通过 |
+| P8 | 本地四门禁收据桥接与 gate-cache | change-quality 负责质量资格，不替宿主跑本地四门禁；gate-cache 为可丢弃优化 | S5 | 本地门禁执行属宿主适配；仅当原生声明等价本地门禁/收据协议后退役对应桥接，缓存键含协商指纹与原生版本/协议版本 |
+| P9 | 证据组装器（六问、验证矩阵、sources、05-evidence） | 原生不定义胶囊 05-evidence 的六问/文档级证据图 | S5 | 原生 acceptance/evidence 协议覆盖相同字段 + 对等测试通过 |
+| P10 | Feature 多 PR 生命周期/归档/closeout 判定 | 原生提供 Goal 生命周期，多 PR 快照/基线对账/归档快照为 workflow 产品语义 | S5 | 委托原生 Goal 生命周期事件；原生覆盖 Feature 聚合层且对等通过后删除纯状态副本 |
+
+### 14.5 仓库级治理归属、pack 与统一解析（C1）
+
+1. **引擎与 pack**：通用治理引擎负责树执行、节点/扫描器接口、摘要、收据、呈现与规则加载；`lib/packs/loopx-workflow/` 与外部仓默认通用 pack 声明节点、扫描器、文档契约、仓库写范围白名单、核心技能清单与工具入口。`isLoopxWorkflowSourceTree` 只作默认 pack 选择器，不决定整块规则是否跳过。
+2. **外部仓与源码仓**：外部仓零配置使用通用 pack 执行有意义的通用 applicable 本地 L0/L1，不适用节点显式披露原因且不伪造 PASS；`loopx-workflow` 源码 checkout（含已安装全局 `loopx-flow`）执行完整严格治理，保留 v1.2.4 D6 承诺。源码仓专属工具（`prove-surface`、`blind-review`、分支保护、freshness 等）迁入 pack `tools/`，不在外部仓默认路径执行且源码检出仍可解析。
+3. **通用路径不硬编码源码仓规则**：`write-scope-guard.js` 移除 workflow PRD/Design 白名单；`docs-static-check.js` 移除 workflow PRD/ADR 固定路径；`verify-tree.js` 节点目录迁入 pack；`preflight-check.sh` 核心技能清单由 pack 声明。
+4. **Pack 信任边界**：加载 fail-closed；只允许显式启用/已提交且解析在仓内的受控声明与脚本，不静默执行目标仓任意未声明代码，不成为绕过 Gate/审批/安全断言的通路。
+5. **统一 registry/路径解析**：Node 单一入口（`lib/paths.js`/`runtime.js`）遵循 `LOOPX_REGISTRY` 显式优先及现有 LoopX 运行时/全局默认解析，外部仓不再默认 `<root>/.loopx/registry.json`；显式路径无效或无法解析 fail-closed；linked worktree 绑定主 checkout canonical registry 的既有行为不变，本地残留由诊断显式报告，不创建第二份 registry。`lib/paths.sh` 收缩为最小薄包装，`scripts/preflight-check.sh` 删除第三份 `resolve_loopx_bin` 并复用同一 Node 解析器。
+
+### 14.6 外部仓接入、离线面与失败语义
+
+- **外部仓通用离线面**：`init`、`doctor`（无 LoopX 时降级诊断）、`pre-review --l0-only --json`、只读 `status` 与本地 todo 投影不依赖 LoopX/gh；通用 pack 提供适用的本地语法/卫生、结构化/写范围/文档引用等 L0/L1；缺失能力按必需阻断/可选 WARN 披露，不伪造成功。
+- **原生优先与显式降级**：原生存在且兼容时永远 `native`；原生不兼容时 `blocked`，不允许 polyfill 静默覆盖；只有原生未声明目标契约时才由已启用且校验通过的 polyfill 接管，并在 JSON 中带 `resolution` 与 `retire_when`。
+- **版本与协议**：不新增 workflow 版本体系；只消费/校验原生 `requires_loopx_api`、协议 `schema_version` 与目录 schema；指纹/缓存/输出变更不得改变裁决语义。
+- **安全语义不变**：Gate1/Gate2 授权主体、评论签名、`contract_revision` 锁、`gate1VerifyAuthorization`、change-quality 严格收据与 `loopx-flow merge` 语义保持原样；不提供绕过 Gate 或自我批准的路径。
+
+### 14.7 切片依赖与文档同步
+
+实现按 S1 → S2 → S3 → S4 → S5 → S6 依赖推进（写范围互斥见契约），每片独立 PR、独立 Gate2 并经 `loopx-flow merge` 合入；不修改冻结的 `00`–`04` 与同一 `05-evidence.md`。切片落地时同步修订本设计第 2、3、8、13 节中与旧实现冲突的句子（例如旧同步评审路径、`auth-gate`/`merge` 的硬编码假设），不得在未修订设计前改变行为，也不得让文档停留在与代码矛盾的状态。Phase 0 仅新增本节与 PRD 四条 Proposed 需求，不改生产代码/测试。
+

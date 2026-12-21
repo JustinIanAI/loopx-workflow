@@ -1,0 +1,155 @@
+# ADR 0038：薄接入壳与能力自适应适配契约
+
+- **状态**：Proposed
+- **日期**：2026-12-21
+- **关联**：
+  - [ADR-0008](0008-application-orchestration-layer.md)（应用编排层定位与权威边界）
+  - [ADR-0010](0010-command-contracts-and-execution-protocol.md)（命令体系与场景操作契约）
+  - [ADR-0026](0026-review-governance.md)（审查治理：文档静态分流、上轮继承、单在途主题与三轮上限）
+  - [ADR-0034](0034-acceptable-tree-and-thin-review-adapter.md)（VerifyTree 分层验证与薄宿主 Review 适配器）
+  - [ADR-0035](0035-slimming-guardrails-and-retirement.md)（精简硬化护栏、ADR 生命周期与三条退役边界）
+  - [ADR-0036](0036-native-loopx-project-state-completeness.md)（项目级 LoopX 状态完整性）
+- **需求锚点**：`REQ-THIN-SHELL-1`、`REQ-CAPABILITY-NEGOTIATION-1`、`REQ-POLYFILL-CARRIER-1`、`REQ-GOVERNANCE-PACK-1`、`REQ-ORCHESTRATE-1`、`REQ-AUTHORITY-1`、`REQ-CAPABILITY-1`、`REQ-FAILCLOSED-1`、`REQ-FAILCLOSED-2`、`REQ-PRE-1`、`REQ-PACKAGING-1`、`REQ-DOC-TIER-1`、`REQ-ADR-LIFECYCLE-1`、`REQ-SLIMMING-1`、`REQ-SHORTCUT-1`、`REQ-CONTRACT-LOCK-1`、`REQ-FEATURE-MULTI-PR-1`
+- **关联设计**：[详细设计](../design/loopx-workflow-design.md) 第 14 节（Phase 0 规格锚点，未实现）
+- **关联胶囊**：[thin-shell-capability-adapter](../../specs/features/thin-shell-capability-adapter/00-INDEX.md)（Phase 0 Spec Anchor）
+- **命名与索引说明**：本文件按 Phase 0 任务指定的带 `ADR-` 前缀文件名落盘。仓库机械校验只识别 `NNNN-短横线标题.md` 顶层文件，且 Active 热读索引当前 12/12 份已满；因此本 ADR 以 Proposed 状态单列于 `docs/adr/README.md` 的 Proposed 待决区，不计入 Active。Gate1 接受时须由授权人裁决 Active 名额与 `NNNN-` 迁移；Accepted 之前不进入实现，Phase 0 不移动既有 ADR、不修改测试或检查器。
+
+## 背景
+
+`loopx-workflow` 在 `1.2.4`（`origin/main` = `2d617573480abbb7d7b5e28d9b0f3d29802a3e8c`）已经具备薄入口、标准 npm 分发包、安全 `init`、外部仓 scoped L0、统一 `loopx`/`gh` 可用性、三层能力探针、单 LoopX adapter、arch-guard 边界、包装与 30 个 VerifyTree 节点等基础。但只读源码实证表明，距离“薄接入壳 + 能力自适应适配”仍有四类结构性重耦合，且它们互相牵连，不能用零散补丁各自为政：
+
+1. **本地 registry 默认值与路径/解析双份实现**：`lib/workflows/runtime.js` 在未显式指定时默认 `<projectRoot>/.loopx/registry.json`，`lib/paths.sh` 保持同一默认；`scripts/preflight-check.sh` 另有一套 `resolve_loopx_bin`。这与全局/项目级 registry 真相源方向不一致，也让 Node/Shell 两侧可能分叉。
+2. **仓库自身治理规则硬编码在生产模块**：`lib/write-scope-guard.js` 把 `docs/prd/loopx-workflow.md`、`docs/design/loopx-workflow-design.md` 的写范围白名单写死在通用逻辑里；`scripts/docs-static-check.js` 硬编码 workflow PRD/ADR 路径；`lib/domain/verify-tree.js` 的 30 个节点绑定 workflow 源码路径；`scripts/preflight-check.sh` 硬编码 7 个 workflow 核心技能。外部仓遇到的是“专属节点大面积 skipped”，而不是一组有意义的通用本地 L0/L1。
+3. **仅源码仓需要的工具与治理代码同目录随运行时发布**：`lib/workflows/prove-surface.js`（1544 行）、`lib/eval/blind-review.js`、`scripts/lint-runner.js`、`scripts/prove-freshness.js`、`scripts/branch-protection.js` 等与运行时共用 `lib/`/`scripts/` 目录；同时必须保留 v1.2.4 D6 的承诺——在源码 checkout 中通过已安装 CLI 仍执行完整治理检查。
+4. **评审与历史壳并存、大模块缺少能力级退役契约**：宿主委派（`lib/review/host-delegation.js`、`result-normalizer.js`、`verify-fixes.js`）与同步回退（`authentic-review.js`、`pipeline-steps.js`、`state-kernel.js`、`model-runner.js`、`bundled-runner.js` 等）双轨并存；`lib/domain/acceptance-tree.js` 与 `lib/domain/acceptable-tree.js` 是仅作兼容的空 re-export 壳；当前只有行内 `// shortcut:`，缺少“目标原生能力/协议 + 能力开关 + 对等测试 + 机器可判退役条件”的模块级退役机制。
+
+与此同时，LoopX 原生侧已提供可消费的机器信号：`loopx capability list/show --format json`（`loopx_capability_catalog_v0` / `loopx_capability_detail_v0`）、能力状态与 provider readiness、`implemented_protocols`，以及扩展清单的 `requires_loopx_api` 整数协商。但这些目录不覆盖每个 CLI flag 与输出字段的完整契约，因此发现层可以目录优先，执行契约层仍必须由现有三层探针确认；目录不能替代探针，也不能被当成第二套能力注册表。
+
+本决策同时锁定三个 Owner 架构选择：**A1（能力真相源：目录优先 + 既有三层探针确认，fail-closed）**、**B1（Polyfill 载体：包内 `lib/polyfills/<id>/` 清单模块 + 对等测试 + 机器可判 `retire_when`，delete-first 无损退役）**、**C1（仓库级治理：通用治理引擎 + 仓库 pack，外部仓走通用 pack，源码仓 pack 保留全部严格守卫）**。三者不得被后续实现切片推翻或弱化。
+
+## 决策
+
+### D0 Phase 0 边界与交付纪律
+
+1. Phase 0 仅交付 6 文件契约胶囊 `specs/features/thin-shell-capability-adapter/{00-INDEX,01-decisions,02-prd,03-stories,04-contract,05-evidence}.md`、本 Proposed ADR、`docs/adr/README.md` Proposed 登记，以及 `docs/prd/loopx-workflow.md`、`docs/design/loopx-workflow-design.md` 中明确标记为 Proposed / 尚未实现的架构契约条目。
+2. Phase 0 不修改任何生产代码、测试、`package.json`、`bin/`、`lib/`、`scripts/`、`slimming-baseline.json` 或其它项目；不创建第二份 `.loopx/registry.json`；不触碰真实/global registry 或 `.runtime/`。
+3. 不自我批准：不运行实际 `approve contract`（Gate1）、`release-approve`（Gate2）或未经授权的 `merge`；不向 `main` 直接推送。每个实现切片必须是独立 PR、独立 Gate2，并由 `loopx-flow merge` 合入。
+4. 不发明任何未来版本号、发布日期或排期；实现切片只用 `S1`–`S6` 与依赖顺序标识。回归验证使用现有版本的真实 `npm pack` 产物。
+
+### D1 [A1] 能力真相源：目录优先 + 三层探针确认
+
+1. **发现层（可选、廉价）**：当 LoopX 可用且支持 `capability list/show --format json` 时，由唯一 adapter `lib/adapters/loopx.js` 读取并对目录/详情 schema（`loopx_capability_catalog_v0` / `loopx_capability_detail_v0`）做白名单校验，获取能力存在性、status、provider `ready`、`implemented_protocols` 与 entry command。目录仅用于发现与状态；读取失败或旧版无该命令不得被误判为“无能力”，而是交给下一层。
+2. **执行契约层（权威）**：保留并迁移现有三层探针 `lib/capability-probe.js` 语义：① 子命令 `--help` 必填 Flag/子命令签名探针；② JSON 载荷 `schema_version` 白名单与 payload 契约（含未在白名单内的可选 `goal-acceptance` 结构校验）；③ `--version` 软提示（仅告警，不阻断）。缓存键必须包含真实 `loopx` 二进制路径/版本、目录摘要、协议 schema 版本集合与探针实现版本；任何一项变化即失效重算。
+3. **裁决表（fail-closed，无静默降级）**：
+
+| 原生状态 | 探针/契约 | Polyfill 开关 | 裁决 |
+|---|---|---|---|
+| 能力存在且 provider `ready`、协议已声明 | 签名与 payload 契约全部通过 | 任意（即使开启） | `native`（原生永远优先） |
+| 能力存在但协议/签名/schema 不兼容 | 不兼容 | 任意 | `blocked`（fail-closed，**禁止**由 polyfill 静默覆盖；输出缺失协议与升级/修复命令） |
+| 能力不存在、旧版目录不可用或目标协议未声明 | 不适用 | 已开启且 polyfill 自身校验通过 | `polyfill`，输出 `resolution: { impl: "polyfill", target_native, retire_when, reason }` |
+| 能力不存在或协议未声明 | 不适用 | 未开启/不可用 | 必需能力 → `blocked`；可选能力 → WARN 并披露降级 |
+| 能力为 experimental / 默认关闭 | 即使命令存在 | 任意 | 按使用方声明的 `status_floor` 处理；未达门槛视同不可用，只有显式启用且满足门槛才可为 `native` |
+
+4. **旧版兼容**：LoopX `2.3.0` 等无 `capability list/show` 的版本自然回退到现有三层探针；探针结果、BLOCK/WARN 分级与现有命令行为不得弱化。不得因目录命令缺失而新增阻断。
+5. **无拆分权威**：绝不在原生执行失败后自动改用 polyfill 重试；只有原生完全没有声明该契约时 polyfill 才可接管。原生负责的写入、Gate、change-quality 严格收据与 Goal 验收永远只由原生写。
+6. **可观测性**：`loopx-flow doctor`、`status --next --format json`、`pre-review --json` 输出机器可读的能力解析清单（`native` / `polyfill` / `blocked` / `warn` + 原因 + 目标原生契约 + `retire_when` 求值状态）。缓存命中只省探测时间，不改变裁决语义。
+7. **不另造版本体系**：只消费/校验原生 `requires_loopx_api`、各协议 `schema_version` 与目录 schema；不新增 workflow 私有协议版本号。目录字段缺口只能反馈给上游按既有协议机制演进，或在本地探针中显式声明为待补契约。
+
+### D2 [B1] Polyfill 载体、delete-first 退役与无损对等
+
+1. **Delete-first 清理目标**：在新实现切片中，先清理已有价值被替代的旧轨，不保留兼容壳或第二实现：
+   - 删除遗留同步评审回退双轨（`lib/workflows/authentic-review.js` 的同步模型审查路径，以及仅被该路径使用的 `lib/review/pipeline-steps.js`、`state-kernel.js`、`model-runner.js`、`bundled-runner.js`、`prompt-builder.js` 等；逐项用引用图确认为死代码后在同一 PR 删除，共享支撑模块保留并登记到 P7 的 `owned_paths`）。PR 正文生成能力迁移到既有 `lib/pr/body-generator.js`/`lib/review/pr-body.js` 路径，不保留空壳。
+   - 删除已弃用的空 re-export 壳 `lib/domain/acceptance-tree.js`、`lib/domain/acceptable-tree.js`，同步清理 `lib/infra/acceptance-rules.js` 的回退 require、`lib/domain/verify-tree.js` 节点 `input_refs`/`unit_tests` 引用与对应测试；术语统一为 LoopX Goal 级 `AcceptanceTree` 与仓库级 `VerifyTree`。
+   - 删除重复的 LoopX 解析/ registry 默认实现：`lib/paths.sh` 改为调用 Node 单一实现的最小薄包装，`scripts/preflight-check.sh` 不再自己维护第三份 `resolve_loopx_bin`；`runtime.js` 与 `paths.sh` 统一走单一 registry 解析入口，外部仓不再默认 `<root>/.loopx/registry.json`。
+   - 对与原生重叠的检查（change-quality 结果校验、pr-review check-result/merge-readiness、delete-first 退役 diff 校验等）优先委托原生；在原生尚未声明等价契约时，只能由下述带清单的 polyfill 承接，并在原生可用后按退役协议删除。
+2. **Polyfill 单元形态**：每个 polyfill 位于包内 `lib/polyfills/<id>/`，至少包含 `manifest.js`、实现入口（`index.js` 或 manifest `impl` 指向的本目录模块）以及可被解析器读取的 `retire_when`；对等测试放 `tests/unit/polyfills/<id>-*.test.js`。manifest 最小字段：
+
+```json
+{
+  "schema_version": "wf_polyfill_manifest_v0",
+  "id": "write-scope",
+  "target_native": {
+    "capability_id": "<native-capability-id>",
+    "protocols": [{ "id": "<native-protocol>", "schema_version": "<schema>" }],
+    "status_floor": "active-preview",
+    "must_be_declared": true
+  },
+  "enabled_by_default": true,
+  "switch": { "env": "LOOPX_FLOW_POLYFILL_WRITE_SCOPE", "config": "polyfills.write-scope" },
+  "impl": "./index.js",
+  "owned_paths": ["./", "legacy/path/that/this/polyfill/owns.js"],
+  "parity_suite": "tests/unit/polyfills/write-scope-parity.test.js",
+  "replay_fixtures": "tests/unit/polyfills/fixtures/write-scope/",
+  "retire_when": { "schema_version": "wf_polyfill_retire_when_v0", "all": [] }
+}
+```
+
+3. **不新增第二套能力注册表**：manifest 只把本包实现映射到原生 capability/protocol 外键（或显式标记原生尚未声明的目标协议），不定义新的领域能力目录；能力 ID、status 与 readiness 以 LoopX 原生目录与探针为唯一真相源。`// shortcut:` 继续管理 polyfill 内部行内临时分支（`REQ-SHORTCUT-1`），不替代模块级 manifest 与 `retire_when`。
+4. **`retire_when` 机器可判**：采用结构化条件（`wf_polyfill_retire_when_v0`），条件类型限定为：① 原生能力达到 `status_floor`、provider `ready`；② 所需原生协议/命令已声明且签名+payload 探针通过；③ 对等测试 `parity_suite` 全绿；④ 真实/代表性 replay fixtures 无回归；⑤ `loopx-flow doctor --format json`（或等价 CI resolver）求值 `retire_ready === true`。原生未声明目标协议时条件必须求值为 false，禁止用到期日期或人工口头判断代替。
+5. **无损退役协议**：
+   - **对等基准是原生协议而非内部函数**：同一组 golden fixtures 分别跑 native 与 polyfill，比较归一化后的 verdict / receipt / 错误码 / 退出码 / 只读或显式写入副作用；差异必须为零，或登记书面豁免并在退役前消解。
+   - **影子比对不双写**：原生可用但尚未切换时，可在 doctor/测试中对同一输入只读跑两路并报告差异；权威执行始终只选一路，绝不双写。
+   - **退役动作 delete-first**：`retire_when` 求值 true 后的退役 PR 在同一 PR 内删除整个 `lib/polyfills/<id>/` 目录、manifest 中 `owned_paths`、开关/配置分支、专属测试与文档条目，并更新 `slimming-baseline.json`；不留兼容 shim、不保留第二实现、不靠到期注释掩盖未对等。
+   - **可观测性**：退役前后 `doctor` / `status --next --format json` / `pre-review --json` 必须明确显示该能力当前实现与退役条件求值结果。
+6. **Polyfill 目录映射初始清单（P1–P10）**：具体目标原生协议与 `retire_when` 以 `04-contract.md` 的机器可判契约为准；目标原生协议若当前不存在，manifest 必须标 `must_be_declared: true` 并在真实目录/探针中确认，禁止伪造“已存在协议”。P1 仓库本地三层 VerifyTree 引擎 + 通用 L0/L1 节点；P2 Write-scope 切片子集守卫；P3 PR 主题冲突/重复主题检测（`loopx_topic_v2`）；P4 启动前语义查重只读建议（非阻断）；P5 工作流文档规范检查（归仓库 pack，仅当上游声明通用文档引用协议后可退役）；P6 仓库级架构/棘轮/shortcut/包元数据/单批准权威守卫（通用引擎 + 仓库 pack；delete-first 子集优先委托原生 `anti-entropy`）；P7 薄宿主评审委托包装（`--prepare`/`--submit`、归一化、verify-fixes）；P8 本地四门禁收据桥接与 gate-cache（缓存键含能力协商指纹与原生版本/协议版本）；P9 证据组装器（六问、验证矩阵、sources、05-evidence）；P10 Feature 多 PR 生命周期/归档/closeout 判定。
+
+### D3 [C1] 仓库级治理归属：通用治理引擎 + 仓库 pack
+
+1. **拆分引擎与 pack**：通用治理引擎负责树执行、节点/扫描器接口、摘要、收据、结果呈现与规则加载；仓库 pack（至少 `lib/packs/loopx-workflow/` 与外部仓默认通用 pack）声明节点目录、扫描器、文档契约、仓库专属写范围白名单、核心技能清单与工具入口。`isLoopxWorkflowSourceTree` 仅作为默认 pack 选择器，不再决定“整块规则是否跳过”。
+2. **移除通用路径中的源码仓硬编码**：`lib/write-scope-guard.js` 不再硬编码 workflow PRD/Design 白名单；`scripts/docs-static-check.js` 不再硬编码 workflow PRD/ADR 路径；`lib/domain/verify-tree.js` 的节点目录迁入仓库 pack；`scripts/preflight-check.sh` 的核心技能清单由 pack 声明；通用引擎不得引用 `docs/prd/loopx-workflow.md` 等固定路径。
+3. **外部仓有价值的通用离线面**：外部仓零配置使用通用 pack，实际执行通用的语法/卫生、结构化/写范围/文档引用等 applicable L0/L1，而不是把 workflow 专属节点标成 `skipped` 充当结果；不适用节点必须显式披露原因且不得伪造 PASS。`init`、`doctor`（无 LoopX 时降级诊断）、`pre-review --l0-only`、只读 `status`、本地 todo 投影的离线可用性保持不变。
+4. **源码仓 pack 完整保留 v1.2.4 D6**：`loopx-workflow` 源码 checkout（含通过已安装的全局 `loopx-flow` 运行）仍执行全部严格治理检查（ADR 索引/引用完整性、治理不变量、VerifyTree 漂移/孤儿覆盖、包元数据、用户文档守卫、L0 棘轮、单批准权威、既有安全测试等），不得因为 pack 拆分或包裁剪而降低；`prove-surface`、`blind-review`、分支保护与 freshness 工具迁入源码仓 pack 工具目录后，仍须能由源码 checkout 的已安装 CLI 解析到，且不在外部仓默认执行路径中。
+5. **Pack 信任边界**：pack 加载 fail-closed；只允许显式启用/已提交且在仓内解析的规则与脚本路径，不静默执行目标仓任意未声明代码；pack manifest 版本与必填字段校验失败即阻断并给出诊断。不得让仓库 pack 演变为绕过 Gate/审批/安全红线的通道。
+6. **统一 registry 与路径解析**：Node 侧单一解析入口（`lib/paths.js` + `runtime.js` 使用）遵循 `LOOPX_REGISTRY` 显式 > 现有 LoopX 运行时/全局默认解析，外部仓不再默认 `<root>/.loopx/registry.json`；显式路径无效与无法解析一律 fail-closed；linked worktree 绑定主 checkout canonical registry 的既有行为（ADR-0027，并入 ADR-0008）保持不变；本地残留 registry 仍由诊断显式报告，不新建第二份。`lib/paths.sh` 收缩为调用 Node 的最小薄包装，`scripts/preflight-check.sh` 的 `resolve_loopx_bin` 删除并复用同一 Node 解析器。`LOOPX_REGISTRY`/`LOOPX_BIN` 的既有安全语义不得放宽。
+7. **逐项委托原生**：`change-quality` 为交付质量收据唯一所有者；`anti-entropy` 覆盖的 delete-first 退役 diff 校验只在原生 capability 满足消费门槛时委托，experimental/默认关闭或未通过探针时明确走已声明 polyfill 或给出阻断诊断，绝不伪造原生结论。
+
+### D4 不变量与永久薄壳职责
+
+实现必须持续满足六条不变量：
+
+1. **单一原生执行边界**：只有 `lib/adapters/loopx.js` 执行 `loopx`、只有 `lib/adapters/gh.js` 执行 `gh`；workflows 不直接 spawn、不自行 `process.exit()`；由 `scripts/arch-guard.js` 与新增 pack/polyfill 规则持续守护。
+2. **不建第二状态权威**：Goal/Todo/Lease/Gate/质量收据/验收执行的权威仍在 LoopX；本地仅允许可丢弃运行态（`.loopx/tmp`、`.loopx/cache`、`.loopx/state/...`）并受 `.gitignore` 管理块覆盖。
+3. **fail-closed，绝不静默降级**：无原生且无启用 polyfill → 阻断并给修复命令；原生存在但不兼容 → 阻断且不允许 polyfill 覆盖；可选能力缺失才 WARN。
+4. **Polyfill 先声明、后可退役**：同一能力同一时刻只允许一个生效实现；manifest 声明目标原生契约、开关、对等测试与 `retire_when`；退役走 delete-first。
+5. **保留离线价值面**：无 LoopX/无 gh 时 `init`、`doctor` 降级诊断、`pre-review --l0-only`、只读 `status` 与本地 todo 投影可用；不得以“需要原生”为由删除这些入口。
+6. **不新增第二套能力注册表**：能力 ID 以原生目录为准；polyfill manifest 只做外键映射与本包实现声明。
+
+以下属于永久薄壳职责，不因原生能力增长而迁移为 polyfill：CLI 兼容与退出码/帮助契约、跨权威只读绑定与投影、人类断点与授权策略（Mode A/B、Gate1/Gate2、epoch/rebind、批准真实性）、PR/Feature 胶囊与交付生命周期语义、确定性下一步与技能路由、人与 Agent 的产品表面、接入/隔离与 pack 选择、Escalation 与 WARN/BLOCK 策略。
+
+### D5 交付切片与验收要求
+
+1. 实现拆为互斥写范围的 6 个切片：`S1` registry/路径解析统一与 `paths.sh` 收敛；`S2` 能力协商核心（A1）与可观测输出；`S3` 通用治理引擎 + 仓库 pack + 本地治理 Polyfill P1/P2/P5/P6 + 废弃壳删除 + preflight pack 化；`S4` 评审/PR 双轨 delete-first + P7/P3/P4；`S5` 证据与交付生命周期 P8/P9/P10 + 原生委托；`S6` 源码仓工具迁入 pack、包面、最终棘轮写回与证据汇总。每个切片的精确互斥写范围、AC 与依赖顺序以 `04-contract.md` 为准。
+2. 每个切片必须独立走 PR、独立 Gate2 与 `loopx-flow merge`；不得修改冻结的 `00`–`04` 与同一 `05-evidence.md`（`REQ-FEATURE-MULTI-PR-1`）；若发现冻结契约需变更，另开 Spec 修订 PR 并重新过 Gate1。
+3. 每个切片的验收证据必须覆盖：决策矩阵/对等/回退的自动化测试、`loopx-flow doctor`、clean tree 的 `npm run verify`、真实 `npm pack` 外部仓旅程回归（保留 v1.2.4 D6 承诺）、真实/隔离 registry 零污染、既有安全与治理测试零删除/零弱化。
+4. 本 ADR 的接受、命名迁移与 Active 名额由授权人类决定；Phase 0 只提交 Proposed。任何切片在 ADR 未被授权接受前不得进入实现。
+
+## 否决
+
+- **否决 A2（按 LoopX 版本硬编码功能表）**：扩展能力由 provider 动态提供，与核心版本无固定对应；补丁/回移/自定义二进制会误判，且与 `REQ-CAPABILITY-1` 的能力探针方向冲突。
+- **否决 A3（立即要求上游新增统一消费契约）**：可作为长期方向，但依赖跨仓协调且当前上游目录/协议 + 现有探针足以支撑 A1；不在本决策中假设上游排期或另造本地版本体系。
+- **否决只读原生目录而不做执行契约探针**：目录不含 flag/字段级契约，签名或 payload 失配时会造成“发现可用但执行失败”或静默降级。
+- **否决在原生执行失败后自动重试 polyfill**：会形成双重语义、不可归因收据与第二权威。
+- **否决 B2（仅扩展现有 `// shortcut:` 注解）**：无法表达能力级开关、对等测试与机器可判退役条件，也无法在 doctor/status 中呈现 native/polyfill 裁决；`// shortcut:` 保留为内部辅助。
+- **否决 B3（独立 npm 包或 LoopX 扩展承载核心 polyfill）**：核心离线 L0/pre-review/init/宿主包装必须在无 LoopX 时可跑且兼容 Node >=22.22.3；拆包会引入安装摩擦、双重生命周期与第二权威风险。
+- **否决只按到期日期删除 polyfill**：退役必须证明原生对等（协议 + 探针 + 对等测试 + 回放），否则会出现“到期强删”或“永不到期”。
+- **否决 C2（仓库级治理整体委托原生 L2/L3 mounted pack）**：原生挂载 pack 依赖在线 LoopX、机器私有配置且仅 advisory/L2/L3 定位，会破坏外部仓离线 L0/L1 与可提交复现的团队规则。
+- **否决 C3（维持现状、源仓检测后 skipped）**：外部仓仍得不到有意义的通用门禁，且硬编码、双轨与无退役条件问题持续；即使选择 C3 也须先修 registry 与协商，但 Owner 已选择 C1。
+- **否决 pack 静默执行目标仓任意脚本、或通过 pack 放宽 Gate/审批/安全断言**：pack 只声明规则与受控仓内工具，不成为绕过安全边界的旁路。
+- **否决在 Phase 0 修改生产代码/测试/检查器或移动既有 ADR 来让机械检查变绿**：Phase 0 价值是可审阅的契约锚点；命名/Active 冲突透明登记并交由 Gate1 授权人裁决。
+
+## 修订
+
+- **PRD**：本 Phase 0 已在 `docs/prd/loopx-workflow.md` 新增并明确标记为 Proposed/尚未实现的 `REQ-THIN-SHELL-1`、`REQ-CAPABILITY-NEGOTIATION-1`、`REQ-POLYFILL-CARRIER-1`、`REQ-GOVERNANCE-PACK-1`；既有 `REQ-CAPABILITY-1`、`REQ-PRE-1`、`REQ-PACKAGING-1`、`REQ-CONTRACT-LOCK-1`、`REQ-SLIMMING-1`、`REQ-SHORTCUT-1` 等继续适用。实现切片不得在未修订 PRD/Design 的情况下改变失败条件或行为。
+- **设计**：本 Phase 0 已在 `docs/design/loopx-workflow-design.md` 新增第 14 节描述目标分层、A1 决策表、B1 manifest/`retire_when` 与无损退役、C1 引擎+pack 与 registry 解析契约。后续切片落地时须同步修订第 2 节运行结构、第 3 节命令/能力矩阵、第 8 节审查路径与第 13 节精简护栏中与旧实现冲突的句子（例如旧同步评审路径描述）；实现前不得删除旧描述冒充已实现，也不得让文档停留在与代码矛盾的状态。
+- **退役**：列出 D2 的 delete-first 目标与 P1–P10 的 `retire_when` 契约；退役 PR 必须在同一 PR 删除整个 polyfill 目录、`owned_paths`、开关/分支与专属测试，并写回 `slimming-baseline.json`。历史 ADR 与历史证据不回改。
+- **ADR 命名迁移**：Gate1 接受本 ADR 时，由授权人决定是否迁移为 `NNNN-短横线标题.md` 并处理 Active ≤12 名额；迁移前保持 Proposed 单列，不在实现 PR 中扩大 Active 上限或修改检查器。
+
+## 不做什么
+
+- 不修改 LoopX 上游（loopx / Workbench）的 CLI、schema、registry 或扩展清单；不要求上游为本次架构立即改版。
+- 不建立第二份 `.loopx/registry.json`、第二套 capability 注册表、第二状态权威、第二评审调度器或第二套版本号体系。
+- 不改变 Gate1/Gate2 授权主体、评论签名、`contract_revision` 锁、`gate1VerifyAuthorization`、change-quality 严格收据与 `loopx-flow merge` 的权威语义；不提供任何自我批准、绕过 Gate 或静默降级的快捷方式。
+- 不删除、弱化或重写既有安全/治理测试与断言来换取绿灯；不通过修改 `lib/infra/acceptance-rules.js` 放宽 ADR/治理规则。
+- 不发明未来版本号、发布日期或排期；不执行 `npm publish`、不创建 release tag、不修改 `package.json.version`。
+- 不触碰真实/global registry 或 live `.runtime/`；不触碰其它仓库；不在外部仓默认执行源码仓专属检查。
+- 不在本 Feature 中重写与薄壳边界无关的产品语义（如 Gate 策略、人工审批流程或 LoopX 控制面逻辑）。
