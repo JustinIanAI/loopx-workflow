@@ -1,0 +1,307 @@
+'use strict';
+/**
+ * S0 PR #235 review regressions (4 High + 3 Medium findings):
+ * 1. strict opt-in comes only from read-only baseline, never candidate/HEAD/worktree;
+ * 2. local freeze ref/tag accepted only with trusted-origin publication proof;
+ * 3. strict checkScopeGuard resolves binding before missing-contract shortcut;
+ * 4. pr update/ready validate local HEAD == PR headRefOid before pre-review;
+ * 5. pre-review forwards LoopX evidence reader for Gate1-only freeze metadata;
+ * 6. feature pr update preserves/emits a single resolved loopx-meta marker;
+ * 7. strict buildCheckVerdict rejects legacy Story-table scopes.
+ */
+const { test, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const f = require('./fixture.js');
+const binding = require('../../../../lib/contract-binding.js');
+const guard = require('../../../../lib/write-scope-guard.js');
+const todo = require('../../../../lib/workflows/todo.js');
+const rg = require('../../../../lib/review-governance.js');
+
+const dirs = [];
+const world = f.makeStrictWorld({ prefix: 's0-review-findings-world-' });
+after(() => {
+  f.cleanup(world.dir);
+  for (const d of dirs) f.cleanup(d);
+});
+
+function fresh(branchSeg = 'S1', prefix = 's0-review-findings-') {
+  const clone = f.cloneFresh(world, { prefix });
+  dirs.push(clone);
+  f.makeBranch(clone, `feature/${world.feature}/${branchSeg}`);
+  return clone;
+}
+
+function snapshotGhBody({ pr = 77, headRefOid, headRefName, isDraft = false, bodyFile, editFile, readyFile }) {
+  return `
+if [[ "$1" == "repo" && "$2" == "view" ]]; then printf 'owner/repo\\n'; exit 0; fi
+if [[ "$1" == "api" && "$2" == "user" ]]; then printf 'tester\\n'; exit 0; fi
+if [[ "$1" == "api" && "$2" == "graphql" ]]; then printf ''; exit 0; fi
+if [[ "$1" == "pr" && "$2" == "view" ]]; then
+  case "$*" in
+    *"--json reviews,author,reviewDecision,isDraft"*) printf '%s\\n' '["tester","", "${isDraft}", []]'; exit 0;;
+    *"--json headRefOid --jq .headRefOid"*) printf '%s\\n' ${JSON.stringify(headRefOid)}; exit 0;;
+    *"--json headRefName --jq .headRefName"*) printf '%s\\n' ${JSON.stringify(headRefName)}; exit 0;;
+    *"--json isDraft --jq .isDraft"*) printf '%s\\n' '${isDraft}'; exit 0;;
+    *"--json body --jq"*) cat ${JSON.stringify(bodyFile)}; exit 0;;
+    *"number,url,state,mergedAt"*) printf '%s\\n' '${pr}%https://example.test/pr/${pr}%OPEN%%%${headRefOid}%${headRefName}%main'; exit 0;;
+    *"comments"*) printf ''; exit 0;;
+    *"files"*) printf ''; exit 0;;
+  esac
+  exit 0
+fi
+if [[ "$1" == "pr" && "$2" == "edit" ]]; then cat > ${JSON.stringify(editFile)}; exit 0; fi
+if [[ "$1" == "pr" && "$2" == "ready" ]]; then printf 'ready\\n' > ${JSON.stringify(readyFile)}; exit 0; fi
+if [[ "$1" == "pr" && "$2" == "list" ]]; then printf '[]\\n'; exit 0; fi
+exit 0
+`;
+}
+
+function setupPrSnapshot(clone, opts = {}) {
+  const bodyFile = path.join(clone, '.loopx/pr-body-source.txt');
+  f.write(clone, '.loopx/pr-body-source.txt', opts.body || '');
+  const editFile = path.join(clone, '.loopx/pr-edit-body.txt');
+  const readyFile = path.join(clone, '.loopx/pr-ready.txt');
+  f.makeMocks(clone, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+    evidence: opts.evidence,
+    ghBody: snapshotGhBody({
+      pr: opts.pr || 77,
+      headRefOid: opts.headRefOid,
+      headRefName: opts.headRefName || `feature/${world.feature}/S1`,
+      isDraft: Boolean(opts.isDraft),
+      bodyFile, editFile, readyFile,
+    }),
+  });
+  return { bodyFile, editFile, readyFile };
+}
+
+test('F1: strict opt-in is decided only by read-only baseline (candidate worktree/HEAD cannot add or remove marker)', () => {
+  const { dir } = f.makeBaseRepo('s0-f1-baseline-');
+  dirs.push(dir);
+  f.makeBranch(dir, 'feature/demo/S1');
+  // Baseline main truly has no contract; candidate worktree adds a marked main contract.
+  f.write(dir, 'specs/features/demo/04-contract.md', f.mainContract('demo', { goal: 'demo-goal' }));
+  const live = binding.resolveScopeContract({
+    repoRoot: dir, feature: 'demo', branch: 'feature/demo/S1', cliSlice: 'S1', cliRole: 'slice',
+  });
+  assert.equal(live.ok, true, JSON.stringify(live));
+  assert.equal(live.source, 'legacy_main');
+  assert.equal(live.strictScope, false);
+
+  // Even committing the marker on the candidate branch must not switch baseline mode.
+  f.git(dir, ['add', '-A']);
+  f.git(dir, ['commit', '-qm', 'feat: candidate adds strict marker']);
+  const liveCommitted = binding.resolveScopeContract({
+    repoRoot: dir, feature: 'demo', branch: 'feature/demo/S1', cliSlice: 'S1', cliRole: 'slice',
+  });
+  assert.equal(liveCommitted.ok, true, JSON.stringify(liveCommitted));
+  assert.equal(liveCommitted.source, 'legacy_main');
+  assert.equal(liveCommitted.strictScope, false);
+
+  // Baseline unavailable (no origin/main or local main/master ref) fails closed.
+  const orphan = fs.mkdtempSync(path.join(os.tmpdir(), 's0-f1-no-baseline-'));
+  dirs.push(orphan);
+  f.git(orphan, ['init', '-q', '-b', 'feature/demo/S1']);
+  f.git(orphan, ['config', 'user.email', 's0@example.com']);
+  f.git(orphan, ['config', 'user.name', 's0']);
+  f.write(orphan, 'specs/features/demo/04-contract.md', f.mainContract('demo', { goal: 'demo-goal' }));
+  f.git(orphan, ['add', '-A']);
+  f.git(orphan, ['commit', '-qm', 'feat: only candidate branch exists']);
+  const unavailable = binding.resolveScopeContract({
+    repoRoot: orphan, feature: 'demo', branch: 'feature/demo/S1', cliSlice: 'S1', cliRole: 'slice',
+  });
+  assert.equal(unavailable.ok, false, JSON.stringify(unavailable));
+  assert.equal(unavailable.code, 'SLICE_ANCHOR_UNVERIFIED');
+});
+
+test('F2: local freeze ref/tag requires trusted-origin publication proof; missing/unreachable origin fails closed', () => {
+  const localOnly = f.makeStrictWorld({ prefix: 's0-f2-no-origin-' });
+  dirs.push(localOnly.dir);
+  // Valid local primary ref + P object exist, but no origin proves publication.
+  f.git(localOnly.dir, ['fetch', '-q', 'origin', `${localOnly.primaryRef}:${localOnly.primaryRef}`]);
+  assert.equal(f.git(localOnly.dir, ['rev-parse', localOnly.primaryRef]), localOnly.P);
+  f.git(localOnly.dir, ['remote', 'remove', 'origin']);
+  const noOrigin = binding.resolveScopeContract({
+    repoRoot: localOnly.dir, feature: localOnly.feature, branch: `feature/${localOnly.feature}/S1`,
+    approvedBaseRevision: localOnly.P, frozenAnchorDigests: localOnly.digests,
+  });
+  assert.equal(noOrigin.ok, false, JSON.stringify(noOrigin));
+  assert.equal(noOrigin.code, 'SLICE_ANCHOR_UNVERIFIED');
+
+  const broken = f.makeStrictWorld({ prefix: 's0-f2-broken-origin-' });
+  dirs.push(broken.dir);
+  f.git(broken.dir, ['fetch', '-q', 'origin', `${broken.primaryRef}:${broken.primaryRef}`]);
+  f.git(broken.dir, ['remote', 'set-url', 'origin', path.join(broken.dir, 'does-not-exist.git')]);
+  const unreachable = binding.resolveScopeContract({
+    repoRoot: broken.dir, feature: broken.feature, branch: `feature/${broken.feature}/S1`,
+    approvedBaseRevision: broken.P, frozenAnchorDigests: broken.digests,
+  });
+  assert.equal(unreachable.ok, false, JSON.stringify(unreachable));
+  assert.equal(unreachable.code, 'SLICE_ANCHOR_UNVERIFIED');
+});
+
+test('F3: strict checkScopeGuard still runs selector + frozen-anchor lock when 04-contract.md is deleted', () => {
+  const clone = fresh('S1', 's0-f3-deleted-contract-');
+  f.commitFile(clone, 'lib/paths.js', 'module.exports = {};\n');
+  fs.rmSync(path.join(clone, `specs/features/${world.feature}/04-contract.md`));
+  f.git(clone, ['add', '-A']);
+  f.git(clone, ['commit', '-qm', 'test: delete frozen main contract']);
+  f.makeMocks(clone, { feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P });
+  const r = f.run(clone, ['check', world.feature, '--goal-id', world.goal, '--write-scope', 'lib/paths.js']);
+  assert.notEqual(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(`${r.stdout}\n${r.stderr}`, /SLICE_ANCHOR_MODIFIED/);
+
+  // Legacy no-marker feature with no applicable contract keeps historical early-return.
+  const legacy = f.makeBaseRepo('s0-f3-legacy-missing-');
+  dirs.push(legacy.dir);
+  f.writeProtectedFiles(legacy.dir, 'billing', { marker: null, scopes: '`lib/billing-a/**`' });
+  f.git(legacy.dir, ['add', '-A']);
+  f.git(legacy.dir, ['commit', '-qm', 'docs: legacy billing contract']);
+  f.git(legacy.dir, ['push', '-q', 'origin', 'main']);
+  f.makeBranch(legacy.dir, 'feature/billing/S1');
+  fs.rmSync(path.join(legacy.dir, 'specs/features/billing/04-contract.md'));
+  const ctx = {
+    projectRoot: legacy.dir,
+    registryPath: path.join(legacy.dir, '.loopx/registry.json'),
+    featurePath: (feature) => path.join(legacy.dir, 'specs/features', feature),
+    branch: () => 'feature/billing/S1',
+    env: {},
+    out: () => {},
+    errt: () => {},
+    git: (args) => {
+      const res = spawnSync('git', args, { cwd: legacy.dir, encoding: 'utf8' });
+      return { status: res.status == null ? 1 : res.status, stdout: res.stdout || '', stderr: res.stderr || '' };
+    },
+  };
+  assert.equal(todo.checkScopeGuard(ctx, 'billing', 'origin/main', '', { sliceId: 'S1', prRole: 'slice', branch: 'feature/billing/S1' }), true);
+});
+
+test('F4: pr update and pr ready reject a stale local checkout whose HEAD != PR headRefOid', () => {
+  const clone = fresh('S1', 's0-f4-head-mismatch-');
+  f.commitFile(clone, 'lib/paths.js', 'module.exports = {};\n');
+  const localHead = f.git(clone, ['rev-parse', 'HEAD']);
+  const remoteHead = 'd'.repeat(40);
+  assert.notEqual(localHead, remoteHead);
+  const oldMeta = { feature: world.feature, goal_id: world.goal, contract_sha: world.contractSha, slice_id: 'S1', pr_role: 'slice' };
+  const { editFile, readyFile } = setupPrSnapshot(clone, {
+    headRefOid: remoteHead,
+    body: `old body\n\n<!-- loopx-meta: ${JSON.stringify(oldMeta)} -->`,
+    isDraft: true,
+  });
+
+  const update = f.run(clone, ['pr', 'update', '77', world.feature]);
+  assert.notEqual(update.status, 0, `${update.stdout}\n${update.stderr}`);
+  assert.match(`${update.stdout}\n${update.stderr}`, /HEAD 不一致|headRefOid/);
+  assert.match(`${update.stdout}\n${update.stderr}`, /FAIL-CLOSED/);
+  assert.equal(fs.existsSync(editFile), false, 'stale checkout must not edit the remote PR body');
+
+  const ready = f.run(clone, ['pr', 'ready', '77']);
+  assert.notEqual(ready.status, 0, `${ready.stdout}\n${ready.stderr}`);
+  assert.match(`${ready.stdout}\n${ready.stderr}`, /HEAD 不一致|headRefOid/);
+  assert.equal(fs.existsSync(readyFile), false, 'stale checkout must not flip PR to Ready');
+});
+
+test('F5: pre-review forwards ctx LoopX evidence reader when Gate1 user_gate is the only freeze source', () => {
+  const clone = fresh('S1', 's0-f5-evidence-reader-');
+  f.commitFile(clone, 'lib/paths.js', 'module.exports = {};\n');
+  fs.rmSync(path.join(clone, '.loopx/state', `gate1-freeze-${world.feature}.json`), { force: true });
+  const evidence = [
+    'authorization_mode=independent',
+    `feature=${world.feature}`,
+    `approved_base_revision=${world.P}`,
+    `frozen_anchor_digests=${encodeURIComponent(JSON.stringify(world.digests))}`,
+  ].join(';');
+  f.makeMocks(clone, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+    evidence,
+  });
+  const r = f.run(clone, ['pre-review', '--l0-only', '--json', '--goal-id', world.goal]);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  const json = JSON.parse(r.stdout);
+  assert.equal(json.ok, true, JSON.stringify(json.violations));
+  assert.equal(json.l0['write-scope-guard'].ok, true);
+});
+
+test('F6: feature pr update preserves/emits one resolved loopx-meta marker and subsequent ready keeps S1 identity', () => {
+  const clone = fresh('S1', 's0-f6-meta-preserve-');
+  f.commitFile(clone, 'lib/paths.js', 'module.exports = {};\n');
+  const head = f.git(clone, ['rev-parse', 'HEAD']);
+  const oldMeta = { feature: world.feature, goal_id: world.goal, contract_sha: world.contractSha, slice_id: 'S1', pr_role: 'slice' };
+  const { bodyFile, editFile, readyFile } = setupPrSnapshot(clone, {
+    headRefOid: head,
+    body: `old body\n\n<!-- loopx-meta: ${JSON.stringify(oldMeta)} -->`,
+    isDraft: true,
+  });
+
+  const update = f.run(clone, ['pr', 'update', '77', world.feature]);
+  assert.equal(update.status, 0, `${update.stdout}\n${update.stderr}`);
+  const edited = fs.readFileSync(editFile, 'utf8');
+  const markers = edited.match(/<!--\s*loopx-meta:\s*\{[\s\S]*?\}\s*-->/g) || [];
+  assert.equal(markers.length, 1, `expected exactly one loopx-meta marker:\n${edited}`);
+  const meta = JSON.parse(markers[0].replace(/^<!--\s*loopx-meta:\s*/, '').replace(/\s*-->$/, ''));
+  assert.equal(meta.feature, world.feature);
+  assert.equal(meta.goal_id, world.goal);
+  assert.equal(meta.slice_id, 'S1');
+  assert.equal(meta.pr_role, 'slice');
+  assert.equal(meta.contract_sha, world.contractSha);
+  const topic = rg.parseTopicMarker(edited);
+  assert.equal(topic.slice_id, 'S1');
+  assert.equal(topic.pr_role, 'slice');
+
+  // Subsequent ready sees the preserved marker/head and succeeds (no spec_anchor fallback).
+  f.write(clone, '.loopx/pr-body-source.txt', edited);
+  const ready = f.run(clone, ['pr', 'ready', '77']);
+  assert.equal(ready.status, 0, `${ready.stdout}\n${ready.stderr}`);
+  assert.equal(fs.existsSync(readyFile), true);
+
+  // Update of a PR without a pre-existing marker still emits resolved meta from flags/branch.
+  const clone2 = fresh('S1', 's0-f6-meta-new-');
+  f.commitFile(clone2, 'lib/paths.js', 'module.exports = {};\n');
+  const head2 = f.git(clone2, ['rev-parse', 'HEAD']);
+  const snap2 = setupPrSnapshot(clone2, { headRefOid: head2, body: 'old body without meta', isDraft: true });
+  const update2 = f.run(clone2, ['pr', 'update', '77', world.feature, '--slice', 'S1', '--role', 'slice', '--goal-id', world.goal]);
+  assert.equal(update2.status, 0, `${update2.stdout}\n${update2.stderr}`);
+  const edited2 = fs.readFileSync(snap2.editFile, 'utf8');
+  const markers2 = edited2.match(/<!--\s*loopx-meta:\s*\{[\s\S]*?\}\s*-->/g) || [];
+  assert.equal(markers2.length, 1, edited2);
+  const meta2 = JSON.parse(markers2[0].replace(/^<!--\s*loopx-meta:\s*/, '').replace(/\s*-->$/, ''));
+  assert.equal(meta2.slice_id, 'S1');
+  assert.equal(meta2.pr_role, 'slice');
+  assert.equal(meta2.goal_id, world.goal);
+  assert.equal(meta2.contract_sha, world.contractSha);
+});
+
+test('F7: strict buildCheckVerdict rejects legacy Story-table scopes while legacy mode keeps compatibility', () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 's0-f7-legacy-table-'));
+  dirs.push(repo);
+  const legacyStoryContract = [
+    '# Contract: billing',
+    '',
+    '- **Contract-Status**: FROZEN & APPROVED',
+    '',
+    '| Story ID | Required Write Scope | Depends On | Validation Command |',
+    '|---|---|---|---|',
+    '| Story-1 | `lib/paths.js` | - | npm test |',
+    '',
+  ].join('\n');
+  const strict = guard.buildCheckVerdict({
+    feature: 'demo', contractText: legacyStoryContract, repoRoot: repo,
+    changedPaths: ['lib/paths.js'], strictScope: true,
+  });
+  assert.equal(strict.ok, false, JSON.stringify(strict));
+  assert.equal(strict.code, 'INVALID_CONTRACT_SCOPES');
+  assert.equal(strict.source, 'legacy_story_table');
+  assert.match(strict.message, /Allowed Write Scope|历史 Story/);
+
+  const legacy = guard.buildCheckVerdict({
+    feature: 'demo', contractText: legacyStoryContract, repoRoot: repo,
+    changedPaths: ['lib/paths.js'], strictScope: false,
+  });
+  assert.equal(legacy.ok, true, JSON.stringify(legacy));
+  assert.equal(legacy.source, 'legacy_story_table');
+  assert.deepEqual(legacy.effective_scopes.includes('lib/paths.js'), true);
+});

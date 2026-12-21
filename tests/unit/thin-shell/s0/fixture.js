@@ -279,7 +279,7 @@ function makeMocks(dir, opts = {}) {
   const goal = opts.goal || `${feature}-goal`;
   const contractSha = opts.contractSha || '';
   const specCommit = opts.specCommit || 'b'.repeat(40);
-  const evidence = `authorization_mode=independent;contract_sha=${contractSha};spec_commit=${specCommit};feature=${feature};principal=reviewer`;
+  const evidence = opts.evidence || `authorization_mode=independent;contract_sha=${contractSha};spec_commit=${specCommit};feature=${feature};principal=reviewer`;
   const todos = JSON.stringify({
     ok: true,
     projection_envelope: { schema_version: 'loopx_projection_envelope_v0' },

@@ -32,7 +32,7 @@
       "functions": 59
     },
     "lib/contract-binding.js": {
-      "lines": 587,
+      "lines": 603,
       "top_level": 12,
       "functions": 48
     },
@@ -272,12 +272,12 @@
       "functions": 15
     },
     "lib/workflows/pr.js": {
-      "lines": 592,
-      "top_level": 66,
-      "functions": 21
+      "lines": 683,
+      "top_level": 75,
+      "functions": 24
     },
     "lib/workflows/pre-review-check.js": {
-      "lines": 591,
+      "lines": 597,
       "top_level": 19,
       "functions": 30
     },
@@ -332,7 +332,7 @@
       "functions": 13
     },
     "lib/write-scope-guard.js": {
-      "lines": 390,
+      "lines": 392,
       "top_level": 6,
       "functions": 26
     },
