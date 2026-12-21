@@ -18,14 +18,14 @@
 
 ## Scope
 
-本锚点只授权 `Story-S5` 的机器写范围（共 31 个 token）。主契约 `04-contract.md` 只声明 Phase 0 的 17 个文档范围 token（16 精确路径 + 1 个受限 ADR 文件名模式 token `docs/adr/ADR-003*8-thin-shell-capability-adapter.md`，仅在规范 `ADR-NNNN` 命名与同后缀内匹配 Proposed ADR 0038 并拒绝 `ADR-003*9-...`，是受限模式而非任意全路径单文件排他），不覆盖本锚点的实现/测试/回执路径；本锚点也不授权其它切片（`S1`–`S6` 中除自身外的切片）、`S0` 预置范围或任何 Phase 0 胶囊文档（`00`–`05`、`slices/S*-contract.md`；S0 预置已于 S1 前独立合并；切片对锚点内共享文件的修改不得回退 §6.4 实时选择规则与严格模式语义）。`slimming-baseline.json` 仅限登记/删除/收紧本片自有生产模块条目并在自身锚点内跑通 `npm run verify`，不得提高既有阈值或改写他片模块行；P8/P9/P10 的 D 退役伴随清理仅可使用本锚点内路径（含本锚点所列 polyfill/测试/回执、所属 dispatcher/caller/test 与 baseline），不授权 ADR/Design/`05-evidence.md`，S6 只做最终核验与汇总。切片 PR 必须使用本锚点执行 `write-scope-guard check-subset`/`contract-spec verify` 并在 `PR Declared Slice Scope` 声明自身精确范围；发现额外路径须先经 Spec 修订 PR 重过 Gate1。
+本锚点只授权 `Story-S5` 的机器写范围（共 31 个 token）。主契约 `04-contract.md` 只声明 Phase 0 的 17 个文档范围 token（16 精确路径 + 1 个受限 ADR 文件名模式 token `docs/adr/ADR-003*8-thin-shell-capability-adapter.md`，仅在规范 `ADR-NNNN` 命名与同后缀内匹配 Proposed ADR 0038 并拒绝 `ADR-003*9-...`，是受限模式而非任意全路径单文件排他），不覆盖本锚点的实现/测试/回执路径；本锚点也不授权其它切片（`S1`–`S6` 中除自身外的切片）、`S0` 预置范围或任何 Phase 0 胶囊文档（`00`–`05`、`slices/S*-contract.md`；S0 预置已于 S1 前独立合并；切片对锚点内共享文件的修改不得回退 §6.4 实时选择规则与严格模式语义）。`slimming-baseline.json` 按 §4.2 仅处理本片锚点内实际新增/修改/删除生产模块的精确行（新增手工登记实测指标；合同所需实现实际改动本片既有模块时按实测值精确调整并记录依据、不设余量；删除/缩小则删除/下调；不越界改他片模块行或无依据抬高无关既有阈值），并在自身锚点内跑通 `node scripts/l0-ratchet.js`/clean `npm run verify`；P8/P9/P10 的 D 退役伴随清理仅可使用本锚点内路径（含本锚点所列 polyfill/测试/回执、所属 dispatcher/caller/test 与 baseline 的 D 删除/下调行），不授权 ADR/Design/`05-evidence.md`，S6 只做最终核验与汇总。切片 PR 必须使用本锚点执行 `write-scope-guard check-subset`/`contract-spec verify` 并在 `PR Declared Slice Scope` 声明自身精确范围；发现额外路径须先经 Spec 修订 PR 重过 Gate1。
 
 ## Verification Plan
 
 - `node lib/contract-spec.js verify --contract specs/features/thin-shell-capability-adapter/slices/S5-contract.md --json` 期望 exit 0。
 - `node lib/contract-spec.js write-scopes --contract specs/features/thin-shell-capability-adapter/slices/S5-contract.md` 期望输出与 §6.1 `Story-S5` 行逐 token 一致（31 个）。
 - `node lib/write-scope-guard.js check-subset --contract specs/features/thin-shell-capability-adapter/slices/S5-contract.md --slice-scopes '<本锚点精确 token 列表>'` 期望 exit 0；与任意其它切片 token 组合（全部有序跨片 `Si ∪ Sj`，`i ≠ j`）或未列入路径负例均期望 exit 1。
-- 实现阶段按主契约 §4.2/§4.3 对应专项验证执行 clean tree `loopx-flow doctor`、`npm run verify`、对应决策矩阵/回归/离线旅程；不修改冻结 `00`–`04`；`slimming-baseline.json` 受限更新权仅用于本片自有模块登记/收紧且不提高阈值。
+- 实现阶段按主契约 §4.2/§4.3 对应专项验证执行 clean tree `loopx-flow doctor`、`npm run verify`、对应决策矩阵/回归/离线旅程；不修改冻结 `00`–`04`；`slimming-baseline.json` 按 §4.2 有界写权仅用于本片锚点内实际新增/修改/删除生产模块的精确行（新增登记实测指标、既有模块合同所需变化按实测调整并记录依据、删除/缩小则删除/下调；不越界改他片行或无依据抬高无关阈值）。
 
 ## Dependency Order（依赖顺序）
 
