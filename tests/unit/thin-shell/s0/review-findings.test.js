@@ -19,6 +19,7 @@ const f = require('./fixture.js');
 const binding = require('../../../../lib/contract-binding.js');
 const guard = require('../../../../lib/write-scope-guard.js');
 const todo = require('../../../../lib/workflows/todo.js');
+const preReview = require('../../../../lib/workflows/pre-review-check.js');
 const rg = require('../../../../lib/review-governance.js');
 
 const dirs = [];
@@ -102,9 +103,9 @@ test('F1: strict opt-in is decided only by read-only baseline (candidate worktre
   assert.equal(liveCommitted.source, 'legacy_main');
   assert.equal(liveCommitted.strictScope, false);
 
-  // Single-branch offline checkout without origin/main or local main/master:
-  // legacy compatibility applies WITHOUT reading the candidate marker, so a
-  // marked candidate still resolves legacy (strictScope=false), never opt-in.
+  // Detached shallow-like checkout without origin/main or local main/master:
+  // even a single-branch checkout carrying a strict-marker candidate must fail
+  // closed (never downgrade to legacy_main by inspecting candidate content).
   const orphan = fs.mkdtempSync(path.join(os.tmpdir(), 's0-f1-no-baseline-'));
   dirs.push(orphan);
   f.git(orphan, ['init', '-q', '-b', 'feature/demo/S1']);
@@ -113,28 +114,49 @@ test('F1: strict opt-in is decided only by read-only baseline (candidate worktre
   f.write(orphan, 'specs/features/demo/04-contract.md', f.mainContract('demo', { goal: 'demo-goal' }));
   f.git(orphan, ['add', '-A']);
   f.git(orphan, ['commit', '-qm', 'feat: only candidate branch exists']);
+  f.git(orphan, ['checkout', '-q', '--detach', 'HEAD']);
+  f.git(orphan, ['update-ref', '-d', 'refs/heads/feature/demo/S1']);
   const singleBranch = binding.resolveScopeContract({
     repoRoot: orphan, feature: 'demo', branch: 'feature/demo/S1', cliSlice: 'S1', cliRole: 'slice',
   });
-  assert.equal(singleBranch.ok, true, JSON.stringify(singleBranch));
-  assert.equal(singleBranch.source, 'legacy_main');
-  assert.equal(singleBranch.strictScope, false);
+  assert.equal(singleBranch.ok, false, JSON.stringify(singleBranch));
+  assert.equal(singleBranch.code, 'SLICE_ANCHOR_UNVERIFIED');
+  assert.match(String(singleBranch.message), /只读基线/);
 
-  // An explicit baseBranch is a trusted-baseline assertion: missing -> fail closed.
+  // Absent feature capsule (non-feature/offline review fixture) is not an
+  // applicable feature for the live write-scope guard even without a baseline.
+  const fixtureOnly = fs.mkdtempSync(path.join(os.tmpdir(), 's0-f1-no-capsule-'));
+  dirs.push(fixtureOnly);
+  f.git(fixtureOnly, ['init', '-q', '-b', 'feature/x']);
+  f.git(fixtureOnly, ['config', 'user.email', 's0@example.com']);
+  f.git(fixtureOnly, ['config', 'user.name', 's0']);
+  f.write(fixtureOnly, 'README.md', '# fixture\n');
+  f.git(fixtureOnly, ['add', '-A']);
+  f.git(fixtureOnly, ['commit', '-qm', 'fixture']);
+  const noCapsule = preReview.runWriteScopeGuard(fixtureOnly, {
+    feature: 'x', branch: 'feature/x', cliSlice: '', cliRole: '',
+  });
+  assert.equal(noCapsule.ok, true, JSON.stringify(noCapsule));
+
+  // An explicit baseBranch is a trusted-baseline assertion: it resolves only
+  // origin/<baseBranch> and local <baseBranch>, never falling back to main.
+  const explicitRepo = f.makeBaseRepo('s0-f1-explicit-base-');
+  dirs.push(explicitRepo.dir);
+  f.write(explicitRepo.dir, 'specs/features/demo/04-contract.md', f.mainContract('demo', { marker: null, goal: 'demo-goal' }));
+  f.git(explicitRepo.dir, ['add', '-A']);
+  f.git(explicitRepo.dir, ['commit', '-qm', 'docs: legacy main contract']);
+  f.makeBranch(explicitRepo.dir, 'feature/demo/S1');
+  const defaultBaseline = binding.resolveScopeContract({
+    repoRoot: explicitRepo.dir, feature: 'demo', branch: 'feature/demo/S1', cliSlice: 'S1', cliRole: 'slice',
+  });
+  assert.equal(defaultBaseline.ok, true, JSON.stringify(defaultBaseline));
+  assert.equal(defaultBaseline.source, 'legacy_main');
   const explicitMissing = binding.resolveScopeContract({
-    repoRoot: orphan, feature: 'demo', branch: 'feature/demo/S1', cliSlice: 'S1', cliRole: 'slice', baseBranch: 'trunk',
+    repoRoot: explicitRepo.dir, feature: 'demo', branch: 'feature/demo/S1', cliSlice: 'S1', cliRole: 'slice', baseBranch: 'trunk',
   });
   assert.equal(explicitMissing.ok, false, JSON.stringify(explicitMissing));
   assert.equal(explicitMissing.code, 'SLICE_ANCHOR_UNVERIFIED');
-
-  // More than one branch without any main/master baseline is not a single-branch
-  // legacy checkout -> fail closed instead of guessing.
-  f.git(orphan, ['branch', 'feature/other']);
-  const multiBranch = binding.resolveScopeContract({
-    repoRoot: orphan, feature: 'demo', branch: 'feature/demo/S1', cliSlice: 'S1', cliRole: 'slice',
-  });
-  assert.equal(multiBranch.ok, false, JSON.stringify(multiBranch));
-  assert.equal(multiBranch.code, 'SLICE_ANCHOR_UNVERIFIED');
+  assert.match(String(explicitMissing.message), /只读基线/);
 });
 
 test('F2: local freeze ref/tag requires trusted-origin publication proof; missing/unreachable origin fails closed', () => {
@@ -376,4 +398,24 @@ test('F9: pr update reuses loopx-meta goal_id for Gate1-evidence-only strict bin
   assert.equal(meta.goal_id, world.goal);
   assert.equal(meta.slice_id, 'S1');
   assert.equal(meta.pr_role, 'slice');
+});
+test('F10: pr update/ready reject cross-mode feature requests targeting an issue-delivery PR', () => {
+  const clone = fresh('S1', 's0-f10-cross-mode-');
+  f.commitFile(clone, 'lib/paths.js', 'module.exports = {};\n');
+  const head = f.git(clone, ['rev-parse', 'HEAD']);
+  const impact = '<!-- loopx-impact: {"level":"R1","issue":99,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-99.test.js"],"rollback":"revert"} -->';
+  const { editFile, readyFile } = setupPrSnapshot(clone, {
+    headRefName: 'fix/issue-99',
+    headRefOid: head,
+    body: `issue delivery body\n\n${impact}`,
+    isDraft: true,
+  });
+  const update = f.run(clone, ['pr', 'update', '77', world.feature]);
+  assert.notEqual(update.status, 0, `${update.stdout}\n${update.stderr}`);
+  assert.match(`${update.stdout}\n${update.stderr}`, /跨模式冲突|issue-delivery/);
+  assert.equal(fs.existsSync(editFile), false, 'feature update must not overwrite remote loopx-impact PR');
+  const ready = f.run(clone, ['pr', 'ready', '77']);
+  assert.notEqual(ready.status, 0, `${ready.stdout}\n${ready.stderr}`);
+  assert.match(`${ready.stdout}\n${ready.stderr}`, /跨模式冲突|issue-delivery/);
+  assert.equal(fs.existsSync(readyFile), false, 'feature checkout must not flip issue PR to Ready');
 });
