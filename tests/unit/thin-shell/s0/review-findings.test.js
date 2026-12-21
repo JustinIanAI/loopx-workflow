@@ -533,3 +533,65 @@ test('F14: invalid explicit or branch-derived feature identity fails closed befo
   assert.equal(fromBranch.ok, false, JSON.stringify(fromBranch));
   assert.match(fromBranch.violations.join('\n'), /FEATURE_IDENTITY_INVALID|非法 feature/);
 });
+
+test('F15: mismatched explicit/prMeta feature signals fail closed with SLICE_IDENTITY_CONFLICT without skipping branch-feature guards', () => {
+  const clone = fresh('S1', 's0-f15-feature-conflict-');
+  f.commitFile(clone, 'lib/paths.js', 'module.exports = {};\n');
+  f.makeMocks(clone, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  const r = f.run(clone, ['pre-review', '--l0-only', '--json', '--feature', 'unrelated-feature', '--goal-id', world.goal]);
+  assert.notEqual(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(`${r.stdout}\n${r.stderr}`, /SLICE_IDENTITY_CONFLICT/);
+
+  const metaConflict = preReview.runWriteScopeGuard(clone, {
+    feature: '', branch: `feature/${world.feature}/S1`, prMeta: { feature: 'unrelated-feature' }, changedFiles: [],
+  });
+  assert.equal(metaConflict.ok, false, JSON.stringify(metaConflict));
+  assert.match(metaConflict.violations.join('\n'), /SLICE_IDENTITY_CONFLICT/);
+
+  const tampered = fresh('S1', 's0-f15-conflict-branch-guard-');
+  f.commitFile(tampered, 'lib/paths.js', 'module.exports = {};\n');
+  f.write(tampered, `specs/features/${world.feature}/slices/S1-contract.md`, '# tampered S1 anchor\n');
+  f.git(tampered, ['add', '-A']);
+  f.git(tampered, ['commit', '-qm', 'test: tamper own anchor while passing unrelated feature']);
+  f.makeMocks(tampered, {
+    feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+  });
+  const tamperedRun = f.run(tampered, ['pre-review', '--l0-only', '--json', '--feature', 'unrelated-feature', '--goal-id', world.goal]);
+  assert.notEqual(tamperedRun.status, 0, `${tamperedRun.stdout}\n${tamperedRun.stderr}`);
+  assert.match(`${tamperedRun.stdout}\n${tamperedRun.stderr}`, /SLICE_IDENTITY_CONFLICT/);
+  assert.match(`${tamperedRun.stdout}\n${tamperedRun.stderr}`, /SLICE_ANCHOR_MODIFIED/);
+});
+
+test('F16: cross-feature branch cannot modify or delete another strict opt-in feature capsule while legacy features stay compatible', () => {
+  for (const [label, mutate] of [
+    ['modify', (clone) => f.write(clone, `specs/features/${world.feature}/slices/S6-contract.md`, '# cross-feature tamper\n')],
+    ['delete', (clone) => fs.rmSync(path.join(clone, `specs/features/${world.feature}/slices/S2-contract.md`))],
+  ]) {
+    const clone = fresh('S1', `s0-f16-cross-${label}-`);
+    f.git(clone, ['checkout', '-qb', 'feature/unrelated-other/S1']);
+    f.commitFile(clone, 'lib/paths.js', 'module.exports = {};\n');
+    mutate(clone);
+    f.git(clone, ['add', '-A']);
+    f.git(clone, ['commit', '-qm', `test: cross-feature ${label}`]);
+    f.makeMocks(clone, {
+      feature: world.feature, goal: world.goal, contractSha: world.contractSha, specCommit: world.P,
+    });
+    const r = f.run(clone, ['pre-review', '--l0-only', '--json', '--goal-id', world.goal]);
+    assert.notEqual(r.status, 0, `${label}: ${r.stdout}\n${r.stderr}`);
+    assert.match(`${r.stdout}\n${r.stderr}`, /SLICE_ANCHOR_MODIFIED/, label);
+  }
+
+  const legacy = f.makeBaseRepo('s0-f16-legacy-');
+  dirs.push(legacy.dir);
+  f.writeProtectedFiles(legacy.dir, 'billing', { marker: null, scopes: '`lib/billing-a/**`' });
+  f.git(legacy.dir, ['add', '-A']);
+  f.git(legacy.dir, ['commit', '-qm', 'docs: legacy billing capsule']);
+  f.git(legacy.dir, ['push', '-q', 'origin', 'main']);
+  const legacyGuard = preReview.runWriteScopeGuard(legacy.dir, {
+    feature: 'unrelated-other', branch: 'feature/unrelated-other/S1',
+    changedFiles: ['specs/features/billing/04-contract.md'], baseBranch: 'main',
+  });
+  assert.equal(legacyGuard.ok, true, JSON.stringify(legacyGuard));
+});
