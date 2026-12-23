@@ -69,11 +69,12 @@ npm uninstall -g loopx-workflow        # 卸载
 | Git | 可用的 `git` 命令 | `init` / `feature` / 预审均依赖 Git 仓库与分支信息 |
 | Bash | `bash`（Linux/macOS 默认可用） | 初始化与前置体检脚本使用 |
 | LoopX CLI（可选） | 实测兼容版本 `2.3.0` / `2.4.2` | 未安装时 `init`、`pre-review --l0-only`、读取本地状态不依赖 LoopX；依赖控制面的命令会明确提示或 fail-closed，不会伪造成功 |
-| GitHub CLI `gh`（可选） | 需要可用且已通过 `gh auth login` 认证的 `gh` | 缺失与未认证含义不同，体检按 WARN 提示。缺少可用 `gh` 时：需要 GitHub 交互的命令（如 `pr` / `review` / `respond` / `merge` / `issue` / `release-approve`）不可用；`approve contract` 除 `--prepare` 外会因无法核验远端 PR 而 fail-closed；`close` 在未传 `--snapshot` 且无缓存基线时无法读回 PR 权威证据，且其归档提交若被基线分支保护/pre-commit 拦截而无法直推，则无法创建归档 PR，均 fail-closed；首次未配置时选择 `single_owner` 的 `init`、缺少完整 `single_owner_risk_acceptance` 时切换到 `single_owner` 的 `config set authorization-mode` 均因需读取 `accepted_by` 而失败；`status --next` 的 GitHub PR 权威降级为 `not_verified` |
+| GitHub CLI `gh`（可选） | 需要可用且已通过 `gh auth login` 认证的 `gh` | 缺失与未认证含义不同，体检按 WARN 提示。缺少可用 `gh` 时：需要 GitHub 交互的命令（如 `pr` / `review` / `respond` / `merge` / `issue` / `release-approve`）不可用；`approve contract` 除 `--prepare` 外会因无法核验远端 PR 而 fail-closed；`close` 复用 `merge` 能力域，入口能力探针即要求已安装 `gh`（缺少 `gh` 时即使传 `--snapshot` 也会在进入处理函数前阻断），其处理路径在未传 `--snapshot` 且无缓存基线时无法读回 PR 权威证据，或在归档提交被基线分支保护/pre-commit 拦截而无法直推时无法创建归档 PR，均 fail-closed；首次未配置时选择 `single_owner` 的 `init`、缺少完整 `single_owner_risk_acceptance` 时切换到 `single_owner` 的 `config set authorization-mode` 均因需读取 `accepted_by` 而失败；`status --next` 的 GitHub PR 权威降级为 `not_verified` |
+| 审查执行器（可选，同步 `review` 用） | 本机 `codex` 或 `claude` CLI（默认 `codex`） | 同步 `loopx-flow review <pr>` 调用本机审查 CLI 执行真实模型审查，需已安装并完成登录/可用；可用 `--agent-bin claude` 或 `REVIEW_AGENT_BIN` 指定，执行器不可用时返回 `NOT_VERIFIED` 并非零退出。`review --prepare` / `--submit` 薄宿主协议不启动本机模型子进程 |
 
 若 LoopX 不在 `PATH` 中，可用 `LOOPX_BIN` 指定可执行文件路径；若指定的路径无效，工具会 fail-closed 拒绝回退，而不是静默使用别的二进制。
 
-`loopx-flow` 不会在外部仓默认创建本地 `.loopx/registry.json`。registry 解析顺序为：显式 `LOOPX_REGISTRY`（路径不存在即 fail-closed）→ 已存在的项目 `.loopx/registry.json` → 非 linked worktree 且本地缺失时回退 LoopX 自报的运行时 registry（通常为全局 registry）；均不可用则 fail-closed。团队约定优先使用全局 registry；需要显式指定 registry 文件时设置 `LOOPX_REGISTRY`，运行工件目录可用 `LOOPX_TMP_DIR` 覆盖。
+`loopx-flow` 不会在外部仓默认创建本地 `.loopx/registry.json`。registry 解析顺序为：全局 CLI 参数 `--registry <path>`（优先于环境变量）→ `LOOPX_REGISTRY`（显式路径不存在即 fail-closed）→ 已存在的项目 `.loopx/registry.json` → 非 linked worktree 且本地缺失时回退 LoopX 自报的运行时 registry（通常为全局 registry）；均不可用则 fail-closed。团队约定优先使用全局 registry；需要显式指定 registry 文件时用全局 `--registry <path>` 或设置 `LOOPX_REGISTRY`，运行工件目录可用 `LOOPX_TMP_DIR` 覆盖。
 
 ---
 
@@ -111,15 +112,16 @@ loopx-flow pre-review --l0-only --json
 ### 3.2 `init` 的安全边界
 
 - 首次 `init` 需要在 TTY 中确认 `authorization_mode`；非 TTY 环境会 fail-closed 且零写入。自动化/CI 可预先提交合法的 `loopx-workflow.config.json` 后再运行 `init`：`independent` 至少包含 `schema_version: "loopx_workflow_config_v0"` 与 `authorization_mode: "independent"`；`single_owner` 还必须包含完整的 `single_owner_risk_acceptance`（非空 `accepted_by` 与 `accepted_at`），否则配置校验失败并继续阻断。
-- 仅写入受控内容：首次 TTY 确认 `authorization_mode` 时写入 `loopx-workflow.config.json`（已有配置时保留），以及 `specs/features/`、`specs/archive/`、`.gitignore` 托管块（覆盖 `/.loopx/`、`qa-acceptance/` 等运行态）、pre-commit hook 与 `.loopx/tmp`。
-- **不会**自动 `git add` 或 `git commit`，不创建空 `bin` / `scripts` / `skills` 目录，也不会在外部仓创建本地 `.loopx/registry.json`。
+- 在目标仓内仅写入受控内容：首次 TTY 确认 `authorization_mode` 时写入 `loopx-workflow.config.json`（已有配置时保留），以及 `specs/features/`、`specs/archive/`、`.gitignore` 托管块（覆盖 `/.loopx/`、`qa-acceptance/` 等运行态）、pre-commit hook 与 `.loopx/tmp`。若本机有可用的 LoopX CLI，`init` 完成目标仓写入后还会调用 `loopx bootstrap --project` 初始化/合并 LoopX 项目状态与全局 registry 路由。
+- **不会**自动 `git add` 或 `git commit`，不创建空 `bin` / `scripts` / `skills` 目录，也不会在外部仓默认创建本地 `.loopx/registry.json`。
+- 失败回滚边界：发生错误时会回滚本次 `init` 在目标仓内新增/改写的受控产物（新建的授权配置、pre-commit hook、规格目录、`.gitignore`、`.loopx/tmp` 等）；不覆盖既有配置，也不会回滚 LoopX 控制面或全局 registry 已产生的状态。
 - 传入 `--no-gitignore` 时只跳过 `.gitignore` 托管块和 `.loopx/tmp` 创建，其余受控初始化不变；此时 `.loopx/` 运行态可能出现在 `git status`，请勿提交。
 - 重复执行 `init` 是幂等安全的（托管块未变化时报告 `unchanged`）。
 
 ### 3.3 `doctor` 与 `pre-review --l0-only` 说明
 
 - 在轻量 Node 仓（有 `package.json` 但缺 `typecheck`/`lint`/`build`/`test` 四门禁）或 Python-only 仓（无 `package.json`）中，缺失门禁/目录只作为 **WARN** 呈现，不阻断 `init` 或 `pre-review --l0-only`；`loopx-flow check` 的本地四门禁收据在补齐门禁后才可用。
-- 缺少 `loopx` 时 `doctor` 会明确提示控制面不可用（按设计 fail-closed 退出）；配置好兼容的 LoopX 后即可完成全维体检。缺少 `gh` 或 `gh` 未认证只影响需要 GitHub 或远端 PR 核验的路径，例如 `pr` / `review` / `respond` / `merge` / `issue` / `release-approve`、非 `--prepare` 的 `approve contract`、无 `--snapshot` 且无缓存基线的 `close`（以及归档提交无法直推时的归档 PR 闭环）、首次选择 `single_owner` 的 `init`、缺完整风险记录时切换到 `single_owner` 的 `config set authorization-mode`，并给出对应修复指引；`status --next` 的 GitHub PR 权威会降级为 `not_verified`。`pre-review --l0-only` 与 `independent`/已预置配置的 `init` 不受影响。
+- 缺少 `loopx` 时 `doctor` 会明确提示控制面不可用（按设计 fail-closed 退出）；配置好兼容的 LoopX 后即可完成全维体检。缺少 `gh` 或 `gh` 未认证只影响需要 GitHub 或远端 PR 核验的路径，例如 `pr` / `review` / `respond` / `merge` / `issue` / `release-approve`、非 `--prepare` 的 `approve contract`、`close`（入口复用 `merge` 能力域，缺少 `gh` 时即使传 `--snapshot` 也在进入处理函数前阻断；`gh` 可用时，无 `--snapshot` 且无缓存基线时缺 PR 快照、归档提交无法直推时缺归档 PR，仍 fail-closed）、首次选择 `single_owner` 的 `init`、缺完整风险记录时切换到 `single_owner` 的 `config set authorization-mode`，并给出对应修复指引；`status --next` 的 GitHub PR 权威会降级为 `not_verified`。`pre-review --l0-only` 与 `independent`/已预置配置的 `init` 不受影响。
 - 外部仓执行 `pre-review --l0-only --json` 时，`governance-invariants-lint` 与 `verify-tree-drift-guards`（以及源码仓专属的 `package-metadata-guard`、`user-docs-onboarding-guard`）会以显式 `skipped`（原因 `external-target-repo:*`）披露，不会误报违规；源码仓以及安装态在源码仓/linked worktree 中执行时仍运行治理检查。
 
 ### 3.4 工作流阶段速览
@@ -159,7 +161,7 @@ loopx-flow pre-review --l0-only --json
 | `loopx-flow integrate [--execute] [--status]` | LoopX 集成分支本地预集成（默认 preview 不落盘） |
 | `loopx-flow integrate configure --base-ref <ref> --integration-branch <ref> --source-branch <ref> [--replace] [--execute] [--plan-file <path>]` | 配置集成分支映射与来源分支（默认仅预览计划） |
 | `loopx-flow pr create [feature] [--draft]` / `pr preview` / `pr update` / `pr ready <pr>` | 从胶囊与真实 diff 生成/更新 PR 描述、创建 Draft PR 与切换 Ready |
-| `loopx-flow review <pr>` / `loopx-flow respond <pr>` | 执行交付审查并发布原生五段式报告 / 逐项闭环复审发现 |
+| `loopx-flow review <pr>` / `loopx-flow respond <pr>` | 执行交付审查并发布原生五段式报告 / 逐项闭环复审发现；同步 `review <pr>` 需已安装且可用的本机 `codex` 或 `claude`（`--agent-bin` / `REVIEW_AGENT_BIN` 指定），`--prepare` / `--submit` 薄宿主协议除外 |
 | `loopx-flow release-approve <pr> [--prepare] [--interactive]` | **Gate2 / Mode B**：校验 `accepted_by` 的 GitHub `gate=2` 授权评论 |
 | `loopx-flow merge <pr> [--goal-id <gid>]` | **Gate2 合入**：按授权模式复核 readiness 与精确 HEAD 后 Squash 合入；单 PR 默认完成 Goal 停机与胶囊归档，多 PR 切片保持 Goal 活跃并提示 `close` |
 | `loopx-flow close <feature>` | **Feature 终验**：多 PR 交付收口，执行八项终验、聚合 `05-evidence.md` 并归档 |
@@ -167,7 +169,7 @@ loopx-flow pre-review --l0-only --json
 | `loopx-flow issue <id> [--impact R0/R1/R2] [--init-goal] [--execute]` | Issue 修复管线：可行性路由与修复计划 |
 | `loopx-flow capabilities [--scope s] [--format json]` | 查看 LoopX 三层能力探针结果 |
 | `loopx-flow config set authorization-mode <mode>` | 切换 `single_owner` / `independent` 授权模式并轮换授权纪元 |
-| `loopx-flow context <feature>` | 生成当前特性的长程上下文胶囊 |
+| `loopx-flow context <feature>` | 读取并打印当前特性的 `specs/features/<feature>/00-INDEX.md` 上下文摘要（不生成或更新任何资产；缺失时仅提示未找到并返回 0） |
 | `loopx-flow gc [--days N] [--force]` | 并发安全清理过期运行工件 |
 
 > **授权边界**：Gate1 与 Gate2 只能由授权人触发。Agent 或自动化流程不得自行执行 `approve`、`release-approve`、`merge`，也不得伪造授权签名或修改 registry 状态。
@@ -239,14 +241,14 @@ Agent 在本仓库或外部仓中操作时请遵守：
 | 变量 | 作用 |
 | --- | --- |
 | `LOOPX_BIN` | 显式指定 `loopx` 可执行文件路径。路径无效时 fail-closed 且不回退 `PATH` |
-| `LOOPX_REGISTRY` | 显式指定 LoopX registry 路径（优先于项目默认路径；路径不存在即 fail-closed）；不会因此创建本地默认 registry 文件 |
+| `LOOPX_REGISTRY` | 显式指定 LoopX registry 路径（优先级低于全局 `--registry <path>`、高于项目默认路径；路径不存在即 fail-closed）；不会因此创建本地默认 registry 文件 |
 | `LOOPX_TMP_DIR` | 覆盖运行工件临时目录（默认在目标仓 `.loopx/tmp`；使用 `--no-gitignore` 时不会自动创建） |
 | `CODEX_HOME` | 覆盖 Codex 配置/技能发现目录（默认 `~/.codex`） |
 | `LOOPX_PREFLIGHT_STRICT` | 设为 `1` 时强制前置体检使用严格模式：外部仓缺四门禁/缺 `package.json` 也按错误 fail-closed |
 | `LOOPX_AGENT_ID` | Todo 租约/领取与 Gate1/Gate2 审批记录使用的 Agent 标识。`approve`/`release-approve` 未设置时使用默认 `loopx-flow-agent`；`todo` 租约路径在 Goal 有多个已注册 Agent 时必须设置唯一 `LOOPX_AGENT_ID`，否则 fail-closed；`todo` 子命令可用 `--agent-id`（或兼容 `--owner`）显式覆盖该变量 |
 | `LOOPX_CAPABILITY_CACHE` | 设为 `off` 关闭能力探针缓存，或设为文件路径指定缓存位置 |
 
-`loopx-flow` 不会在外部仓默认创建本地 `.loopx/registry.json`；registry 解析顺序为显式 `LOOPX_REGISTRY` → 已存在的项目 `.loopx/registry.json` → 非 linked worktree 本地缺失时回退 LoopX 自报的运行时 registry（通常为全局 registry），均不可用则 fail-closed。
+`loopx-flow` 不会在外部仓默认创建本地 `.loopx/registry.json`；registry 解析顺序为全局 CLI 参数 `--registry <path>` → `LOOPX_REGISTRY` → 已存在的项目 `.loopx/registry.json` → 非 linked worktree 本地缺失时回退 LoopX 自报的运行时 registry（通常为全局 registry），显式 `--registry` / `LOOPX_REGISTRY` 路径不存在或均不可用则 fail-closed。
 
 ---
 
@@ -256,7 +258,8 @@ Agent 在本仓库或外部仓中操作时请遵守：
 | --- | --- |
 | `loopx-flow: command not found` | npm 全局 `bin` 目录不在 `PATH`。运行 `npm prefix -g` 找到前缀，把 `<prefix>/bin` 加入 `PATH`，或重新执行 `npm install -g loopx-workflow`；也可临时用 `npx --yes --package loopx-workflow loopx-flow ...` |
 | 提示未检测到 `loopx` / 能力探针 fail-closed | 安装兼容版本 LoopX（实测 `2.3.0` / `2.4.2`）并确认 `loopx --version` 可用；若使用 `LOOPX_BIN`，确认它指向可执行文件，无效显式路径不会回退 `PATH`。无 `loopx` 时 `init`、`pre-review --l0-only` 仍可用，依赖控制面的命令会明确阻断 |
-| 体检提示 `gh` 缺失或未认证 | 两者都按 WARN 处理且修复不同：缺失需安装 GitHub CLI；已安装但未认证需运行 `gh auth login`。修复前需要 GitHub 交互的命令（如 `pr` / `review` / `respond` / `merge` / `issue` / `release-approve`）不可用；`approve contract` 除 `--prepare` 外 fail-closed；`close` 在未传 `--snapshot` 且无缓存基线时因缺 PR 快照阻断，归档提交被分支保护/pre-commit 拦截而无法直推时因缺归档 PR 阻断；首次未配置时选择 `single_owner` 的 `init` 与缺少完整风险记录时切换到 `single_owner` 的 `config set authorization-mode` 被拒绝；`status --next` 的 GitHub PR 权威降级为 `not_verified`。`pre-review --l0-only`、`doctor` 与 `independent`/已预置配置的 `init` 不受影响 |
+| 体检提示 `gh` 缺失或未认证 | 两者都按 WARN 处理且修复不同：缺失需安装 GitHub CLI；已安装但未认证需运行 `gh auth login`。修复前需要 GitHub 交互的命令（如 `pr` / `review` / `respond` / `merge` / `issue` / `release-approve`）不可用；`approve contract` 除 `--prepare` 外 fail-closed；`close` 复用 `merge` 能力域，缺少 `gh` 时即使传 `--snapshot` 也在入口能力探针阻断，`gh` 可用时未传 `--snapshot` 且无缓存基线仍因缺 PR 快照阻断、归档提交被分支保护/pre-commit 拦截而无法直推时因缺归档 PR 阻断；首次未配置时选择 `single_owner` 的 `init` 与缺少完整风险记录时切换到 `single_owner` 的 `config set authorization-mode` 被拒绝；`status --next` 的 GitHub PR 权威降级为 `not_verified`。`pre-review --l0-only`、`doctor` 与 `independent`/已预置配置的 `init` 不受影响 |
+| `review` 返回 `NOT_VERIFIED` / 审查执行器不可用 | 同步 `review <pr>` 默认调用本机 `codex`；先安装并登录 `codex`，或用 `--agent-bin claude` / `REVIEW_AGENT_BIN=claude` 指定已安装且可用的 `claude`。也可改用不启动本机模型子进程的 `review <pr> --prepare` 与 `--submit` 薄宿主协议 |
 | preflight / doctor 出现 WARN（缺四门禁、缺 `package.json`、缺目录等） | 外部仓默认轻量模式：缺四门禁、缺 `package.json`、缺空目录只为 WARN，不阻断 `init` 或 `pre-review --l0-only`；补齐 `typecheck`/`lint`/`build`/`test` 后 `loopx-flow check` 才可用。如需严格阻断，设置环境变量 `LOOPX_PREFLIGHT_STRICT=1` |
 | `git status` 出现 `.loopx/` 运行态文件 | `.loopx/` 是本地运行态，不应提交。检查 `.gitignore` 是否包含 `loopx-flow` 托管块（覆盖 `/.loopx/`）；若使用了 `--no-gitignore`，请手工忽略或删除运行态目录，不要 `git add` |
 | `EACCES` / 全局安装权限不足 | 不要用 `sudo` 改系统目录。可将 npm 全局前缀改到用户可写目录（如 `npm config set prefix ~/.npm-global` 并把 `~/.npm-global/bin` 加入 `PATH`），或临时使用 `npx` |
