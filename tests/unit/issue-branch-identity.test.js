@@ -1340,3 +1340,126 @@ test('R12：merge 非 Feature 分支仅 meta.feature 无 goal_id 时也必须 Re
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('R13：merge 非 Feature/Issue 分支显式 --goal-id 必须校验项目 registry repo 作用域并零副作用失败', async () => {
+  const os = require('node:os');
+  const { cmdMerge } = require('../../lib/workflows/merge');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-explicit-goal-scope-'));
+  try {
+    const otherRepo = path.join(dir, 'other-repo');
+    const registryFile = path.join(dir, '.loopx', 'registry.json');
+    fs.mkdirSync(path.dirname(registryFile), { recursive: true });
+    fs.writeFileSync(registryFile, JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'goal-foreign-uuid', feature: 'beta', display_name: 'Foreign Goal', status: 'active',
+        repo: otherRepo, state_file: '.loopx/goals/goal-foreign-uuid/ACTIVE_GOAL_STATE.md',
+      }],
+    }));
+    let mergeCalls = 0;
+    let lifecycleCalls = 0;
+    const ctx = {
+      projectRoot: dir, registryPath: registryFile, env: {},
+      out: () => {}, errt: () => {},
+      branch: () => 'chore/scratch', featureFromBranch: () => '',
+      featurePath: (f) => path.join(dir, 'specs/features', f),
+      archivedFeaturePath: (f) => path.join(dir, 'specs/archive', f),
+      loopx: { available: false },
+      loopxRun: () => { lifecycleCalls += 1; return { status: 0, stdout: '{}', stderr: '' }; },
+      gh: {
+        getPrSnapshot: () => ({
+          ok: true,
+          pr: {
+            number: 9, headRefName: 'chore/scratch', headRefOid: 'a'.repeat(40), baseRefName: 'main',
+            state: 'OPEN', mergedAt: null, reviewDecision: 'CHANGES_REQUESTED',
+            body: '', files: [{ path: 'docs/readme.md' }],
+          },
+        }),
+        getIssue: () => ({ ok: true, issue: { body: '' } }),
+        mergePr: () => { mergeCalls += 1; return { ok: true }; },
+      },
+    };
+    await assert.rejects(() => cmdMerge(ctx, ['9', '--goal-id', 'goal-foreign-uuid']), /GOAL_NOT_FOUND|GOAL_BINDING_CONFLICT/);
+    assert.strictEqual(mergeCalls, 0, '显式 --goal-id 身份门失败不得合入');
+    assert.strictEqual(lifecycleCalls, 0, '身份门失败不得执行任何 Goal 生命周期补偿');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R13：pr ready fresh 快照丢失 Feature/Issue 分类时必须在 HEAD 门之前 fail-closed', async () => {
+  const originalPre = preReview.runPreReviewCheck;
+  preReview.runPreReviewCheck = () => ({ ok: true, violations: [] });
+  try {
+    const head = 'a'.repeat(40);
+    const baseSnap = {
+      number: 115, url: 'https://example.test/pr/115', state: 'OPEN', mergedAt: null,
+      headRefOid: head, baseRefName: 'main', isDraft: true, files: [],
+    };
+    let readyCalls = 0;
+    const ctx = {
+      branch: () => 'feature/demo', featureFromBranch: () => 'demo', sliceFromBranch: () => '',
+      out: () => {}, errt: () => {},
+      git: (args) => ({ status: 0, stdout: args[0] === 'rev-parse' ? `${head}\n` : '', stderr: '' }),
+      gh: {
+        getPrSnapshot: (_pr, opts = {}) => {
+          if (opts.fresh === true) {
+            return { ok: true, pr: { ...baseSnap, headRefName: 'chore/renamed', body: '<!-- loopx-meta: {"goal_id":"custom-goal"} -->' } };
+          }
+          return { ok: true, pr: { ...baseSnap, headRefName: 'feature/demo', body: '' } };
+        },
+        readyPr: () => { readyCalls += 1; return { ok: true }; },
+      },
+    };
+    await assert.rejects(() => prWorkflow.cmdPr(ctx, ['ready', '115']), /跨模式冲突|分类漂移/);
+    assert.strictEqual(readyCalls, 0, 'fresh 丢失 Feature 分类不得调用 readyPr');
+  } finally {
+    preReview.runPreReviewCheck = originalPre;
+  }
+});
+
+test('R13：pr ready fresh 重建后必须用 fresh 目标重新执行预审，不得沿用首次元数据放行', async () => {
+  const binding = require('../../lib/contract-binding');
+  const originalPre = preReview.runPreReviewCheck;
+  const originalBinding = binding.resolveLiveBinding;
+  const seen = [];
+  binding.resolveLiveBinding = () => ({
+    selection: { ok: true, sliceId: 'S1', prRole: 'slice', strictScope: false, approvedBaseRevision: '' },
+    trusted: { approvedBaseRevision: '', frozenAnchorDigests: null },
+  });
+  preReview.runPreReviewCheck = (_ctx, opts) => {
+    seen.push(opts);
+    if (seen.length >= 2) return { ok: false, violations: ['fresh pre-review drift'] };
+    return { ok: true, violations: [] };
+  };
+  try {
+    const head = 'a'.repeat(40);
+    const meta = (label) => `<!-- loopx-meta: {"feature":"demo","goal_id":"demo-goal","slice_id":"${label}","pr_role":"slice"} -->`;
+    let readyCalls = 0;
+    const ctx = {
+      branch: () => 'feature/demo', featureFromBranch: () => 'demo', sliceFromBranch: () => '',
+      out: () => {}, errt: () => {},
+      git: (args) => ({ status: 0, stdout: args[0] === 'rev-parse' ? `${head}\n` : '', stderr: '' }),
+      gh: {
+        getPrSnapshot: (_pr, opts = {}) => ({
+          ok: true,
+          pr: {
+            number: 115, url: 'https://example.test/pr/115', state: 'OPEN', mergedAt: null,
+            headRefOid: head, headRefName: 'feature/demo', baseRefName: 'main', isDraft: true, files: [],
+            body: opts.fresh === true ? meta('S2') : meta('S1'),
+          },
+        }),
+        readyPr: () => { readyCalls += 1; return { ok: true }; },
+      },
+    };
+    await assert.rejects(() => prWorkflow.cmdPr(ctx, ['ready', '115']), /fresh pre-review drift/);
+    assert.strictEqual(seen.length, 2, '首次预审 + fresh 重建后预审必须各执行一次');
+    assert.strictEqual(seen[0].prMeta.slice_id, 'S1');
+    assert.strictEqual(seen[1].prMeta.slice_id, 'S2', 'fresh 预审必须使用 fresh 快照的 loopx-meta');
+    assert.strictEqual(seen[1].currentHead, head, 'fresh 预审必须绑定 fresh headRefOid');
+    assert.strictEqual(readyCalls, 0, 'fresh 预审失败不得调用 readyPr');
+  } finally {
+    binding.resolveLiveBinding = originalBinding;
+    preReview.runPreReviewCheck = originalPre;
+  }
+});

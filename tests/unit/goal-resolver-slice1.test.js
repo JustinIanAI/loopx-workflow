@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 
 const identity = require('../../lib/feature-identity.js');
 const cliPath = path.resolve(__dirname, '../../lib/feature-identity.js');
@@ -68,6 +68,7 @@ test('完整 Goal 元数据从隔离 registry 读回（1 Feature : 1 Goal）', (
       branch: 'feature/loopx-native-adaptation/slice1',
       contractText: `# Contract\n\n- **LoopX Goal**: \`${TARGET_GOAL}\`\n`,
       registryPath: reg.file,
+      projectRoot: '/tmp/example-repo',
     });
     assert.equal(res.ok, true, JSON.stringify(res));
     assert.ok(res.goal, '必须返回 goal 完整元数据');
@@ -138,16 +139,16 @@ test('Issue 分支保留 issue-<id>-goal 显式规则且不受 feature legacy �
 test('registry 中无目标 Goal → GOAL_NOT_FOUND', () => {
   const reg = tempRegistry([fullGoal('goal-other')]);
   try {
-    const res = identity.resolveFeatureIdentity({ cliGoalId: TARGET_GOAL, registryPath: reg.file });
+    const res = identity.resolveFeatureIdentity({ cliGoalId: TARGET_GOAL, registryPath: reg.file, projectRoot: '/tmp/example-repo' });
     assert.equal(res.ok, false);
     assert.equal(res.code, 'GOAL_NOT_FOUND');
   } finally { reg.cleanup(); }
 });
 
 test('Goal 关键元数据缺失 → GOAL_METADATA_INCOMPLETE', () => {
-  const reg = tempRegistry([{ id: TARGET_GOAL, display_name: 'only name' }]);
+  const reg = tempRegistry([{ id: TARGET_GOAL, display_name: 'only name', repo: '/tmp/example-repo' }]);
   try {
-    const res = identity.resolveFeatureIdentity({ cliGoalId: TARGET_GOAL, registryPath: reg.file });
+    const res = identity.resolveFeatureIdentity({ cliGoalId: TARGET_GOAL, registryPath: reg.file, projectRoot: '/tmp/example-repo' });
     assert.equal(res.ok, false);
     assert.equal(res.code, 'GOAL_METADATA_INCOMPLETE');
   } finally { reg.cleanup(); }
@@ -164,6 +165,7 @@ test('同一 Feature 绑定多个 Goal → GOAL_AMBIGUOUS', () => {
       cliGoalId: TARGET_GOAL,
       branch: 'feature/demo',
       registryPath: reg.file,
+      projectRoot: '/tmp/example-repo',
     });
     assert.equal(res.ok, false);
     assert.equal(res.code, 'GOAL_AMBIGUOUS');
@@ -173,7 +175,7 @@ test('同一 Feature 绑定多个 Goal → GOAL_AMBIGUOUS', () => {
 test('CLI resolve 支持 --goal-id goal-<uuid> / --contract / --registry / --mode 与失败非 0', () => {
   const reg = tempRegistry([fullGoal(TARGET_GOAL)]);
   try {
-    const out = execFileSync(process.execPath, [cliPath, 'resolve', '--goal-id', TARGET_GOAL, '--branch', 'feature/loopx-native-adaptation/slice1', '--registry', reg.file], { encoding: 'utf8' });
+    const out = execFileSync(process.execPath, [cliPath, 'resolve', '--goal-id', TARGET_GOAL, '--branch', 'feature/loopx-native-adaptation/slice1', '--registry', reg.file, '--project-root', '/tmp/example-repo'], { encoding: 'utf8' });
     const json = JSON.parse(out);
     assert.equal(json.ok, true);
     assert.equal(json.goal_id, TARGET_GOAL);
@@ -230,6 +232,9 @@ test('真实项目级 registry 只读回归：解析 goal-d6ce... 完整元数�
   }
   const before = fs.statSync(real);
   const beforeHash = require('node:crypto').createHash('sha256').update(fs.readFileSync(real)).digest('hex');
+  const realGoals = JSON.parse(fs.readFileSync(real, 'utf8')).goals || [];
+  const realGoal = realGoals.find((g) => String(g && g.id) === TARGET_GOAL);
+  assert.ok(realGoal && realGoal.repo, '真实 registry 目标条目应声明 repo 归属');
   let res;
   try {
     res = identity.resolveFeatureIdentity({
@@ -237,6 +242,7 @@ test('真实项目级 registry 只读回归：解析 goal-d6ce... 完整元数�
       cliGoalId: TARGET_GOAL,
       branch: 'feature/loopx-native-adaptation/slice1',
       registryPath: real,
+      projectRoot: realGoal.repo,
     });
   } finally {
     const after = fs.statSync(real);
@@ -254,4 +260,33 @@ test('真实项目级 registry 只读回归：解析 goal-d6ce... 完整元数�
   assert.ok(res.goal.coordination && typeof res.goal.coordination === 'object');
   assert.ok(res.goal.storage_target && res.goal.storage_target.provider);
   assert.ok(Array.isArray(res.goal.registered_agents) && res.goal.registered_agents.includes('antigravity'));
+});
+
+
+test('R13：Resolver CLI 默认以 Git 项目根校验外部 registry repo 作用域，并支持 --project-root', () => {
+  const tmpForeign = fs.mkdtempSync(path.join(os.tmpdir(), 'goal-resolver-cli-foreign-'));
+  const projectReg = tempRegistry([fullGoal(TARGET_GOAL, { repo: REPO_ROOT })]);
+  const foreignRegistry = path.join(tmpForeign, 'registry.global.json');
+  fs.writeFileSync(foreignRegistry, JSON.stringify({
+    schema_version: '0.1',
+    goals: [fullGoal(TARGET_GOAL, { repo: tmpForeign })],
+  }, null, 2));
+  try {
+    const common = ['resolve', '--goal-id', TARGET_GOAL, '--branch', 'feature/loopx-native-adaptation/slice1'];
+
+    const okDefault = spawnSync(process.execPath, [cliPath, ...common, '--registry', projectReg.file], { cwd: REPO_ROOT, encoding: 'utf8' });
+    assert.equal(okDefault.status, 0, okDefault.stdout + okDefault.stderr);
+    assert.equal(JSON.parse(okDefault.stdout).ok, true, '外部 registry 条目 repo 等于默认 Git 项目根应通过');
+
+    const rejected = spawnSync(process.execPath, [cliPath, ...common, '--registry', foreignRegistry], { cwd: REPO_ROOT, encoding: 'utf8' });
+    assert.equal(rejected.status, 1, '外部 registry 条目 repo 指向其他项目时默认 Git 根必须拒绝');
+    assert.equal(JSON.parse(rejected.stdout).code, 'GOAL_NOT_FOUND');
+
+    const explicit = spawnSync(process.execPath, [cliPath, ...common, '--registry', foreignRegistry, '--project-root', tmpForeign], { cwd: REPO_ROOT, encoding: 'utf8' });
+    assert.equal(explicit.status, 0, explicit.stdout + explicit.stderr);
+    assert.equal(JSON.parse(explicit.stdout).ok, true, '显式 --project-root 匹配外部条目 repo 应通过');
+  } finally {
+    projectReg.cleanup();
+    fs.rmSync(tmpForeign, { recursive: true, force: true });
+  }
 });

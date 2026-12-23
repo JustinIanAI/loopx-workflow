@@ -122,12 +122,12 @@ test('resolveFeatureIdentity: registry Issue Goal 匹配两侧归一并拒绝规
       }],
     }));
     for (const cliGoalId of ['issue-049-goal', 'issue-49-goal', ' issue-049-goal ']) {
-      const res = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId, branch: 'fix/issue-049', registryPath: reg, mode: 'write' });
+      const res = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId, branch: 'fix/issue-049', registryPath: reg, projectRoot: dir, mode: 'write' });
       assert.equal(res.ok, true, JSON.stringify(res));
       assert.equal(res.goal_id, 'issue-49-goal');
       assert.equal(res.goal.id, 'issue-49-goal');
     }
-    const bound = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'issue-049-goal', registryPath: reg, mode: 'write' });
+    const bound = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'issue-049-goal', registryPath: reg, projectRoot: dir, mode: 'write' });
     assert.equal(bound.ok, true, JSON.stringify(bound));
     fs.writeFileSync(reg, JSON.stringify({
       schema_version: '0.1',
@@ -136,18 +136,18 @@ test('resolveFeatureIdentity: registry Issue Goal 匹配两侧归一并拒绝规
         repo: dir, state_file: '.loopx/goals/issue-049-goal/ACTIVE_GOAL_STATE.md',
       }],
     }));
-    const featureBound = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'issue-49-goal', registryPath: reg, mode: 'write' });
+    const featureBound = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'issue-49-goal', registryPath: reg, projectRoot: dir, mode: 'write' });
     assert.equal(featureBound.ok, true, JSON.stringify(featureBound));
     assert.equal(featureBound.goal_id, 'issue-49-goal');
     assert.equal(featureBound.kind, 'issue');
     fs.writeFileSync(reg, JSON.stringify({
       schema_version: '0.1',
       goals: [
-        { id: 'issue-049-goal', display_name: 'Issue 49', status: 'active', state_file: 'a.md' },
-        { id: 'issue-49-goal', display_name: 'Issue 49', status: 'active', state_file: 'b.md' },
+        { id: 'issue-049-goal', display_name: 'Issue 49', status: 'active', repo: dir, state_file: 'a.md' },
+        { id: 'issue-49-goal', display_name: 'Issue 49', status: 'active', repo: dir, state_file: 'b.md' },
       ],
     }));
-    const dup = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'issue-49-goal', registryPath: reg, mode: 'write' });
+    const dup = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'issue-49-goal', registryPath: reg, projectRoot: dir, mode: 'write' });
     assert.equal(dup.ok, false);
     assert.equal(dup.code, 'GOAL_AMBIGUOUS');
   } finally {
@@ -195,7 +195,7 @@ test('R9：Resolver 写路径拒绝目标 Goal 归属其他 Feature，不跨 Fea
       }],
     }));
     const res = identity.resolveFeatureIdentity({
-      cliFeature: 'demo', cliGoalId: 'beta-goal', branch: 'feature/demo', registryPath: reg, mode: 'write',
+      cliFeature: 'demo', cliGoalId: 'beta-goal', branch: 'feature/demo', registryPath: reg, projectRoot: dir, mode: 'write',
     });
     assert.equal(res.ok, false, JSON.stringify(res));
     assert.equal(res.code, 'GOAL_BINDING_CONFLICT');
@@ -279,6 +279,32 @@ test('R12：Feature 归属字段空串/空白不得遮蔽后续 feature_name/fea
       assert.equal(res.ok, false, JSON.stringify({ record, res }));
       assert.equal(res.code, 'GOAL_BINDING_CONFLICT');
     }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R13：外部 registry 缺少可验证 projectRoot 时 Resolver fail-closed，不得跳过 repo 作用域过滤', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'feature-identity-no-root-'));
+  try {
+    const reg = path.join(dir, 'registry.global.json');
+    fs.writeFileSync(reg, JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'goal-beta-uuid-1234', feature: 'demo', display_name: 'Beta Goal', status: 'active',
+        repo: dir, state_file: '.loopx/goals/goal-beta-uuid-1234/ACTIVE_GOAL_STATE.md',
+      }],
+    }));
+    const noRoot = identity.resolveFeatureIdentity({
+      cliFeature: 'demo', cliGoalId: 'goal-beta-uuid-1234', branch: 'feature/demo', registryPath: reg, mode: 'read',
+    });
+    assert.equal(noRoot.ok, false, JSON.stringify(noRoot));
+    assert.equal(noRoot.code, 'GOAL_NOT_FOUND');
+    const withRoot = identity.resolveFeatureIdentity({
+      cliFeature: 'demo', cliGoalId: 'goal-beta-uuid-1234', branch: 'feature/demo', registryPath: reg, projectRoot: dir, mode: 'read',
+    });
+    assert.equal(withRoot.ok, true, JSON.stringify(withRoot));
+    assert.equal(withRoot.goal_id, 'goal-beta-uuid-1234');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

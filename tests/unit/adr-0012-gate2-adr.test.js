@@ -216,6 +216,7 @@ test('impact 的 regression[] 必须是测试文件：实现文件或文档不�
 
 test('非 fix/* 分支但 Goal 是 issue-<id>-goal，且正文无 impact 标记 → fail-closed', () => {
   const { dir } = setup({ mode: 'independent', headRef: 'chore/issue-19-body' });
+  registerGoals(dir, ['issue-19-goal']);
   fs.writeFileSync(path.join(dir, 'pr-body.txt'), '<!-- loopx-meta: {"goal_id":"issue-19-goal"} -->');
   fs.writeFileSync(path.join(dir, 'impact.json'), JSON.stringify({
     body: '<!-- loopx-meta: {"goal_id":"issue-19-goal"} -->',
@@ -349,6 +350,7 @@ test('ADR 状态只认状态行：正文里出现「Status 不能是 Accepted」
 
 test('非 feature/issue 分支上正文声明的 Goal 不被静默停机/退役', () => {
   const { dir } = setup({ mode: 'independent', headRef: 'chore/telemetry' });
+  registerGoals(dir, ['program-x-goal']);
   fs.writeFileSync(path.join(dir, 'pr-body.txt'),
     '<!-- loopx-meta: {"goal_id":"program-x-goal"} -->\n<!-- loopx-impact: {"level":"R1","issue":19,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-19.test.js"],"rollback":"revert"} -->');
   fs.writeFileSync(path.join(dir, 'impact.json'), JSON.stringify({
@@ -362,6 +364,7 @@ test('非 feature/issue 分支上正文声明的 Goal 不被静默停机/退役'
   } finally { h.cleanup(dir); }
 
   const derived = setup({ mode: 'independent', headRef: 'chore/telemetry' });
+  registerGoals(derived.dir, ['unrelated-goal']);
   // 没有 loopx-impact 标记：不是 Issue 交付，正文里的 Goal 也不属于 Feature 管线。
   fs.writeFileSync(path.join(derived.dir, 'pr-body.txt'), '<!-- loopx-meta: {"goal_id":"unrelated-goal"} -->');
   fs.writeFileSync(path.join(derived.dir, 'impact.json'), JSON.stringify({

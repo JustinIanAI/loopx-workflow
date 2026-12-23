@@ -92,14 +92,14 @@
       "functions": 24
     },
     "lib/feature-identity.js": {
-      "lines": 265,
+      "lines": 274,
       "top_level": 3,
       "functions": 17
     },
     "lib/goal-registry.js": {
       "lines": 226,
       "top_level": 7,
-      "functions": 31
+      "functions": 32
     },
     "lib/infra/acceptance-rules.js": {
       "lines": 416,
@@ -267,7 +267,7 @@
       "functions": 7
     },
     "lib/workflows/merge.js": {
-      "lines": 850,
+      "lines": 851,
       "top_level": 14,
       "functions": 36
     },
@@ -277,9 +277,9 @@
       "functions": 15
     },
     "lib/workflows/pr.js": {
-      "lines": 961,
+      "lines": 979,
       "top_level": 13,
-      "functions": 32
+      "functions": 34
     },
     "lib/workflows/pre-review-check.js": {
       "lines": 687,

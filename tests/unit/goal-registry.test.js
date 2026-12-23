@@ -18,6 +18,7 @@ const {
   isPartialGoalStatus,
   isActiveGoalStatus,
   inspectProjectRegistry,
+  projectGoalAmbiguity,
   registryGoalStatus,
   effectiveGoalStatus,
   findRegisteredGoal,
@@ -307,6 +308,51 @@ test('R12：findGoalInProject 显式外部/global registry 缺省 repo 不得视
     const localFile = path.join(root, '.loopx', 'registry.json');
     writeRegistry(localFile, [{ id: 'demo-goal', state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md' }]);
     assert.ok(findGoalInProject({ registryPath: localFile, registryExplicit: true }, 'demo-goal', root), '项目本地 registry 缺省 repo 兼容');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('R13：projectGoalAmbiguity 外部 registry 缺省 repo/异 repo 条目不视为本项目条目，本地 registry 仍检验', () => {
+  const root = tmpDir('goal-registry-ambiguity-scope-');
+  try {
+    const extDir = path.join(root, 'global-home');
+    fs.mkdirSync(extDir, { recursive: true });
+    const externalFile = path.join(extDir, 'registry.global.json');
+    writeRegistry(externalFile, [
+      { id: 'demo-goal', feature: 'demo', state_file: 'a.md' },
+      { id: 'demo-goal', feature: 'demo', state_file: 'b.md' },
+    ]);
+    assert.strictEqual(
+      projectGoalAmbiguity({ ok: true, file: externalFile, goals: [
+        { id: 'demo-goal', feature: 'demo', state_file: 'a.md' },
+        { id: 'demo-goal', feature: 'demo', state_file: 'b.md' },
+      ] }, 'demo-goal', 'demo', root),
+      null,
+      '外部 registry 缺省 repo 条目不得被当作本项目重复/冲突条目',
+    );
+    assert.strictEqual(
+      projectGoalAmbiguity({ ok: true, file: externalFile, goals: [
+        { id: 'other-goal', feature: 'demo', repo: path.join(root, 'other-repo'), state_file: 'a.md' },
+      ] }, 'demo-goal', 'demo', root),
+      null,
+      '外部 registry 中属于其他 repo 的 Feature 绑定义务不得阻断本项目 bootstrap',
+    );
+
+    const localFile = path.join(root, '.loopx', 'registry.json');
+    writeRegistry(localFile, [
+      { id: 'demo-goal', feature: 'demo', state_file: 'a.md' },
+      { id: 'demo-goal', feature: 'demo', state_file: 'b.md' },
+    ]);
+    assert.strictEqual(
+      projectGoalAmbiguity({ ok: true, file: localFile, goals: [
+        { id: 'demo-goal', feature: 'demo', state_file: 'a.md' },
+        { id: 'demo-goal', feature: 'demo', state_file: 'b.md' },
+      ] }, 'demo-goal', 'demo', root).code,
+      'GOAL_AMBIGUOUS',
+      '项目本地 canonical registry 缺省 repo 兼容且重复 Goal 必须阻断',
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
