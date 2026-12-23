@@ -787,3 +787,40 @@ test('R14：从 registry 恢复 Feature 绑定时仍拒绝 Issue Goal 绕过，�
     sandbox.cleanup(dir);
   }
 });
+
+test('R14：当前工作树契约自身身份非法时不得被目标分支有效绑定遮蔽，零副作用', () => {
+  const dir = sandbox.makeSandbox('feature-current-contract-invalid-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    const baseBranch = sandbox.currentBranch(dir);
+    sandbox.write(dir, 'specs/features/demo/04-contract.md', '# Feature Contract: demo\n\n- **LoopX Goal**: `other-goal`\n');
+    execFileSync('git', ['add', 'specs/features/demo/04-contract.md'], { cwd: dir });
+    execFileSync('git', ['commit', '-qm', 'base invalid demo contract'], { cwd: dir });
+    execFileSync('git', ['checkout', '-q', '-b', 'feature/demo'], { cwd: dir });
+    sandbox.write(dir, 'specs/features/demo/04-contract.md', '# Feature Contract: demo\n\n- **LoopX Goal**: `demo-goal`\n');
+    execFileSync('git', ['add', 'specs/features/demo/04-contract.md'], { cwd: dir });
+    execFileSync('git', ['commit', '-qm', 'target valid demo contract'], { cwd: dir });
+    execFileSync('git', ['checkout', '-q', baseBranch], { cwd: dir });
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'demo-goal', feature: 'demo', display_name: 'Demo Goal', status: 'active', repo: dir,
+        state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md',
+      }],
+    }, null, 2));
+    sandbox.write(dir, '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
+    const beforeBranch = sandbox.currentBranch(dir);
+    const beforeContract = fs.readFileSync(path.join(dir, 'specs/features/demo/04-contract.md'), 'utf8');
+    const res = sandbox.run(dir, ['feature', 'demo']);
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*(当前工作树契约|other-goal)/);
+    assert.doesNotMatch(calls(dir), /bootstrap --project|configure-goal|sync-global/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/);
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'specs/features/demo/04-contract.md'), 'utf8'), beforeContract);
+    const reg = JSON.parse(fs.readFileSync(path.join(dir, '.loopx/registry.json'), 'utf8'));
+    assert.deepStrictEqual(reg.goals.map((g) => g.id), ['demo-goal']);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
