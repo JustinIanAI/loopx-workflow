@@ -9,8 +9,8 @@
 - **Node.js / npm**：Node `>= 22.22.3`
 - **Git**：可用 `git` 命令
 - **Bash**：Linux/macOS 默认可用
-- **LoopX CLI（可选）**：实测兼容版本 `2.3.0` / `2.4.2`。未安装时 `init`、`pre-review --l0-only` 与本地状态读取仍可用；需要 LoopX 能力探针的命令会明确提示并阻断，不会静默降级。可用 `LOOPX_BIN` 指向可执行文件（无效路径 fail-closed，不回退 `PATH`）。
-- **GitHub CLI `gh`（可选）**：缺失与已安装但未认证（`gh auth login`）都会在体检中按 **WARN** 提示；修复前 `pr` / `review` / `merge` / `issue` / `release-approve` 不可用，本地 `init` / `doctor` / `pre-review --l0-only` 不受影响。
+- **LoopX CLI（可选）**：实测兼容版本 `2.3.0` / `2.4.2`。未安装时 `init`、`pre-review --l0-only` 与本地状态读取不依赖 LoopX；需要 LoopX 能力探针的命令会明确提示并阻断，不会静默降级。可用 `LOOPX_BIN` 指向可执行文件（无效路径 fail-closed，不回退 `PATH`）。
+- **GitHub CLI `gh`（可选）**：缺失与已安装但未认证（`gh auth login`）都会在体检中按 **WARN** 提示；修复前 `pr` / `review` / `merge` / `issue` / `release-approve` 与 `approve contract`（`--prepare` 除外）不可用，首次未配置时选择 `single_owner` 的 `init` 也会被拒绝（需读取 `accepted_by`）；缺少 `gh` 时 `status --next` 的 PR 权威降级为 `not_verified`。`pre-review --l0-only`、`doctor` 与 `independent`/已预置配置的 `init` 不受影响。
 
 ---
 
@@ -63,7 +63,7 @@ loopx-flow pre-review --l0-only --json
 
 ### `init` 行为与安全边界
 
-- 首次 `init` 必须在 TTY 中确认 `authorization_mode`；非 TTY 会 fail-closed 且零写入。自动化场景可预先提交 `loopx-workflow.config.json`（`schema_version: "loopx_workflow_config_v0"` + `authorization_mode`）后再运行。
+- 首次 `init` 必须在 TTY 中确认 `authorization_mode`；非 TTY 会 fail-closed 且零写入。自动化场景可预先提交 `loopx-workflow.config.json` 后再运行：`independent` 至少包含 `schema_version: "loopx_workflow_config_v0"` 与 `authorization_mode: "independent"`；`single_owner` 还必须包含完整的 `single_owner_risk_acceptance`（非空 `accepted_by` 与 `accepted_at`），否则校验失败继续阻断。
 - 仅创建/维护受控内容：首次 TTY 确认 `authorization_mode` 时写入 `loopx-workflow.config.json`（已有配置时保留），以及 `specs/features/`、`specs/archive/`、`.gitignore` 托管块（含 `/.loopx/` 等运行态）、pre-commit hook 与 `.loopx/tmp`。
 - 不自动暂存或提交，不创建空 `bin` / `scripts` / `skills` 目录，也不在外部仓创建本地 `.loopx/registry.json`。
 - 使用 `--no-gitignore` 时跳过 `.gitignore` 托管块与 `.loopx/tmp`；此时 `.loopx/` 运行态可能出现在 `git status`，请勿提交。
@@ -72,7 +72,7 @@ loopx-flow pre-review --l0-only --json
 ### 轻量仓库与 `gh` / `loopx` 缺失说明
 
 - 轻量 Node 仓（有 `package.json` 但缺 `typecheck`/`lint`/`build`/`test` 四门禁）或 Python-only 仓（无 `package.json`）可正常 `init`：缺失门禁/目录在外部仓轻量模式下只显示 **WARN**，不阻断 `init` 与 `pre-review --l0-only`。`loopx-flow check` 的本地四门禁收据需补齐门禁后才可用；设置环境变量 `LOOPX_PREFLIGHT_STRICT=1` 可强制 fail-closed。
-- `gh` 缺失与未认证是两类 WARN：缺失需安装 `gh`，未认证需 `gh auth login`。两者都不会阻断本地初始化与预审。
+- `gh` 缺失与未认证是两类 WARN：缺失需安装 `gh`，未认证需 `gh auth login`。两者都不会阻断 `pre-review --l0-only` 或 `independent`/已预置配置的 `init`；但 `approve contract`（`--prepare` 除外）会 fail-closed，首次选择 `single_owner` 的 `init` 会拒绝写入，`status --next` 的 PR 权威降级为 `not_verified`。
 - 未安装 `loopx` 时 `doctor` 明确提示控制面不可用（按设计 fail-closed），不会因缺失门禁/`gh` 而崩溃；安装实测兼容的 `loopx 2.3.0` / `2.4.2` 后体检可完整通过。
 - 外部仓 `pre-review --l0-only --json` 的 `governance-invariants-lint`、`verify-tree-drift-guards`、`package-metadata-guard` 与 `user-docs-onboarding-guard` 会显式输出 `skipped`（原因 `external-target-repo:*`），零违规且不阻断；源码仓及 linked worktree 中这些检查仍会实际执行并按结果给出 PASS/失败。
 
