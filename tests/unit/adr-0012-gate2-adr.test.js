@@ -578,3 +578,43 @@ test('R14：带标准 loopx-meta.goal_id 的 Issue PR 可经全局 registry 登�
     assert.strictEqual(fs.readFileSync(path.join(foreign.dir, 'gh-merge.log'), 'utf8'), '');
   } finally { h.cleanup(foreign.dir); }
 });
+
+test('R14：仅全局登记的 Issue PR 补偿重跑保留隐式 Goal 解析，仅操作者显式 --goal-id 才固化重跑参数', () => {
+  const body = '<!-- loopx-meta: {"goal_id":"issue-19-goal"} -->\n<!-- loopx-impact: {"level":"R1","issue":19,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-19.test.js"],"rollback":"revert"} -->';
+  const { dir } = setup({
+    mode: 'single_owner',
+    headRef: 'fix/issue-19',
+    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+  });
+  try {
+    h.write(dir, 'codexhome/loopx/registry.global.json', JSON.stringify({ schema_version: '0.1', goals: [{ id: 'issue-19-goal', repo: dir }] }));
+    registerGoals(dir, ['goal-unrelated']);
+    fs.writeFileSync(path.join(dir, 'pr-body.txt'), body);
+    fs.writeFileSync(path.join(dir, 'impact.json'), JSON.stringify({
+      body, files: [{ path: 'tests/unit/issues/issue-19.test.js' }]
+    }));
+    fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment('none'));
+    h.write(dir, 'fail-sync', '1');
+    h.mockLoopx(dir, `if [[ -f "$_d/../fail-sync" && "$*" == *"sync-global"* ]]; then exit 1; fi
+if [[ "$*" == *"check-merge-readiness"* ]]; then cat "$_d/../readiness.json"; exit 0; fi
+if [[ "$*" == *"change-quality verify"* ]]; then cat "$_d/../receipt.json"; exit 0; fi
+exit 0`);
+    const env = { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1', CODEX_HOME: path.join(dir, 'codexhome') };
+    const r1 = h.run(dir, ['merge', '1'], env);
+    assert.strictEqual(r1.status, 1, r1.stdout + r1.stderr);
+    assert.match(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), /merged/, '首次 merge 应已合入并进入补偿');
+    assert.match(r1.stderr, /未闭环/);
+    const retry = (r1.stdout + r1.stderr).match(/修复后重跑:\s*(loopx-flow merge[^\n]+)/);
+    assert.ok(retry, r1.stdout + r1.stderr);
+    assert.match(retry[1].trim(), /^loopx-flow merge 1$/);
+    assert.doesNotMatch(retry[1], /--goal-id/, '隐式全局登记 Issue Goal 不得被固化为显式参数');
+
+    fs.rmSync(path.join(dir, 'fail-sync'));
+    const ghVarsPath = path.join(dir, 'gh-vars.sh');
+    fs.writeFileSync(ghVarsPath, fs.readFileSync(ghVarsPath, 'utf8').replace(/^GH_STATE=.*$/m, 'GH_STATE="MERGED"'));
+    const r2 = h.run(dir, ['merge', '1'], env);
+    assert.strictEqual(r2.status, 0, r2.stdout + r2.stderr);
+    assert.match(loopxCalls(dir), /sync-global --goal-id issue-19-goal/);
+    assert.doesNotMatch(r2.stderr, /GOAL_NOT_FOUND/);
+  } finally { h.cleanup(dir); }
+});

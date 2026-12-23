@@ -225,7 +225,8 @@ test('R14：linked worktree 的 Resolver 归属校验使用 canonical 主 checko
     execFileSync('git', ['commit', '-qm', 'demo contract'], { cwd: mainRepo });
     execFileSync('git', ['checkout', '-q', 'main'], { cwd: mainRepo });
     fs.mkdirSync(path.join(mainRepo, '.loopx'), { recursive: true });
-    fs.writeFileSync(path.join(mainRepo, '.loopx/registry.json'), JSON.stringify({
+    const mainReg = path.join(mainRepo, '.loopx/registry.json');
+    fs.writeFileSync(mainReg, JSON.stringify({
       schema_version: '0.1',
       goals: [{
         id: 'demo-goal', display_name: 'Demo Goal', status: 'active', repo: mainRepo,
@@ -241,6 +242,12 @@ test('R14：linked worktree 的 Resolver 归属校验使用 canonical 主 checko
     assert.strictEqual(resolved.ok, true, `${resolved.code}: ${resolved.message}`);
     assert.strictEqual(resolved.goalId, 'demo-goal');
     assert.strictEqual(resolved.goal && resolved.goal.id, 'demo-goal');
+    const cliPath = path.join(PROJECT_ROOT, 'lib/feature-identity.js');
+    const cli = spawnSync(process.execPath, [
+      cliPath, 'resolve', '--feature', 'demo', '--goal-id', 'demo-goal', '--registry', mainReg, '--field', 'goal_id',
+    ], { cwd: wtRepo, encoding: 'utf8' });
+    assert.strictEqual(cli.status, 0, cli.stderr || cli.stdout);
+    assert.strictEqual(cli.stdout, 'demo-goal', 'CLI 自动探测 Git 根也必须 canonical 化为主 checkout');
   } finally {
     try { execFileSync('git', ['worktree', 'remove', '--force', wtRepo], { cwd: mainRepo, stdio: 'ignore' }); } catch (_) {}
     fs.rmSync(root, { recursive: true, force: true });

@@ -668,6 +668,42 @@ test('R14：从主干重入已有 feature 分支时先只读读取目标分支�
   }
 });
 
+test('R14：当前工作树契约与目标分支契约明确 Goal 不同时 GOAL_BINDING_CONFLICT 零副作用', () => {
+  const dir = sandbox.makeSandbox('feature-contract-goal-conflict-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    const baseBranch = sandbox.currentBranch(dir);
+    sandbox.write(dir, 'specs/features/demo/04-contract.md', '# Feature Contract: demo\n\n- **LoopX Goal**: `goal-base-uuid`\n');
+    execFileSync('git', ['add', 'specs/features/demo/04-contract.md'], { cwd: dir });
+    execFileSync('git', ['commit', '-qm', 'base demo contract'], { cwd: dir });
+    execFileSync('git', ['checkout', '-q', '-b', 'feature/demo'], { cwd: dir });
+    sandbox.write(dir, 'specs/features/demo/04-contract.md', '# Feature Contract: demo\n\n- **LoopX Goal**: `goal-branch-uuid`\n');
+    execFileSync('git', ['add', 'specs/features/demo/04-contract.md'], { cwd: dir });
+    execFileSync('git', ['commit', '-qm', 'branch demo contract'], { cwd: dir });
+    execFileSync('git', ['checkout', '-q', baseBranch], { cwd: dir });
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'goal-base-uuid', display_name: 'Base Demo Goal', status: 'active', repo: dir,
+        state_file: '.loopx/goals/goal-base-uuid/ACTIVE_GOAL_STATE.md',
+      }],
+    }, null, 2));
+    sandbox.write(dir, '.loopx/goals/goal-base-uuid/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
+    const beforeBranch = sandbox.currentBranch(dir);
+    const res = sandbox.run(dir, ['feature', 'demo']);
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*goal-base-uuid[\s\S]*goal-branch-uuid/);
+    assert.doesNotMatch(calls(dir), /bootstrap --project|configure-goal|sync-global/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/);
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch);
+    assert.match(fs.readFileSync(path.join(dir, 'specs/features/demo/04-contract.md'), 'utf8'), /goal-base-uuid/);
+    const reg = JSON.parse(fs.readFileSync(path.join(dir, '.loopx/registry.json'), 'utf8'));
+    assert.deepStrictEqual(reg.goals.map((g) => g.id), ['goal-base-uuid']);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('R14：无目标契约时只在项目 registry 唯一 Feature 绑定时复用原 Goal，多绑定/异 Goal 仍 fail-closed', () => {
   const dir = sandbox.makeSandbox('feature-reentry-registry-binding-');
   try {

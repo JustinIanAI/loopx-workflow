@@ -13,6 +13,8 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const identity = require('../../lib/feature-identity.js');
 const cliPath = path.resolve(__dirname, '../../lib/feature-identity.js');
 const REPO_ROOT = path.resolve(__dirname, '../..');
+// Resolver CLI 默认根为 canonical 主 checkout（linked worktree 中 REPO_ROOT 不是 Goal 所属项目根）。
+const CANONICAL_ROOT = require('../../lib/paths').resolveCanonicalProjectRoot(REPO_ROOT) || REPO_ROOT;
 const TARGET_GOAL = 'goal-d6ce7145-e3d8-4a68-8443-cc6f7fa923d5';
 
 function fullGoal(id, extra = {}) {
@@ -263,9 +265,9 @@ test('真实项目级 registry 只读回归：解析 goal-d6ce... 完整元数�
 });
 
 
-test('R13：Resolver CLI 默认以 Git 项目根校验外部 registry repo 作用域，并支持 --project-root', () => {
+test('R13：Resolver CLI 默认以 canonical Git 项目根校验外部 registry repo 作用域，并支持 --project-root', () => {
   const tmpForeign = fs.mkdtempSync(path.join(os.tmpdir(), 'goal-resolver-cli-foreign-'));
-  const projectReg = tempRegistry([fullGoal(TARGET_GOAL, { repo: REPO_ROOT })]);
+  const projectReg = tempRegistry([fullGoal(TARGET_GOAL, { repo: CANONICAL_ROOT })]);
   const foreignRegistry = path.join(tmpForeign, 'registry.global.json');
   fs.writeFileSync(foreignRegistry, JSON.stringify({
     schema_version: '0.1',

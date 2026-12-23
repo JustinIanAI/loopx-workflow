@@ -92,7 +92,7 @@
       "functions": 24
     },
     "lib/feature-identity.js": {
-      "lines": 274,
+      "lines": 276,
       "top_level": 3,
       "functions": 17
     },
@@ -242,9 +242,9 @@
       "functions": 18
     },
     "lib/workflows/core.js": {
-      "lines": 559,
+      "lines": 572,
       "top_level": 12,
-      "functions": 25
+      "functions": 27
     },
     "lib/workflows/doctor.js": {
       "lines": 479,
