@@ -245,7 +245,7 @@ test('8. P0-B：真实 git-sync 归档先 pull main 再 git mv，远端拦截直
     execSync(`git checkout -qb "feature/${feature}"`, { cwd: work });
     fs.mkdirSync(path.join(work, '.loopx'), { recursive: true });
     const goalId = `${feature}-goal`;
-    fs.writeFileSync(path.join(work, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [goalMetadata(goalId)] }, null, 2));
+    fs.writeFileSync(path.join(work, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [{ ...goalMetadata(goalId), repo: work }] }, null, 2));
     registerGoal(sandbox.registry, goalId);
     fs.mkdirSync(path.join(work, 'specs/features', feature), { recursive: true });
     fs.writeFileSync(path.join(work, 'specs/features', feature, '04-contract.md'), `# Contract: ${feature}\n\n- **LoopX Goal**: \`${goalId}\`\n`);
@@ -280,7 +280,7 @@ exit 0
     const r = runFlow(path.join(work, 'bin/loopx-flow'), ['merge', '88', feature], {
       cwd: work,
       encoding: 'utf8',
-      env: { ...sandbox.env, PATH: `${mockBin}:${sandbox.env.PATH}` },
+      env: { ...sandbox.env, PATH: `${mockBin}:${sandbox.env.PATH}`, LOOPX_REGISTRY: path.join(work, '.loopx/registry.json') },
     });
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /已创建归档 PR: https:\/\/github\.com\/owner\/repo\/pull\/999/);

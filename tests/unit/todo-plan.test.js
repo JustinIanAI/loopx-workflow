@@ -50,7 +50,16 @@ test('delete-first 退役验证：lib/todo-sync.js 已删除，todo sync 返回�
 
   const dir = makeSandbox('m2-retire-');
   sandboxes.push(dir);
-  mockLoopx(dir, 'exit 0');
+  mockLoopx(dir, [
+    'args="$*"',
+    'if [[ "$args" == *"bootstrap"* ]]; then',
+    '  state="" ; prev=""',
+    '  for a in "$@"; do if [[ "$prev" == "--state-file" ]]; then state="$a"; fi; prev="$a"; done',
+    '  if [[ -n "$state" ]]; then mkdir -p "$(dirname "$state")"; printf -- "---\\nstatus: active\\n---\\n# Active Goal State\\n" > "$state"; fi',
+    'fi',
+    ...require('./helpers/mock-loopx-bootstrap').BOOTSTRAP_WRITER.split('\n'),
+    'exit 0',
+  ].join('\n'));
 
   const helpRes = run(dir, ['--help']);
   assert.equal(helpRes.status, 0, helpRes.stderr);

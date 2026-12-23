@@ -322,6 +322,11 @@ test('6b. --project 同时决定 workflow-plan 与 caller-repo-branch 的 --repo
   const dir = registerGoal(setup());
   const other = path.join(dir, 'other-project');
   fs.mkdirSync(other, { recursive: true });
+  // 目标项目自己的 registry 必须显式 repo 归属 other（全局/外部同名 Goal 不等于本项目已登记）。
+  sandbox.write(other, '.loopx/registry.json', JSON.stringify({
+    schema_version: '0.1',
+    goals: [{ id: 'issue-123-goal', repo: other, state_file: '.loopx/goals/issue-123-goal/ACTIVE_GOAL_STATE.md' }],
+  }, null, 2));
   try {
     const res = run(dir, ['issue', '123', '--project', other, '--execute', '--goal-id', 'issue-123-goal']);
     assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
@@ -331,8 +336,9 @@ test('6b. --project 同时决定 workflow-plan 与 caller-repo-branch 的 --repo
     assert.match(log, new RegExp('caller-repo-branch --repo-path ' + escaped));
 
     // --init-goal 也必须落在 --project 指定的项目，而不是调用方仓库。
-    // 先清空 registry：Goal 已登记时 --init-goal 会幂等跳过 bootstrap，本断言就失去意义。
+    // 先清空两侧 registry：Goal 已登记时 --init-goal 会幂等跳过 bootstrap，本断言就失去意义。
     sandbox.write(dir, '.loopx/registry.json', JSON.stringify({ schema_version: '0.1', goals: [] }));
+    sandbox.write(other, '.loopx/registry.json', JSON.stringify({ schema_version: '0.1', goals: [] }));
     const initRes = run(dir, ['issue', '123', '--project', other, '--init-goal']);
     assert.strictEqual(initRes.status, 0, `${initRes.stdout}${initRes.stderr}`);
     assert.match(calls(dir), new RegExp('bootstrap --project ' + escaped));
@@ -467,5 +473,116 @@ test('2h. --impact 低于 Issue 正文声明的分级 → fail-closed（与 pr c
     assert.strictEqual(calls(dir), '', '降级必须在调用 LoopX 之前阻断');
   } finally {
     sandbox.cleanup(dir);
+  }
+});
+
+test('11. issue 049 --init-goal 数值归一化为 issue-49-goal（与 check/merge 分支推断同口径）', () => {
+  const dir = setup();
+  try {
+    const res = run(dir, ['issue', '049', '--init-goal']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const log = calls(dir);
+    assert.match(log, /bootstrap[\s\S]*--goal-id issue-49-goal[\s\S]*--state-file \.loopx\/goals\/issue-49-goal\/ACTIVE_GOAL_STATE\.md/);
+    assert.match(log, /issue-fix feasibility[\s\S]*--issue-ref 49(?:\s|$)/);
+    assert.match(log, /configure-goal --goal-id issue-49-goal/);
+    assert.doesNotMatch(log, /issue-049-goal/, '不得生成未归一化的 049 Goal');
+    assert.match(res.stdout, /loopx-flow check --goal-id issue-49-goal/);
+    const reg = JSON.parse(fs.readFileSync(path.join(dir, '.loopx/registry.json'), 'utf8'));
+    assert.ok(reg.goals.some((g) => g && g.id === 'issue-49-goal'), 'registry 必须登记归一化后的 Goal');
+    assert.ok(!reg.goals.some((g) => g && g.id === 'issue-049-goal'));
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+
+test('11b. issue 49 --init-goal --goal-id issue-049-goal 归一化并 bootstrap 规范 issue-49-goal', () => {
+  const dir = setup();
+  try {
+    const res = run(dir, ['issue', '49', '--init-goal', '--goal-id', 'issue-049-goal']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const log = calls(dir);
+    assert.match(log, /bootstrap[\s\S]*--goal-id issue-49-goal[\s\S]*--state-file \.loopx\/goals\/issue-49-goal\/ACTIVE_GOAL_STATE\.md/);
+    assert.match(log, /configure-goal --goal-id issue-49-goal/);
+    assert.doesNotMatch(log, /issue-049-goal/, '显式前导零别名不得生成第二份非规范 Goal');
+    const reg = JSON.parse(fs.readFileSync(path.join(dir, '.loopx/registry.json'), 'utf8'));
+    assert.ok(reg.goals.some((g) => g && g.id === 'issue-49-goal'));
+    assert.ok(!reg.goals.some((g) => g && g.id === 'issue-049-goal'));
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('12. issue --goal-id 指向其他 Issue Goal（含空白/前导零）在任何 LoopX 调用前 GOAL_BINDING_CONFLICT', () => {
+  for (const badGoal of ['issue-50-goal', ' issue-50-goal ', 'issue-050-goal']) {
+    const dir = setup();
+    try {
+      const res = run(dir, ['issue', '123', '--init-goal', '--goal-id', badGoal]);
+      assert.strictEqual(res.status, 1, `${badGoal}: ${res.stdout}${res.stderr}`);
+      assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*issue-0?50-goal/);
+      assert.strictEqual(calls(dir), '', '冲突必须在 feasibility/bootstrap/configure/workflow-plan/execute 之前阻断');
+
+      const exec = run(dir, ['issue', '123', '--execute', '--goal-id', badGoal]);
+      assert.strictEqual(exec.status, 1, `${badGoal}: ${exec.stdout}${exec.stderr}`);
+      assert.match(exec.stderr, /GOAL_BINDING_CONFLICT/);
+      assert.strictEqual(calls(dir), '', '冲突不得产生分支或规划副作用');
+    } finally {
+      sandbox.cleanup(dir);
+    }
+  }
+});
+
+test('13. issue 显式非 issue-*-goal 自定义 Goal 语义保留（仅由 --goal-id 授权）', () => {
+  const dir = registerGoal(setup(), 'custom-goal');
+  try {
+    const res = run(dir, ['issue', '123', '--execute', '--goal-id', 'custom-goal']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const log = calls(dir);
+    assert.match(log, /workflow-plan [^\n]*--goal-id custom-goal/);
+    assert.match(log, /caller-repo-branch /);
+    assert.doesNotMatch(log, /issue-123-goal/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('14. issue --init-goal 不把 global/其他仓库同名 Issue Goal 当作本项目已登记', () => {
+  const dir = setup();
+  const codexHome = `${dir}-codexhome`;
+  try {
+    sandbox.write(codexHome, 'loopx/registry.global.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{ id: 'issue-123-goal', repo: '/nonexistent/other-checkout' }],
+    }, null, 2));
+    const res = run(dir, ['issue', '123', '--init-goal'], { CODEX_HOME: codexHome });
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const log = calls(dir);
+    assert.match(log, /bootstrap[\s\S]*--goal-id issue-123-goal/, '其他仓库同名 Goal 不得污染登记门');
+    assert.doesNotMatch(res.stdout, /已登记，跳过 bootstrap/);
+  } finally {
+    sandbox.cleanup(dir);
+    fs.rmSync(codexHome, { recursive: true, force: true });
+  }
+});
+
+test('R7：issue --init-goal 面对仅存在非规范前导零 Goal 条目时 fail-closed 迁移提示，不 bootstrap/configure', () => {
+  for (const invocation of [
+    ['issue', '49', '--init-goal'],
+    ['issue', '49', '--init-goal', '--goal-id', 'issue-049-goal'],
+  ]) {
+    const dir = setup();
+    try {
+      sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+        schema_version: '0.1', goals: [{ id: 'issue-049-goal', repo: dir }],
+      }, null, 2));
+      const res = run(dir, invocation);
+      assert.strictEqual(res.status, 1, `${invocation.join(' ')}: ${res.stdout}${res.stderr}`);
+      assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*issue-049-goal[\s\S]*迁移[\s\S]*issue-49-goal/);
+      const log = calls(dir);
+      assert.doesNotMatch(log, /bootstrap|configure-goal/, '非规范条目不得静默跳过 bootstrap 或 configure 规范 Goal');
+      assert.match(log, /issue-fix feasibility/, 'feasibility 之前的身份校验保持既有顺序');
+    } finally {
+      sandbox.cleanup(dir);
+    }
   }
 });

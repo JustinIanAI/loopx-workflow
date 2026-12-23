@@ -132,6 +132,24 @@ function setupMockLoopx() {
 ${require('./helpers/capability-stub').HELP_PRELUDE}
 args="$*"
 
+if [[ "$args" == *"bootstrap"* ]]; then
+  project=""; state=""; prev=""
+  for a in "$@"; do
+    if [[ "$prev" == "--project" ]]; then project="$a"; fi
+    if [[ "$prev" == "--state-file" ]]; then state="$a"; fi
+    prev="$a"
+  done
+  if [[ -n "$state" ]]; then
+    target="$state"
+    if [[ "$target" != /* && -n "$project" ]]; then target="$project/$target"; fi
+    mkdir -p "$(dirname "$target")"
+    printf -- "---\nstatus: active\n---\n# Active Goal State\n" > "$target"
+  fi
+  ${require('./helpers/mock-loopx-bootstrap').BOOTSTRAP_WRITER}
+  echo "[Mock LoopX] $args"
+  exit 0
+fi
+
 if [[ "$args" == *"--check-merge-readiness"* ]]; then
   if [[ "\${MOCK_LOOPX_READINESS_FAIL:-}" == "1" ]]; then
     echo "[Mock LoopX] Merge readiness check FAILED (simulated)" >&2

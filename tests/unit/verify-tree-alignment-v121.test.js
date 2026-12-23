@@ -362,6 +362,9 @@ describe('6. 反孤儿映射补齐：此前 0 单测模块的真实行为', () =
     assert.deepStrictEqual(classifyChangedFiles(['docs/a.md', 'specs/b.md']).pureDocs, true);
     assert.deepStrictEqual(classifyChangedFiles(['lib/a.js']).codeFiles, ['lib/a.js']);
     assert.ok(compareImpactLevel('R2', 'R1') > 0);
+    const bigPayload = buildImpactMarkerPayload({ issue: '9007199254740993', level: 'R1', adrs: [] });
+    assert.strictEqual(bigPayload.issue, '9007199254740993', '超安全整数 Issue 编号必须以字符串保留精度，禁止 Number 舍入');
+    assert.strictEqual(buildImpactMarkerPayload({ issue: '049', level: 'R1', adrs: [] }).issue, 49);
   });
 
   test('lib/domain/skill-readiness.js：缺技能 fail-closed 并给出修复指令', () => {

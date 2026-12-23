@@ -69,7 +69,7 @@ if [[ "$args" == *"bootstrap"* ]]; then
     echo "canonical_authority_required: state_file existed before bootstrap" >&2
     exit 1
   fi
-  if [[ -n "$state" ]]; then mkdir -p "$(dirname "$state")"; echo "# state" > "$state"; fi
+${require('./helpers/mock-loopx-bootstrap').BOOTSTRAP_WRITER}
   exit 0
 fi
 if [[ "$args" == *"sync-global"* ]]; then exit 0; fi

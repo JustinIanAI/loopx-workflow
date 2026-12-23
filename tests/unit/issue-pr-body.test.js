@@ -185,7 +185,7 @@ test('pr update --issue 未显式传参时继承现有 R2 标记（不静默降�
   }
 });
 
-test('pr update --issue 未传 --goal-id 时继承现有 loopx-meta，不重绑默认 Goal', () => {
+test('pr update --issue 未传 --goal-id 时拒绝 PR meta 自定义 Goal 覆盖权威 issue-49-goal', () => {
   const dir = sandbox.makeSandbox('issue-pr-goal-inherit-');
   try {
     const bodyFile = path.join(dir, 'edited-body.txt');
@@ -206,10 +206,9 @@ test('pr update --issue 未传 --goal-id 时继承现有 loopx-meta，不重绑�
     ].join('\n'));
     execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
     const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49']);
-    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
-    const body = fs.readFileSync(bodyFile, 'utf8');
-    assert.match(body, /<!-- loopx-meta: \{"goal_id":"custom-issue-goal"\} -->/, '既有 Goal 必须继承，否则 merge 会把补偿打到默认 Goal');
-    assert.doesNotMatch(body, /"goal_id":"issue-49-goal"/);
+    assert.notStrictEqual(res.status, 0, `Issue 分支无显式 --goal-id 时不得用自定义 meta 覆盖权威 issue-49-goal: ${res.stdout}${res.stderr}`);
+    assert.match(`${res.stdout}${res.stderr}`, /GOAL_BINDING_CONFLICT[\s\S]*issue-49-goal/);
+    assert.strictEqual(fs.existsSync(bodyFile), false, 'fail-closed 不得调用 gh pr edit 写回正文');
   } finally {
     sandbox.cleanup(dir);
   }
@@ -965,6 +964,62 @@ test('pr create --issue forwards unknown gh options with their values through cm
     assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
     const args = fs.readFileSync(argsFile, 'utf8').trim().split('\n');
     assert.deepStrictEqual(args.slice(-4), ['--label', 'keep', '--assignee', 'me']);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+
+test('pr create --issue 49 显式 --goal-id issue-049-goal 归一化写回 issue-49-goal，不生成前导零 meta', () => {
+  const dir = sandbox.makeSandbox('issue-pr-create-zero-');
+  try {
+    const bodyFile = path.join(dir, 'pr-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "- **Impact**: R1"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "create" ]]; then cat > "' + bodyFile + '"; echo "https://example.test/pr/201"; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'create', '--issue', '49', '--goal-id', 'issue-049-goal', '--impact', 'R1']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    assert.match(body, /"goal_id":"issue-49-goal"/, 'PR meta 必须写回规范 Goal');
+    assert.doesNotMatch(body, /issue-049-goal/, '不得写入非规范前导零 Goal');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr update --issue 49 显式 --goal-id issue-049-goal 归一化写回 issue-49-goal', () => {
+  const dir = sandbox.makeSandbox('issue-pr-update-zero-');
+  try {
+    const bodyFile = path.join(dir, 'edited-body.txt');
+    fs.cpSync(
+      path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+      path.join(dir, 'skills/code-review/scripts'),
+      { recursive: true }
+    );
+    const impact = { level: 'R1', issue: 49, contract_impact: 'none', adrs: [], regression: ['tests/unit/issues/issue-49.test.js'], rollback: 'revert' };
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  printf "%s" \'<!-- loopx-impact: ' + JSON.stringify(impact) + ' -->\'',
+      '  exit 0',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then printf "%s" "Issue body"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "edit" ]]; then cat > "' + bodyFile + '"; exit 0; fi',
+      'exit 0'
+    ].join('\n'));
+    execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
+    const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49', '--goal-id', 'issue-049-goal']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const body = fs.readFileSync(bodyFile, 'utf8');
+    assert.match(body, /"goal_id":"issue-49-goal"/);
+    assert.doesNotMatch(body, /issue-049-goal/);
   } finally {
     sandbox.cleanup(dir);
   }
