@@ -567,3 +567,71 @@ test('R9：feature 指定归属其他 Feature 的 Goal 时 GOAL_BINDING_CONFLICT
     sandbox.cleanup(dir);
   }
 });
+
+test('R10：未登记目标 Goal 名称归属其他 Feature 时 feature 重入零副作用拒绝', () => {
+  const dir = sandbox.makeSandbox('feature-unregistered-beta-goal-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
+    const beforeBranch = sandbox.currentBranch(dir);
+    const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'beta-goal']);
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*beta-goal/);
+    assert.doesNotMatch(calls(dir), /bootstrap --project|configure-goal|sync-global/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/);
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch);
+    assert.strictEqual(fs.existsSync(path.join(dir, 'specs/features/demo')), false);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('R10：项目 registry 已绑定不同 Goal 时 feature 重入拒绝第二 Goal 零副作用', () => {
+  const dir = sandbox.makeSandbox('feature-bound-other-goal-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'demo-goal', feature: 'demo', display_name: 'Demo Goal', status: 'active', repo: dir,
+        state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md',
+      }],
+    }, null, 2));
+    sandbox.write(dir, '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
+    const beforeBranch = sandbox.currentBranch(dir);
+    const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'goal-abc']);
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*demo-goal/);
+    assert.doesNotMatch(calls(dir), /bootstrap --project|configure-goal|sync-global/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/);
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch);
+    assert.strictEqual(fs.existsSync(path.join(dir, 'specs/features/demo')), false);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('R10：registry 目标 Goal 显式归属其他 Feature（非命名可推导）时 feature 重入拒绝', () => {
+  const dir = sandbox.makeSandbox('feature-foreign-owner-uuid-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'goal-beta-uuid', feature: 'beta', display_name: 'Beta Goal', status: 'active', repo: dir,
+        state_file: '.loopx/goals/goal-beta-uuid/ACTIVE_GOAL_STATE.md',
+      }],
+    }, null, 2));
+    sandbox.write(dir, '.loopx/goals/goal-beta-uuid/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
+    const beforeBranch = sandbox.currentBranch(dir);
+    const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'goal-beta-uuid']);
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*beta/);
+    assert.doesNotMatch(calls(dir), /bootstrap --project|configure-goal|sync-global/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/);
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch);
+    assert.strictEqual(fs.existsSync(path.join(dir, 'specs/features/demo')), false);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});

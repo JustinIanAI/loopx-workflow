@@ -241,10 +241,10 @@ exit 0`);
   const registryPath = path.join(dir, 'registry.json');
   fs.writeFileSync(registryPath, JSON.stringify({
     schema_version: '0.1',
-    goals: [{ id: 'review-model-goal', display_name: 'Review Model Goal', status: 'active', repo: dir }],
+    goals: [{ id: 'x-goal', display_name: 'Review Model Goal', status: 'active', repo: dir }],
   }));
   const forwarded = spawnSync(process.execPath, [
-    FLOW, 'review', '12', '--goal-id', 'review-model-goal', '--model=agy-cli/gemini-3.8-flash', '--reasoning-effort=high', '--agent-bin=claude',
+    FLOW, 'review', '12', '--goal-id', 'x-goal', '--model=agy-cli/gemini-3.8-flash', '--reasoning-effort=high', '--agent-bin=claude',
     // L1 admission is fail-closed now; this test only exercises flag forwarding.
     '--allow-unverified-gates',
   ], { encoding: 'utf8', env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, LOOPX_TMP_DIR: dir, LOOPX_REGISTRY: registryPath, REVIEW_MODEL: 'env-model', LOOPX_FLOW_NODE_BIN: nodeMock } });

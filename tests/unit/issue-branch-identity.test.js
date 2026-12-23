@@ -827,7 +827,7 @@ test('R8：updatePr Feature 写路径统一 Resolver，拒绝 Issue Goal/未登�
     );
     fs.writeFileSync(registryFile, JSON.stringify({ schema_version: '0.1', goals: [baseGoal, issueGoal] }, null, 2));
     const cases = [
-      { args: ['update', '115', '--goal-id', 'ghost-goal'], body: '', re: /GOAL_NOT_FOUND/ },
+      { args: ['update', '115', '--goal-id', 'goal-ghost-uuid'], body: '', re: /GOAL_NOT_FOUND/ },
       { args: ['update', '115'], body: '<!-- loopx-meta: {"feature":"demo","goal_id":"issue-49-goal"} -->', re: /META_IDENTITY_CONFLICT/ },
     ];
     for (const { args, body, re } of cases) {
@@ -1010,4 +1010,107 @@ test('R9：pr ready 统一走 Resolver，拒绝 Feature 分支绑定 Issue Goal 
   };
   await assert.rejects(() => prWorkflow.cmdPr(ctx, ['ready', '115']), /GOAL_BINDING_CONFLICT/);
   assert.strictEqual(readyCalls, 0);
+});
+
+test('R10：merge 主路径对 Issue 分支单一自定义 Goal meta 不再误报 GOAL_BINDING_CONFLICT', async () => {
+  const os = require('node:os');
+  const { cmdMerge } = require('../../lib/workflows/merge');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-custom-issue-goal-'));
+  try {
+    const body = '<!-- loopx-meta: {"goal_id":"custom-goal"} -->\n<!-- loopx-impact: {"level":"R1","issue":49,"contract_impact":"none","adrs":[],"regression":["tests/unit/issue-branch-identity.test.js"],"rollback":"revert"} -->';
+    const ctx = {
+      projectRoot: dir, registryPath: path.join(dir, '.loopx/registry.json'), env: {},
+      out: () => {}, errt: () => {},
+      branch: () => 'chore/scratch',
+      featureFromBranch: () => '',
+      featurePath: (f) => path.join(dir, 'specs/features', f),
+      archivedFeaturePath: (f) => path.join(dir, 'specs/archive', f),
+      loopx: { available: false },
+      gh: {
+        getPrSnapshot: () => ({
+          ok: true,
+          pr: {
+            number: 9, headRefName: 'fix/issue-49', headRefOid: 'a'.repeat(40), baseRefName: 'main',
+            state: 'OPEN', mergedAt: null, reviewDecision: 'CHANGES_REQUESTED', body,
+            files: [{ path: 'tests/unit/issue-branch-identity.test.js' }],
+          },
+        }),
+        getIssue: () => ({ ok: true, issue: { body: '- **Impact**: R1\n' } }),
+      },
+    };
+    let error = null;
+    try { await cmdMerge(ctx, ['9']); } catch (e) { error = e; }
+    assert.ok(error, '应进入后续审批/登记门');
+    assert.doesNotMatch(String(error.message), /GOAL_BINDING_CONFLICT/);
+    assert.match(String(error.message), /未登记|APPROVED/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R10：pr ready 缺失 headRefName 或首次快照失败均 fail-closed 且不调用 readyPr', async () => {
+  let readyCalls = 0;
+  const missingHead = {
+    number: 115, url: 'https://example.test/pr/115', state: 'OPEN', mergedAt: null,
+    headRefOid: 'a'.repeat(40), headRefName: '', baseRefName: 'main', isDraft: true,
+    body: '<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->', files: [],
+  };
+  const makeCtx = (getSnap) => ({
+    branch: () => 'chore/scratch',
+    featureFromBranch: () => '', sliceFromBranch: () => '',
+    out: () => {}, errt: () => {},
+    gh: { getPrSnapshot: getSnap, readyPr: () => { readyCalls += 1; return { ok: true }; } },
+  });
+  await assert.rejects(
+    () => prWorkflow.cmdPr(makeCtx(() => ({ ok: true, pr: missingHead })), ['ready', '115']),
+    /headRefName[\s\S]*pr ready|IDENTITY_UNRESOLVED/,
+  );
+  assert.strictEqual(readyCalls, 0);
+  const valid = { ...missingHead, headRefName: 'bugfix/payment', body: '<!-- loopx-impact: {"level":"R1","issue":99,"contract_impact":"none","adrs":[],"regression":["tests/unit/issue-branch-identity.test.js"],"rollback":"revert"} -->' };
+  let calls = 0;
+  await assert.rejects(
+    () => prWorkflow.cmdPr(makeCtx(() => { calls += 1; return calls === 1 ? { ok: false, pr: null } : { ok: true, pr: valid }; }), ['ready', '115']),
+    /无法读取 PR #115 的 snapshot/,
+  );
+  assert.strictEqual(readyCalls, 0);
+});
+
+test('R10：多段/畸形 feature/* 分支 create/update/ready 统一按 Feature 门拒绝', async () => {
+  const originalPre = preReview.runPreReviewCheck;
+  preReview.runPreReviewCheck = () => ({ ok: true, violations: [] });
+  let createCalls = 0;
+  let editCalls = 0;
+  let readyCalls = 0;
+  const headRef = 'feature/demo/S1/x';
+  try {
+    const createCtx = {
+      branch: () => headRef, featureFromBranch: () => 'demo', sliceFromBranch: () => '',
+      out: () => {}, errt: () => {},
+      gh: { createPr: () => { createCalls += 1; return { ok: true }; } },
+    };
+    await assert.rejects(() => prWorkflow.cmdPr(createCtx, ['create', '--issue', '49']), /GOAL_BINDING_CONFLICT[\s\S]*Feature 分支/);
+    assert.strictEqual(createCalls, 0);
+
+    const snapshot = {
+      number: 115, url: 'https://example.test/pr/115', state: 'OPEN', mergedAt: null,
+      headRefOid: 'a'.repeat(40), headRefName: headRef, baseRefName: 'main', isDraft: true,
+      body: '<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->\n<!-- loopx-impact: {"level":"R1","issue":49,"contract_impact":"none","adrs":[],"regression":["tests/unit/issue-branch-identity.test.js"],"rollback":"revert"} -->',
+      files: [],
+    };
+    const targetCtx = {
+      branch: () => 'chore/scratch', featureFromBranch: () => '', sliceFromBranch: () => '',
+      out: () => {}, errt: () => {},
+      gh: {
+        getPrSnapshot: () => ({ ok: true, pr: snapshot }),
+        editPr: () => { editCalls += 1; return { ok: true }; },
+        readyPr: () => { readyCalls += 1; return { ok: true }; },
+      },
+    };
+    await assert.rejects(() => prWorkflow.cmdPr(targetCtx, ['update', '115', '--issue', '49']), /GOAL_BINDING_CONFLICT[\s\S]*Feature 分支/);
+    assert.strictEqual(editCalls, 0);
+    await assert.rejects(() => prWorkflow.cmdPr(targetCtx, ['ready', '115']), /GOAL_BINDING_CONFLICT/);
+    assert.strictEqual(readyCalls, 0);
+  } finally {
+    preReview.runPreReviewCheck = originalPre;
+  }
 });

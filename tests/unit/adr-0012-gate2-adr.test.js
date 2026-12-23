@@ -6,6 +6,12 @@ const os = require('node:os');
 const path = require('node:path');
 const h = require('./helpers/m0-sandbox');
 const mergeMod = require('../../lib/workflows/merge');
+function registerGoals(dir, gids) {
+  fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({
+    schema_version: '0.1', goals: gids.map((gid) => h.fixtureGoalRecord(dir, gid, '0'.repeat(64)))
+  }, null, 2));
+}
+
 const {
   FEATURE, HEAD, OLD, setup, releaseComment, registerGoal, setImpact,
   goalAcceptanceFixture, writeGoalAcceptanceConfig, installGoalAcceptanceMock,
@@ -74,42 +80,53 @@ test('issue_goal_registered 认 CODEX_HOME 下的全局 registry 但必须 repo 
   } finally { h.cleanup(foreign.dir); }
 });
 
-test('fix/issue-* 无显式 --goal-id 不得用 PR meta 覆盖分支 issue-N-goal 权威', () => {
+test('fix/issue-* 无显式 --goal-id 忽略单一自定义 PR meta，仍以分支 issue-N-goal 为权威', () => {
   const { dir } = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
     readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
-  registerGoal(dir, 'custom-issue-goal');
+  registerGoals(dir, ['issue-19-goal', 'custom-issue-goal']);
   fs.writeFileSync(path.join(dir, 'pr-body.txt'), '<!-- loopx-meta: {"goal_id":"custom-issue-goal"} -->\n' +
     '<!-- loopx-impact: {"level":"R1","issue":19,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-19.test.js"],"rollback":"revert"} -->');
   fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment('none'));
   try {
-    const blocked = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
-    assert.strictEqual(blocked.status, 1, blocked.stdout + blocked.stderr);
-    assert.match(blocked.stderr, /GOAL_BINDING_CONFLICT[\s\S]*custom-issue-goal[\s\S]*issue-19-goal/);
-    assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '', '不得合入或补偿自定义 Goal');
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    const calls = fs.existsSync(path.join(dir, 'loopx-calls.log')) ? fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8') : '';
+    assert.match(calls, /--goal-id issue-19-goal/, '必须以分支 issue-19-goal 为权威');
+    assert.doesNotMatch(calls, /--goal-id custom-issue-goal/, 'PR meta 自定义 Goal 不得覆盖分支权威');
 
-    const explicit = h.run(dir, ['merge', '1', '--goal-id', 'custom-issue-goal'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
-    assert.strictEqual(explicit.status, 0, explicit.stdout + explicit.stderr);
-    const calls = fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8');
-    assert.match(calls, /pr-review --goal-id custom-issue-goal/);
-    assert.doesNotMatch(calls, /--goal-id issue-19-goal/);
+    const d2 = setup({
+      mode: 'single_owner',
+      headRef: 'fix/issue-19',
+      readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    }).dir;
+    registerGoals(d2, ['issue-19-goal', 'custom-issue-goal']);
+    fs.writeFileSync(path.join(d2, 'pr-body.txt'), '<!-- loopx-meta: {"goal_id":"custom-issue-goal"} -->\n' +
+      '<!-- loopx-impact: {"level":"R1","issue":19,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-19.test.js"],"rollback":"revert"} -->');
+    fs.writeFileSync(path.join(d2, 'comments.json'), releaseComment('none'));
+    try {
+      const explicit = h.run(d2, ['merge', '1', '--goal-id', 'custom-issue-goal'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+      assert.strictEqual(explicit.status, 0, explicit.stdout + explicit.stderr);
+      const calls2 = fs.readFileSync(path.join(d2, 'loopx-calls.log'), 'utf8');
+      assert.match(calls2, /pr-review --goal-id custom-issue-goal/);
+      assert.doesNotMatch(calls2, /--goal-id issue-19-goal/);
+    } finally { h.cleanup(d2); }
   } finally { h.cleanup(dir); }
 });
 
 test('已 MERGED 的 Issue PR 也不能用自定义 loopx-meta 劫持补偿目标', () => {
   const { dir } = setup({ mode: 'single_owner', state: 'MERGED', headRef: 'fix/issue-19' });
-  registerGoal(dir, 'issue-19-goal');
+  registerGoals(dir, ['issue-19-goal', 'goal-other']);
   fs.writeFileSync(path.join(dir, 'pr-body.txt'), '<!-- loopx-meta: {"goal_id":"goal-other"} -->\n' +
     '<!-- loopx-impact: {"level":"R1","issue":19,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-19.test.js"],"rollback":"revert"} -->');
   try {
     const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
-    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
-    assert.match(r.stderr, /GOAL_BINDING_CONFLICT[\s\S]*goal-other/);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     const calls = fs.existsSync(path.join(dir, 'loopx-calls.log')) ? fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8') : '';
-    assert.doesNotMatch(calls, /goal-lifecycle stop --goal-id goal-other/);
-    assert.doesNotMatch(calls, /retire-global-goal --goal-id goal-other/);
+    assert.doesNotMatch(calls, /--goal-id goal-other/, '不得以 PR meta 自定义 Goal 作为补偿目标');
+    assert.match(calls, /goal-lifecycle stop --goal-id issue-19-goal|retire-global-goal --goal-id issue-19-goal/, '补偿目标必须是分支权威 issue-19-goal');
   } finally { h.cleanup(dir); }
 });
 

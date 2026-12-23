@@ -205,3 +205,28 @@ test('R9：Resolver 写路径拒绝目标 Goal 归属其他 Feature，不跨 Fea
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('R10：未登记 Goal 按名称归属其他 Feature 也 GOAL_BINDING_CONFLICT，UUID/规范 Goal 不误伤', () => {
+  for (const input of [
+    { cliFeature: 'demo', cliGoalId: 'beta-goal' },
+    { cliFeature: 'demo', branch: 'feature/demo', prMeta: { goal_id: 'beta-goal' } },
+    { branch: 'feature/demo', prMeta: { goal_id: 'beta-goal' } },
+  ]) {
+    const res = identity.resolveFeatureIdentity(input);
+    assert.equal(res.ok, false, JSON.stringify(res));
+    assert.equal(res.code, 'GOAL_BINDING_CONFLICT');
+  }
+  const own = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'demo-goal' });
+  assert.equal(own.ok, true, JSON.stringify(own));
+  const uuid = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'goal-abc' });
+  assert.equal(uuid.ok, true, JSON.stringify(uuid));
+});
+
+test('R10：多段 feature/* 分支与 binding 解析统一识别为 Feature 分支', () => {
+  const parsed = identity.parseBranchIdentity('feature/demo/S1/x');
+  assert.equal(parsed.kind, 'feature');
+  assert.equal(parsed.feature, 'demo');
+  const res = identity.resolveFeatureIdentity({ branch: 'feature/demo/S1/x', prMeta: { goal_id: 'issue-49-goal' } });
+  assert.equal(res.ok, false);
+  assert.equal(res.code, 'GOAL_BINDING_CONFLICT');
+});
