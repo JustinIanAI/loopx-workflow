@@ -1,6 +1,6 @@
 # LoopX AI-Native 研发工作流快速上手指南 (Quick Start)
 
-本指南帮助你在外部仓库中通过 **全局 `loopx-flow` 命令** 快速接入 LoopX AI-Native 研发流水线。完整说明、环境变量与故障排查见 [README.md](../README.md)。
+本指南帮助你在外部仓库中通过 **全局 `loopx-flow` 命令** 快速接入 LoopX AI-Native 研发流水线。产品定位见 [README.md](../README.md)，完整命令参考、配置说明、环境变量与故障排查见 [使用手册](user-guide.md)。
 
 ---
 
@@ -92,5 +92,6 @@ LoopX registry 是全局真相源；本工具**不会**在外部仓默认创建�
 
 ## 5. 下一步
 
-- 完整命令面、环境变量与故障排查：[README.md](../README.md)
+- 产品总览与设计理念：[README.md](../README.md)
+- 完整命令面、配置、环境变量与故障排查：[使用手册](user-guide.md)
 - 产品需求与详细设计：[docs/prd/loopx-workflow.md](prd/loopx-workflow.md)、[docs/design/loopx-workflow-design.md](design/loopx-workflow-design.md)
