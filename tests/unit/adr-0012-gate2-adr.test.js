@@ -610,11 +610,46 @@ exit 0`);
     assert.doesNotMatch(retry[1], /--goal-id/, '隐式全局登记 Issue Goal 不得被固化为显式参数');
 
     fs.rmSync(path.join(dir, 'fail-sync'));
+    fs.rmSync(path.join(dir, 'loopx-calls.log'), { force: true });
     const ghVarsPath = path.join(dir, 'gh-vars.sh');
     fs.writeFileSync(ghVarsPath, fs.readFileSync(ghVarsPath, 'utf8').replace(/^GH_STATE=.*$/m, 'GH_STATE="MERGED"'));
     const r2 = h.run(dir, ['merge', '1'], env);
     assert.strictEqual(r2.status, 0, r2.stdout + r2.stderr);
-    assert.match(loopxCalls(dir), /sync-global --goal-id issue-19-goal/);
+    assert.match(loopxCalls(dir), /sync-global --goal-id issue-19-goal/, '重跑证据必须来自第二次执行而非首次失败的日志');
     assert.doesNotMatch(r2.stderr, /GOAL_NOT_FOUND/);
+  } finally { h.cleanup(dir); }
+});
+
+test('R14：merge 重跑保留操作者显式 Feature 参数，继续隐式解析 Goal 并完成补偿', () => {
+  const { dir, contractSha } = setup({
+    mode: 'single_owner',
+    headRef: 'chore/manual-delivery',
+    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+  });
+  try {
+    fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment(contractSha));
+    h.write(dir, 'fail-sync', '1');
+    h.mockLoopx(dir, `if [[ -f "$_d/../fail-sync" && "$*" == *"sync-global"* ]]; then exit 1; fi
+if [[ "$*" == *"check-merge-readiness"* ]]; then cat "$_d/../readiness.json"; exit 0; fi
+if [[ "$*" == *"change-quality verify"* ]]; then cat "$_d/../receipt.json"; exit 0; fi
+exit 0`);
+    const env = { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' };
+    const r1 = h.run(dir, ['merge', '1', FEATURE], env);
+    assert.strictEqual(r1.status, 1, r1.stdout + r1.stderr);
+    assert.match(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), /merged/);
+    assert.match(r1.stderr, /未闭环/);
+    const retry = (r1.stdout + r1.stderr).match(/修复后重跑:\s*(loopx-flow merge[^\n]+)/);
+    assert.ok(retry, r1.stdout + r1.stderr);
+    assert.match(retry[1].trim(), new RegExp(`^loopx-flow merge 1 ${FEATURE}$`), '显式 Feature 必须保留，隐式 Goal 不得固化为 --goal-id');
+    assert.doesNotMatch(retry[1], /--goal-id/);
+
+    fs.rmSync(path.join(dir, 'fail-sync'));
+    fs.rmSync(path.join(dir, 'loopx-calls.log'), { force: true });
+    const ghVarsPath = path.join(dir, 'gh-vars.sh');
+    fs.writeFileSync(ghVarsPath, fs.readFileSync(ghVarsPath, 'utf8').replace(/^GH_STATE=.*$/m, 'GH_STATE="MERGED"'));
+    const r2 = h.run(dir, ['merge', '1', FEATURE], env);
+    assert.strictEqual(r2.status, 0, r2.stdout + r2.stderr);
+    assert.match(loopxCalls(dir), /sync-global --goal-id gate2-goal/);
+    assert.match(r2.stdout + r2.stderr, /交付全流程闭环完成/);
   } finally { h.cleanup(dir); }
 });

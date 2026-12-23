@@ -727,3 +727,63 @@ test('R14：无目标契约时只在项目 registry 唯一 Feature 绑定时复�
     sandbox.cleanup(dir);
   }
 });
+
+test('R14：当前契约缺 Goal 时显式 --goal-id 仍不得遮蔽目标分支契约 Goal，零副作用', () => {
+  const dir = sandbox.makeSandbox('feature-contract-missing-goal-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    const baseBranch = sandbox.currentBranch(dir);
+    sandbox.write(dir, 'specs/features/demo/04-contract.md', '# Feature Contract: demo\n\n- **Feature**: demo\n');
+    execFileSync('git', ['add', 'specs/features/demo/04-contract.md'], { cwd: dir });
+    execFileSync('git', ['commit', '-qm', 'base demo contract without goal'], { cwd: dir });
+    execFileSync('git', ['checkout', '-q', '-b', 'feature/demo'], { cwd: dir });
+    sandbox.write(dir, 'specs/features/demo/04-contract.md', '# Feature Contract: demo\n\n- **LoopX Goal**: `goal-target-uuid`\n');
+    execFileSync('git', ['add', 'specs/features/demo/04-contract.md'], { cwd: dir });
+    execFileSync('git', ['commit', '-qm', 'branch demo contract with goal'], { cwd: dir });
+    execFileSync('git', ['checkout', '-q', baseBranch], { cwd: dir });
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'goal-explicit-uuid', display_name: 'Explicit Goal', status: 'active', repo: dir,
+        state_file: '.loopx/goals/goal-explicit-uuid/ACTIVE_GOAL_STATE.md',
+      }],
+    }, null, 2));
+    sandbox.write(dir, '.loopx/goals/goal-explicit-uuid/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
+    const beforeBranch = sandbox.currentBranch(dir);
+    const beforeContract = fs.readFileSync(path.join(dir, 'specs/features/demo/04-contract.md'), 'utf8');
+    const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'goal-explicit-uuid']);
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*goal-explicit-uuid[\s\S]*goal-target-uuid/);
+    assert.doesNotMatch(calls(dir), /bootstrap --project|configure-goal|sync-global/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/);
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'specs/features/demo/04-contract.md'), 'utf8'), beforeContract);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('R14：从 registry 恢复 Feature 绑定时仍拒绝 Issue Goal 绕过，零副作用', () => {
+  const dir = sandbox.makeSandbox('feature-registry-issue-goal-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'issue-49-goal', feature: 'demo', display_name: 'Issue Goal', status: 'active', repo: dir,
+        state_file: '.loopx/goals/issue-49-goal/ACTIVE_GOAL_STATE.md',
+      }],
+    }, null, 2));
+    sandbox.write(dir, '.loopx/goals/issue-49-goal/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
+    const beforeBranch = sandbox.currentBranch(dir);
+    const res = sandbox.run(dir, ['feature', 'demo']);
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*Issue Goal[\s\S]*issue-49-goal/);
+    assert.doesNotMatch(calls(dir), /bootstrap --project|configure-goal|sync-global/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/);
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch);
+    assert.strictEqual(fs.existsSync(path.join(dir, 'specs/features/demo')), false);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
