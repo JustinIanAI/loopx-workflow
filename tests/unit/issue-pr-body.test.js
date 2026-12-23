@@ -185,7 +185,7 @@ test('pr update --issue 未显式传参时继承现有 R2 标记（不静默降�
   }
 });
 
-test('pr update --issue 未传 --goal-id 时继承现有 loopx-meta，不重绑默认 Goal', () => {
+test('pr update --issue 未传 --goal-id 时拒绝 PR meta 自定义 Goal 覆盖权威 issue-49-goal', () => {
   const dir = sandbox.makeSandbox('issue-pr-goal-inherit-');
   try {
     const bodyFile = path.join(dir, 'edited-body.txt');
@@ -206,10 +206,9 @@ test('pr update --issue 未传 --goal-id 时继承现有 loopx-meta，不重绑�
     ].join('\n'));
     execFileSync('git', ['checkout', '-q', '-b', 'fix/issue-49'], { cwd: dir });
     const res = sandbox.run(dir, ['pr', 'update', '115', '--issue', '49']);
-    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
-    const body = fs.readFileSync(bodyFile, 'utf8');
-    assert.match(body, /<!-- loopx-meta: \{"goal_id":"custom-issue-goal"\} -->/, '既有 Goal 必须继承，否则 merge 会把补偿打到默认 Goal');
-    assert.doesNotMatch(body, /"goal_id":"issue-49-goal"/);
+    assert.notStrictEqual(res.status, 0, `Issue 分支无显式 --goal-id 时不得用自定义 meta 覆盖权威 issue-49-goal: ${res.stdout}${res.stderr}`);
+    assert.match(`${res.stdout}${res.stderr}`, /GOAL_BINDING_CONFLICT[\s\S]*issue-49-goal/);
+    assert.strictEqual(fs.existsSync(bodyFile), false, 'fail-closed 不得调用 gh pr edit 写回正文');
   } finally {
     sandbox.cleanup(dir);
   }

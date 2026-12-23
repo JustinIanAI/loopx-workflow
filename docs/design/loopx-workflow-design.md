@@ -180,7 +180,7 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 
 - **先读回、再决策**：任何发生 `PARTIAL` 或中断的 L0 命令重入时，必须先读回 Git / LoopX / GitHub 真实状态，再决定重试或前向补偿：
   - `merge`：已 `MERGED` 则跳过合并与 readiness，仅补齐未完成的 stop/retire/sync/archive；
-  - `feature`：重入先检查 Goal 是否已在本项目作用域 registry（显式 `--registry`/`LOOPX_REGISTRY` 时只认 `ctx.registryPath`，否则 `ctx.registryPath` / `<goalProjectRoot>/.loopx/registry.json`，条目 `repo` 仅缺省兼容，否则须为解析到 `goalProjectRoot` 的非空字符串）登记，已登记则跳过 `bootstrap`，按条目 `state_file`（缺省回落默认路径）读回既有状态（YAML frontmatter `status:` 优先，兼容模板 `- **Status**:`）；`PARTIAL` 同步后非 0 且不得打印初始化完成，global registry 命中不构成跳过理由；bootstrap 后同样复核本项目 registry 已落项（`repo` 匹配）并读回状态，缺失/`PARTIAL`/UNKNOWN 一律非 0 且不打印初始化完成；
+  - `feature`：重入先检查 Goal 是否已在本项目作用域 registry（显式 `--registry`/`LOOPX_REGISTRY` 时只认 `ctx.registryPath`，否则只认 `<goalProjectRoot>/.loopx/registry.json`（不信任可能被 runtime 回退改写的 `ctx.registryPath`），条目 `repo` 仅缺省兼容，否则须为解析到 `goalProjectRoot` 的非空字符串）；登记查询与状态校验先于任何分支切换/胶囊写入，只有未登记（将执行 `bootstrap`）才进入分支与胶囊创建流程，已登记重入不创建分支或胶囊；已登记则跳过 `bootstrap`，按条目 `state_file`（缺省回落默认路径）读回既有状态（YAML frontmatter `status:` 优先，兼容模板 `- **Status**:`）；状态无法确认或 `PARTIAL` 同步后非 0 且不得打印初始化完成、不得留下分支/胶囊副作用，global registry 命中不构成跳过理由；bootstrap 后同样复核本项目 registry 已落项（`repo` 匹配）并读回状态，缺失/`PARTIAL`/UNKNOWN 一律非 0 且不打印初始化完成；
   - `archive`：移动前判重，已归档则不嵌套；
   - `approve contract`：重跑以新 SHA 与新 `user_gate` 记录取代旧授权；
   - `todo done`：按 [ADR-0015](../adr/archive/0015-todo-managed-execution-and-capability-probe.md) Q1 双分流契约处理（有效同 Owner 补领 receipt；过期/释放/转让/`deferred` 一律 Fail-Closed 停机并原样透出 `recovery`）。

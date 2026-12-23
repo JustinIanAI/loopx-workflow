@@ -649,19 +649,16 @@ describe('feature and status --next on missing vs fake loopx', () => {
       extraBash: '',
     });
 
+    const beforeFeatureBranch = git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'], env);
     const feature = runFlow(shared.globalBin, ['feature', 'demo'], repo, env);
     assert.strictEqual(feature.status, 0, `${feature.stdout}${feature.stderr}`);
-    assert.strictEqual(git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'], env), 'feature/demo');
+    assert.strictEqual(git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'], env), beforeFeatureBranch, '已登记 active 重入不得切换/创建分支');
     assert.strictEqual(git(repo, ['rev-parse', 'HEAD'], env), head);
     assert.strictEqual(git(repo, ['diff', '--cached', '--name-only'], env), '');
-    for (const rel of ['00-INDEX.md', '01-decisions.md', '02-prd.md', '03-stories.md', '04-contract.md', '05-evidence.md']) {
-      assert.ok(fs.existsSync(path.join(repo, 'specs/features/demo', rel)), `capsule missing ${rel}`);
-    }
+    assert.deepStrictEqual(fs.readdirSync(path.join(repo, 'specs/features/demo')).sort(), ['04-contract.md'], '已登记 active 重入不得写入新胶囊文件');
     assert.strictEqual(fs.existsSync(path.join(repo, '.loopx/registry.json')), false);
     const statusLines = git(repo, ['status', '--porcelain', '--untracked-files=all'], env).split('\n').filter(Boolean);
-    for (const line of statusLines) {
-      assert.match(line, /^\?\? specs\/features\/demo\/(00-INDEX|01-decisions|02-prd|03-stories|04-contract|05-evidence)\.md$/, `unexpected status line: ${line}`);
-    }
+    assert.deepStrictEqual(statusLines, [], `已登记 active 重入不得留下工作区副作用: ${statusLines.join(' | ')}`);
     const callsAfterFeature = fs.readFileSync(fakeTools.logFile, 'utf8');
     const featureCalls = callsAfterFeature.split('\n').map((line) => line.trim()).filter((line) => line && !line.includes('--help'));
     assert.ok(!featureCalls.some((line) => /(^|\s)bootstrap(\s|$)/.test(line)), `已登记 Goal 重入不得再次 bootstrap: ${featureCalls.join(' | ')}`);
