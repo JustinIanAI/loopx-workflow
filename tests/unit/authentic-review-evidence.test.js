@@ -651,6 +651,20 @@ test('buildNativePrompt includes nested evidence specs, remote checks, and capVe
   assert.match(capped, /^English verdict:\s*REQUEST_CHANGES\s*$/m);
 });
 
+test('capVerdictInBody explains approval_blockers by type and avoids misreporting effect_check blockers', () => {
+  const base = 'Reviewer: x\n\nbody\n\nEnglish verdict: APPROVE\n';
+  const effect = capVerdictInBody(base, { approvalBlockers: ['effect_check:blocking_verdict'] });
+  assert.match(effect, /> \[VERDICT CAPPED\] 原因：机制效果评估存在 blocking verdict\/decision（approval_contradicts_evidence）/);
+  assert.doesNotMatch(effect, /unverified|unresolved/);
+  const other = capVerdictInBody(base, { approvalBlockers: ['rows[0]:unverified'] });
+  assert.match(other, /unverified 必填证据|unresolved 验证失败/);
+  assert.doesNotMatch(other, /机制效果评估/);
+  const unknown = capVerdictInBody(base, { approvalBlockers: ['walkthroughs:missing'] });
+  assert.match(unknown, /> \[VERDICT CAPPED\] 审批与证据冲突（approval_contradicts_evidence）/);
+  assert.doesNotMatch(unknown, /机制效果评估|unverified/);
+  assert.match(unknown, /^English verdict:\s*REQUEST_CHANGES$/m);
+});
+
 test('ADR-0013 schema hardening: coerces string arrays on problem_context/architecture_assessment and rejects disallowed not_applicable', () => {
   const naDisallowedContract = {
     evidence_requirements: [

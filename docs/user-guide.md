@@ -65,7 +65,7 @@ npm uninstall -g loopx-workflow        # 卸载
 
 | 依赖 | 要求 | 说明 |
 | --- | --- | --- |
-| Node.js & npm | Node `>= 22.22.3` | 运行 `loopx-flow` 与内置校验脚本所需；`npm` 用于安装与分发 |
+| Node.js & npm | Node `>= 22.22.3` | 运行 `loopx-flow` 与内置校验脚本所需；`npm` 用于安装与分发；调用 LoopX 2.4.4（Effect runtime）需 Node `>= 24.21.0` |
 | Git | 可用的 `git` 命令 | `init` / `feature` / 预审均依赖 Git 仓库与分支信息 |
 | Bash | `bash`（Linux/macOS 默认可用） | 初始化与前置体检脚本使用 |
 | LoopX CLI（可选） | 实测兼容版本 `2.3.0` / `2.4.4` | 未安装时 `init`、`pre-review --l0-only`、读取本地状态不依赖 LoopX；依赖控制面的命令会明确提示或 fail-closed，不会伪造成功 |

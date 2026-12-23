@@ -195,6 +195,16 @@ test('T2: integration-branch missing subcommand blocks integrate', () => {
   assert.match(r.stderr, /升级契约差异诊断卡/);
 });
 
+test('todo.user_gate probes --decision-outcome on todo complete and blocks when missing', () => {
+  const bin = makeFakeCli({
+    help: withHelp({ 'todo complete --help': ANCHOR_HELP['todo complete --help'].replace('  --decision-outcome {approve,reject,cancel}\n', '') })
+  });
+  const r = runModule(['require', '--scope', 'todo', '--loopx-bin', bin]);
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stdout, /todo\.user_gate/);
+  assert.match(r.stderr, /--decision-outcome/);
+});
+
 test('T2: help probe unavailable is UNKNOWN and blocks BLOCK capabilities', () => {
   const bin = makeFakeCli({ help: withHelp({ 'todo complete --help': null }) });
   const r = runModule(['require', '--scope', 'todo', '--loopx-bin', bin]);

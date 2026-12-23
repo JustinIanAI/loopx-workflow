@@ -6,7 +6,7 @@
 
 ## 1. 环境先决条件 (Prerequisites)
 
-- **Node.js / npm**：Node `>= 22.22.3`
+- **Node.js / npm**：Node `>= 22.22.3`（运行 `loopx-flow` 与内置校验脚本）；若调用 LoopX 2.4.4 / Effect runtime，LoopX 自身要求 Node `>= 24.21.0`
 - **Git**：可用 `git` 命令
 - **Bash**：Linux/macOS 默认可用
 - **LoopX CLI（可选）**：实测兼容版本 `2.3.0` / `2.4.4`。未安装时 `init`、`pre-review --l0-only` 与本地状态读取不依赖 LoopX；需要 LoopX 能力探针的命令会明确提示并阻断，不会静默降级。可用 `LOOPX_BIN` 指向可执行文件（无效路径 fail-closed，不回退 `PATH`）。
