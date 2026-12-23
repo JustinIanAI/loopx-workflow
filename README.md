@@ -48,11 +48,11 @@
 
 - **VerifyTree（仓库级验证树）**：`L0` 静态治理（秒级）→ `L1-Quick` 变更面聚焦单测 → `L1-Premerge` 风险切片与收据核验。每个节点的校验器、输入、运行时回执三者路径两两不相交，输入指纹排除回执，避免“自己证明自己”；六态只读投影（`current` / `recorded` / `stale` / `failed` / `unavailable` / `unverified`）中 `current` 内容未变可免跑、`stale` 必须重跑；L1 准入要求本地收据（绑定精确目标 HEAD，或 `verify_tree_source_digest` 匹配当前源摘要）与远端 CI 在精确 HEAD 上 `Four Gates` + `Proof Freshness` 双绿二者之一；`failed`/`stale` 永不豁免，缺失、`unavailable` 或 `unverified` 在无放行凭据时阻断，`--allow-unverified-gates` 仅显式放行这类未验证项并输出告警。
 - **AcceptanceTree（Goal 级动态验收）**：由 LoopX 原生 `goal-acceptance` 承担，与仓库级 VerifyTree 分别披露、互不替代。
-- **证据契约**：`05-evidence.md` 只消费真实命令结果；六种状态区分 `passed`/`failed`/`blocked`/`not_run`/`not_applicable`/`deferred`，四项法定门禁不得标 `not_applicable`；严格收据与当前 diff 指纹不一致即阻断。
+- **证据契约**：`05-evidence.md` 只消费真实命令结果；结构化证据合同的 16 个字段中，Status 与 VerifyTree 同源，只取六态 `unverified` / `recorded` / `current` / `stale` / `failed` / `unavailable`；四门禁实测表使用 `passed` / `failed` / `not_run`，缺结果不得伪造 `passed`；严格收据与当前 diff 指纹不一致即阻断。
 
 ### 5. 独立对抗审查与复审治理
 
-`loopx-flow review` 消费 LoopX 原生 `pr-review` 评审包与五段式模板，审查对象锁定精确 HEAD。主路径采用薄宿主委派：`--prepare` 做确定性预审、物化只读工作包，`--submit` 做无损归一化、本地预检、原生 `check-result`、HEAD 零漂移校验、按授权模式发布与回读（Mode B 评论路径幂等 Upsert；Mode A 发布绑定精确 `commit_id` 的 formal review 并读回校验）；这两个薄宿主协议本身不启动模型子进程，同步 `review <pr>` 仍调用本机审查 CLI（默认 `codex`，可经 `--agent-bin` 或 `REVIEW_AGENT_BIN` 指定 `codex` / `claude`，需已安装且已认证可用）执行真实模型审查，执行器不可用即 `NOT_VERIFIED`。只有原生校验 `ok === true` 才发布报告，审查者缺失、输出截断或不可解析一律 `NOT_VERIFIED` 且非 0 退出，不发布自造结论。复审要求逐条裁决上轮 P0–P2，默认 3 轮后通过 `review --summary` 收敛账本；只有 `docs/**/*.md` 与 `specs/**/*.md` 的纯文档 PR 走静态三项检查，`README.md`、`AGENTS.md`、`skills/**`、`.github/**` 仍走完整审查。
+`loopx-flow review` 消费 LoopX 原生 `pr-review` 评审包与五段式模板，审查对象锁定精确 HEAD。主路径采用薄宿主委派：`--prepare` 做确定性预审、物化只读工作包，`--submit` 做无损归一化、本地预检、原生 `check-result`、HEAD 零漂移校验、按授权模式发布与回读（Mode B 评论路径幂等 Upsert；Mode A 发布绑定精确 `commit_id` 的 formal review 并读回校验）；这两个薄宿主协议本身不启动模型子进程；同步 `review <pr>` 在完整模型审查路径调用本机审查 CLI（默认 `codex`，可经 `--agent-bin` 或 `REVIEW_AGENT_BIN` 指定 `codex` / `claude`，需已安装且已认证可用，执行器不可用即 `NOT_VERIFIED`）；符合纯文档路径条件的 PR 默认走静态三项检查（`--full-review` 强制完整模型审查），不需要本机执行器。只有原生校验 `ok === true` 才发布报告，审查者缺失、输出截断或不可解析一律 `NOT_VERIFIED` 且非 0 退出，不发布自造结论。复审要求逐条裁决上轮 P0–P2，默认 3 轮后通过 `review --summary` 收敛账本；只有 `docs/**/*.md` 与 `specs/**/*.md` 的纯文档 PR 走静态三项检查，`README.md`、`AGENTS.md`、`skills/**`、`.github/**` 仍走完整审查。
 
 ### 6. 可追溯交付链与 fail-closed 协议
 
@@ -100,8 +100,8 @@ loopx-flow --help
 | Git | 可用 `git` 命令 | `init` / `feature` / 预审依赖仓库与分支信息 |
 | Bash | Linux/macOS 默认可用 | 初始化与前置体检脚本 |
 | LoopX CLI（可选） | 实测兼容 `2.3.0` / `2.4.2` | 未安装时 `init`、`pre-review --l0-only` 与本地状态读取仍可用；依赖控制面的命令明确阻断，不伪造成功 |
-| GitHub CLI `gh`（可选） | 需要 `gh auth login` | 缺失与未认证均按 WARN 提示；需要 GitHub 交互的命令不可用（如 `pr` / `review` / `respond` / `merge` / `issue` / `release-approve`），并使 `approve contract`（`--prepare` 除外）因发布前置 fail-closed；`close` 复用 `merge` 能力域，入口能力探针即要求已安装 `gh`（缺少 `gh` 时即使传 `--snapshot` 也会在进入处理前阻断），处理路径在未传 `--snapshot` 且无缓存基线时无法读回 PR 权威证据、归档提交被基线分支保护/pre-commit 拦截而无法直推时无法创建归档 PR，均 fail-closed；首次未配置时选择 `single_owner` 的 `init`、缺少完整 `single_owner_risk_acceptance` 时切换为 `single_owner` 的 `config set authorization-mode` 需要读取 `accepted_by`；缺 `gh` 时 `status --next` 的 GitHub PR 权威降级为 `not_verified` |
-| 审查执行器（可选，同步 `review` 用） | 本机 `codex` 或 `claude` CLI（默认 `codex`） | 同步 `loopx-flow review <pr>` 调用本机审查 CLI，需已安装并完成登录/可用；可用 `--agent-bin claude` 或 `REVIEW_AGENT_BIN` 指定。`review --prepare` / `--submit` 薄宿主协议不启动本机模型子进程 |
+| GitHub CLI `gh`（可选） | 需要 `gh auth login` | 缺失与未认证均按 WARN 提示；需要 GitHub 交互的命令不可用（如 `pr` / `review` / `respond` / `merge` / `issue` / `release-approve`），并使 `approve contract`（`--prepare` 除外）因发布前置 fail-closed；`close` 复用 `merge` 能力域，入口能力探针即要求已安装 `gh`（缺少 `gh` 时即使传 `--snapshot` 也在进入处理函数前阻断）；`gh` 可用时，未传 `--snapshot` 且无缓存基线会先自动读回单 PR 权威证据生成快照，直接归档推送被分支保护/pre-commit 拦截时会自动改走归档分支并复用/创建归档 PR，仅当自动读回或归档 PR 闭环失败时才 fail-closed；首次未配置时选择 `single_owner` 的 `init`、缺少完整 `single_owner_risk_acceptance` 时切换为 `single_owner` 的 `config set authorization-mode` 需要读取 `accepted_by`；缺 `gh` 时 `status --next` 的 GitHub PR 权威降级为 `not_verified` |
+| 审查执行器（可选，同步 `review` 完整模型审查用） | 本机 `codex` 或 `claude` CLI（默认 `codex`） | 同步 `loopx-flow review <pr>` 在完整模型审查路径调用本机审查 CLI，需已安装并完成登录/可用；可用 `--agent-bin claude` 或 `REVIEW_AGENT_BIN` 指定。符合纯文档路径条件的 PR 默认走静态三项检查（`--full-review` 除外），`review --prepare` / `--submit` 薄宿主协议也不启动本机模型子进程，均不需要该执行器 |
 
 LoopX 不在 `PATH` 时用 `LOOPX_BIN` 指定路径；无效显式路径 fail-closed，不回退 `PATH`。
 
@@ -183,8 +183,8 @@ loopx-flow pre-review --l0-only --json
 | --- | --- |
 | `loopx-flow: command not found` | 把 `npm prefix -g` 下的 `bin/` 加入 `PATH`，或临时使用 `npx --yes --package loopx-workflow loopx-flow ...` |
 | 提示未检测到 `loopx` / 能力探针 fail-closed | 安装实测兼容版本 `2.3.0` / `2.4.2`；若使用 `LOOPX_BIN`，确认指向可执行文件。无 `loopx` 时 `init`、`pre-review --l0-only` 仍可用 |
-| 体检提示 `gh` 缺失或未认证 | 缺失需安装 GitHub CLI，未认证需 `gh auth login`；修复前 GitHub 相关命令（含 `respond`）不可用，`approve contract`（非 `--prepare`）fail-closed；`close` 复用 `merge` 能力域，缺少 `gh` 时即使传 `--snapshot` 也会在入口能力探针阻断，`gh` 可用时无 `--snapshot`/缓存基线仍会因缺 PR 快照阻断、归档提交被分支保护/pre-commit 拦截时因缺归档 PR 阻断；首次 `single_owner` `init` 与缺完整风险记录时切到 `single_owner` 的 `config set authorization-mode` 被拒绝；`status --next` 的 PR 权威降级为 `not_verified`；`pre-review --l0-only` 与 `independent`/已预置配置的 `init` 不受影响 |
-| `review` 返回 `NOT_VERIFIED` / 审查执行器不可用 | 同步 `review <pr>` 默认调用本机 `codex`；先安装并登录 `codex`，或用 `--agent-bin claude` / `REVIEW_AGENT_BIN=claude` 指定已安装且可用的 `claude`。也可改用不启动本机模型子进程的 `review <pr> --prepare` 与 `--submit` 薄宿主协议 |
+| 体检提示 `gh` 缺失或未认证 | 缺失需安装 GitHub CLI，未认证需 `gh auth login`；修复前 GitHub 相关命令（含 `respond`）不可用，`approve contract`（非 `--prepare`）fail-closed；`close` 复用 `merge` 能力域，入口能力探针即要求已安装 `gh`（缺少 `gh` 时即使传 `--snapshot` 也在进入处理函数前阻断）；`gh` 可用时，未传 `--snapshot` 且无缓存基线会先自动读回单 PR 权威证据生成快照，直接归档推送被分支保护/pre-commit 拦截时会自动改走归档分支并复用/创建归档 PR，仅当自动读回或归档 PR 闭环失败时才 fail-closed；首次 `single_owner` `init` 与缺完整风险记录时切到 `single_owner` 的 `config set authorization-mode` 被拒绝；`status --next` 的 PR 权威降级为 `not_verified`；`pre-review --l0-only` 与 `independent`/已预置配置的 `init` 不受影响 |
+| `review` 返回 `NOT_VERIFIED` / 审查执行器不可用 | 同步 `review <pr>` 的完整模型审查路径默认调用本机 `codex`；先安装并登录 `codex`，或用 `--agent-bin claude` / `REVIEW_AGENT_BIN=claude` 指定已安装且可用的 `claude`。纯文档 PR 的默认静态三项检查不需要本机执行器；也可改用不启动本机模型子进程的 `review <pr> --prepare` 与 `--submit` 薄宿主协议 |
 | 外部仓 `pre-review` 显示 governance/drift `skipped` | 外部目标仓的预期行为（`external-target-repo:*`），不是源码仓治理 PASS；源码仓与 linked worktree 中会实际执行 |
 | 非 TTY 运行 `loopx-flow init` 被拒绝 | 首次需在 TTY 确认授权模式，或先提交合法的 `loopx-workflow.config.json` 再初始化 |
 
