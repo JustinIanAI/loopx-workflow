@@ -618,10 +618,12 @@ describe('feature and status --next on missing vs fake loopx', () => {
       'specs/features/demo/04-contract.md': '# Feature Contract & Tasks: demo\n\n- **Contract-Status**: DRAFT (Pending Approval)\n- **Feature Branch**: feature/demo\n- **LoopX Goal**: `demo-goal`\n',
     }, { config: true });
     const registryFile = path.join(mkTmp('slice2-registry-'), 'registry.json');
+    const goalStateFile = path.join(mkTmp('slice2-goal-state-'), 'ACTIVE_GOAL_STATE.md');
+    writeFile(path.dirname(goalStateFile), 'ACTIVE_GOAL_STATE.md', '---\nstatus: active\n---\n');
     writeFile(path.dirname(registryFile), 'registry.json', JSON.stringify({
       goals: [{
         id: 'demo-goal', display_name: 'Feature: demo', status: 'active', feature: 'demo',
-        repo, state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md',
+        repo, state_file: goalStateFile,
       }],
     }, null, 2) + '\n');
     const env = {
@@ -661,7 +663,7 @@ describe('feature and status --next on missing vs fake loopx', () => {
       assert.match(line, /^\?\? specs\/features\/demo\/(00-INDEX|01-decisions|02-prd|03-stories|04-contract|05-evidence)\.md$/, `unexpected status line: ${line}`);
     }
     const callsAfterFeature = fs.readFileSync(fakeTools.logFile, 'utf8');
-    assert.match(callsAfterFeature, /bootstrap/);
+    assert.doesNotMatch(callsAfterFeature, /^bootstrap(?! --help)/m);
     assert.match(callsAfterFeature, /sync-global/);
 
     // Rewrite feature capsule contract to bind demo-goal for the isolated registry.
