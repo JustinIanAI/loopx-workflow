@@ -272,15 +272,15 @@ test('merge 将 fast-fix 分支识别为 Issue #49 交付，缺失 loopx-impact 
   }
 });
 
-test('approve resolvePrFeature：fast-fix 分支按 Issue 交付处理，不误当 Feature 读取 PR 正文', () => {
+test('approve resolvePrFeature：fast-fix 分支按 Issue 交付返回空 Feature，但仍读 snapshot 做 meta 冲突校验', () => {
   const { resolvePrFeature } = require('../../lib/workflows/approve');
   let snapshotRead = false;
   const ctx = {
-    featureFromBranch: () => '',
+    featureFromBranch: () => 'demo',
     gh: { getPrSnapshot: () => { snapshotRead = true; return { ok: true, pr: { body: '' } }; } },
   };
   assert.strictEqual(resolvePrFeature(ctx, 9, 'fast-fix/issue-49-1700000000'), '');
-  assert.strictEqual(snapshotRead, false, 'Issue 分支不得进入 Feature 归属解析');
+  assert.strictEqual(snapshotRead, true, 'Issue/Feature 分支都必须读 snapshot 以校验 PR meta 冲突');
 });
 
 test('review respond 在 fast-fix 分支按 Issue #49 Goal 调用 LoopX status', () => {
@@ -714,6 +714,208 @@ test('R7：pr create/update/ready 成功后的 evidence hook 按目标身份触�
   } finally {
     preReview.runPreReviewCheck = originalPre;
     evidence.safeProjectEvidence = originalEvidence;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('R8：approve/merge 在 feature 与 issue 分支上始终校验 PR meta 冲突，不提前绕过', () => {
+  const { resolvePrFeature } = require('../../lib/workflows/approve');
+  const { featureFromPr } = require('../../lib/workflows/merge');
+  const conflictBody = '<!-- loopx-meta: {"feature":"demo","goal_id":"issue-49-goal"} -->';
+  for (const branch of ['feature/demo', 'fix/issue-49', 'fast-fix/issue-49-1700000000', 'bugfix/payment']) {
+    const ctx = {
+      featureFromBranch: () => 'demo',
+      gh: { getPrSnapshot: () => ({ ok: true, pr: { body: conflictBody, files: [] } }) },
+    };
+    for (const fn of [resolvePrFeature, featureFromPr]) {
+      assert.throws(() => fn(ctx, 9, branch), /META_IDENTITY_CONFLICT/, `${fn.name} ${branch}`);
+    }
+  }
+});
+
+test('R8：Feature 分支与 PR meta 的 Issue Goal/不同 Feature 冲突一律 GOAL_BINDING_CONFLICT', () => {
+  const { resolvePrFeature } = require('../../lib/workflows/approve');
+  const { featureFromPr } = require('../../lib/workflows/merge');
+  const ctxFor = (body) => ({
+    featureFromBranch: () => 'demo',
+    gh: { getPrSnapshot: () => ({ ok: true, pr: { body, files: [] } }) },
+  });
+  for (const body of [
+    '<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->',
+    '<!-- loopx-meta: {"feature":"beta","goal_id":"beta-goal"} -->',
+  ]) {
+    for (const fn of [resolvePrFeature, featureFromPr]) {
+      assert.throws(() => fn(ctxFor(body), 9, 'feature/demo'), /GOAL_BINDING_CONFLICT/, `${fn.name} ${body}`);
+    }
+  }
+  const okBody = '<!-- loopx-meta: {"feature":"demo","goal_id":"demo-goal"} -->';
+  for (const fn of [resolvePrFeature, featureFromPr]) {
+    assert.strictEqual(fn(ctxFor(okBody), 9, 'feature/demo'), 'demo');
+  }
+});
+
+test('R8：updatePr Feature 写路径统一 Resolver，拒绝 Issue Goal/未登记 Goal 且不调用 gh editPr', async () => {
+  const os = require('node:os');
+  const binding = require('../../lib/contract-binding');
+  const evidence = require('../../lib/workflows/evidence-builder');
+  const preReview = require('../../lib/workflows/pre-review-check');
+  const originals = {
+    resolveLiveBinding: binding.resolveLiveBinding,
+    readScopeContractText: binding.readScopeContractText,
+    runPreReviewCheck: preReview.runPreReviewCheck,
+    safeProjectEvidence: evidence.safeProjectEvidence,
+  };
+  let edits = 0;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-update-feature-resolver-'));
+  const head = 'a'.repeat(40);
+  const registryFile = path.join(dir, '.loopx/registry.json');
+  fs.mkdirSync(path.dirname(registryFile), { recursive: true });
+  const baseGoal = {
+    id: 'demo-goal', display_name: 'Demo Goal', status: 'active', repo: dir,
+    state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md',
+  };
+  const issueGoal = {
+    id: 'issue-49-goal', display_name: 'Issue 49 Goal', status: 'active', repo: dir,
+    state_file: '.loopx/goals/issue-49-goal/ACTIVE_GOAL_STATE.md',
+  };
+  binding.resolveLiveBinding = () => ({
+    selection: { ok: true, sliceId: 'S1', prRole: 'slice', strictScope: false, approvedBaseRevision: '' },
+    trusted: { approvedBaseRevision: '', frozenAnchorDigests: null },
+  });
+  binding.readScopeContractText = () => '';
+  preReview.runPreReviewCheck = () => ({ ok: true, violations: [] });
+  evidence.safeProjectEvidence = () => ({ ok: true });
+  const makeCtx = (body) => ({
+    projectRoot: dir, registryPath: registryFile, env: {},
+    branch: () => 'feature/demo', featureFromBranch: () => 'demo', sliceFromBranch: () => '',
+    featurePath: (f) => path.join(dir, 'specs/features', f),
+    out: () => {}, errt: () => {},
+    git: (args) => ({ status: 0, stdout: args[0] === 'rev-parse' ? `${head}\n` : 'lib/workflows/pr.js\n', stderr: '' }),
+    sha256File: () => 'b'.repeat(64),
+    runDir: () => dir,
+    runNodeModule: (mod, args) => {
+      if (mod.includes('authentic-review')) return { status: 0, stdout: '动机\n改动思路\n具体改动\n对主干的风险\n整体评价\n', stderr: '' };
+      const cmd = args[0];
+      if (cmd === 'candidate') return { status: 0, stdout: JSON.stringify({ key: '', roots: [], stack_parent: null, issue: null }), stderr: '' };
+      if (cmd === 'index-open') return { status: 0, stdout: '[]', stderr: '' };
+      if (cmd === 'conflict') return { status: 0, stdout: '{"conflict":false}', stderr: '' };
+      return { status: 0, stdout: '{}', stderr: '' };
+    },
+    loopxRun: () => ({ status: 0, stdout: '{}', stderr: '' }),
+    gh: {
+      getRepo: () => ({ ok: true, repo: 'owner/repo' }),
+      listOpenPrs: () => ({ ok: true, prs: [] }),
+      getIssue: () => ({ ok: true, issue: { body: '', title: 'fix' } }),
+      editPr: () => { edits += 1; return { ok: true }; },
+      getPrSnapshot: () => ({
+        ok: true,
+        pr: {
+          number: 115, url: 'https://example.test/pr/115', state: 'OPEN', mergedAt: null,
+          headRefOid: head, headRefName: 'feature/demo', baseRefName: 'main', isDraft: true,
+          body, files: [{ path: 'lib/workflows/pr.js' }],
+        },
+      }),
+    },
+  });
+  try {
+    fs.writeFileSync(registryFile, JSON.stringify({ schema_version: '0.1', goals: [issueGoal] }, null, 2));
+    await assert.rejects(
+      () => prWorkflow.cmdPr(makeCtx(''), ['update', '115', '--goal-id', 'issue-49-goal']),
+      /GOAL_BINDING_CONFLICT[\s\S]*不得绑定 Issue Goal/,
+      'Feature 写路径显式绑定 Issue Goal 必须由统一 Resolver 门拒绝',
+    );
+    fs.writeFileSync(registryFile, JSON.stringify({ schema_version: '0.1', goals: [baseGoal, issueGoal] }, null, 2));
+    const cases = [
+      { args: ['update', '115', '--goal-id', 'ghost-goal'], body: '', re: /GOAL_NOT_FOUND/ },
+      { args: ['update', '115'], body: '<!-- loopx-meta: {"feature":"demo","goal_id":"issue-49-goal"} -->', re: /META_IDENTITY_CONFLICT/ },
+    ];
+    for (const { args, body, re } of cases) {
+      await assert.rejects(() => prWorkflow.cmdPr(makeCtx(body), args), re, `${args.join(' ')} body=${body}`);
+    }
+    assert.strictEqual(edits, 0, 'Resolver 拒绝必须发生在 gh.editPr 与 evidence hook 之前');
+  } finally {
+    binding.resolveLiveBinding = originals.resolveLiveBinding;
+    binding.readScopeContractText = originals.readScopeContractText;
+    preReview.runPreReviewCheck = originals.runPreReviewCheck;
+    evidence.safeProjectEvidence = originals.safeProjectEvidence;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R8：pr update --title fix 115 demo 等选项在前时 evidence hook 仍拿到真实 PR 号', async () => {
+  const os = require('node:os');
+  const binding = require('../../lib/contract-binding');
+  const evidence = require('../../lib/workflows/evidence-builder');
+  const preReview = require('../../lib/workflows/pre-review-check');
+  const originals = {
+    resolveLiveBinding: binding.resolveLiveBinding,
+    readScopeContractText: binding.readScopeContractText,
+    runPreReviewCheck: preReview.runPreReviewCheck,
+    safeProjectEvidence: evidence.safeProjectEvidence,
+  };
+  const calls = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-evidence-position-'));
+  const head = 'a'.repeat(40);
+  const registryFile = path.join(dir, '.loopx/registry.json');
+  fs.mkdirSync(path.dirname(registryFile), { recursive: true });
+  fs.writeFileSync(registryFile, JSON.stringify({
+    schema_version: '0.1',
+    goals: [{
+      id: 'demo-goal', display_name: 'Demo Goal', status: 'active', repo: dir,
+      state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md',
+    }],
+  }, null, 2));
+  binding.resolveLiveBinding = () => ({
+    selection: { ok: true, sliceId: 'S1', prRole: 'slice', strictScope: false, approvedBaseRevision: '' },
+    trusted: { approvedBaseRevision: '', frozenAnchorDigests: null },
+  });
+  binding.readScopeContractText = () => '';
+  preReview.runPreReviewCheck = () => ({ ok: true, violations: [] });
+  evidence.safeProjectEvidence = (ctx, opts) => { calls.push(opts); return { ok: true }; };
+  try {
+    const ctx = {
+      projectRoot: dir, registryPath: registryFile, env: {},
+      branch: () => 'feature/demo', featureFromBranch: () => 'demo', sliceFromBranch: () => '',
+      featurePath: (f) => path.join(dir, 'specs/features', f),
+      out: () => {}, errt: () => {},
+      git: (args) => ({ status: 0, stdout: args[0] === 'rev-parse' ? `${head}\n` : 'lib/workflows/pr.js\n', stderr: '' }),
+      sha256File: () => 'b'.repeat(64),
+      runDir: () => dir,
+      runNodeModule: (mod, args) => {
+        if (mod.includes('authentic-review')) return { status: 0, stdout: '动机\n改动思路\n具体改动\n对主干的风险\n整体评价\n', stderr: '' };
+        const cmd = args[0];
+        if (cmd === 'candidate') return { status: 0, stdout: JSON.stringify({ key: '', roots: [], stack_parent: null, issue: null }), stderr: '' };
+        if (cmd === 'index-open') return { status: 0, stdout: '[]', stderr: '' };
+        if (cmd === 'conflict') return { status: 0, stdout: '{"conflict":false}', stderr: '' };
+        return { status: 0, stdout: '{}', stderr: '' };
+      },
+      loopxRun: () => ({ status: 0, stdout: '{}', stderr: '' }),
+      gh: {
+        getRepo: () => ({ ok: true, repo: 'owner/repo' }),
+        listOpenPrs: () => ({ ok: true, prs: [] }),
+        getIssue: () => ({ ok: true, issue: { body: '', title: 'fix' } }),
+        editPr: () => ({ ok: true }),
+        getPrSnapshot: () => ({
+          ok: true,
+          pr: {
+            number: 115, url: 'https://example.test/pr/115', state: 'OPEN', mergedAt: null,
+            headRefOid: head, headRefName: 'feature/demo', baseRefName: 'main', isDraft: true,
+            body: '<!-- loopx-meta: {"feature":"demo","goal_id":"demo-goal"} -->', files: [],
+          },
+        }),
+      },
+    };
+    const rc = await prWorkflow.cmdPr(ctx, ['update', '--title', 'fix', '115', 'demo']);
+    assert.strictEqual(rc, 0);
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].pr, '115', 'options 在前时 evidence hook 必须拿到真实 PR 号');
+    assert.strictEqual(calls[0].feature, 'demo');
+  } finally {
+    binding.resolveLiveBinding = originals.resolveLiveBinding;
+    binding.readScopeContractText = originals.readScopeContractText;
+    preReview.runPreReviewCheck = originals.runPreReviewCheck;
+    evidence.safeProjectEvidence = originals.safeProjectEvidence;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

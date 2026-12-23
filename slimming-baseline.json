@@ -62,9 +62,9 @@
       "functions": 9
     },
     "lib/domain/impact-policy.js": {
-      "lines": 60,
+      "lines": 67,
       "top_level": 4,
-      "functions": 7
+      "functions": 8
     },
     "lib/domain/markers.js": {
       "lines": 57,
@@ -92,14 +92,14 @@
       "functions": 24
     },
     "lib/feature-identity.js": {
-      "lines": 213,
+      "lines": 216,
       "top_level": 3,
       "functions": 11
     },
     "lib/goal-registry.js": {
-      "lines": 174,
+      "lines": 210,
       "top_level": 7,
-      "functions": 26
+      "functions": 30
     },
     "lib/infra/acceptance-rules.js": {
       "lines": 416,
@@ -132,9 +132,9 @@
       "functions": 2
     },
     "lib/review-governance.js": {
-      "lines": 918,
+      "lines": 929,
       "top_level": 8,
-      "functions": 73
+      "functions": 74
     },
     "lib/review/body-format.js": {
       "lines": 231,
@@ -222,7 +222,7 @@
       "functions": 69
     },
     "lib/workflows/approve.js": {
-      "lines": 366,
+      "lines": 371,
       "top_level": 9,
       "functions": 22
     },
@@ -242,7 +242,7 @@
       "functions": 18
     },
     "lib/workflows/core.js": {
-      "lines": 530,
+      "lines": 534,
       "top_level": 12,
       "functions": 25
     },
@@ -267,7 +267,7 @@
       "functions": 7
     },
     "lib/workflows/merge.js": {
-      "lines": 826,
+      "lines": 832,
       "top_level": 14,
       "functions": 34
     },
@@ -277,7 +277,7 @@
       "functions": 15
     },
     "lib/workflows/pr.js": {
-      "lines": 830,
+      "lines": 837,
       "top_level": 13,
       "functions": 26
     },

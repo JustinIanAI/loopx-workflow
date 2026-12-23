@@ -217,3 +217,35 @@ test('summary uses effective capped verdict and prints per-round decisions', () 
   assert.match(summary.body, /首见轮/);
   assert.match(summary.body, /对 main 的风险/);
 });
+
+
+test('R8：大 Issue 编号在 topic marker/CLI candidate/detectTopicConflict 中保持精度不舍入', () => {
+  const { spawnSync } = require('node:child_process');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const big = '9007199254740993';
+  const marker = rg.buildTopicMarker({ roots: [], issue: big, stack_parent: null });
+  assert.match(marker, new RegExp(`"issue":"${big}"`));
+  assert.strictEqual(rg.parseTopicMarker(marker).issue, big);
+  assert.strictEqual(rg.detectTopicConflict(
+    { roots: [], stack_parent: null, issue: big },
+    [{ pr: 9, marker: { roots: [], stack_parent: null, issue: big } }],
+  ).conflict, true, '大编号同 Issue 必须判定同主题');
+  assert.strictEqual(rg.detectTopicConflict(
+    { roots: [], stack_parent: null, issue: big },
+    [{ pr: 9, marker: { roots: [], stack_parent: null, issue: '9007199254740992' } }],
+  ).conflict, false, '相邻大编号不得因 Number 舍入被误判同主题');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'topic-big-issue-'));
+  try {
+    const files = path.join(dir, 'files.txt');
+    fs.writeFileSync(files, 'lib/workflows/pr.js\n');
+    const good = spawnSync(process.execPath, [path.resolve(__dirname, '../../lib/review-governance.js'), 'candidate', '--issue', big, '--files', files], { encoding: 'utf8' });
+    assert.strictEqual(good.status, 0, good.stderr);
+    const out = JSON.parse(good.stdout);
+    assert.strictEqual(out.issue, big);
+    assert.strictEqual(out.key, `issue:${big}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

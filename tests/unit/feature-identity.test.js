@@ -165,3 +165,18 @@ test('CLI parse-branch --field feature 可直接供 bash 消费', () => {
   });
   assert.equal(slice, 'slice-2');
 });
+
+
+test('R8：Feature 分支不得通过 PR meta/显式 Goal 绑定 Issue Goal', () => {
+  for (const input of [
+    { branch: 'feature/demo', prMeta: { goal_id: 'issue-49-goal' } },
+    { branch: 'feature/demo', cliFeature: 'demo', cliGoalId: 'issue-049-goal' },
+    { branch: 'feature/demo', contractText: '- **LoopX Goal**: `issue-49-goal`\n' },
+  ]) {
+    const res = identity.resolveFeatureIdentity(input);
+    assert.equal(res.ok, false, JSON.stringify(res));
+    assert.equal(res.code, 'GOAL_BINDING_CONFLICT');
+  }
+  const ok = identity.resolveFeatureIdentity({ branch: 'feature/demo', prMeta: { goal_id: 'issue-49-goal' }, cliFeature: 'demo', cliGoalId: '' });
+  assert.equal(ok.ok, false);
+});
