@@ -92,7 +92,7 @@
       "functions": 24
     },
     "lib/feature-identity.js": {
-      "lines": 189,
+      "lines": 200,
       "top_level": 3,
       "functions": 9
     },
@@ -242,7 +242,7 @@
       "functions": 18
     },
     "lib/workflows/core.js": {
-      "lines": 506,
+      "lines": 516,
       "top_level": 12,
       "functions": 24
     },
@@ -277,7 +277,7 @@
       "functions": 15
     },
     "lib/workflows/pr.js": {
-      "lines": 771,
+      "lines": 797,
       "top_level": 13,
       "functions": 26
     },
@@ -302,7 +302,7 @@
       "functions": 18
     },
     "lib/workflows/review.js": {
-      "lines": 786,
+      "lines": 787,
       "top_level": 17,
       "functions": 42
     },

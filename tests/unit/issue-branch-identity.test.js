@@ -373,3 +373,79 @@ test('review respond 本地 HEAD 与 PR headRefOid 不一致时 fail-closed', ()
     sandbox.cleanup(dir);
   }
 });
+
+test('pr create 在 Issue 分支上拒绝带 Feature 位置参数（不得绕过 Issue PR 路径）', () => {
+  const dir = setup('fix/issue-49');
+  try {
+    const res = run(dir, ['pr', 'create', 'demo']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /Issue #49[\s\S]*拒绝按 Feature \(demo\) 路径创建 PR/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr create --goal-id 指向其他 Issue Goal 时 fail-closed GOAL_BINDING_CONFLICT', () => {
+  const dir = setup('fix/issue-49');
+  try {
+    const res = run(dir, ['pr', 'create', '--issue', '49', '--goal-id', 'issue-50-goal']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*issue-50-goal/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr update 既有 loopx-meta 指向其他 Issue Goal 时 fail-closed，拒绝重绑 Goal', () => {
+  const dir = setup('fast-fix/issue-49-1700000000');
+  try {
+    const marker = {
+      issue: 49, level: 'R1', contract_impact: 'none', adrs: [],
+      regression: ['tests/unit/issue-branch-identity.test.js'], rollback: 'revert',
+    };
+    setupUpdateGh(
+      dir,
+      'fast-fix/issue-49-1700000000',
+      `<!-- loopx-meta: {"goal_id":"issue-50-goal"} -->\n<!-- loopx-impact: ${JSON.stringify(marker)} -->\n`,
+    );
+    const res = run(dir, ['pr', 'update', '115', '--issue', '49']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*issue-50-goal/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('review respond 在 PR snapshot 缺 headRefName 时 fail-closed，不回落本地分支猜测 Goal', () => {
+  const dir = setup('fast-fix/issue-49-1700000000');
+  try {
+    sandbox.mockLoopx(dir, 'exit 0');
+    const head = sandbox.headSha(dir);
+    const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: dir, encoding: 'utf8' }).trim();
+    sandbox.write(dir, '.loopx/state/gate-results.json', JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0', head, tree_oid: tree,
+      gates: ['typecheck', 'lint', 'build', 'test'].map((name) => ({ name, status: 'passed', exit_code: 0 })),
+    }));
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+      'if [[ "$1" == "api" && "$2" == "graphql" ]]; then exit 1; fi',
+      'if [[ "$1" == "api" && "$2" == repos/*/pulls/*/files ]]; then echo "[]"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  case "$*" in',
+      `    *"number,url,state"*) echo '{"number":7,"url":"https://example.test/pr/7","state":"OPEN","mergedAt":null,"reviewDecision":"","headRefOid":"${head}","headRefName":"","baseRefName":"main","files":[{"path":"lib/workflows/pr.js"}]}'; exit 0;;`,
+      '    *"--json body"*) echo "plain pr"; exit 0;;',
+      '    *) exit 0;;',
+      '  esac',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then cat "$SANDBOX_ISSUE_JSON"; exit 0; fi',
+      'echo "[mock gh] $*"; exit 0',
+    ].join('\n'));
+    const res = run(dir, ['respond', '7', '--dry-run']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /headRefName[\s\S]*Fail|FAIL-CLOSED[\s\S]*headRefName/);
+    const callsLog = fs.existsSync(path.join(dir, 'loopx-calls.log')) ? fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8') : '';
+    assert.doesNotMatch(callsLog, /--goal-id issue-49-goal/, '缺少 headRefName 不得回落本地分支推导 Goal');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});

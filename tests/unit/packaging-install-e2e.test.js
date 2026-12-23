@@ -663,7 +663,8 @@ describe('feature and status --next on missing vs fake loopx', () => {
       assert.match(line, /^\?\? specs\/features\/demo\/(00-INDEX|01-decisions|02-prd|03-stories|04-contract|05-evidence)\.md$/, `unexpected status line: ${line}`);
     }
     const callsAfterFeature = fs.readFileSync(fakeTools.logFile, 'utf8');
-    assert.doesNotMatch(callsAfterFeature, /^bootstrap(?! --help)/m);
+    const featureCalls = callsAfterFeature.split('\n').map((line) => line.trim()).filter((line) => line && !line.includes('--help'));
+    assert.ok(!featureCalls.some((line) => /(^|\s)bootstrap(\s|$)/.test(line)), `已登记 Goal 重入不得再次 bootstrap: ${featureCalls.join(' | ')}`);
     assert.match(callsAfterFeature, /sync-global/);
 
     // Rewrite feature capsule contract to bind demo-goal for the isolated registry.

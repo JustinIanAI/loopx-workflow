@@ -43,9 +43,16 @@ function loopxStateMarkdown(status) {
 const BOOTSTRAP_MOCK = [
   'args="$*"',
   'if [[ "$args" == *"bootstrap"* ]]; then',
-  '  state="" ; prev=""',
-  '  for a in "$@"; do if [[ "$prev" == "--state-file" ]]; then state="$a"; fi; prev="$a"; done',
-  '  if [[ -n "$state" ]]; then mkdir -p "$(dirname "$state")"; printf -- "---\nstatus: active\n---\n# Active Goal State\n" > "$state"; fi',
+  '  node - "$@" <<\'NODE\'',
+  'const fs=require("fs"),path=require("path");',
+  'const a=process.argv.slice(2); const val=(f)=>{const i=a.indexOf(f);return i>=0?a[i+1]||"":"";};',
+  'const gid=val("--goal-id"), project=path.resolve(val("--project")||process.cwd()), state=val("--state-file")||`.loopx/goals/${gid}/ACTIVE_GOAL_STATE.md`;',
+  'const abs=path.isAbsolute(state)?state:path.join(project,state); fs.mkdirSync(path.dirname(abs),{recursive:true}); const st=process.env.BOOTSTRAP_STATUS||"active"; if(!fs.existsSync(abs)) fs.writeFileSync(abs,"---\\nstatus: "+st+"\\n---\\n# Active Goal State\\n");',
+  'if(process.env.BOOTSTRAP_SKIP_REGISTRY==="1") process.exit(0);',
+  'const reg=process.env.LOOPX_REGISTRY||path.join(project,".loopx","registry.json"); let data={schema_version:"0.1",goals:[]}; try{data=JSON.parse(fs.readFileSync(reg,"utf8"));}catch(_){}',
+  'if(gid&&!data.goals.some((g)=>g&&g.id===gid)) data.goals.push({id:gid,repo:process.env.BOOTSTRAP_REPO||project,state_file:state,status:"active"});',
+  'fs.mkdirSync(path.dirname(reg),{recursive:true}); fs.writeFileSync(reg,JSON.stringify(data,null,2));',
+  'NODE',
   'fi',
   'exit 0',
 ].join('\n');
@@ -128,9 +135,11 @@ test('feature 重入：项目 registry 条目 repo 指向其他 checkout 时不�
     }, null, 2));
 
     const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'demo-goal']);
-    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
     assert.match(calls(dir), /bootstrap[\s\S]*--goal-id demo-goal/, 'repo 不属于本项目时不得当作已登记');
+    assert.match(res.stderr, /本项目 registry 未登记/, 'bootstrap 后仍未登记本项目 Goal 必须 fail-closed');
     assert.doesNotMatch(res.stdout, /已登记，跳过 bootstrap/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/);
   } finally {
     sandbox.cleanup(dir);
   }
@@ -146,9 +155,11 @@ test('feature 重入：项目 registry 条目 repo 为 null（非字符串）时
     }, null, 2));
 
     const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'demo-goal']);
-    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
     assert.match(calls(dir), /bootstrap[\s\S]*--goal-id demo-goal/, '非字符串 repo 不得视为缺省');
+    assert.match(res.stderr, /本项目 registry 未登记/, 'bootstrap 后 repo 仍非本项目必须 fail-closed');
     assert.doesNotMatch(res.stdout, /已登记，跳过 bootstrap/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/);
   } finally {
     sandbox.cleanup(dir);
   }
@@ -245,6 +256,61 @@ test('feature 重入跳过 bootstrap 且不覆盖既有胶囊内容', () => {
       /frozen contract sentinel/,
       '已冻结的契约不得被重入模板覆盖',
     );
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('feature 首次创建：bootstrap 后状态为 PARTIAL 时先 sync 再非 0，不打印初始化完成', () => {
+  const dir = sandbox.makeSandbox('feature-bootstrap-partial-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    const res = sandbox.run(dir, ['feature', 'fresh'], { BOOTSTRAP_STATUS: 'partial' });
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(calls(dir), /bootstrap[\s\S]*--goal-id goal-/);
+    assert.match(calls(dir), /sync-global[\s\S]*--goal-id goal-/, 'PARTIAL 仍应执行 sync-global 前向补偿');
+    assert.match(res.stdout + res.stderr, /PARTIAL[\s\S]*未闭环/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/, 'bootstrap 后 PARTIAL 不得打印初始化完成');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('feature 首次创建：bootstrap 后状态无法确认（非 active/partial）时 fail-closed', () => {
+  const dir = sandbox.makeSandbox('feature-bootstrap-unknown-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    const res = sandbox.run(dir, ['feature', 'fresh'], { BOOTSTRAP_STATUS: 'mystery' });
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /状态无法确认（mystery）/);
+    assert.match(calls(dir), /bootstrap[\s\S]*--goal-id goal-/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('feature 首次创建：bootstrap 成功但本项目 registry 未落项时 fail-closed', () => {
+  const dir = sandbox.makeSandbox('feature-bootstrap-no-reg-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    const res = sandbox.run(dir, ['feature', 'fresh'], { BOOTSTRAP_SKIP_REGISTRY: '1' });
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /本项目 registry 未登记/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('feature 首次创建：bootstrap 后 registry 条目 repo 指向他处时 fail-closed', () => {
+  const dir = sandbox.makeSandbox('feature-bootstrap-foreign-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    const res = sandbox.run(dir, ['feature', 'fresh'], { BOOTSTRAP_REPO: '/nonexistent/other-checkout' });
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /本项目 registry 未登记/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/);
   } finally {
     sandbox.cleanup(dir);
   }
