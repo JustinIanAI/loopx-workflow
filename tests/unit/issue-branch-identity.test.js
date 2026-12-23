@@ -385,14 +385,41 @@ test('pr create 在 Issue 分支上拒绝带 Feature 位置参数（不得绕过
   }
 });
 
-test('pr create --goal-id 指向其他 Issue Goal 时 fail-closed GOAL_BINDING_CONFLICT', () => {
-  const dir = setup('fix/issue-49');
+test('check 在 Issue 分支拒绝 Feature 参数，固定走 Issue Goal 收据', () => {
+  for (const branch of ['fix/issue-49', 'fast-fix/issue-49-1700000000']) {
+    const dir = setup(branch);
+    try {
+      const res = run(dir, ['check', 'demo']);
+      assert.strictEqual(res.status, 1, `${branch}: ${res.stdout}${res.stderr}`);
+      assert.match(res.stderr, /Issue #49[\s\S]*拒绝以 Feature demo 执行 check/);
+    } finally {
+      sandbox.cleanup(dir);
+    }
+  }
+});
+
+test('merge 在 Issue 分支拒绝 Feature 参数，不得按 Feature Goal 收据/收尾', () => {
+  const dir = setup('fast-fix/issue-49-1700000000');
   try {
-    const res = run(dir, ['pr', 'create', '--issue', '49', '--goal-id', 'issue-50-goal']);
+    setupUpdateGh(dir, 'fast-fix/issue-49-1700000000', '');
+    const res = run(dir, ['merge', '115', 'demo']);
     assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
-    assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*issue-50-goal/);
+    assert.match(res.stderr, /Issue #49[\s\S]*拒绝以 Feature demo 执行 merge/);
   } finally {
     sandbox.cleanup(dir);
+  }
+});
+
+test('pr create --goal-id 指向其他 Issue Goal（含前后空白/前导零）时 fail-closed GOAL_BINDING_CONFLICT', () => {
+  for (const badGoal of ['issue-50-goal', ' issue-50-goal ', 'issue-050-goal']) {
+    const dir = setup('fix/issue-49');
+    try {
+      const res = run(dir, ['pr', 'create', '--issue', '49', '--goal-id', badGoal]);
+      assert.strictEqual(res.status, 1, `${badGoal}: ${res.stdout}${res.stderr}`);
+      assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*issue-0?50-goal/);
+    } finally {
+      sandbox.cleanup(dir);
+    }
   }
 });
 
@@ -406,7 +433,7 @@ test('pr update 既有 loopx-meta 指向其他 Issue Goal 时 fail-closed，拒�
     setupUpdateGh(
       dir,
       'fast-fix/issue-49-1700000000',
-      `<!-- loopx-meta: {"goal_id":"issue-50-goal"} -->\n<!-- loopx-impact: ${JSON.stringify(marker)} -->\n`,
+      `<!-- loopx-meta: {"goal_id":"  issue-50-goal  "} -->\n<!-- loopx-impact: ${JSON.stringify(marker)} -->\n`,
     );
     const res = run(dir, ['pr', 'update', '115', '--issue', '49']);
     assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
@@ -445,6 +472,33 @@ test('review respond 在 PR snapshot 缺 headRefName 时 fail-closed，不回落
     assert.match(res.stderr, /headRefName[\s\S]*Fail|FAIL-CLOSED[\s\S]*headRefName/);
     const callsLog = fs.existsSync(path.join(dir, 'loopx-calls.log')) ? fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8') : '';
     assert.doesNotMatch(callsLog, /--goal-id issue-49-goal/, '缺少 headRefName 不得回落本地分支推导 Goal');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('review respond 缺 headRefName 时在四门禁之前立即 fail-closed（无收据也不先跑 npm 门禁）', () => {
+  const dir = setup('fast-fix/issue-49-1700000000');
+  try {
+    sandbox.mockLoopx(dir, 'exit 0');
+    const head = sandbox.headSha(dir);
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+      'if [[ "$1" == "api" && "$2" == "graphql" ]]; then exit 1; fi',
+      'if [[ "$1" == "api" && "$2" == repos/*/pulls/*/files ]]; then echo "[]"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  case "$*" in',
+      `    *"number,url,state"*) echo '{"number":7,"url":"https://example.test/pr/7","state":"OPEN","mergedAt":null,"reviewDecision":"","headRefOid":"${head}","headRefName":""}'; exit 0;;`,
+      '    *"--json body"*) echo "plain pr"; exit 0;;',
+      '    *) exit 0;;',
+      '  esac',
+      'fi',
+      'exit 0',
+    ].join('\n'));
+    const res = run(dir, ['respond', '7', '--dry-run']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /headRefName[\s\S]*FAIL-CLOSED|FAIL-CLOSED[\s\S]*headRefName/);
+    assert.doesNotMatch(res.stdout, /执行 typecheck/, '缺 headRefName 必须在校验门禁之前失败，不得先跑四门禁');
   } finally {
     sandbox.cleanup(dir);
   }

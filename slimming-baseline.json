@@ -237,12 +237,12 @@
       "functions": 29
     },
     "lib/workflows/check.js": {
-      "lines": 330,
+      "lines": 331,
       "top_level": 13,
       "functions": 18
     },
     "lib/workflows/core.js": {
-      "lines": 516,
+      "lines": 517,
       "top_level": 12,
       "functions": 24
     },
@@ -267,7 +267,7 @@
       "functions": 5
     },
     "lib/workflows/merge.js": {
-      "lines": 819,
+      "lines": 820,
       "top_level": 14,
       "functions": 34
     },

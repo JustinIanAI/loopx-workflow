@@ -12,6 +12,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const sandbox = require('./helpers/m0-sandbox');
 
 function calls(dir) {
@@ -217,6 +218,31 @@ test('feature 首次创建 bootstrap 返回成功但未生成 state_file 时 fai
     assert.doesNotMatch(res.stdout, /初始化完毕/, '状态文件缺失不得打印初始化完成');
   } finally {
     sandbox.cleanup(dir);
+  }
+});
+
+test('feature 在 fix/fast-fix Issue 分支上新建 Feature 不得绑定分支 Issue Goal', () => {
+  for (const [idx, issueBranch] of ['fix/issue-49', 'fast-fix/issue-49-1700000000'].entries()) {
+    const dir = sandbox.makeSandbox(`feature-issue-branch-${idx}-`);
+    try {
+      sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+      sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+        schema_version: '0.1',
+        goals: [{ id: 'issue-49-goal', repo: dir, state_file: '.loopx/goals/issue-49-goal/ACTIVE_GOAL_STATE.md' }],
+      }, null, 2));
+      sandbox.write(dir, '.loopx/goals/issue-49-goal/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
+      execFileSync('git', ['checkout', '-q', '-b', issueBranch], { cwd: dir });
+      const res = sandbox.run(dir, ['feature', 'demo']);
+      assert.strictEqual(res.status, 0, `${issueBranch}: ${res.stdout}${res.stderr}`);
+      const contract = fs.readFileSync(path.join(dir, 'specs/features/demo/04-contract.md'), 'utf8');
+      const gm = contract.match(/\*\*LoopX Goal\*\*:\s*`?([A-Za-z0-9._-]+)`?/);
+      assert.ok(gm && /^goal-[0-9a-f-]{36}$/.test(gm[1]), `${issueBranch} 必须绑定新 Feature Goal: ${contract.slice(0, 300)}`);
+      assert.notStrictEqual(gm[1], 'issue-49-goal');
+      assert.match(calls(dir), new RegExp(`bootstrap --project[\\s\\S]*--goal-id ${gm[1]}`));
+      assert.doesNotMatch(res.stdout, /已登记，跳过 bootstrap/, '不得把 Issue Goal 当作新 Feature 的已登记重入');
+    } finally {
+      sandbox.cleanup(dir);
+    }
   }
 });
 
