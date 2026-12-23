@@ -70,6 +70,7 @@ test('2. Stage Signature Gate: contract check in specs/features/<feat>/04-contra
   createFakeBin(mockBin, 'loopx', `if [[ "$*" == *"todo list"* ]]; then cat "${todosFile}"; exit 0; fi\nexit 0`);
 
   const resApproved = runFlow(LOOPX_FLOW, ['gate', 'verify', 'contract', 'hard-guard'], {
+    cwd: PROJECT_ROOT,
     env: { ...process.env, PATH: `${mockBin}:${process.env.PATH}`, LOOPX_REGISTRY: regPath },
   });
   assert.strictEqual(resApproved.status, 0, `Approved contract file must pass gate check: ${resApproved.stderr}`);
