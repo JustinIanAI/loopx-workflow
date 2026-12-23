@@ -15,6 +15,7 @@ const {
   isGoalRegisteredInProject,
   readGoalStateStatus,
   isPartialGoalStatus,
+  isActiveGoalStatus,
 } = require('../../lib/goal-registry');
 
 function tmpDir(prefix) {
@@ -80,6 +81,14 @@ test('isPartialGoalStatus：PARTIAL 大小写与后缀均识别，active/UNKNOWN
   assert.strictEqual(isPartialGoalStatus('active'), false);
   assert.strictEqual(isPartialGoalStatus('UNKNOWN（无状态文件）'), false);
   assert.strictEqual(isPartialGoalStatus(''), false);
+});
+
+test('isActiveGoalStatus：仅 active 开头判为 active，PARTIAL/UNKNOWN 不通过', () => {
+  assert.strictEqual(isActiveGoalStatus('active'), true);
+  assert.strictEqual(isActiveGoalStatus('ACTIVE'), true);
+  assert.strictEqual(isActiveGoalStatus('partial'), false);
+  assert.strictEqual(isActiveGoalStatus('UNKNOWN（无状态文件）'), false);
+  assert.strictEqual(isActiveGoalStatus(''), false);
 });
 
 test('findGoalInProject：repo 缺省兼容；绝对路径/相对 registry 目录路径与符号链接 canonical root 匹配', () => {

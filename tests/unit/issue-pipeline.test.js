@@ -469,3 +469,22 @@ test('2h. --impact 低于 Issue 正文声明的分级 → fail-closed（与 pr c
     sandbox.cleanup(dir);
   }
 });
+
+test('11. issue 049 --init-goal 数值归一化为 issue-49-goal（与 check/merge 分支推断同口径）', () => {
+  const dir = setup();
+  try {
+    const res = run(dir, ['issue', '049', '--init-goal']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const log = calls(dir);
+    assert.match(log, /bootstrap[\s\S]*--goal-id issue-49-goal[\s\S]*--state-file \.loopx\/goals\/issue-49-goal\/ACTIVE_GOAL_STATE\.md/);
+    assert.match(log, /issue-fix feasibility[\s\S]*--issue-ref 49(?:\s|$)/);
+    assert.match(log, /configure-goal --goal-id issue-49-goal/);
+    assert.doesNotMatch(log, /issue-049-goal/, '不得生成未归一化的 049 Goal');
+    assert.match(res.stdout, /loopx-flow check --goal-id issue-49-goal/);
+    const reg = JSON.parse(fs.readFileSync(path.join(dir, '.loopx/registry.json'), 'utf8'));
+    assert.ok(reg.goals.some((g) => g && g.id === 'issue-49-goal'), 'registry 必须登记归一化后的 Goal');
+    assert.ok(!reg.goals.some((g) => g && g.id === 'issue-049-goal'));
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});

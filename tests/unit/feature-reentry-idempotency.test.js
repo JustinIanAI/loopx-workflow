@@ -39,10 +39,20 @@ function loopxStateMarkdown(status) {
   ].join('\n');
 }
 
+
+const BOOTSTRAP_MOCK = [
+  'args="$*"',
+  'if [[ "$args" == *"bootstrap"* ]]; then',
+  '  state="" ; prev=""',
+  '  for a in "$@"; do if [[ "$prev" == "--state-file" ]]; then state="$a"; fi; prev="$a"; done',
+  '  if [[ -n "$state" ]]; then mkdir -p "$(dirname "$state")"; printf -- "---\nstatus: active\n---\n# Active Goal State\n" > "$state"; fi',
+  'fi',
+  'exit 0',
+].join('\n');
 test('feature 重入：已登记条目按 state_file 读回真实 YAML 状态并跳过 bootstrap', () => {
   const dir = sandbox.makeSandbox('feature-reentry-');
   try {
-    sandbox.mockLoopx(dir, 'exit 0');
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
     sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
       schema_version: '0.1',
       goals: [{
@@ -67,7 +77,7 @@ test('feature 重入：已登记条目按 state_file 读回真实 YAML 状态并
 test('feature 重入：真实状态 PARTIAL 时非 0、不打印初始化完成并给出恢复指引', () => {
   const dir = sandbox.makeSandbox('feature-reentry-partial-');
   try {
-    sandbox.mockLoopx(dir, 'exit 0');
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
     sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
       schema_version: '0.1',
       goals: [{ id: 'demo-goal', repo: dir, state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md' }],
@@ -90,7 +100,7 @@ test('feature 重入：真实状态 PARTIAL 时非 0、不打印初始化完成�
 test('feature 重入 P0 反例：仅 global registry 命中同名 Goal 不跳过 bootstrap', () => {
   const dir = sandbox.makeSandbox('feature-global-only-');
   try {
-    sandbox.mockLoopx(dir, 'exit 0');
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
     const foreignGoal = [{
       id: 'demo-goal',
       repo: '/nonexistent/other-checkout',
@@ -111,7 +121,7 @@ test('feature 重入 P0 反例：仅 global registry 命中同名 Goal 不跳过
 test('feature 重入：项目 registry 条目 repo 指向其他 checkout 时不跳过 bootstrap', () => {
   const dir = sandbox.makeSandbox('feature-foreign-repo-');
   try {
-    sandbox.mockLoopx(dir, 'exit 0');
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
     sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
       schema_version: '0.1',
       goals: [{ id: 'demo-goal', repo: '/nonexistent/other-checkout' }],
@@ -129,7 +139,7 @@ test('feature 重入：项目 registry 条目 repo 指向其他 checkout 时不�
 test('feature 重入：项目 registry 条目 repo 为 null（非字符串）时不跳过 bootstrap', () => {
   const dir = sandbox.makeSandbox('feature-null-repo-');
   try {
-    sandbox.mockLoopx(dir, 'exit 0');
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
     sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
       schema_version: '0.1',
       goals: [{ id: 'demo-goal', repo: null }],
@@ -147,7 +157,7 @@ test('feature 重入：项目 registry 条目 repo 为 null（非字符串）时
 test('feature 重入：显式 registry 缺失时 fail-closed，不回落本地已登记 registry', () => {
   const dir = sandbox.makeSandbox('feature-explicit-missing-');
   try {
-    sandbox.mockLoopx(dir, 'exit 0');
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
     sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
       schema_version: '0.1',
       goals: [{ id: 'demo-goal', repo: dir }],
@@ -165,10 +175,44 @@ test('feature 重入：显式 registry 缺失时 fail-closed，不回落本地�
   }
 });
 
+test('feature 重入：已登记但 state_file 缺失/无法确认状态时 fail-closed 非 0', () => {
+  const dir = sandbox.makeSandbox('feature-unknown-state-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{ id: 'demo-goal', repo: dir }],
+    }, null, 2));
+
+    const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'demo-goal']);
+    assert.notStrictEqual(res.status, 0, `已登记但无状态文件必须非 0: ${res.stdout}${res.stderr}`);
+    assert.doesNotMatch(calls(dir), /bootstrap --project/, '已登记不得重复 bootstrap');
+    assert.match(res.stdout + res.stderr, /UNKNOWN（无状态文件）/);
+    assert.match(res.stderr, /FAIL-CLOSED[\s\S]*状态无法确认/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/, '状态无法确认不得打印初始化完成');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('feature 首次创建 bootstrap 返回成功但未生成 state_file 时 fail-closed 非 0', () => {
+  const dir = sandbox.makeSandbox('feature-bootstrap-no-state-');
+  try {
+    sandbox.mockLoopx(dir, 'exit 0');
+    const res = sandbox.run(dir, ['feature', 'fresh']);
+    assert.notStrictEqual(res.status, 0, `bootstrap 未生成状态文件必须非 0: ${res.stdout}${res.stderr}`);
+    assert.match(calls(dir), /bootstrap --project[\s\S]*--goal-id goal-/);
+    assert.match(res.stderr, /未生成 state_file/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/, '状态文件缺失不得打印初始化完成');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('feature 首次创建：Goal 未登记时仍执行 bootstrap', () => {
   const dir = sandbox.makeSandbox('feature-first-');
   try {
-    sandbox.mockLoopx(dir, 'exit 0');
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
     const res = sandbox.run(dir, ['feature', 'fresh']);
     assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
     assert.match(calls(dir), /bootstrap --project[\s\S]*--goal-id goal-/, '首次创建必须注册 Goal');
@@ -180,11 +224,12 @@ test('feature 首次创建：Goal 未登记时仍执行 bootstrap', () => {
 test('feature 重入跳过 bootstrap 且不覆盖既有胶囊内容', () => {
   const dir = sandbox.makeSandbox('feature-capsule-');
   try {
-    sandbox.mockLoopx(dir, 'exit 0');
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
     sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
       schema_version: '0.1',
       goals: [{ id: 'demo-goal' }],
     }, null, 2));
+    sandbox.write(dir, '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
     sandbox.write(dir, 'specs/features/demo/04-contract.md', [
       '# Feature Contract & Tasks: demo',
       '- **LoopX Goal**: `demo-goal`',

@@ -43,6 +43,21 @@ test('feature 在 linked worktree 中绑定主 checkout 项目 registry，且不
     createFakeBin(mockBin, 'loopx', `set -u
 ${HELP_PRELUDE}
 printf '%s\\n' "$*" >> ${JSON.stringify(calls)}
+args="$*"
+if [[ "$args" == *"bootstrap"* ]]; then
+  project=""; state=""; prev=""
+  for a in "$@"; do
+    if [[ "$prev" == "--project" ]]; then project="$a"; fi
+    if [[ "$prev" == "--state-file" ]]; then state="$a"; fi
+    prev="$a"
+  done
+  if [[ -n "$state" ]]; then
+    target="$state"
+    if [[ "$target" != /* && -n "$project" ]]; then target="$project/$target"; fi
+    mkdir -p "$(dirname "$target")"
+    printf -- "---\nstatus: active\n---\n# Active Goal State\n" > "$target"
+  fi
+fi
 exit 0
 `);
 

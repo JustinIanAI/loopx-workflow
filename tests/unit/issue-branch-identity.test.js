@@ -14,7 +14,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const sandbox = require('./helpers/m0-sandbox');
-const { issueIdFromBranch, isCanonicalIssueBranch } = require('../../lib/feature-identity');
+const { issueIdFromBranch, normalizeIssueId } = require('../../lib/feature-identity');
 
 const GH_BODY = [
   'if [[ "${1:-}" == "--version" ]]; then echo "gh version 2.0.0"; exit 0; fi',
@@ -52,12 +52,12 @@ test('issueIdFromBranch：fix 与 fast-fix 同口径，非 Issue 分支返回空
   assert.strictEqual(issueIdFromBranch('fix/issue-49extra'), '');
 });
 
-test('isCanonicalIssueBranch：只认无 epoch/后缀的 fix|fast-fix 规范分支', () => {
-  assert.strictEqual(isCanonicalIssueBranch('fix/issue-49', '49'), true);
-  assert.strictEqual(isCanonicalIssueBranch('fast-fix/issue-49', '49'), true);
-  assert.strictEqual(isCanonicalIssueBranch('fast-fix/issue-49-1700000000', '49'), false);
-  assert.strictEqual(isCanonicalIssueBranch('fix/issue-49-round27', '49'), false);
-  assert.strictEqual(isCanonicalIssueBranch('fix/issue-50', '49'), false);
+test('normalizeIssueId：049 等价 49，非数字原样返回交由调用方拒绝', () => {
+  assert.strictEqual(normalizeIssueId('049'), '49');
+  assert.strictEqual(normalizeIssueId('49'), '49');
+  assert.strictEqual(normalizeIssueId(' 050 '), '50');
+  assert.strictEqual(normalizeIssueId('abc'), 'abc');
+  assert.strictEqual(normalizeIssueId(''), '');
 });
 
 test('check 在 fast-fix/issue-<id>-<epoch> 分支上同口径推断 Issue Goal', () => {
@@ -173,6 +173,19 @@ test('pr update 在 fast-fix 分支自动按分支号归属 Issue #49 并继承�
     const written = fs.readFileSync(bodyFile, 'utf8');
     assert.match(written, /"issue":\s*49/);
     assert.match(written, /"goal_id":"issue-49-goal"/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr update --issue 49 在 fast-fix epoch 分支无需既有标记即可按分支归属放行', () => {
+  const dir = setup('fast-fix/issue-49-1700000000');
+  try {
+    const bodyFile = setupUpdateGh(dir, 'fast-fix/issue-49-1700000000', 'plain PR body without markers\n');
+    const res = run(dir, ['pr', 'update', '115', '--issue', '49']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const written = fs.readFileSync(bodyFile, 'utf8');
+    assert.match(written, /"issue":\s*49/, 'fast-fix/issue-<id>-<epoch> 属于同一 Issue 交付，不得被要求额外 meta/impact 标记');
   } finally {
     sandbox.cleanup(dir);
   }
@@ -318,7 +331,7 @@ test('review respond 在 fast-fix 分支按 Issue #49 Goal 调用 LoopX status',
       'if [[ "$1" == "api" && "$2" == repos/*/pulls/*/files ]]; then echo "[]"; exit 0; fi',
       'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
       '  case "$*" in',
-      `    *"number,url,state"*) echo '{"number":7,"url":"https://example.test/pr/7","state":"OPEN","mergedAt":null,"reviewDecision":"","headRefOid":"${head}","headRefName":"fast-fix/issue-49-1700000000","baseRefName":"main","files":[{"path":"lib/workflows/pr.js"}]}'; exit 0;;`,
+      `    *"number,url,state"*) echo '{"number":7,"url":"https://example.test/pr/7","state":"OPEN","mergedAt":null,"reviewDecision":"","headRefOid":"${head}","headRefName":"fast-fix/issue-50-1700000000","baseRefName":"main","files":[{"path":"lib/workflows/pr.js"}]}'; exit 0;;`,
       '    *"--json body"*) echo "plain pr"; exit 0;;',
       '    *) exit 0;;',
       '  esac',
@@ -328,7 +341,34 @@ test('review respond 在 fast-fix 分支按 Issue #49 Goal 调用 LoopX status',
     const res = run(dir, ['respond', '7', '--dry-run']);
     assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
     const callsLog = fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8');
-    assert.match(callsLog, /status[\s\S]*--goal-id issue-49-goal/, 'respond 必须按 fast-fix 分支推断 Issue Goal');
+    assert.match(callsLog, /status[\s\S]*--goal-id issue-50-goal/, 'respond 必须按 PR head 分支推断 Issue Goal，而不是本地分支');
+    assert.doesNotMatch(callsLog, /issue-49-goal/, '不得从无关本地分支推导目标 Goal');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('review respond 本地 HEAD 与 PR headRefOid 不一致时 fail-closed', () => {
+  const dir = setup('fast-fix/issue-49-1700000000');
+  try {
+    sandbox.mockLoopx(dir, 'exit 0');
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+      'if [[ "$1" == "api" && "$2" == "graphql" ]]; then exit 1; fi',
+      'if [[ "$1" == "api" && "$2" == repos/*/pulls/*/files ]]; then echo "[]"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  case "$*" in',
+      '    *"number,url,state"*) echo \'{"number":7,"url":"https://example.test/pr/7","state":"OPEN","mergedAt":null,"reviewDecision":"","headRefOid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","headRefName":"fast-fix/issue-49-1700000000","baseRefName":"main","files":[{"path":"lib/workflows/pr.js"}]}\'; exit 0;;',
+      '    *"--json body"*) echo "plain pr"; exit 0;;',
+      '    *"--json files"*) echo "lib/workflows/pr.js"; exit 0;;',
+      '    *) exit 0;;',
+      '  esac',
+      'fi',
+      'echo "[mock gh] $*"; exit 0',
+    ].join('\n'));
+    const res = run(dir, ['respond', '7', '--dry-run']);
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /本地 HEAD[\s\S]*与 PR #7 headRefOid[\s\S]*不一致/);
   } finally {
     sandbox.cleanup(dir);
   }
