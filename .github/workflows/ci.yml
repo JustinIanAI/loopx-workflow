@@ -55,10 +55,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Real LoopX 2.4.4 CLI runtime requires Node.js >= 24.21.0 (Effect runtime);
+      # use the CI-tested Node 25 here instead of Node 22.
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '25'
           cache: npm
 
       - name: Install dependencies

@@ -13,7 +13,7 @@
 ## 决策
 
 1. 能力探针主锚点改为 `loopx-project/loopx@v2.4.4`（实测 `2.4.4`），兼容集合更新为 `2.3.0 / 2.4.4`；`2.4.0 / 2.4.1 / 2.4.2` 不推定为兼容，走第 3 层软提示。
-2. CI（`ci.yml` Reviewer Contract 与 `proof-freshness.yml`）固定安装 `loopx==2.4.4`；文档、onboarding 守卫、测试替身与真实 CLI 金丝雀检测同步到 `2.4.4`。
+2. CI（`ci.yml` Reviewer Contract 与 `proof-freshness.yml`）固定安装 `loopx==2.4.4`；因 LoopX 2.4.4 Effect runtime 要求 Node.js >= 24.21.0，两处安装真实 LoopX 的作业改用仓库已支持的 Node 25（Four Gates 继续覆盖 Node 22/25）；文档、onboarding 守卫、测试替身与真实 CLI 金丝雀检测同步到 `2.4.4`。
 3. `todo.user_gate` 探针按动作专属 `todo add --help` 校验实际必需 Flag，不再要求 `todo add` 声明 `--claim-operation-id` / `--decision-outcome`。
 4. Reviewer 证据契约在三处适配 revision 28：`lib/review/prompt-builder.js` 透传 `effect_check` 对象与 blocking 语义；`lib/workflows/evidence-builder.js` 归一化并校验每个 mechanism 的 `effect_check`（blocking verdict 保持 schema 合法，交原生 blocker 裁决；`not_applicable` 非空 mechanisms 判无效）；`lib/review/result-normalizer.js` 归一化嵌套 `string[]` 并在本地预检中报告结构错误、`blocking_verdict` 与 `unexpected_mechanisms`；`authentic-review.js` 沿用动态 `policy.revision` 写入 `28`。
 5. 严格满足 `scripts/l0-ratchet.js` 只降不升基线，未新增生产模块或函数节点。
