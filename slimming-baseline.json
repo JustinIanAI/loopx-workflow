@@ -97,9 +97,9 @@
       "functions": 9
     },
     "lib/goal-registry.js": {
-      "lines": 69,
+      "lines": 94,
       "top_level": 6,
-      "functions": 8
+      "functions": 12
     },
     "lib/infra/acceptance-rules.js": {
       "lines": 416,
@@ -242,7 +242,7 @@
       "functions": 18
     },
     "lib/workflows/core.js": {
-      "lines": 498,
+      "lines": 503,
       "top_level": 12,
       "functions": 24
     },

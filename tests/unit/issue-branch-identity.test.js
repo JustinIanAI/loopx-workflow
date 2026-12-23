@@ -10,6 +10,7 @@
  */
 const { test } = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const sandbox = require('./helpers/m0-sandbox');
@@ -111,6 +112,223 @@ test('pr create --issue 49 与 fix/issue-50 仍 fail-closed', () => {
     const res = run(dir, ['pr', 'create', '--issue', '49']);
     assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
     assert.match(res.stderr, /当前分支 fix\/issue-50 与 --issue 49 不一致/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+function setupUpdateGh(dir, headRefName, bodyText) {
+  const bodyFile = path.join(dir, 'pr-edit-body.txt');
+  sandbox.write(dir, 'pr-payload.json', JSON.stringify({
+    number: 115,
+    url: 'https://example.test/pr/115',
+    state: 'OPEN',
+    mergedAt: null,
+    reviewDecision: '',
+    headRefOid: 'a'.repeat(40),
+    headRefName,
+    baseRefName: 'main',
+    files: [{ path: 'lib/workflows/pr.js' }],
+  }));
+  sandbox.write(dir, 'pr-body.txt', bodyText);
+  sandbox.mockGh(dir, [
+    'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+    'if [[ "$1" == "api" && "$2" == "graphql" ]]; then exit 1; fi',
+    'if [[ "$1" == "api" && "$2" == repos/*/pulls/*/files ]]; then echo "[]"; exit 0; fi',
+    `if [[ "$1" == "pr" && "$2" == "edit" ]]; then cat > "${bodyFile}"; exit 0; fi`,
+    'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+    '  case "$*" in',
+    `    *"number,url,state"*) cat "${path.join(dir, 'pr-payload.json')}"; exit 0;;`,
+    `    *"--json body"*) cat "${path.join(dir, 'pr-body.txt')}"; exit 0;;`,
+    '    *) exit 0;;',
+    '  esac',
+    'fi',
+    'if [[ "$1" == "issue" && "$2" == "view" ]]; then cat "$SANDBOX_ISSUE_JSON"; exit 0; fi',
+    'echo "[mock gh] $*"; exit 0',
+  ].join('\n'));
+  fs.cpSync(
+    path.join(sandbox.PROJECT_ROOT, 'skills/code-review/scripts'),
+    path.join(dir, 'skills/code-review/scripts'),
+    { recursive: true },
+  );
+  execFileSync('git', ['add', '-A'], { cwd: dir });
+  execFileSync('git', ['commit', '-qm', 'update gh mocks'], { cwd: dir });
+  return bodyFile;
+}
+
+test('pr update 在 fast-fix 分支自动按分支号归属 Issue #49 并继承既有 loopx-meta', () => {
+  const dir = setup('fast-fix/issue-49-1700000000');
+  try {
+    const marker = {
+      issue: 49, level: 'R1', contract_impact: 'none', adrs: [],
+      regression: ['tests/unit/issue-branch-identity.test.js'], rollback: 'revert',
+    };
+    const bodyFile = setupUpdateGh(
+      dir,
+      'fast-fix/issue-49-1700000000',
+      `<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->\n<!-- loopx-impact: ${JSON.stringify(marker)} -->\n`,
+    );
+    const res = run(dir, ['pr', 'update', '115']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const written = fs.readFileSync(bodyFile, 'utf8');
+    assert.match(written, /"issue":\s*49/);
+    assert.match(written, /"goal_id":"issue-49-goal"/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr update --issue 049 在 fix/issue-49 上按数值等价放行并归一化写回 49', () => {
+  const dir = setup('fix/issue-49');
+  try {
+    const marker = {
+      issue: 49, level: 'R1', contract_impact: 'none', adrs: [],
+      regression: ['tests/unit/issue-branch-identity.test.js'], rollback: 'revert',
+    };
+    const bodyFile = setupUpdateGh(
+      dir,
+      'fix/issue-49',
+      `<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->\n<!-- loopx-impact: ${JSON.stringify(marker)} -->\n`,
+    );
+    const res = run(dir, ['pr', 'update', '115', '--issue', '049']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const written = fs.readFileSync(bodyFile, 'utf8');
+    assert.match(written, /"issue":\s*49/);
+    assert.doesNotMatch(written, /049/, '写回标记必须使用归一化后的 Issue 编号');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('pr update 校验 PR head 分支属于同一 Issue：fast-fix 本地分支 vs 他号 head fail-closed', () => {
+  const dir = setup('fast-fix/issue-49-1700000000');
+  try {
+    const marker = {
+      issue: 50, level: 'R1', contract_impact: 'none', adrs: [],
+      regression: ['tests/unit/issue-branch-identity.test.js'], rollback: 'revert',
+    };
+    setupUpdateGh(dir, 'fix/issue-50', `<!-- loopx-impact: ${JSON.stringify(marker)} -->\n`);
+    const res = run(dir, ['pr', 'update', '115', '--issue', '49']);
+    assert.strictEqual(res.status, 1, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /PR #115 的 head 分支 fix\/issue-50 与 --issue 49 不一致/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('merge 将 fast-fix 分支识别为 Issue #49 交付，缺失 loopx-impact 时 fail-closed 指向 --issue 49', () => {
+  const dir = setup('fast-fix/issue-49-1700000000');
+  try {
+    sandbox.write(dir, 'pr-payload.json', JSON.stringify({
+      number: 115,
+      url: 'https://example.test/pr/115',
+      state: 'OPEN',
+      mergedAt: null,
+      reviewDecision: '',
+      headRefOid: sandbox.headSha(dir),
+      headRefName: 'fast-fix/issue-49-1700000000',
+      baseRefName: 'main',
+      files: [{ path: 'lib/workflows/pr.js' }],
+    }));
+    sandbox.write(dir, 'pr-body.txt', 'plain pr without marker\n');
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+      'if [[ "$1" == "api" && "$2" == "graphql" ]]; then exit 1; fi',
+      'if [[ "$1" == "api" && "$2" == repos/*/pulls/*/files ]]; then echo "[]"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  case "$*" in',
+      `    *"number,url,state"*) cat "${path.join(dir, 'pr-payload.json')}"; exit 0;;`,
+      `    *"--json body"*) cat "${path.join(dir, 'pr-body.txt')}"; exit 0;;`,
+      '    *"--json files"*) echo "lib/workflows/pr.js"; exit 0;;',
+      '    *) exit 0;;',
+      '  esac',
+      'fi',
+      'if [[ "$1" == "issue" && "$2" == "view" ]]; then cat "$SANDBOX_ISSUE_JSON"; exit 0; fi',
+      'echo "[mock gh] $*"; exit 0',
+    ].join('\n'));
+    execFileSync('git', ['add', '-A'], { cwd: dir });
+    execFileSync('git', ['commit', '-qm', 'merge gh mocks'], { cwd: dir });
+    const res = run(dir, ['merge', '115']);
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /缺少 loopx-impact 标记/);
+    assert.match(res.stderr, /--issue 49/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('approve resolvePrFeature：fast-fix 分支按 Issue 交付处理，不误当 Feature 读取 PR 正文', () => {
+  const { resolvePrFeature } = require('../../lib/workflows/approve');
+  let snapshotRead = false;
+  const ctx = {
+    featureFromBranch: () => '',
+    gh: { getPrSnapshot: () => { snapshotRead = true; return { ok: true, pr: { body: '' } }; } },
+  };
+  assert.strictEqual(resolvePrFeature(ctx, 9, 'fast-fix/issue-49-1700000000'), '');
+  assert.strictEqual(snapshotRead, false, 'Issue 分支不得进入 Feature 归属解析');
+});
+
+test('review respond 在 fast-fix 分支按 Issue #49 Goal 调用 LoopX status', () => {
+  const dir = setup('fast-fix/issue-49-1700000000');
+  try {
+    sandbox.mockLoopx(dir, 'exit 0');
+    const head = sandbox.headSha(dir);
+    const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: dir, encoding: 'utf8' }).trim();
+    sandbox.write(dir, '.loopx/state/gate-results.json', JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      head,
+      tree_oid: tree,
+      gates: [
+        { name: 'typecheck', status: 'passed', exit_code: 0 },
+        { name: 'lint', status: 'passed', exit_code: 0 },
+        { name: 'build', status: 'passed', exit_code: 0 },
+        { name: 'test', status: 'passed', exit_code: 0 },
+      ],
+    }));
+    const reviewBody = [
+      'Reviewer: model_agent · model=codex · provider=openai · source=self_reported',
+      `Reviewed head: ${head}`,
+      '',
+      '## 动机',
+      '动机段落内容足够长以通过原生字数下限，说明问题背景与改进目标。',
+      '## 改动思路',
+      '改动思路段落说明架构与实现取舍，满足原生字数下限要求。',
+      '## 具体改动',
+      '### 关键代码讲解',
+      '- `bin/loopx-flow` — 命令编排改造',
+      '## 对主干的风险',
+      '风险段落说明触发条件、影响范围与最小修复方向。',
+      '## 我的整体评价',
+      '评价段落给出交付、长程与体验判断，并记录残余风险。',
+      'English verdict: APPROVE',
+    ].join('\n');
+    sandbox.write(dir, `.loopx/cache/reviews/7@${head}.json`, JSON.stringify({
+      schema_version: 'loopx_flow_review_artifact_v0',
+      pr: 7,
+      head_oid: head,
+      verdict: 'APPROVE',
+      reviewer: { actor_kind: 'model_agent', declaration_source: 'self_reported', declared_model: 'codex', declared_provider: 'openai' },
+      findings: [],
+      native_check: { ok: true, errors: [] },
+      review_body: reviewBody,
+    }, null, 2));
+    sandbox.mockGh(dir, [
+      'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+      'if [[ "$1" == "api" && "$2" == "graphql" ]]; then exit 1; fi',
+      'if [[ "$1" == "api" && "$2" == repos/*/pulls/*/files ]]; then echo "[]"; exit 0; fi',
+      'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
+      '  case "$*" in',
+      `    *"number,url,state"*) echo '{"number":7,"url":"https://example.test/pr/7","state":"OPEN","mergedAt":null,"reviewDecision":"","headRefOid":"${head}","headRefName":"fast-fix/issue-49-1700000000","baseRefName":"main","files":[{"path":"lib/workflows/pr.js"}]}'; exit 0;;`,
+      '    *"--json body"*) echo "plain pr"; exit 0;;',
+      '    *) exit 0;;',
+      '  esac',
+      'fi',
+      'echo "[mock gh] $*"; exit 0',
+    ].join('\n'));
+    const res = run(dir, ['respond', '7', '--dry-run']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const callsLog = fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8');
+    assert.match(callsLog, /status[\s\S]*--goal-id issue-49-goal/, 'respond 必须按 fast-fix 分支推断 Issue Goal');
   } finally {
     sandbox.cleanup(dir);
   }

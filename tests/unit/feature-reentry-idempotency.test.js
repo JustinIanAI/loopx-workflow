@@ -4,8 +4,9 @@
  *
  * 修复前：`cmd_feature` 无条件 `loopx bootstrap`，Goal 已登记也会重复注册；
  * `PARTIAL`（副作用已发生但未完成）状态没有任何读回路径，只能靠再次 bootstrap 掩盖。
- * 修复后：仅本项目作用域 registry 已登记时跳过 bootstrap 并读回既有 Goal 状态（含 PARTIAL）；
- * global registry 中其他 checkout/仓库的同名 Goal 不构成本项目已登记的证据。
+ * 修复后：仅本项目作用域 registry 已登记时跳过 bootstrap，按条目 state_file 读回真实
+ * YAML frontmatter 状态（含 PARTIAL，非 0 且不打印初始化完成）；
+ * 显式 registry 缺失时交由 bootstrap fail-closed；global registry 命中不构成已登记。
  */
 const { test } = require('node:test');
 const assert = require('node:assert');
@@ -19,25 +20,68 @@ function calls(dir) {
   return fs.readFileSync(file, 'utf8');
 }
 
-test('feature 重入：本项目 registry 已登记时跳过 bootstrap 并读回 PARTIAL 状态', () => {
+function loopxStateMarkdown(status) {
+  return [
+    '---',
+    `status: ${status}`,
+    'owner_mode: goal',
+    'objective: demo goal',
+    'updated_at: 2026-12-23T00:00:00Z',
+    'adapter_id: demo-goal',
+    '---',
+    '',
+    '# Active Goal State',
+    '',
+    '## Objective',
+    '',
+    '> demo goal',
+    '',
+  ].join('\n');
+}
+
+test('feature 重入：已登记条目按 state_file 读回真实 YAML 状态并跳过 bootstrap', () => {
   const dir = sandbox.makeSandbox('feature-reentry-');
+  try {
+    sandbox.mockLoopx(dir, 'exit 0');
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'demo-goal',
+        repo: dir,
+        state_file: '.loopx/state/demo-goal-ACTIVE.md',
+      }],
+    }, null, 2));
+    sandbox.write(dir, '.loopx/state/demo-goal-ACTIVE.md', loopxStateMarkdown('active'));
+
+    const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'demo-goal']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.doesNotMatch(calls(dir), /bootstrap --project/, '已登记的 Goal 不得重复 bootstrap（副作用不重放）');
+    assert.match(res.stdout, /已登记，跳过 bootstrap/);
+    assert.match(res.stdout, /读回 Goal 状态: active/, '必须按 registry 条目 state_file 读回真实 YAML frontmatter 状态');
+    assert.match(res.stdout, /初始化完毕/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('feature 重入：真实状态 PARTIAL 时非 0、不打印初始化完成并给出恢复指引', () => {
+  const dir = sandbox.makeSandbox('feature-reentry-partial-');
   try {
     sandbox.mockLoopx(dir, 'exit 0');
     sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
       schema_version: '0.1',
       goals: [{ id: 'demo-goal', repo: dir, state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md' }],
     }, null, 2));
-    sandbox.write(dir, '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md', [
-      '# Active Goal State: demo-goal',
-      '- **Status**: PARTIAL',
-      '',
-    ].join('\n'));
+    sandbox.write(dir, '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('partial'));
 
     const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'demo-goal']);
-    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
-    assert.doesNotMatch(calls(dir), /bootstrap --project/, '已登记的 Goal 不得重复 bootstrap（副作用不重放）');
-    assert.match(res.stdout, /已登记/);
-    assert.match(res.stdout, /PARTIAL/, '必须读回既有 Goal 状态，而不是当作全新 Goal');
+    assert.notStrictEqual(res.status, 0, `PARTIAL 必须非 0: ${res.stdout}${res.stderr}`);
+    assert.doesNotMatch(calls(dir), /bootstrap --project/, '已登记的 Goal 不得重复 bootstrap');
+    assert.match(calls(dir), /sync-global[\s\S]*--goal-id demo-goal/, '读回后仍应执行 sync-global 前向补偿');
+    assert.match(res.stdout + res.stderr, /读回 Goal 状态: partial/);
+    assert.match(res.stderr, /PARTIAL[\s\S]*未闭环/);
+    assert.match(res.stderr, /修复指引[\s\S]*loopx-flow feature demo/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/, 'PARTIAL 绝不能打印初始化完成');
   } finally {
     sandbox.cleanup(dir);
   }
@@ -82,6 +126,45 @@ test('feature 重入：项目 registry 条目 repo 指向其他 checkout 时不�
   }
 });
 
+test('feature 重入：项目 registry 条目 repo 为 null（非字符串）时不跳过 bootstrap', () => {
+  const dir = sandbox.makeSandbox('feature-null-repo-');
+  try {
+    sandbox.mockLoopx(dir, 'exit 0');
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{ id: 'demo-goal', repo: null }],
+    }, null, 2));
+
+    const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'demo-goal']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(calls(dir), /bootstrap[\s\S]*--goal-id demo-goal/, '非字符串 repo 不得视为缺省');
+    assert.doesNotMatch(res.stdout, /已登记，跳过 bootstrap/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('feature 重入：显式 registry 缺失时 fail-closed，不回落本地已登记 registry', () => {
+  const dir = sandbox.makeSandbox('feature-explicit-missing-');
+  try {
+    sandbox.mockLoopx(dir, 'exit 0');
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{ id: 'demo-goal', repo: dir }],
+    }, null, 2));
+    sandbox.write(dir, '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
+
+    const missing = path.join(dir, 'missing-registry.json');
+    const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'demo-goal'], { LOOPX_REGISTRY: missing });
+    assert.notStrictEqual(res.status, 0, `显式 registry 缺失必须 fail-closed: ${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /显式指定的 LoopX registry 不存在/);
+    assert.doesNotMatch(res.stdout, /已登记，跳过 bootstrap/, '显式 registry 缺失不得用本地默认 registry 判定已登记');
+    assert.doesNotMatch(calls(dir), /bootstrap --project/, 'fail-closed 发生在 bootstrap 之前，不得静默创建 registry');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('feature 首次创建：Goal 未登记时仍执行 bootstrap', () => {
   const dir = sandbox.makeSandbox('feature-first-');
   try {
@@ -94,7 +177,7 @@ test('feature 首次创建：Goal 未登记时仍执行 bootstrap', () => {
   }
 });
 
-test('feature 重入不覆盖既有胶囊内容', () => {
+test('feature 重入跳过 bootstrap 且不覆盖既有胶囊内容', () => {
   const dir = sandbox.makeSandbox('feature-capsule-');
   try {
     sandbox.mockLoopx(dir, 'exit 0');
@@ -110,6 +193,8 @@ test('feature 重入不覆盖既有胶囊内容', () => {
     ].join('\n'));
     const res = sandbox.run(dir, ['feature', 'demo']);
     assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.doesNotMatch(calls(dir), /bootstrap --project/, '重入必须真正跳过 bootstrap（不是仅靠文件已存在）');
+    assert.match(res.stdout, /已登记，跳过 bootstrap/);
     assert.match(
       fs.readFileSync(path.join(dir, 'specs/features/demo/04-contract.md'), 'utf8'),
       /frozen contract sentinel/,
