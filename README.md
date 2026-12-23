@@ -33,14 +33,14 @@
 
 ### 2. 契约胶囊：一次交付的全部过程资产
 
-每个特性在 `specs/features/<feature>/` 生成一个胶囊：`00-INDEX.md`（总览）、`01-decisions.md`（实现取舍）、`02-prd.md`（覆盖的需求/决策引用）、`03-stories.md`（可独立验证的故事）、`04-contract.md`（签名/不变量、AC 矩阵、Scope、Verification Plan）、`05-evidence.md`（门禁与收据证据）。Gate1 批准后契约被物理锁定；合入后胶囊整包移入 `specs/archive/<feature>/`。多 PR 交付时由 Spec Anchor PR 携带契约，各切片写独立证据并在 `close <feature>` 汇聚终验。
+每个特性在 `specs/features/<feature>/` 生成一个胶囊：`00-INDEX.md`（总览）、`01-decisions.md`（实现取舍）、`02-prd.md`（覆盖的需求/决策引用）、`03-stories.md`（可独立验证的故事）、`04-contract.md`（签名/不变量、AC 矩阵、Scope、Verification Plan）、`05-evidence.md`（门禁与收据证据）。Gate1 批准后契约被物理锁定；单 PR 交付在合入成功后停机并整包移入 `specs/archive/<feature>/`，多 PR 交付各切片合入后保持 Goal 活跃，直到 `close <feature>` 完成终验并归档。
 
 ### 3. 人类 Gate 门禁与双授权模式
 
 人只在两个断点签字，且都不可由 Agent 代签：
 
-- **Gate1 · 规格授权**：`loopx-flow approve contract <name>` 核验规格包完整性与可发布前置，锁定契约 SHA256，并写入 LoopX `user_gate` 授权记录。批准后再改契约会因指纹不一致失败，直到再次授权。
-- **Gate2 · 发布授权**：Mode A（`independent`）要求非作者的 GitHub formal review `APPROVED` 且绑定当前 head；Mode B（`single_owner`）要求 `accepted_by` 的 `gate=2` 授权评论与当前 head/契约一致。随后 `loopx-flow merge <pr>` 复核合入就绪度与两次 HEAD，才执行 Squash 合入。
+- **Gate1 · 规格授权**：先用 `loopx-flow pr create <feature> --draft` 创建 Draft PR，再由 `loopx-flow approve contract <name>` 核验可读 OPEN 且 head 与本地一致的 PR（`independent` 模式要求 Draft）与规格包完整性，锁定契约 SHA256，并写入 LoopX `user_gate` 授权记录。批准后再改契约会因指纹不一致失败，直到再次授权。
+- **Gate2 · 发布授权**：Mode A（`independent`）要求非作者的 GitHub formal review `APPROVED` 且绑定当前 head；Mode B（`single_owner`）要求 `accepted_by` 的 `gate=2` 授权评论与当前 head/契约一致。随后 `loopx-flow merge <pr>` 复核合入就绪度与两次 HEAD，才执行 Squash 合入。单 PR 交付由 `merge` 完成 Goal 停机与归档；多 PR 切片合入后 Goal 保持活跃，全部切片合入后由 `close <feature>` 终验并归档。
 
 `loopx-workflow.config.json` 选择授权模式；运行期切换必须显式确认并轮换授权纪元，旧签批立即失效。非 TTY 首次 `init` 在未配置授权模式时 fail-closed 且零写入。
 
@@ -56,7 +56,7 @@
 
 ### 6. 可追溯交付链与 fail-closed 协议
 
-需求 `REQ-*` → Story → 契约 AC → Todo → Test → Diff → Evidence → PR 形成一条可核对链路。所有场景命令遵循统一的 7 步执行协议与六结果语义（`SUCCESS` / `FAILED` / `BLOCKED` / `PARTIAL` / `NEEDS_HUMAN` / `NOT_VERIFIED`），只有 `SUCCESS` 返回退出码 0；缺少控制面、未批准、契约指纹不一致、审查不可用一律显式阻断并给出修复指令，不静默降级。
+需求 `REQ-*` → Story → 契约 AC → Todo → Test → Diff → Evidence → PR 形成一条可核对链路。所有场景命令遵循统一的 7 步执行协议与六结果语义（`SUCCESS` / `FAILED` / `BLOCKED` / `PARTIAL` / `NEEDS_HUMAN` / `NOT_VERIFIED`），只有 `SUCCESS` 返回退出码 0；需要控制面的 L0 场景命令在缺少控制面、未批准、契约指纹不一致、审查不可用时会显式阻断并给出修复指令，不静默降级（`init`、`pre-review --l0-only` 与本地状态读取有意保留为离线可用能力）。
 
 ### 7. 轻薄能力接入壳
 
@@ -68,12 +68,13 @@
 flowchart LR
   A[0. init / doctor] --> B[1-3. 规格胶囊<br/>decisions / prd / stories]
   B --> C[4. 契约 04-contract]
-  C --> G1{{"Gate1 人类规格授权<br/>approve contract"}}
+  C --> P["阶段 4：pr create --draft"]
+  P --> G1{{"Gate1 人类规格授权<br/>approve contract"}}
   G1 --> D[5. 实现<br/>todo plan / claim + TDD]
   D --> E[6. 本地门禁<br/>check + VerifyTree + 严格收据]
-  E --> F[7. 预集成与 PR<br/>integrate / pr / review]
+  E --> F[7. PR ready 与审查<br/>integrate / pr ready / review]
   F --> G2{{"Gate2 人类发布授权<br/>GitHub Approve / release-approve"}}
-  G2 --> H[8. 合入与归档<br/>loopx-flow merge]
+  G2 --> H["8. 合入与收口<br/>merge；多 PR 由 close 终验归档"]
 ```
 
 Issue 修复走独立轻量管线：`loopx-flow issue <id>` 调用原生可行性路由，只接受 `fix_pr` / `comment_only` / `triage_only`；按 R0/R1/R2 影响级别处理，Fast Path 也不绕过 Gate2，禁止直推 `main`。
@@ -142,9 +143,10 @@ loopx-flow pre-review --l0-only --json
 | `loopx-flow status --next [<name>] [--format json]` | 只读状态投影与下一步建议 |
 | `loopx-flow pre-review [--l0-only] [--json]` | L0 静态检查与 L1 双源门禁预审 |
 | `loopx-flow check [--with-ocr]` | 本地四门禁与严格质量收据 |
-| `loopx-flow approve contract <name>` | **Gate1**：仅授权人锁契约 SHA256 |
+| `loopx-flow approve contract <name>` | **Gate1**：仅授权人锁契约 SHA256（需先有 Draft PR） |
 | `loopx-flow review <pr>` / `loopx-flow respond <pr>` | 原生五段式审查与复审闭环 |
-| `loopx-flow release-approve <pr>` / `loopx-flow merge <pr>` | **Gate2**：仅授权人授权并合入，自动归档 |
+| `loopx-flow release-approve <pr>` / `loopx-flow merge <pr>` | **Gate2**：仅授权人授权并 Squash 合入；单 PR 完成停机归档 |
+| `loopx-flow close <feature>` | 多 PR 交付终验、聚合证据并归档 |
 | `loopx-flow issue <id>` / `loopx-flow integrate` | Issue 修复路由与本地预集成 |
 
 > **授权边界**：Gate1 与 Gate2 只能由授权人触发。Agent 或自动化流程不得自行执行 `approve`、`release-approve`、`merge`，也不得伪造授权签名或修改 registry 状态。

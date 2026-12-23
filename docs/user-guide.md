@@ -130,11 +130,11 @@ loopx-flow pre-review --l0-only --json
 | 1 实现取舍 | `01-decisions.md`；产品级取舍先更新产品需求与决策记录 | `loopx-flow gate verify decisions <feature>` |
 | 2 需求切片 | `02-prd.md` 列出覆盖的需求或决策 | — |
 | 3 故事拆分 | `03-stories.md` 按独立可验证的业务结果拆分 | — |
-| 4 规格包与断点 1 | `04-contract.md`（签名/不变量、AC 矩阵、Scope、Verification Plan）与 `00-INDEX.md` | **Gate1**：`loopx-flow approve contract <feature>` |
+| 4 规格包与断点 1 | `04-contract.md`（签名/不变量、AC 矩阵、Scope、Verification Plan）与 `00-INDEX.md`；先创建 Draft PR | `loopx-flow pr create <feature> --draft`，再执行 **Gate1**：`loopx-flow approve contract <feature>` |
 | 5 实现 | 代码、测试与 Todo 进度 | `loopx-flow todo plan` / `todo claim` |
 | 6 本地门禁 | 四门禁结果、严格收据与 `05-evidence.md` | `loopx-flow check` |
-| 7 预集成与 PR | 集成分支预演、PR 描述与五段式审查报告 | `loopx-flow integrate` / `loopx-flow pr` / `loopx-flow review <pr>` |
-| 8 断点 2 与归档 | 人类发布授权、Squash 合入、Goal 停机与胶囊归档 | **Gate2**：GitHub Approve 或 `release-approve`，之后 `loopx-flow merge <pr>` |
+| 7 预集成与 PR | 集成分支预演、PR 描述、Ready 状态与五段式审查报告 | `loopx-flow integrate` / `loopx-flow pr ready` / `loopx-flow review <pr>` |
+| 8 断点 2 与收口 | 人类发布授权与 Squash 合入；单 PR 由 `merge` 完成停机归档，多 PR 切片保持 Goal 活跃直到 `close <feature>` 终验归档 | **Gate2**：GitHub Approve 或 `release-approve`，之后 `loopx-flow merge <pr>`；多 PR 最终执行 `loopx-flow close <feature>` |
 
 ---
 
@@ -151,17 +151,18 @@ loopx-flow pre-review --l0-only --json
 | `loopx-flow feature <name>` | 创建 `feature/<name>` 分支并生成 `specs/features/<name>/` 胶囊与 Goal（需要 LoopX 能力探针通过） |
 | `loopx-flow status [--next] [<name>] [--format json]` | 查看状态；`status --next` 为只读多权威下一步投影，不写文件或改 Goal |
 | `loopx-flow pre-review [--l0-only] [--json] [--base <ref>] [--allow-unverified-gates]` | 预审准入：L0 静态检查与 L1 双源门禁；`--l0-only --json` 适合离线/外部仓自检 |
-| `loopx-flow check [--with-ocr] [--goal-id <gid>]` | 执行本地四门禁与质量收据（要求干净工作区与四门禁配置） |
+| `loopx-flow check [feature] [--with-ocr] [--goal-id <gid>] [--role <spec_anchor/slice/full>] [--slice <id>] [--write-scope <path>]` | 执行本地四门禁与质量收据（要求干净工作区与四门禁配置） |
 | `loopx-flow approve contract <name> [--prepare] [--interactive]` | **Gate1 契约审批**：仅授权人执行并锁定契约 SHA256 |
 | `loopx-flow gate verify decisions <feature>` / `loopx-flow gate verify contract <feature>` | 阶段流转物理熔断守卫（决策标记 / 契约指纹） |
 | `loopx-flow todo list` / `todo plan` / `todo claim` / `todo done` / `todo project` | 查看、规划、受管认领/完成 Todo，以及原生 Todo/Gate 投影 |
 | `loopx-flow evidence attach <feature> [--execute]` | 经原生能力回挂 PRD / 设计 / 契约 / 证据 / PR / 审查等权威来源（默认 dry-run） |
 | `loopx-flow integrate [--execute] [--status]` | LoopX 集成分支本地预集成（默认 preview 不落盘） |
-| `loopx-flow pr create` / `pr preview` / `pr update` / `pr ready` | 从胶囊与真实 diff 生成/更新 PR 描述与就绪状态 |
+| `loopx-flow integrate configure --base-ref <ref> --integration-branch <ref> --source-branch <ref> [--replace] [--execute] [--plan-file <path>]` | 配置集成分支映射与来源分支（默认仅预览计划） |
+| `loopx-flow pr create [feature] [--draft]` / `pr preview` / `pr update` / `pr ready` | 从胶囊与真实 diff 生成/更新 PR 描述、创建 Draft PR 与切换 Ready |
 | `loopx-flow review <pr>` / `loopx-flow respond <pr>` | 执行交付审查并发布原生五段式报告 / 逐项闭环复审发现 |
 | `loopx-flow release-approve <pr> [--prepare] [--interactive]` | **Gate2 / Mode B**：校验 `accepted_by` 的 GitHub `gate=2` 授权评论 |
-| `loopx-flow merge <pr> [--goal-id <gid>]` | **Gate2 合入**：按授权模式复核 readiness 与精确 HEAD 后 Squash 合入并归档 |
-| `loopx-flow close <feature>` | Feature 终验：聚合多切片证据并完成 Goal 收口 |
+| `loopx-flow merge <pr> [--goal-id <gid>]` | **Gate2 合入**：按授权模式复核 readiness 与精确 HEAD 后 Squash 合入；单 PR 默认完成 Goal 停机与胶囊归档，多 PR 切片保持 Goal 活跃并提示 `close` |
+| `loopx-flow close <feature>` | **Feature 终验**：多 PR 交付收口，执行八项终验、聚合 `05-evidence.md` 并归档 |
 | `loopx-flow archive <feature>` | 原子归档已合入特性的资产包 |
 | `loopx-flow issue <id> [--impact R0/R1/R2] [--init-goal] [--execute]` | Issue 修复管线：可行性路由与修复计划 |
 | `loopx-flow capabilities [--scope s] [--format json]` | 查看 LoopX 三层能力探针结果 |
@@ -170,6 +171,8 @@ loopx-flow pre-review --l0-only --json
 | `loopx-flow gc [--days N] [--force]` | 并发安全清理过期运行工件 |
 
 > **授权边界**：Gate1 与 Gate2 只能由授权人触发。Agent 或自动化流程不得自行执行 `approve`、`release-approve`、`merge`，也不得伪造授权签名或修改 registry 状态。
+
+> **命令表说明**：本表为命令摘要，未逐项展开所有可选参数；完整参数与最新行为以 `loopx-flow --help`、各子命令帮助及详细设计为准。
 
 纯文档 PR（仅改动 `docs/**/*.md` 或 `specs/**/*.md`）在审查阶段走静态三项检查；`README.md`、`AGENTS.md`、`skills/**`、`.github/**` 会改变 Agent 行为，不属于纯文档路径，仍走完整模型审查。
 
@@ -187,7 +190,7 @@ loopx-flow pre-review --l0-only --json
 | `authorization_mode` | `"single_owner"` 或 `"independent"`，决定 Gate1/Gate2 的审批主体核验方式 |
 | `single_owner_risk_acceptance` | `single_owner` 模式必填，包含 `accepted_by`（GitHub login）与 `accepted_at`（ISO 时间） |
 | `review.max_rounds` | 对抗审查最大轮次，默认 3（允许范围 1–5） |
-| `gate2_rebind` | 可选，默认关闭；唯一合法开启值为 `"patch_id"`（纯 rebase 场景按严格条件复用历史 Gate2 授权） |
+| `gate2_rebind` | 可选，默认关闭；唯一合法开启值为 `"patch_id"`（仅当目标分支经 merge commit 前进且 PR 补丁内容逐字节等价时按严格条件复用历史 Gate2 授权；rebase / amend / force-push 一律拒绝） |
 | `authorization_mode_epoch` | 由 `config set authorization-mode` 自动轮换的授权纪元；切换后既有 Gate1/Gate2 签批立即失效 |
 
 ### 5.2 两种授权模式
@@ -195,7 +198,7 @@ loopx-flow pre-review --l0-only --json
 - **`single_owner`**：由配置中的 `accepted_by` 作为唯一授权人。Gate1 默认核验其发表的 `gate=1` GitHub 评论，并要求 `single_owner_risk_acceptance`；Gate2 默认核验其发表的 `gate=2` 授权评论。该模式表示单人风险接受，不宣称职责分离。
 - **`independent`**：Gate1 要求在 Draft PR 上由另一个 GitHub 账号（不同于当前执行者）发表 `gate=1` 评论；Gate2 要求非作者的 formal review `APPROVED` 且 `review.commit_id` 等于当前 `headRefOid`。该模式证明两个 GitHub 登录账号不同，不证明自然人身份分离。
 
-`--prepare` 只打印待粘贴的授权评论模板（零写入）；`--interactive` 显式回退本机 TTY 确认并回写评论。Gate1 批准不得继承为 Gate2。
+Gate1 前需先通过 `loopx-flow pr create <feature> --draft` 创建 OPEN 且 head 与本地一致的 PR（`independent` 模式要求 Draft）；Gate2 前需用 `loopx-flow pr ready` 将 PR 转为 Ready。`--prepare` 只打印待粘贴的授权评论模板（零写入）。`approve contract --interactive` 走本机 TTY 确认并由本地写入 Gate1 锁定记录与 `user_gate` 授权记录，不调用 GitHub 评论 API；`release-approve --interactive` 在 TTY 确认后回写 `release-authorization` 评论。Gate1 批准不得继承为 Gate2。
 
 ### 5.3 切换授权模式
 
