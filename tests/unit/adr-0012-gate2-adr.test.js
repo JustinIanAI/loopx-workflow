@@ -45,22 +45,36 @@ test('Goal 门与 impact 校验共用同一标记解析：尾部追加无 issue 
   } finally { h.cleanup(dir); }
 });
 
-test('issue_goal_registered 认 CODEX_HOME 下的全局 registry（与 doctor 同源）', () => {
+test('issue_goal_registered 认 CODEX_HOME 下的全局 registry 但必须 repo 匹配本项目', () => {
   const { dir } = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
     readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
-  h.write(dir, 'codexhome/loopx/registry.global.json', JSON.stringify({ schema_version: '0.1', goals: [{ id: 'issue-19-goal' }] }));
+  h.write(dir, 'codexhome/loopx/registry.global.json', JSON.stringify({ schema_version: '0.1', goals: [{ id: 'issue-19-goal', repo: dir }] }));
   fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment('none'));
   try {
     const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1', CODEX_HOME: path.join(dir, 'codexhome') });
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.match(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), /merged/);
   } finally { h.cleanup(dir); }
+
+  const foreign = setup({
+    mode: 'single_owner',
+    headRef: 'fix/issue-19',
+    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+  });
+  h.write(foreign.dir, 'codexhome/loopx/registry.global.json', JSON.stringify({ schema_version: '0.1', goals: [{ id: 'issue-19-goal', repo: '/nonexistent/other-checkout' }] }));
+  fs.writeFileSync(path.join(foreign.dir, 'comments.json'), releaseComment('none'));
+  try {
+    const r = h.run(foreign.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1', CODEX_HOME: path.join(foreign.dir, 'codexhome') });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /未登记/);
+    assert.strictEqual(fs.readFileSync(path.join(foreign.dir, 'gh-merge.log'), 'utf8'), '');
+  } finally { h.cleanup(foreign.dir); }
 });
 
-test('fix/issue-* 的 Goal 优先取 PR body loopx-meta，分支默认值不得覆盖', () => {
+test('fix/issue-* 无显式 --goal-id 不得用 PR meta 覆盖分支 issue-N-goal 权威', () => {
   const { dir } = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
@@ -71,11 +85,31 @@ test('fix/issue-* 的 Goal 优先取 PR body loopx-meta，分支默认值不得�
     '<!-- loopx-impact: {"level":"R1","issue":19,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-19.test.js"],"rollback":"revert"} -->');
   fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment('none'));
   try {
-    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
-    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    const blocked = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(blocked.status, 1, blocked.stdout + blocked.stderr);
+    assert.match(blocked.stderr, /GOAL_BINDING_CONFLICT[\s\S]*custom-issue-goal[\s\S]*issue-19-goal/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), '', '不得合入或补偿自定义 Goal');
+
+    const explicit = h.run(dir, ['merge', '1', '--goal-id', 'custom-issue-goal'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(explicit.status, 0, explicit.stdout + explicit.stderr);
     const calls = fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8');
     assert.match(calls, /pr-review --goal-id custom-issue-goal/);
     assert.doesNotMatch(calls, /--goal-id issue-19-goal/);
+  } finally { h.cleanup(dir); }
+});
+
+test('已 MERGED 的 Issue PR 也不能用自定义 loopx-meta 劫持补偿目标', () => {
+  const { dir } = setup({ mode: 'single_owner', state: 'MERGED', headRef: 'fix/issue-19' });
+  registerGoal(dir, 'issue-19-goal');
+  fs.writeFileSync(path.join(dir, 'pr-body.txt'), '<!-- loopx-meta: {"goal_id":"goal-other"} -->\n' +
+    '<!-- loopx-impact: {"level":"R1","issue":19,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-19.test.js"],"rollback":"revert"} -->');
+  try {
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /GOAL_BINDING_CONFLICT[\s\S]*goal-other/);
+    const calls = fs.existsSync(path.join(dir, 'loopx-calls.log')) ? fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8') : '';
+    assert.doesNotMatch(calls, /goal-lifecycle stop --goal-id goal-other/);
+    assert.doesNotMatch(calls, /retire-global-goal --goal-id goal-other/);
   } finally { h.cleanup(dir); }
 });
 
@@ -468,4 +502,19 @@ test('结构化 ADR_CHECK：builder 返回 canonical 计划而不是拼接字符
     assert.strictEqual(plan.declaredInDiff, false);
     assert.strictEqual(plan.changed.size, 0);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+
+test('merge --goal-id 仅含空白按未提供处理，R0 不得停机 Goal 或执行收尾', () => {
+  const { dir } = setup({ mode: 'independent', headRef: 'fix/issue-19' });
+  registerGoal(dir, 'issue-19-goal');
+  setImpact(dir, { level: 'R0', issue: 19, contract_impact: 'none', adrs: [], regression: [], rollback: '' }, ['docs/README.md']);
+  try {
+    const r = h.run(dir, ['merge', '1', '--goal-id', '   '], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
+    const calls = fs.existsSync(path.join(dir, 'loopx-calls.log')) ? fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8') : '';
+    assert.doesNotMatch(calls, /goal-lifecycle stop --goal-id issue-19-goal/, '空白 --goal-id 不得冒充显式 Goal 跳过 R0 保护');
+    assert.doesNotMatch(calls, /retire-global-goal --goal-id issue-19-goal/);
+    assert.doesNotMatch(calls, /sync-global --goal-id issue-19-goal/);
+    assert.match(r.stdout + r.stderr, /impact:R0 不建 Goal/);
+  } finally { h.cleanup(dir); }
 });

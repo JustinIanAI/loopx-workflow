@@ -443,6 +443,30 @@ test('pr update 既有 loopx-meta 指向其他 Issue Goal 时 fail-closed，拒�
   }
 });
 
+test('pr update Issue 分支无显式 --goal-id 不得用 PR meta 自定义 Goal 覆盖 issue-N-goal，显式 --goal-id 才允许', () => {
+  const dir = setup('fast-fix/issue-49-1700000000');
+  try {
+    const marker = {
+      issue: 49, level: 'R1', contract_impact: 'none', adrs: [],
+      regression: ['tests/unit/issue-branch-identity.test.js'], rollback: 'revert',
+    };
+    const bodyFile = setupUpdateGh(
+      dir,
+      'fast-fix/issue-49-1700000000',
+      `<!-- loopx-meta: {"goal_id":"custom-goal"} -->\n<!-- loopx-impact: ${JSON.stringify(marker)} -->\n`,
+    );
+    const blocked = run(dir, ['pr', 'update', '115', '--issue', '49']);
+    assert.strictEqual(blocked.status, 1, `${blocked.stdout}${blocked.stderr}`);
+    assert.match(blocked.stderr, /GOAL_BINDING_CONFLICT[\s\S]*custom-goal[\s\S]*issue-49-goal/);
+
+    const allowed = run(dir, ['pr', 'update', '115', '--issue', '49', '--goal-id', 'custom-goal']);
+    assert.strictEqual(allowed.status, 0, `${allowed.stdout}${allowed.stderr}`);
+    assert.match(fs.readFileSync(bodyFile, 'utf8'), /"goal_id":"custom-goal"/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('review respond 在 PR snapshot 缺 headRefName 时 fail-closed，不回落本地分支猜测 Goal', () => {
   const dir = setup('fast-fix/issue-49-1700000000');
   try {

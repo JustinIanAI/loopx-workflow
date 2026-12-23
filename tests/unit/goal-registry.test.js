@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {
+  isGoalRegistered,
   findGoalInProject,
   isGoalRegisteredInProject,
   readGoalStateStatus,
@@ -150,6 +151,56 @@ test('findGoalInProject：显式 registry 只认 ctx.registryPath，缺失时不
     const explicit = path.join(root, 'explicit', 'registry.json');
     writeRegistry(explicit, [{ id: 'demo-goal', repo: root }]);
     assert.ok(findGoalInProject({ registryPath: explicit, registryExplicit: true }, 'demo-goal', root));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('findGoalInProject：非显式模式忽略 ctx.registryPath（runtime 回退的 global）只认项目本地 registry', () => {
+  const root = tmpDir('goal-registry-runtime-global-');
+  try {
+    const globalFile = path.join(root, 'runtime-global.json');
+    writeRegistry(globalFile, [{ id: 'demo-goal', repo: root, state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md' }]);
+    const ctx = { registryPath: globalFile, registryExplicit: false };
+    assert.strictEqual(findGoalInProject(ctx, 'demo-goal', root), null, 'runtime 回退的 global 不得视为本项目已登记');
+
+    const localFile = path.join(root, '.loopx', 'registry.json');
+    writeRegistry(localFile, [{ id: 'demo-goal', repo: root }]);
+    assert.ok(findGoalInProject(ctx, 'demo-goal', root), '项目本地 registry 命中才视为已登记');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('isGoalRegistered：global/外部同名 Goal 必须 repo 归属当前项目，local 缺省 repo 兼容', () => {
+  const root = tmpDir('goal-registry-registered-');
+  const codexHome = path.join(root, 'codexhome');
+  try {
+    const unique = `goal-${process.pid}-${Date.now()}`;
+    const foreign = path.join(root, 'runtime-root', 'registry.global.json');
+    writeRegistry(foreign, [{ id: unique, repo: '/nonexistent/other-checkout' }]);
+    const ctx = { registryPath: foreign, registryExplicit: true, goalProjectRoot: root, env: { CODEX_HOME: codexHome } };
+
+    writeRegistry(path.join(codexHome, 'loopx', 'registry.global.json'), [{ id: unique, repo: '/nonexistent/other-checkout' }]);
+    assert.strictEqual(isGoalRegistered(ctx, unique, root), false, '其他仓库同名 Goal 不得判定已登记');
+
+    writeRegistry(path.join(codexHome, 'loopx', 'registry.global.json'), [{ id: unique }]);
+    assert.strictEqual(isGoalRegistered(ctx, unique, root), false, 'global 条目缺省 repo 不得判定本仓库已登记');
+
+    writeRegistry(path.join(codexHome, 'loopx', 'registry.global.json'), [{ id: unique, repo: root }]);
+    assert.strictEqual(isGoalRegistered(ctx, unique, root), true, 'global 条目 repo 匹配当前项目可判定已登记');
+
+    writeRegistry(path.join(root, '.loopx', 'registry.json'), [{ id: unique }]);
+    assert.strictEqual(isGoalRegistered(ctx, unique, root), true, '项目本地 registry 缺省 repo 兼容历史条目');
+
+    writeRegistry(path.join(root, 'explicit', 'registry.json'), [{ id: unique }]);
+    const external = { registryPath: path.join(root, 'explicit', 'registry.json'), registryExplicit: true, goalProjectRoot: root, env: { CODEX_HOME: codexHome } };
+    writeRegistry(path.join(codexHome, 'loopx', 'registry.global.json'), []);
+    fs.writeFileSync(path.join(root, '.loopx', 'registry.json'), JSON.stringify({ schema_version: '0.1', goals: [] }));
+    assert.strictEqual(isGoalRegistered(external, unique, root), false, '外部 registry 缺省 repo 不得判定归属当前项目');
+    writeRegistry(path.join(root, 'explicit', 'registry.json'), [{ id: unique, repo: root }]);
+    assert.strictEqual(isGoalRegistered(external, unique, root), true, '外部 registry 显式 repo 匹配当前项目可判定已登记');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

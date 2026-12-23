@@ -92,14 +92,14 @@
       "functions": 24
     },
     "lib/feature-identity.js": {
-      "lines": 201,
+      "lines": 205,
       "top_level": 3,
-      "functions": 9
+      "functions": 10
     },
     "lib/goal-registry.js": {
-      "lines": 98,
+      "lines": 113,
       "top_level": 6,
-      "functions": 13
+      "functions": 14
     },
     "lib/infra/acceptance-rules.js": {
       "lines": 416,
@@ -242,9 +242,9 @@
       "functions": 18
     },
     "lib/workflows/core.js": {
-      "lines": 517,
+      "lines": 523,
       "top_level": 12,
-      "functions": 24
+      "functions": 25
     },
     "lib/workflows/doctor.js": {
       "lines": 479,
@@ -262,12 +262,12 @@
       "functions": 16
     },
     "lib/workflows/issue.js": {
-      "lines": 190,
+      "lines": 195,
       "top_level": 11,
       "functions": 5
     },
     "lib/workflows/merge.js": {
-      "lines": 820,
+      "lines": 822,
       "top_level": 14,
       "functions": 34
     },
@@ -277,7 +277,7 @@
       "functions": 15
     },
     "lib/workflows/pr.js": {
-      "lines": 797,
+      "lines": 802,
       "top_level": 13,
       "functions": 26
     },

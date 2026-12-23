@@ -71,12 +71,15 @@ test('feature 重入：已登记条目按 state_file 读回真实 YAML 状态并
     }, null, 2));
     sandbox.write(dir, '.loopx/state/demo-goal-ACTIVE.md', loopxStateMarkdown('active'));
 
+    const beforeBranch = sandbox.currentBranch(dir);
     const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'demo-goal']);
     assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
     assert.doesNotMatch(calls(dir), /bootstrap --project/, '已登记的 Goal 不得重复 bootstrap（副作用不重放）');
     assert.match(res.stdout, /已登记，跳过 bootstrap/);
     assert.match(res.stdout, /读回 Goal 状态: active/, '必须按 registry 条目 state_file 读回真实 YAML frontmatter 状态');
     assert.match(res.stdout, /初始化完毕/);
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch, '已登记重入不得切换分支');
+    assert.strictEqual(fs.existsSync(path.join(dir, 'specs/features/demo')), false, '已登记重入不得写入胶囊');
   } finally {
     sandbox.cleanup(dir);
   }
@@ -92,6 +95,7 @@ test('feature 重入：真实状态 PARTIAL 时非 0、不打印初始化完成�
     }, null, 2));
     sandbox.write(dir, '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('partial'));
 
+    const beforeBranch = sandbox.currentBranch(dir);
     const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'demo-goal']);
     assert.notStrictEqual(res.status, 0, `PARTIAL 必须非 0: ${res.stdout}${res.stderr}`);
     assert.doesNotMatch(calls(dir), /bootstrap --project/, '已登记的 Goal 不得重复 bootstrap');
@@ -100,6 +104,8 @@ test('feature 重入：真实状态 PARTIAL 时非 0、不打印初始化完成�
     assert.match(res.stderr, /PARTIAL[\s\S]*未闭环/);
     assert.match(res.stderr, /修复指引[\s\S]*loopx-flow feature demo/);
     assert.doesNotMatch(res.stdout, /初始化完毕/, 'PARTIAL 绝不能打印初始化完成');
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch, 'PARTIAL fail-closed 不得切换分支');
+    assert.strictEqual(fs.existsSync(path.join(dir, 'specs/features/demo')), false, 'PARTIAL fail-closed 不得写胶囊');
   } finally {
     sandbox.cleanup(dir);
   }
@@ -196,12 +202,15 @@ test('feature 重入：已登记但 state_file 缺失/无法确认状态时 fail
       goals: [{ id: 'demo-goal', repo: dir }],
     }, null, 2));
 
+    const beforeBranch = sandbox.currentBranch(dir);
     const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'demo-goal']);
     assert.notStrictEqual(res.status, 0, `已登记但无状态文件必须非 0: ${res.stdout}${res.stderr}`);
     assert.doesNotMatch(calls(dir), /bootstrap --project/, '已登记不得重复 bootstrap');
     assert.match(res.stdout + res.stderr, /UNKNOWN（无状态文件）/);
     assert.match(res.stderr, /FAIL-CLOSED[\s\S]*状态无法确认/);
     assert.doesNotMatch(res.stdout, /初始化完毕/, '状态无法确认不得打印初始化完成');
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch, '状态无法确认不得切换分支');
+    assert.strictEqual(fs.existsSync(path.join(dir, 'specs/features/demo')), false, '状态无法确认不得写胶囊');
   } finally {
     sandbox.cleanup(dir);
   }
@@ -337,6 +346,26 @@ test('feature 首次创建：bootstrap 后 registry 条目 repo 指向他处时 
     assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
     assert.match(res.stderr, /本项目 registry 未登记/);
     assert.doesNotMatch(res.stdout, /初始化完毕/);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+
+test('feature 重入 P0：无 LOOPX_REGISTRY 且本地 registry 缺失时，不把 runtime/global 同名 Goal 当已登记', () => {
+  const dir = sandbox.makeSandbox('feature-runtime-global-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    fs.rmSync(path.join(dir, '.loopx/registry.json'), { force: true });
+    sandbox.write(dir, '.home/.loopx/registry.global.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{ id: 'demo-goal', repo: dir, state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md' }],
+    }, null, 2));
+    sandbox.write(dir, '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
+    const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'demo-goal'], { LOOPX_REGISTRY: '' });
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(calls(dir), /bootstrap[\s\S]*--goal-id demo-goal/, 'global 命中（即使 repo 匹配）也不得跳过 bootstrap');
+    assert.doesNotMatch(res.stdout, /已登记，跳过 bootstrap/);
   } finally {
     sandbox.cleanup(dir);
   }
