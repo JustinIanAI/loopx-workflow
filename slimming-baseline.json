@@ -97,9 +97,9 @@
       "functions": 17
     },
     "lib/goal-registry.js": {
-      "lines": 241,
+      "lines": 232,
       "top_level": 7,
-      "functions": 33
+      "functions": 32
     },
     "lib/infra/acceptance-rules.js": {
       "lines": 416,
@@ -222,9 +222,9 @@
       "functions": 69
     },
     "lib/workflows/approve.js": {
-      "lines": 387,
+      "lines": 372,
       "top_level": 9,
-      "functions": 24
+      "functions": 22
     },
     "lib/workflows/auth-gate.js": {
       "lines": 1059,
@@ -267,9 +267,9 @@
       "functions": 7
     },
     "lib/workflows/merge.js": {
-      "lines": 853,
+      "lines": 816,
       "top_level": 14,
-      "functions": 36
+      "functions": 34
     },
     "lib/workflows/pipeline.js": {
       "lines": 286,
@@ -277,9 +277,9 @@
       "functions": 15
     },
     "lib/workflows/pr.js": {
-      "lines": 998,
+      "lines": 985,
       "top_level": 13,
-      "functions": 36
+      "functions": 35
     },
     "lib/workflows/pre-review-check.js": {
       "lines": 687,
