@@ -180,3 +180,28 @@ test('R8：Feature 分支不得通过 PR meta/显式 Goal 绑定 Issue Goal', ()
   const ok = identity.resolveFeatureIdentity({ branch: 'feature/demo', prMeta: { goal_id: 'issue-49-goal' }, cliFeature: 'demo', cliGoalId: '' });
   assert.equal(ok.ok, false);
 });
+
+test('R9：Resolver 写路径拒绝目标 Goal 归属其他 Feature，不跨 Feature 复用 Goal', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'feature-identity-cross-owner-'));
+  try {
+    const reg = path.join(dir, 'registry.json');
+    const state = path.join(dir, 'ACTIVE_GOAL_STATE.md');
+    fs.writeFileSync(state, 'status: active\n');
+    fs.writeFileSync(reg, JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'beta-goal', feature: 'beta', display_name: 'Beta Goal', status: 'active',
+        repo: dir, state_file: state,
+      }],
+    }));
+    const res = identity.resolveFeatureIdentity({
+      cliFeature: 'demo', cliGoalId: 'beta-goal', branch: 'feature/demo', registryPath: reg, mode: 'write',
+    });
+    assert.equal(res.ok, false, JSON.stringify(res));
+    assert.equal(res.code, 'GOAL_BINDING_CONFLICT');
+    assert.match(res.message, /beta-goal/);
+    assert.match(res.message, /beta/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

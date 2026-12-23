@@ -92,14 +92,14 @@
       "functions": 24
     },
     "lib/feature-identity.js": {
-      "lines": 216,
+      "lines": 225,
       "top_level": 3,
-      "functions": 11
+      "functions": 12
     },
     "lib/goal-registry.js": {
-      "lines": 210,
+      "lines": 217,
       "top_level": 7,
-      "functions": 30
+      "functions": 31
     },
     "lib/infra/acceptance-rules.js": {
       "lines": 416,
@@ -222,9 +222,9 @@
       "functions": 69
     },
     "lib/workflows/approve.js": {
-      "lines": 371,
+      "lines": 379,
       "top_level": 9,
-      "functions": 22
+      "functions": 23
     },
     "lib/workflows/auth-gate.js": {
       "lines": 1059,
@@ -267,9 +267,9 @@
       "functions": 7
     },
     "lib/workflows/merge.js": {
-      "lines": 832,
+      "lines": 840,
       "top_level": 14,
-      "functions": 34
+      "functions": 35
     },
     "lib/workflows/pipeline.js": {
       "lines": 286,
@@ -277,9 +277,9 @@
       "functions": 15
     },
     "lib/workflows/pr.js": {
-      "lines": 837,
+      "lines": 872,
       "top_level": 13,
-      "functions": 26
+      "functions": 27
     },
     "lib/workflows/pre-review-check.js": {
       "lines": 687,

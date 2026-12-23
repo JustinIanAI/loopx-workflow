@@ -919,3 +919,95 @@ test('R8：pr update --title fix 115 demo 等选项在前时 evidence hook 仍�
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('R9：approve/merge 在 Issue 分支解析单一自定义 Goal meta 不误判 stray，冲突仍拒绝', () => {
+  const { resolvePrFeature } = require('../../lib/workflows/approve');
+  const { featureFromPr } = require('../../lib/workflows/merge');
+  const customCtx = {
+    featureFromBranch: () => '',
+    gh: { getPrSnapshot: () => ({ ok: true, pr: { body: '<!-- loopx-meta: {"goal_id":"custom-goal"} -->', files: [] } }) },
+  };
+  for (const branch of ['fix/issue-49', 'fast-fix/issue-49-1700000000']) {
+    for (const fn of [resolvePrFeature, featureFromPr]) {
+      assert.strictEqual(fn(customCtx, 9, branch), '', `${fn.name} ${branch} 单一自定义 Goal meta 应归入 Issue 权威`);
+    }
+  }
+  const crossGoalCtx = {
+    featureFromBranch: () => '',
+    gh: { getPrSnapshot: () => ({ ok: true, pr: { body: '<!-- loopx-meta: {"goal_id":"issue-50-goal"} -->', files: [] } }) },
+  };
+  for (const fn of [resolvePrFeature, featureFromPr]) {
+    assert.throws(() => fn(crossGoalCtx, 9, 'fix/issue-49'), /GOAL_BINDING_CONFLICT/);
+  }
+});
+
+test('R9：Feature 分支 pr create --issue 在创建前被 GOAL_BINDING_CONFLICT 拒绝', async () => {
+  let createCalls = 0;
+  const original = preReview.runPreReviewCheck;
+  preReview.runPreReviewCheck = () => ({ ok: true, violations: [] });
+  try {
+    const ctx = {
+      branch: () => 'feature/demo',
+      featureFromBranch: () => 'demo',
+      sliceFromBranch: () => '',
+      out: () => {}, errt: () => {},
+      gh: { createPr: () => { createCalls += 1; return { ok: true }; } },
+    };
+    await assert.rejects(() => prWorkflow.cmdPr(ctx, ['create', '--issue', '49']), /GOAL_BINDING_CONFLICT[\s\S]*Feature 分支/);
+    assert.strictEqual(createCalls, 0);
+  } finally {
+    preReview.runPreReviewCheck = original;
+  }
+});
+
+test('R9：pr update --issue 目标 PR head 为 Feature 分支时拒绝且不 editPr/evidence', async () => {
+  const evidence = require('../../lib/workflows/evidence-builder');
+  const originalPre = preReview.runPreReviewCheck;
+  const originalEvidence = evidence.safeProjectEvidence;
+  let edits = 0;
+  preReview.runPreReviewCheck = () => ({ ok: true, violations: [] });
+  evidence.safeProjectEvidence = () => { edits += 100; return { ok: true }; };
+  try {
+    const snapshot = {
+      number: 115, url: 'https://example.test/pr/115', state: 'OPEN', mergedAt: null,
+      headRefOid: 'a'.repeat(40), headRefName: 'feature/demo', baseRefName: 'main', isDraft: true,
+      body: '<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->', files: [],
+    };
+    const ctx = {
+      branch: () => 'chore/scratch',
+      featureFromBranch: () => '',
+      sliceFromBranch: () => '',
+      out: () => {}, errt: () => {},
+      gh: {
+        getPrSnapshot: () => ({ ok: true, pr: snapshot }),
+        editPr: () => { edits += 1; return { ok: true }; },
+      },
+    };
+    await assert.rejects(() => prWorkflow.cmdPr(ctx, ['update', '115', '--issue', '49']), /GOAL_BINDING_CONFLICT[\s\S]*Feature 分支/);
+    assert.strictEqual(edits, 0);
+  } finally {
+    preReview.runPreReviewCheck = originalPre;
+    evidence.safeProjectEvidence = originalEvidence;
+  }
+});
+
+test('R9：pr ready 统一走 Resolver，拒绝 Feature 分支绑定 Issue Goal 且不调用 readyPr', async () => {
+  let readyCalls = 0;
+  const snapshot = {
+    number: 115, url: 'https://example.test/pr/115', state: 'OPEN', mergedAt: null,
+    headRefOid: 'a'.repeat(40), headRefName: 'feature/demo', baseRefName: 'main', isDraft: true,
+    body: '<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->', files: [],
+  };
+  const ctx = {
+    branch: () => 'chore/scratch',
+    featureFromBranch: () => '',
+    sliceFromBranch: () => '',
+    out: () => {}, errt: () => {},
+    gh: {
+      getPrSnapshot: () => ({ ok: true, pr: snapshot }),
+      readyPr: () => { readyCalls += 1; return { ok: true }; },
+    },
+  };
+  await assert.rejects(() => prWorkflow.cmdPr(ctx, ['ready', '115']), /GOAL_BINDING_CONFLICT/);
+  assert.strictEqual(readyCalls, 0);
+});
