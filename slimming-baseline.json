@@ -222,9 +222,9 @@
       "functions": 69
     },
     "lib/workflows/approve.js": {
-      "lines": 379,
+      "lines": 387,
       "top_level": 9,
-      "functions": 23
+      "functions": 24
     },
     "lib/workflows/auth-gate.js": {
       "lines": 1059,
@@ -267,9 +267,9 @@
       "functions": 7
     },
     "lib/workflows/merge.js": {
-      "lines": 841,
+      "lines": 850,
       "top_level": 14,
-      "functions": 35
+      "functions": 36
     },
     "lib/workflows/pipeline.js": {
       "lines": 286,
@@ -277,9 +277,9 @@
       "functions": 15
     },
     "lib/workflows/pr.js": {
-      "lines": 894,
+      "lines": 903,
       "top_level": 13,
-      "functions": 28
+      "functions": 29
     },
     "lib/workflows/pre-review-check.js": {
       "lines": 687,

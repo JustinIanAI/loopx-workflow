@@ -661,6 +661,11 @@ test('R7：pr create/update/ready 成功后的 evidence hook 按目标身份触�
   preReview.runPreReviewCheck = () => ({ ok: true, violations: [] });
   evidence.safeProjectEvidence = (c, opts) => { calls.push(opts); return { ok: true }; };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-evidence-target-'));
+  fs.mkdirSync(path.join(dir, '.loopx'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({
+    schema_version: '0.1',
+    goals: [{ id: 'demo-goal', feature: 'demo', display_name: 'Demo', status: 'active', repo: dir, state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md' }]
+  }));
   const head = 'a'.repeat(40);
   const makeCtx = (snapshot, { draft = true } = {}) => ({
     projectRoot: dir, registryPath: path.join(dir, '.loopx/registry.json'), env: {},
@@ -1112,5 +1117,121 @@ test('R10：多段/畸形 feature/* 分支 create/update/ready 统一按 Feature
     assert.strictEqual(readyCalls, 0);
   } finally {
     preReview.runPreReviewCheck = originalPre;
+  }
+});
+
+test('R11：pr ready 二次读取必须 fresh snapshot，并以 fresh 身份结果复验后才转 Ready', async () => {
+  const originalPre = preReview.runPreReviewCheck;
+  preReview.runPreReviewCheck = () => ({ ok: true, violations: [] });
+  let readyCalls = 0;
+  const seenOpts = [];
+  const snapshot = {
+    number: 115, url: 'https://example.test/pr/115', state: 'OPEN', mergedAt: null,
+    headRefOid: 'a'.repeat(40), headRefName: 'feature/demo', baseRefName: 'main', isDraft: true,
+    body: '', files: [],
+  };
+  const ctx = {
+    branch: () => 'feature/demo', featureFromBranch: () => 'demo', sliceFromBranch: () => '',
+    out: () => {}, errt: () => {},
+    git: (args) => ({ status: 0, stdout: args[0] === 'rev-parse' ? `${snapshot.headRefOid}\n` : '', stderr: '' }),
+    gh: {
+      getPrSnapshot: (_pr, opts = {}) => {
+        seenOpts.push(opts.fresh === true);
+        if (opts.fresh === true) return { ok: true, pr: { ...snapshot, headRefName: '' } };
+        return { ok: true, pr: snapshot };
+      },
+      readyPr: () => { readyCalls += 1; return { ok: true }; },
+    },
+  };
+  try {
+    await assert.rejects(() => prWorkflow.cmdPr(ctx, ['ready', '115']), /IDENTITY_UNRESOLVED|headRefName/);
+    assert.strictEqual(seenOpts[0], false, '首次读取为普通快照');
+    assert.strictEqual(seenOpts[1], true, 'readyPr 二次读取必须要求 fresh: true 绕过缓存');
+    assert.strictEqual(readyCalls, 0);
+  } finally { preReview.runPreReviewCheck = originalPre; }
+});
+
+test('R11：pr ready / approve resolvePrFeature 对 registry 显式归属其他 Feature 的 UUID Goal 拒绝', async () => {
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'goal-uuid-owner-'));
+  try {
+    const registryFile = path.join(dir, '.loopx', 'registry.json');
+    fs.mkdirSync(path.dirname(registryFile), { recursive: true });
+    fs.writeFileSync(registryFile, JSON.stringify({
+      schema_version: '0.1',
+      goals: [
+        { id: 'goal-beta-uuid-1234', feature: 'beta', display_name: 'Beta Goal', status: 'active', repo: dir, state_file: '.loopx/goals/goal-beta-uuid-1234/ACTIVE_GOAL_STATE.md' },
+        { id: 'demo-goal', feature: 'demo', display_name: 'Demo Goal', status: 'active', repo: dir, state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md' },
+      ],
+    }));
+    const body = '<!-- loopx-meta: {"goal_id":"goal-beta-uuid-1234"} -->';
+    let readyCalls = 0;
+    const readyCtx = {
+      projectRoot: dir, registryPath: registryFile, env: {},
+      branch: () => 'feature/demo', featureFromBranch: () => 'demo', sliceFromBranch: () => '',
+      out: () => {}, errt: () => {},
+      gh: {
+        getPrSnapshot: () => ({ ok: true, pr: { number: 115, headRefName: 'feature/demo', headRefOid: 'a'.repeat(40), isDraft: true, body } }),
+        readyPr: () => { readyCalls += 1; return { ok: true }; },
+      },
+    };
+    await assert.rejects(() => prWorkflow.cmdPr(readyCtx, ['ready', '115']), /GOAL_BINDING_CONFLICT/);
+    assert.strictEqual(readyCalls, 0, '归属其他 Feature 的 UUID Goal 不得调用 readyPr');
+
+    const { resolvePrFeature } = require('../../lib/workflows/approve');
+    const approveCtx = {
+      projectRoot: dir, registryPath: registryFile,
+      featureFromBranch: () => 'demo',
+      gh: { getPrSnapshot: () => ({ ok: true, pr: { headRefName: 'feature/demo', body } }) },
+    };
+    assert.throws(() => resolvePrFeature(approveCtx, 9, 'feature/demo'), /GOAL_BINDING_CONFLICT/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R11：merge 显式 --goal-id 携带 meta.feature 时必须用 registry 校验目标 Goal 归属', async () => {
+  const os = require('node:os');
+  const { cmdMerge } = require('../../lib/workflows/merge');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-meta-feature-owner-'));
+  try {
+    const registryFile = path.join(dir, '.loopx', 'registry.json');
+    fs.mkdirSync(path.dirname(registryFile), { recursive: true });
+    fs.writeFileSync(registryFile, JSON.stringify({
+      schema_version: '0.1',
+      goals: [
+        { id: 'issue-49-goal', display_name: 'Issue 49 Goal', status: 'active', repo: dir, state_file: '.loopx/goals/issue-49-goal/ACTIVE_GOAL_STATE.md' },
+        { id: 'goal-beta-uuid-1234', feature: 'beta', display_name: 'Beta Goal', status: 'active', repo: dir, state_file: '.loopx/goals/goal-beta-uuid-1234/ACTIVE_GOAL_STATE.md' },
+      ],
+    }));
+    const body = '<!-- loopx-meta: {"feature":"demo","goal_id":"goal-beta-uuid-1234"} -->\n<!-- loopx-impact: {"level":"R1","issue":49,"contract_impact":"none","adrs":[],"regression":["tests/unit/issue-branch-identity.test.js"],"rollback":"revert"} -->';
+    let mergeCalls = 0;
+    let lifecycleCalls = 0;
+    const ctx = {
+      projectRoot: dir, registryPath: registryFile, env: {},
+      out: () => {}, errt: () => {},
+      branch: () => 'chore/scratch', featureFromBranch: () => '',
+      featurePath: (f) => path.join(dir, 'specs/features', f),
+      archivedFeaturePath: (f) => path.join(dir, 'specs/archive', f),
+      loopx: { available: false },
+      loopxRun: () => { lifecycleCalls += 1; return { status: 0, stdout: '{}', stderr: '' }; },
+      gh: {
+        getPrSnapshot: () => ({
+          ok: true,
+          pr: {
+            number: 9, headRefName: 'fix/issue-49', headRefOid: 'a'.repeat(40), baseRefName: 'main',
+            state: 'OPEN', mergedAt: null, reviewDecision: 'CHANGES_REQUESTED', body,
+            files: [{ path: 'tests/unit/issue-branch-identity.test.js' }],
+          },
+        }),
+        getIssue: () => ({ ok: true, issue: { body: '- **Impact**: R1\n' } }),
+        mergePr: () => { mergeCalls += 1; return { ok: true }; },
+      },
+    };
+    await assert.rejects(() => cmdMerge(ctx, ['9', '--goal-id', 'goal-beta-uuid-1234']), /GOAL_BINDING_CONFLICT/);
+    assert.strictEqual(mergeCalls, 0, '身份门失败不得调用 gh merge');
+    assert.strictEqual(lifecycleCalls, 0, '身份门失败不得执行 Goal 生命周期补偿');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
