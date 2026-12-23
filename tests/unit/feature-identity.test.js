@@ -230,3 +230,56 @@ test('R10：多段 feature/* 分支与 binding 解析统一识别为 Feature 分
   assert.equal(res.ok, false);
   assert.equal(res.code, 'GOAL_BINDING_CONFLICT');
 });
+
+
+test('R12：Registry 目标 Goal 必须 repo 归属当前项目（本地缺省兼容；外部/global 必须声明且匹配）', () => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'identity-repo-scope-'));
+  const other = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'identity-repo-other-'));
+  try {
+    fs.mkdirSync(path.join(dir, '.loopx'), { recursive: true });
+    const localReg = path.join(dir, '.loopx', 'registry.json');
+    const rec = (extra = {}) => ({ id: 'goal-repo', feature: 'demo', display_name: 'Repo Goal', status: 'active', state_file: '.loopx/goals/goal-repo/ACTIVE_GOAL_STATE.md', ...extra });
+    fs.writeFileSync(localReg, JSON.stringify({ schema_version: '0.1', goals: [rec({ repo: other })] }));
+    const wrongLocal = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'goal-repo', branch: 'feature/demo', registryPath: localReg, projectRoot: dir, mode: 'write' });
+    assert.equal(wrongLocal.ok, false, JSON.stringify(wrongLocal));
+    assert.equal(wrongLocal.code, 'GOAL_NOT_FOUND', '其他仓库 repo 的本地条目不得命中');
+
+    fs.writeFileSync(localReg, JSON.stringify({ schema_version: '0.1', goals: [rec()] }));
+    assert.equal(identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'goal-repo', branch: 'feature/demo', registryPath: localReg, projectRoot: dir, mode: 'write' }).ok, true, '本地 registry 缺省 repo 兼容');
+
+    const globalReg = path.join(dir, 'registry.global.json');
+    fs.writeFileSync(globalReg, JSON.stringify({ schema_version: '0.1', goals: [rec()] }));
+    const missingRepo = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'goal-repo', branch: 'feature/demo', registryPath: globalReg, projectRoot: dir, mode: 'write' });
+    assert.equal(missingRepo.ok, false, '外部/global 缺省 repo 必须拒绝');
+    assert.equal(missingRepo.code, 'GOAL_NOT_FOUND');
+    fs.writeFileSync(globalReg, JSON.stringify({ schema_version: '0.1', goals: [rec({ repo: other })] }));
+    assert.equal(identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'goal-repo', branch: 'feature/demo', registryPath: globalReg, projectRoot: dir, mode: 'write' }).code, 'GOAL_NOT_FOUND');
+    fs.writeFileSync(globalReg, JSON.stringify({ schema_version: '0.1', goals: [rec({ repo: dir })] }));
+    assert.equal(identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'goal-repo', branch: 'feature/demo', registryPath: globalReg, projectRoot: dir, mode: 'write' }).ok, true, 'global 条目 repo 匹配项目可命中');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test('R12：Feature 归属字段空串/空白不得遮蔽后续 feature_name/feature_id 导致跨 Feature 放行', () => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'identity-feature-empty-'));
+  try {
+    fs.mkdirSync(path.join(dir, '.loopx'), { recursive: true });
+    const localReg = path.join(dir, '.loopx', 'registry.json');
+    for (const record of [
+      { id: 'goal-beta-uuid', feature: '', feature_name: 'beta' },
+      { id: 'goal-beta-uuid', feature: '   ', feature_id: 'beta' },
+      { id: 'goal-beta-uuid', feature: '', metadata: { feature: 'beta' } },
+    ]) {
+      fs.writeFileSync(localReg, JSON.stringify({ schema_version: '0.1', goals: [{
+        ...record, repo: dir, display_name: 'Beta Goal', status: 'active', state_file: '.loopx/goals/goal-beta-uuid/ACTIVE_GOAL_STATE.md'
+      }] }));
+      const res = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'goal-beta-uuid', branch: 'feature/demo', registryPath: localReg, projectRoot: dir, mode: 'write' });
+      assert.equal(res.ok, false, JSON.stringify({ record, res }));
+      assert.equal(res.code, 'GOAL_BINDING_CONFLICT');
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

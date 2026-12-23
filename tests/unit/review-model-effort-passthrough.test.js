@@ -241,7 +241,7 @@ exit 0`);
   const registryPath = path.join(dir, 'registry.json');
   fs.writeFileSync(registryPath, JSON.stringify({
     schema_version: '0.1',
-    goals: [{ id: 'x-goal', display_name: 'Review Model Goal', status: 'active', repo: dir }],
+    goals: [{ id: 'x-goal', display_name: 'Review Model Goal', status: 'active', repo: PROJECT_ROOT }],
   }));
   const forwarded = spawnSync(process.execPath, [
     FLOW, 'review', '12', '--goal-id', 'x-goal', '--model=agy-cli/gemini-3.8-flash', '--reasoning-effort=high', '--agent-bin=claude',

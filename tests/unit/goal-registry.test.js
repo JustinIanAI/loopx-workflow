@@ -290,3 +290,24 @@ test('findRegisteredGoal：Issue Goal 前导零等价命中，并优先返回规
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('R12：findGoalInProject 显式外部/global registry 缺省 repo 不得视为本项目已登记（仅项目本地文件兼容）', () => {
+  const root = tmpDir('goal-registry-explicit-norepo-');
+  try {
+    const externalDir = path.join(root, 'global-home');
+    fs.mkdirSync(externalDir, { recursive: true });
+    const externalFile = path.join(externalDir, 'registry.global.json');
+    writeRegistry(externalFile, [{ id: 'demo-goal', state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md' }]);
+    const external = { registryPath: externalFile, registryExplicit: true };
+    assert.strictEqual(findGoalInProject(external, 'demo-goal', root), null, '外部 registry 缺省 repo 不得当作本项目已登记');
+    assert.strictEqual(isGoalRegisteredInProject(external, 'demo-goal', root), false);
+    writeRegistry(externalFile, [{ id: 'demo-goal', repo: root, state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md' }]);
+    assert.ok(findGoalInProject(external, 'demo-goal', root), '外部 registry 声明 repo 匹配当前项目可判定已登记');
+    const localFile = path.join(root, '.loopx', 'registry.json');
+    writeRegistry(localFile, [{ id: 'demo-goal', state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md' }]);
+    assert.ok(findGoalInProject({ registryPath: localFile, registryExplicit: true }, 'demo-goal', root), '项目本地 registry 缺省 repo 兼容');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

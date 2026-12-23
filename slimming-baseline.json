@@ -92,12 +92,12 @@
       "functions": 24
     },
     "lib/feature-identity.js": {
-      "lines": 229,
+      "lines": 265,
       "top_level": 3,
-      "functions": 12
+      "functions": 17
     },
     "lib/goal-registry.js": {
-      "lines": 224,
+      "lines": 226,
       "top_level": 7,
       "functions": 31
     },
@@ -252,7 +252,7 @@
       "functions": 20
     },
     "lib/workflows/evidence-builder.js": {
-      "lines": 1526,
+      "lines": 1527,
       "top_level": 17,
       "functions": 117
     },
@@ -277,9 +277,9 @@
       "functions": 15
     },
     "lib/workflows/pr.js": {
-      "lines": 903,
+      "lines": 961,
       "top_level": 13,
-      "functions": 29
+      "functions": 32
     },
     "lib/workflows/pre-review-check.js": {
       "lines": 687,

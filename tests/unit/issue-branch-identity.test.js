@@ -662,9 +662,11 @@ test('R7：pr create/update/ready 成功后的 evidence hook 按目标身份触�
   evidence.safeProjectEvidence = (c, opts) => { calls.push(opts); return { ok: true }; };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-evidence-target-'));
   fs.mkdirSync(path.join(dir, '.loopx'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'specs/features/demo'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'specs/features/demo/04-contract.md'), '# Feature Contract: demo\n- **LoopX Goal**: `goal-demo-uuid`\n');
   fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({
     schema_version: '0.1',
-    goals: [{ id: 'demo-goal', feature: 'demo', display_name: 'Demo', status: 'active', repo: dir, state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md' }]
+    goals: [{ id: 'goal-demo-uuid', feature: 'demo', display_name: 'Demo', status: 'active', repo: dir, state_file: '.loopx/goals/goal-demo-uuid/ACTIVE_GOAL_STATE.md' }]
   }));
   const head = 'a'.repeat(40);
   const makeCtx = (snapshot, { draft = true } = {}) => ({
@@ -1231,6 +1233,109 @@ test('R11：merge 显式 --goal-id 携带 meta.feature 时必须用 registry 校
     await assert.rejects(() => cmdMerge(ctx, ['9', '--goal-id', 'goal-beta-uuid-1234']), /GOAL_BINDING_CONFLICT/);
     assert.strictEqual(mergeCalls, 0, '身份门失败不得调用 gh merge');
     assert.strictEqual(lifecycleCalls, 0, '身份门失败不得执行 Goal 生命周期补偿');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('R12：pr ready fresh 快照必须重新执行 HEAD 一致性与跨模式校验，不只看身份', async () => {
+  const originalPre = preReview.runPreReviewCheck;
+  preReview.runPreReviewCheck = () => ({ ok: true, violations: [] });
+  try {
+    let readyCalls = 0;
+    let reads = 0;
+    const headA = 'a'.repeat(40); const headB = 'b'.repeat(40);
+    const baseSnap = { number: 115, url: 'https://example.test/pr/115', state: 'OPEN', mergedAt: null, baseRefName: 'main', isDraft: true, body: '', files: [] };
+    const ctxHead = {
+      branch: () => 'feature/demo', featureFromBranch: () => 'demo', sliceFromBranch: () => '',
+      out: () => {}, errt: () => {},
+      git: (args) => ({ status: 0, stdout: args[0] === 'rev-parse' ? `${headA}\n` : '', stderr: '' }),
+      gh: {
+        getPrSnapshot: (_pr, opts = {}) => {
+          reads += 1;
+          if (opts.fresh === true) return { ok: true, pr: { ...baseSnap, headRefOid: headB, headRefName: 'feature/demo' } };
+          return { ok: true, pr: { ...baseSnap, headRefOid: headA, headRefName: 'feature/demo' } };
+        },
+        readyPr: () => { readyCalls += 1; return { ok: true }; },
+      },
+    };
+    await assert.rejects(() => prWorkflow.cmdPr(ctxHead, ['ready', '115']), /HEAD 不一致/);
+    assert.strictEqual(readyCalls, 0, 'fresh 快照 head 变化后不得调用 readyPr');
+    assert.ok(reads >= 2);
+
+    const impact = '<!-- loopx-impact: {"level":"R1","issue":49,"contract_impact":"none","adrs":[],"regression":["tests/unit/issue-branch-identity.test.js"],"rollback":"revert"} -->';
+    const ctxMode = {
+      ...ctxHead,
+      gh: {
+        getPrSnapshot: (_pr, opts = {}) => {
+          if (opts.fresh === true) return { ok: true, pr: { ...baseSnap, headRefOid: headA, headRefName: 'fix/issue-49', body: impact } };
+          return { ok: true, pr: { ...baseSnap, headRefOid: headA, headRefName: 'feature/demo' } };
+        },
+        readyPr: () => { readyCalls += 1; return { ok: true }; },
+      },
+    };
+    await assert.rejects(() => prWorkflow.cmdPr(ctxMode, ['ready', '115']), /跨模式冲突|headRefName/);
+    assert.strictEqual(readyCalls, 0, 'fresh 快照变为 issue-delivery 后跨模式必须拒绝');
+  } finally { preReview.runPreReviewCheck = originalPre; }
+});
+
+test('R12：pr ready 支持选项在前的 --goal-id（按位置参数扫 PR 号）', async () => {
+  const originalPre = preReview.runPreReviewCheck;
+  preReview.runPreReviewCheck = () => ({ ok: true, violations: [] });
+  try {
+    const head = 'a'.repeat(40);
+    const impact = '<!-- loopx-impact: {"level":"R1","issue":49,"contract_impact":"none","adrs":[],"regression":["tests/unit/issue-branch-identity.test.js"],"rollback":"revert"} -->';
+    const snapshot = {
+      number: 115, url: 'https://example.test/pr/115', state: 'OPEN', mergedAt: null,
+      headRefOid: head, headRefName: 'fix/issue-49', baseRefName: 'main', isDraft: true, body: impact, files: [],
+    };
+    let readyCalls = 0;
+    const ctx = {
+      branch: () => 'fix/issue-49', featureFromBranch: () => '', sliceFromBranch: () => '',
+      out: () => {}, errt: () => {},
+      git: (args) => ({ status: 0, stdout: args[0] === 'rev-parse' ? `${head}\n` : '', stderr: '' }),
+      gh: {
+        getPrSnapshot: () => ({ ok: true, pr: snapshot }),
+        readyPr: () => { readyCalls += 1; return { ok: true }; },
+      },
+    };
+    await prWorkflow.cmdPr(ctx, ['ready', '--goal-id', 'issue-49-goal', '115']);
+    assert.strictEqual(readyCalls, 1, '选项在前仍必须取到 PR 115 并转 Ready');
+  } finally { preReview.runPreReviewCheck = originalPre; }
+});
+
+test('R12：merge 非 Feature 分支仅 meta.feature 无 goal_id 时也必须 Resolver fail-closed，不得静默合入 docs-only', async () => {
+  const os = require('node:os');
+  const { cmdMerge } = require('../../lib/workflows/merge');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-meta-feature-nogoal-'));
+  try {
+    const registryFile = path.join(dir, '.loopx', 'registry.json');
+    fs.mkdirSync(path.dirname(registryFile), { recursive: true });
+    fs.writeFileSync(registryFile, JSON.stringify({ schema_version: '0.1', goals: [] }));
+    let mergeCalls = 0;
+    const ctx = {
+      projectRoot: dir, registryPath: registryFile, env: {},
+      out: () => {}, errt: () => {},
+      branch: () => 'chore/scratch', featureFromBranch: () => '',
+      featurePath: (f) => path.join(dir, 'specs/features', f),
+      archivedFeaturePath: (f) => path.join(dir, 'specs/archive', f),
+      loopx: { available: false },
+      gh: {
+        getPrSnapshot: () => ({
+          ok: true,
+          pr: {
+            number: 9, headRefName: 'chore/scratch', headRefOid: 'a'.repeat(40), baseRefName: 'main',
+            state: 'OPEN', mergedAt: null, reviewDecision: 'CHANGES_REQUESTED',
+            body: '<!-- loopx-meta: {"feature":"demo"} -->', files: [{ path: 'docs/readme.md' }],
+          },
+        }),
+        getIssue: () => ({ ok: true, issue: { body: '' } }),
+        mergePr: () => { mergeCalls += 1; return { ok: true }; },
+      },
+    };
+    await assert.rejects(() => cmdMerge(ctx, ['9']), /GOAL_NOT_FOUND|GOAL_BINDING_CONFLICT|无法读取 PR|未分类/);
+    assert.strictEqual(mergeCalls, 0, 'meta.feature 身份解析失败不得合入');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
