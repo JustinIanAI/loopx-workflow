@@ -244,6 +244,8 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 
 > **多 PR 交付模式（[ADR-0030](../adr/0030-feature-object-model-and-multi-pr-delivery.md)，Accepted / M1–M5 已合入）**：多 PR 模式下由 Spec Anchor PR 承载 `00~04` 与 Gate1 评论入主干，后续并行/堆叠/顺序 Slice PR 共享同一 `goal_id`（含多 linked worktree 共享主 checkout canonical registry）并仅写各自切片证据 `evidence/<slice>.md`，终验收敛于 `close <feature>`；单 PR 模式保持向后兼容。
 
+**重入与 linked worktree 身份**：所有 Resolver 调用的 registry 归属校验使用 canonical `goalProjectRoot`（读取契约、diff 等仍用当前 worktree）；`feature <name>` 在生成随机 UUID 前只读解析目标分支既有 `04-contract.md` 与项目 registry 唯一 Feature 绑定，交叉核对后复用原 Goal；已登记重入跳过分支切换与胶囊写入，歧义/冲突零副作用 fail-closed。
+
 ## 5. 契约双重锁定
 
 `gate verify contract` 的顺序：
@@ -279,6 +281,8 @@ L0 命令不是 LoopX 转发器，而是场景操作契约（遵循 [ADR-0010](.
 squash 不可回滚，merge 只做前向补偿；补偿以 PR/Goal/目录的可观测状态为准，不新增独立状态机。
 
 > **已合入演进（[ADR-0030](../adr/0030-feature-object-model-and-multi-pr-delivery.md) M4）**：多 PR Feature 下 `merge <pr>` 仅完成单 PR Gate2 + Squash 合入 + PR Program 投影刷新（单 PR Feature 兼容 `--close-feature`），Goal Closeout 与归档前向补偿由 `close <feature>` 在 Feature Final Acceptance 全部通过后执行。
+
+Issue PR 正文仅含标准 `loopx-meta.goal_id=issue-<n>-goal` 且无 Feature/meta.feature/显式 `--goal-id` 时，身份解析交回 `issueGoalRegistered` 按项目、显式与全局 registry（均校验条目 `repo` 归属当前项目根）判定登记；显式 `--goal-id`、`meta.feature` 与 Feature 路径仍强制走项目 registry 作用域校验与跨 Issue 冲突门。
 
 ## 7. 管线 B：Issue
 
@@ -326,6 +330,8 @@ AGENTS 管线 B 的规程必须在 `REQ-ISSUE-PIPELINE-1` 内执行，不能把 
 PR 正文的逐文件说明来自真实 diff hunk/符号或模型输出；无法生成时写 `NOT_PROVIDED`。不得使用 `describeFile` 的固定路径映射，也不得写静态“已通过”。PR 正文增六问（依据/缺口/AC/真实 vs mock/Head/未验证）与 `Real-vs-Mock` 列。
 
 `--with-ocr` 只影响 `check` 里的扫描脚本，不改变 `review` 的发布条件。
+
+`pr create|update|ready` 的目标分类在清空 Feature 前必须检查跨模式冲突：Feature 分支或 `loopx-meta.feature` 与带数字 `issue` 的 `loopx-impact` 标记并存一律 fail-closed，首次与 fresh 二次快照使用同一规则，避免空 Feature 绕过写范围预审。
 
 ### 8.1 纯文档 PR 的静态路径 (ADR-0006 / ADR-0026)
 
@@ -622,7 +628,7 @@ Wave 0–3 护栏与退役边界已按切片落地（Wave 3-C1/C2/C3 含中期 G
 ### 13.1 生产面预算与单调棘轮（REQ-SLIMMING-1）
 
 - **统计口径**：与 `scripts/bench-baseline.mjs` 对齐，覆盖 `lib/**`、`bin/loopx-flow`、`scripts/**` 的代码文件；行数去掉纯空行与纯注释行，另以 AST 统计顶层/函数节点数。基线提交 `2211723` 为 32,457 行。
-- **基线文件**：`slimming-baseline.json` 记录逐模块行数与 AST 计数、基线提交、更新时间与到期波次。任一模块高于基线即 L0 失败；低于基线时在 PR 中写回新值。实现切片对本文件的有界更新按 `04-contract.md` §4.2 执行（仅自身锚点内实际新增/修改/删除生产模块的精确行；合同所需变化按实测值记录依据、不设余量；禁止改他片行或无依据抬高无关阈值），不视为弱化棘轮；Issue 修复管线无 Feature 胶囊时同样只允许对本 PR 实际新增/修改的模块按实测值精确登记/调整（无余量，PR 正文记录模块前后值与依据），禁止改写本 PR 未改动模块，并以 `origin/main` 为参比校验增量范围。
+- **基线文件**：`slimming-baseline.json` 记录逐模块行数与 AST 计数、基线提交、更新时间与到期波次。任一模块高于基线即 L0 失败；低于基线时在 PR 中写回新值。实现切片对本文件的有界更新按 `04-contract.md` §4.2 执行（仅自身锚点内实际新增/修改/删除生产模块的精确行；合同所需变化按实测值记录依据、不设余量；禁止改他片行或无依据抬高无关阈值），不视为弱化棘轮；Issue 修复管线无 Feature 胶囊时同样只允许对本 PR 实际新增/修改的模块按实测值精确登记/调整（无余量，PR 正文记录模块前后值与依据），禁止改写本 PR 未改动模块，并以 `origin/main` 为参比校验增量范围；基线上调范围守卫以 `git merge-base origin/main HEAD` 同一提交读取旧基线并计算本分支改动文件，避免主线后续独立精简造成误报。
 - **硬目标**：最终 ≤16,330 行（约 -50%）；Wave 0–3 结束 ≤23,000 行（约 -30%）为中期 Gate 复核点。中期 Gate 只在四门禁、Real-CLI Canary、墙钟基准与安全断言均零退化时放行。
 - **拆分规则**：行数只是预算，**严禁按行数硬切文件**；拆分必须按职责与调用边界，并用差分测试证明行为不变。
 

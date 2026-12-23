@@ -538,3 +538,43 @@ test('merge --goal-id 仅含空白按未提供处理，R0 不得停机 Goal 或�
     assert.match(r.stdout + r.stderr, /impact:R0 不建 Goal/);
   } finally { h.cleanup(dir); }
 });
+
+test('R14：带标准 loopx-meta.goal_id 的 Issue PR 可经全局 registry 登记合入，异仓库 repo 仍拒绝', () => {
+  const body = '<!-- loopx-meta: {"goal_id":"issue-19-goal"} -->\n<!-- loopx-impact: {"level":"R1","issue":19,"contract_impact":"none","adrs":[],"regression":["tests/unit/issues/issue-19.test.js"],"rollback":"revert"} -->';
+  const { dir } = setup({
+    mode: 'single_owner',
+    headRef: 'fix/issue-19',
+    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+  });
+  try {
+    h.write(dir, 'codexhome/loopx/registry.global.json', JSON.stringify({ schema_version: '0.1', goals: [{ id: 'issue-19-goal', repo: dir }] }));
+    registerGoals(dir, ['goal-unrelated']);
+    fs.writeFileSync(path.join(dir, 'pr-body.txt'), body);
+    fs.writeFileSync(path.join(dir, 'impact.json'), JSON.stringify({
+      body, files: [{ path: 'tests/unit/issues/issue-19.test.js' }]
+    }));
+    fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment('none'));
+    const r = h.run(dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1', CODEX_HOME: path.join(dir, 'codexhome') });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(fs.readFileSync(path.join(dir, 'gh-merge.log'), 'utf8'), /merged/);
+  } finally { h.cleanup(dir); }
+
+  const foreign = setup({
+    mode: 'single_owner',
+    headRef: 'fix/issue-19',
+    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+  });
+  try {
+    h.write(foreign.dir, 'codexhome/loopx/registry.global.json', JSON.stringify({ schema_version: '0.1', goals: [{ id: 'issue-19-goal', repo: '/nonexistent/other-checkout' }] }));
+    registerGoals(foreign.dir, ['goal-unrelated']);
+    fs.writeFileSync(path.join(foreign.dir, 'pr-body.txt'), body);
+    fs.writeFileSync(path.join(foreign.dir, 'impact.json'), JSON.stringify({
+      body, files: [{ path: 'tests/unit/issues/issue-19.test.js' }]
+    }));
+    fs.writeFileSync(path.join(foreign.dir, 'comments.json'), releaseComment('none'));
+    const r = h.run(foreign.dir, ['merge', '1'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1', CODEX_HOME: path.join(foreign.dir, 'codexhome') });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /未登记/);
+    assert.strictEqual(fs.readFileSync(path.join(foreign.dir, 'gh-merge.log'), 'utf8'), '');
+  } finally { h.cleanup(foreign.dir); }
+});

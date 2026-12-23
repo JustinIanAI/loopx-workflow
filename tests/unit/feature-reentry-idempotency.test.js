@@ -635,3 +635,59 @@ test('R10：registry 目标 Goal 显式归属其他 Feature（非命名可推导
     sandbox.cleanup(dir);
   }
 });
+
+test('R14：从主干重入已有 feature 分支时先只读读取目标分支契约并复用原 Goal，不切换分支/不 bootstrap 新 Goal', () => {
+  const dir = sandbox.makeSandbox('feature-reentry-branch-contract-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    const baseBranch = sandbox.currentBranch(dir);
+    execFileSync('git', ['checkout', '-q', '-b', 'feature/demo'], { cwd: dir });
+    sandbox.write(dir, 'specs/features/demo/04-contract.md', '# Feature Contract: demo\n\n- **LoopX Goal**: `goal-reuse-uuid`\n');
+    execFileSync('git', ['add', 'specs/features/demo/04-contract.md'], { cwd: dir });
+    execFileSync('git', ['commit', '-qm', 'demo contract'], { cwd: dir });
+    execFileSync('git', ['checkout', '-q', baseBranch], { cwd: dir });
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'goal-reuse-uuid', display_name: 'Demo Goal', status: 'active', repo: dir,
+        state_file: '.loopx/goals/goal-reuse-uuid/ACTIVE_GOAL_STATE.md',
+      }],
+    }, null, 2));
+    sandbox.write(dir, '.loopx/goals/goal-reuse-uuid/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
+    const beforeBranch = sandbox.currentBranch(dir);
+    const res = sandbox.run(dir, ['feature', 'demo']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stdout, /Goal goal-reuse-uuid 已登记，跳过 bootstrap/);
+    assert.doesNotMatch(calls(dir), /bootstrap --project/, '重入不得 bootstrap 第二个 Goal');
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch, '已登记重入不得切换分支');
+    assert.strictEqual(fs.existsSync(path.join(dir, 'specs/features/demo')), false, '已登记重入不得在当前分支写胶囊');
+    const reg = JSON.parse(fs.readFileSync(path.join(dir, '.loopx/registry.json'), 'utf8'));
+    assert.deepStrictEqual(reg.goals.map((g) => g.id), ['goal-reuse-uuid'], 'registry 不得新增第二个 Goal');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('R14：无目标契约时只在项目 registry 唯一 Feature 绑定时复用原 Goal，多绑定/异 Goal 仍 fail-closed', () => {
+  const dir = sandbox.makeSandbox('feature-reentry-registry-binding-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'goal-demo-uuid', feature: 'demo', display_name: 'Demo Goal', status: 'active', repo: dir,
+        state_file: '.loopx/goals/goal-demo-uuid/ACTIVE_GOAL_STATE.md',
+      }],
+    }, null, 2));
+    sandbox.write(dir, '.loopx/goals/goal-demo-uuid/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
+    const beforeBranch = sandbox.currentBranch(dir);
+    const res = sandbox.run(dir, ['feature', 'demo']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stdout, /Goal goal-demo-uuid 已登记，跳过 bootstrap/);
+    assert.doesNotMatch(calls(dir), /bootstrap --project/);
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch);
+    assert.strictEqual(fs.existsSync(path.join(dir, 'specs/features/demo')), false);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});

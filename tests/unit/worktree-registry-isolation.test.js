@@ -209,3 +209,40 @@ exit 0
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('R14：linked worktree 的 Resolver 归属校验使用 canonical 主 checkout projectRoot，可读回主 registry 已登记 Goal', () => {
+  const { FlowContext } = require('../../lib/workflows/runtime');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-wt-resolver-'));
+  const mainRepo = path.join(root, 'main');
+  const wtRepo = path.join(root, 'linked-wt');
+  try {
+    makeRepo(mainRepo);
+    execFileSync('git', ['checkout', '-q', '-b', 'feature/demo'], { cwd: mainRepo });
+    fs.mkdirSync(path.join(mainRepo, 'specs/features/demo'), { recursive: true });
+    fs.writeFileSync(path.join(mainRepo, 'specs/features/demo/04-contract.md'),
+      '# Feature Contract: demo\n\n- **LoopX Goal**: `demo-goal`\n');
+    execFileSync('git', ['add', 'specs/features/demo/04-contract.md'], { cwd: mainRepo });
+    execFileSync('git', ['commit', '-qm', 'demo contract'], { cwd: mainRepo });
+    execFileSync('git', ['checkout', '-q', 'main'], { cwd: mainRepo });
+    fs.mkdirSync(path.join(mainRepo, '.loopx'), { recursive: true });
+    fs.writeFileSync(path.join(mainRepo, '.loopx/registry.json'), JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'demo-goal', display_name: 'Demo Goal', status: 'active', repo: mainRepo,
+        state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md',
+      }],
+    }, null, 2));
+    execFileSync('git', ['worktree', 'add', '-q', wtRepo, 'feature/demo'], { cwd: mainRepo });
+    const ctx = new FlowContext({
+      cwd: wtRepo,
+      env: { ...process.env, HOME: path.join(root, 'home'), LOOPX_REGISTRY: '' },
+    });
+    const resolved = ctx.resolveGoalId();
+    assert.strictEqual(resolved.ok, true, `${resolved.code}: ${resolved.message}`);
+    assert.strictEqual(resolved.goalId, 'demo-goal');
+    assert.strictEqual(resolved.goal && resolved.goal.id, 'demo-goal');
+  } finally {
+    try { execFileSync('git', ['worktree', 'remove', '--force', wtRepo], { cwd: mainRepo, stdio: 'ignore' }); } catch (_) {}
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

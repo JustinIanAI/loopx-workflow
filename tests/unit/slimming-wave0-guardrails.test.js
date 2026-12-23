@@ -69,11 +69,15 @@ describe('AC-1 逐模块单调递减棘轮', () => {
 test('基线上调只能落在本分支相对 origin/main 实际改动的生产模块（Issue 修复亦须有界）', () => {
   const base = spawnSync('git', ['-C', PROJECT_ROOT, 'rev-parse', '--verify', '--quiet', 'origin/main'], { encoding: 'utf8' });
   if (base.status !== 0) return;
-  const oldRaw = spawnSync('git', ['-C', PROJECT_ROOT, 'show', 'origin/main:slimming-baseline.json'], { encoding: 'utf8' });
+  const mergeBase = spawnSync('git', ['-C', PROJECT_ROOT, 'merge-base', 'origin/main', 'HEAD'], { encoding: 'utf8' });
+  assert.strictEqual(mergeBase.status, 0, mergeBase.stderr);
+  const baseCommit = String(mergeBase.stdout || '').trim();
+  assert.ok(/^[0-9a-f]{40}$/.test(baseCommit), 'merge-base 必须解析为完整提交');
+  const oldRaw = spawnSync('git', ['-C', PROJECT_ROOT, 'show', `${baseCommit}:slimming-baseline.json`], { encoding: 'utf8' });
   assert.strictEqual(oldRaw.status, 0, oldRaw.stderr);
   const oldBase = JSON.parse(oldRaw.stdout);
   const curBase = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'slimming-baseline.json'), 'utf8'));
-  const changedRaw = spawnSync('git', ['-C', PROJECT_ROOT, 'diff', '--name-only', 'origin/main...HEAD'], { encoding: 'utf8' });
+  const changedRaw = spawnSync('git', ['-C', PROJECT_ROOT, 'diff', '--name-only', baseCommit, 'HEAD'], { encoding: 'utf8' });
   assert.strictEqual(changedRaw.status, 0, changedRaw.stderr);
   const changed = new Set(changedRaw.stdout.split('\n').map((x) => x.trim()).filter(Boolean));
   for (const [mod, cur] of Object.entries(curBase.modules || {})) {

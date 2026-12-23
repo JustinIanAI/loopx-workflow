@@ -1463,3 +1463,40 @@ test('R13：pr ready fresh 重建后必须用 fresh 目标重新执行预审，�
     preReview.runPreReviewCheck = originalPre;
   }
 });
+
+test('R14：pr ready 在清空 Feature 前拒绝 Feature 分支/ meta.feature 与带编号 loopx-impact 的跨模式并存', async () => {
+  const originalPre = preReview.runPreReviewCheck;
+  preReview.runPreReviewCheck = () => ({ ok: true, violations: [] });
+  try {
+    const head = 'a'.repeat(40);
+    const impact = '<!-- loopx-impact: {"level":"R1","issue":49,"contract_impact":"none","adrs":[],"regression":["tests/unit/issue-branch-identity.test.js"],"rollback":"revert"} -->';
+    let readyCalls = 0;
+    const conflictSnapshots = [
+      {
+        number: 115, url: 'https://example.test/pr/115', state: 'OPEN', mergedAt: null,
+        headRefOid: head, headRefName: 'feature/demo', baseRefName: 'main', isDraft: true, files: [],
+        body: `<!-- loopx-meta: {"feature":"demo","goal_id":"demo-goal"} -->\n${impact}`,
+      },
+      {
+        number: 116, url: 'https://example.test/pr/116', state: 'OPEN', mergedAt: null,
+        headRefOid: head, headRefName: 'bugfix/payment', baseRefName: 'main', isDraft: true, files: [],
+        body: `<!-- loopx-meta: {"feature":"demo","goal_id":"demo-goal"} -->\n${impact}`,
+      },
+    ];
+    for (const snapshot of conflictSnapshots) {
+      const ctx = {
+        branch: () => 'HEAD', featureFromBranch: () => '', sliceFromBranch: () => '',
+        out: () => {}, errt: () => {},
+        git: (args) => ({ status: 0, stdout: args[0] === 'rev-parse' ? `${head}\n` : '', stderr: '' }),
+        gh: {
+          getPrSnapshot: () => ({ ok: true, pr: snapshot }),
+          readyPr: () => { readyCalls += 1; return { ok: true }; },
+        },
+      };
+      await assert.rejects(() => prWorkflow.cmdPr(ctx, ['ready', String(snapshot.number)]), /跨模式冲突/);
+    }
+    assert.strictEqual(readyCalls, 0, 'Feature 与 Issue 交付标记冲突不得调用 readyPr');
+  } finally {
+    preReview.runPreReviewCheck = originalPre;
+  }
+});
