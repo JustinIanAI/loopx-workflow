@@ -57,6 +57,7 @@ if [[ "$args" == *"bootstrap"* ]]; then
     mkdir -p "$(dirname "$target")"
     printf -- "---\nstatus: active\n---\n# Active Goal State\n" > "$target"
   fi
+  ${require('./helpers/mock-loopx-bootstrap').BOOTSTRAP_WRITER}
 fi
 exit 0
 `);

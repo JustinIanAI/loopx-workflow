@@ -57,6 +57,7 @@ test('delete-first 退役验证：lib/todo-sync.js 已删除，todo sync 返回�
     '  for a in "$@"; do if [[ "$prev" == "--state-file" ]]; then state="$a"; fi; prev="$a"; done',
     '  if [[ -n "$state" ]]; then mkdir -p "$(dirname "$state")"; printf -- "---\\nstatus: active\\n---\\n# Active Goal State\\n" > "$state"; fi',
     'fi',
+    ...require('./helpers/mock-loopx-bootstrap').BOOTSTRAP_WRITER.split('\n'),
     'exit 0',
   ].join('\n'));
 
