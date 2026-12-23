@@ -69,11 +69,11 @@ npm uninstall -g loopx-workflow        # 卸载
 | Git | 可用的 `git` 命令 | `init` / `feature` / 预审均依赖 Git 仓库与分支信息 |
 | Bash | `bash`（Linux/macOS 默认可用） | 初始化与前置体检脚本使用 |
 | LoopX CLI（可选） | 实测兼容版本 `2.3.0` / `2.4.2` | 未安装时 `init`、`pre-review --l0-only`、读取本地状态不依赖 LoopX；依赖控制面的命令会明确提示或 fail-closed，不会伪造成功 |
-| GitHub CLI `gh`（可选） | 需要 `gh auth login` 认证 | 缺失与已安装未认证含义不同，体检按 WARN 提示。缺少可用 `gh` 时：`pr` / `review` / `merge` / `issue` / `release-approve` 不可用；`approve contract` 除 `--prepare` 外会因无法核验远端 PR 而 fail-closed；`close` 在未传 `--snapshot` 且无缓存基线时无法读回 PR 权威证据而 fail-closed；首次未配置时选择 `single_owner` 的 `init`、缺少完整 `single_owner_risk_acceptance` 时切换到 `single_owner` 的 `config set authorization-mode` 均因需读取 `accepted_by` 而失败；`status --next` 的 GitHub PR 权威降级为 `not_verified` |
+| GitHub CLI `gh`（可选） | 需要可用且已通过 `gh auth login` 认证的 `gh` | 缺失与未认证含义不同，体检按 WARN 提示。缺少可用 `gh` 时：需要 GitHub 交互的命令（如 `pr` / `review` / `respond` / `merge` / `issue` / `release-approve`）不可用；`approve contract` 除 `--prepare` 外会因无法核验远端 PR 而 fail-closed；`close` 在未传 `--snapshot` 且无缓存基线时无法读回 PR 权威证据，且其归档提交若被基线分支保护/pre-commit 拦截而无法直推，则无法创建归档 PR，均 fail-closed；首次未配置时选择 `single_owner` 的 `init`、缺少完整 `single_owner_risk_acceptance` 时切换到 `single_owner` 的 `config set authorization-mode` 均因需读取 `accepted_by` 而失败；`status --next` 的 GitHub PR 权威降级为 `not_verified` |
 
 若 LoopX 不在 `PATH` 中，可用 `LOOPX_BIN` 指定可执行文件路径；若指定的路径无效，工具会 fail-closed 拒绝回退，而不是静默使用别的二进制。
 
-LoopX registry 的唯一真相源是全局 registry；`loopx-flow` 不会在外部仓默认创建本地 `.loopx/registry.json`。需要显式指定 registry 文件时请设置 `LOOPX_REGISTRY`；运行工件目录可用 `LOOPX_TMP_DIR` 覆盖。
+`loopx-flow` 不会在外部仓默认创建本地 `.loopx/registry.json`。registry 解析顺序为：显式 `LOOPX_REGISTRY`（路径不存在即 fail-closed）→ 已存在的项目 `.loopx/registry.json` → 非 linked worktree 且本地缺失时回退 LoopX 自报的运行时 registry（通常为全局 registry）；均不可用则 fail-closed。团队约定优先使用全局 registry；需要显式指定 registry 文件时设置 `LOOPX_REGISTRY`，运行工件目录可用 `LOOPX_TMP_DIR` 覆盖。
 
 ---
 
@@ -119,7 +119,7 @@ loopx-flow pre-review --l0-only --json
 ### 3.3 `doctor` 与 `pre-review --l0-only` 说明
 
 - 在轻量 Node 仓（有 `package.json` 但缺 `typecheck`/`lint`/`build`/`test` 四门禁）或 Python-only 仓（无 `package.json`）中，缺失门禁/目录只作为 **WARN** 呈现，不阻断 `init` 或 `pre-review --l0-only`；`loopx-flow check` 的本地四门禁收据在补齐门禁后才可用。
-- 缺少 `loopx` 时 `doctor` 会明确提示控制面不可用（按设计 fail-closed 退出）；配置好兼容的 LoopX 后即可完成全维体检。缺少 `gh` 或 `gh` 未认证只影响需要 GitHub 或远端 PR 核验的路径（`pr` / `review` / `merge` / `issue` / `release-approve`、非 `--prepare` 的 `approve contract`、无 `--snapshot` 且无缓存基线的 `close`、首次选择 `single_owner` 的 `init`、缺完整风险记录时切换到 `single_owner` 的 `config set authorization-mode`），并给出对应修复指引；`status --next` 的 GitHub PR 权威会降级为 `not_verified`。`pre-review --l0-only` 与 `independent`/已预置配置的 `init` 不受影响。
+- 缺少 `loopx` 时 `doctor` 会明确提示控制面不可用（按设计 fail-closed 退出）；配置好兼容的 LoopX 后即可完成全维体检。缺少 `gh` 或 `gh` 未认证只影响需要 GitHub 或远端 PR 核验的路径，例如 `pr` / `review` / `respond` / `merge` / `issue` / `release-approve`、非 `--prepare` 的 `approve contract`、无 `--snapshot` 且无缓存基线的 `close`（以及归档提交无法直推时的归档 PR 闭环）、首次选择 `single_owner` 的 `init`、缺完整风险记录时切换到 `single_owner` 的 `config set authorization-mode`，并给出对应修复指引；`status --next` 的 GitHub PR 权威会降级为 `not_verified`。`pre-review --l0-only` 与 `independent`/已预置配置的 `init` 不受影响。
 - 外部仓执行 `pre-review --l0-only --json` 时，`governance-invariants-lint` 与 `verify-tree-drift-guards`（以及源码仓专属的 `package-metadata-guard`、`user-docs-onboarding-guard`）会以显式 `skipped`（原因 `external-target-repo:*`）披露，不会误报违规；源码仓以及安装态在源码仓/linked worktree 中执行时仍运行治理检查。
 
 ### 3.4 工作流阶段速览
@@ -133,7 +133,7 @@ loopx-flow pre-review --l0-only --json
 | 4 规格包与断点 1 | `04-contract.md`（签名/不变量、AC 矩阵、Scope、Verification Plan）与 `00-INDEX.md`；先创建 Draft PR | `loopx-flow pr create <feature> --draft`，再执行 **Gate1**：`loopx-flow approve contract <feature>`（授权后由命令落款 `APPROVED`，可用 `loopx-flow gate verify decisions <feature>` 复核） |
 | 5 实现 | 代码、测试与 Todo 进度 | `loopx-flow todo plan`（零写入）→ `loopx-flow todo project <feature> --execute`（或原生 `loopx todo add`）→ `loopx-flow todo claim <todo-id>` |
 | 6 本地门禁 | 四门禁结果、严格收据与 `05-evidence.md` | `loopx-flow check` |
-| 7 预集成与 PR | 集成分支预演、PR 描述、Ready 状态与五段式审查报告 | `loopx-flow integrate` / `loopx-flow pr ready` / `loopx-flow review <pr>` |
+| 7 预集成与 PR | 集成分支预演、PR 描述、Ready 状态与五段式审查报告 | `loopx-flow integrate` / `loopx-flow pr ready <pr>` / `loopx-flow review <pr>` |
 | 8 断点 2 与收口 | 人类发布授权与 Squash 合入；单 PR 由 `merge` 完成停机归档，多 PR 切片保持 Goal 活跃直到 `close <feature>` 终验归档 | **Gate2**：GitHub Approve 或 `release-approve`，之后 `loopx-flow merge <pr>`；多 PR 最终执行 `loopx-flow close <feature>` |
 
 ---
@@ -158,7 +158,7 @@ loopx-flow pre-review --l0-only --json
 | `loopx-flow evidence attach <feature> [--execute]` | 经原生能力回挂 PRD / 设计 / 契约 / 证据 / PR / 审查等权威来源（默认 dry-run） |
 | `loopx-flow integrate [--execute] [--status]` | LoopX 集成分支本地预集成（默认 preview 不落盘） |
 | `loopx-flow integrate configure --base-ref <ref> --integration-branch <ref> --source-branch <ref> [--replace] [--execute] [--plan-file <path>]` | 配置集成分支映射与来源分支（默认仅预览计划） |
-| `loopx-flow pr create [feature] [--draft]` / `pr preview` / `pr update` / `pr ready` | 从胶囊与真实 diff 生成/更新 PR 描述、创建 Draft PR 与切换 Ready |
+| `loopx-flow pr create [feature] [--draft]` / `pr preview` / `pr update` / `pr ready <pr>` | 从胶囊与真实 diff 生成/更新 PR 描述、创建 Draft PR 与切换 Ready |
 | `loopx-flow review <pr>` / `loopx-flow respond <pr>` | 执行交付审查并发布原生五段式报告 / 逐项闭环复审发现 |
 | `loopx-flow release-approve <pr> [--prepare] [--interactive]` | **Gate2 / Mode B**：校验 `accepted_by` 的 GitHub `gate=2` 授权评论 |
 | `loopx-flow merge <pr> [--goal-id <gid>]` | **Gate2 合入**：按授权模式复核 readiness 与精确 HEAD 后 Squash 合入；单 PR 默认完成 Goal 停机与胶囊归档，多 PR 切片保持 Goal 活跃并提示 `close` |
@@ -200,7 +200,7 @@ loopx-flow pre-review --l0-only --json
 - **`single_owner`**：由配置中的 `accepted_by` 作为唯一授权人。Gate1 默认核验其发表的 `gate=1` GitHub 评论，并要求 `single_owner_risk_acceptance`；Gate2 默认核验其发表的 `gate=2` 授权评论。该模式表示单人风险接受，不宣称职责分离。
 - **`independent`**：Gate1 要求在 Draft PR 上由另一个 GitHub 账号（不同于当前执行者）发表 `gate=1` 评论；Gate2 要求非作者的 formal review `APPROVED` 且 `review.commit_id` 等于当前 `headRefOid`。该模式证明两个 GitHub 登录账号不同，不证明自然人身份分离。
 
-Gate1 前需先通过 `loopx-flow pr create <feature> --draft` 创建 OPEN 且 head 与本地一致的 PR（`independent` 模式要求 Draft）；Gate2 前需用 `loopx-flow pr ready` 将 PR 转为 Ready。`--prepare` 只打印待粘贴的授权评论模板（零写入）。`single_owner` 模式可用 `approve contract --interactive` 走本机 TTY 确认，并由本地写入 Gate1 锁定记录与 `user_gate` 授权记录，不调用 GitHub 评论 API；`independent` 模式仍必须由另一个 GitHub 账号在 Draft PR 发表 `gate=1` 评论，`--interactive` 不能替代。`release-approve`（含 `--interactive`）也仅用于 `single_owner`：TTY 确认后回写 `release-authorization` 评论；`independent` 模式的合入授权走 GitHub Approve，`release-approve` 仅在需要时以 `--prepare` 打印 ADR 接受评论模板。Gate1 批准不得继承为 Gate2。
+Gate1 前需先通过 `loopx-flow pr create <feature> --draft` 创建 OPEN 且 head 与本地一致的 PR（`independent` 模式要求 Draft）；Gate2 前需用 `loopx-flow pr ready <pr>` 将 PR 转为 Ready。`--prepare` 只打印待粘贴的授权评论模板（零写入）。`single_owner` 模式可用 `approve contract --interactive` 走本机 TTY 确认，并由本地写入 Gate1 锁定记录与 `user_gate` 授权记录，不调用 GitHub 评论 API；`independent` 模式仍必须由另一个 GitHub 账号在 Draft PR 发表 `gate=1` 评论，`--interactive` 不能替代。`release-approve`（含 `--interactive`）也仅用于 `single_owner`：TTY 确认后回写 `release-authorization` 评论；`independent` 模式的合入授权走 GitHub Approve，`release-approve` 仅在需要时以 `--prepare` 打印 ADR 接受评论模板。Gate1 批准不得继承为 Gate2。
 
 ### 5.3 切换授权模式
 
@@ -239,14 +239,14 @@ Agent 在本仓库或外部仓中操作时请遵守：
 | 变量 | 作用 |
 | --- | --- |
 | `LOOPX_BIN` | 显式指定 `loopx` 可执行文件路径。路径无效时 fail-closed 且不回退 `PATH` |
-| `LOOPX_REGISTRY` | 显式指定 LoopX registry 路径（globally authoritative）；不会因此创建本地默认 registry 文件 |
+| `LOOPX_REGISTRY` | 显式指定 LoopX registry 路径（优先于项目默认路径；路径不存在即 fail-closed）；不会因此创建本地默认 registry 文件 |
 | `LOOPX_TMP_DIR` | 覆盖运行工件临时目录（默认在目标仓 `.loopx/tmp`；使用 `--no-gitignore` 时不会自动创建） |
 | `CODEX_HOME` | 覆盖 Codex 配置/技能发现目录（默认 `~/.codex`） |
 | `LOOPX_PREFLIGHT_STRICT` | 设为 `1` 时强制前置体检使用严格模式：外部仓缺四门禁/缺 `package.json` 也按错误 fail-closed |
 | `LOOPX_AGENT_ID` | Todo 租约/领取与 Gate1/Gate2 审批记录使用的 Agent 标识。`approve`/`release-approve` 未设置时使用默认 `loopx-flow-agent`；`todo` 租约路径在 Goal 有多个已注册 Agent 时必须设置唯一 `LOOPX_AGENT_ID`，否则 fail-closed；`todo` 子命令可用 `--agent-id`（或兼容 `--owner`）显式覆盖该变量 |
 | `LOOPX_CAPABILITY_CACHE` | 设为 `off` 关闭能力探针缓存，或设为文件路径指定缓存位置 |
 
-registry 的唯一真相源是 LoopX 全局 registry；`loopx-flow` 不会在外部仓默认创建本地 `.loopx/registry.json`。
+`loopx-flow` 不会在外部仓默认创建本地 `.loopx/registry.json`；registry 解析顺序为显式 `LOOPX_REGISTRY` → 已存在的项目 `.loopx/registry.json` → 非 linked worktree 本地缺失时回退 LoopX 自报的运行时 registry（通常为全局 registry），均不可用则 fail-closed。
 
 ---
 
@@ -256,7 +256,7 @@ registry 的唯一真相源是 LoopX 全局 registry；`loopx-flow` 不会在外
 | --- | --- |
 | `loopx-flow: command not found` | npm 全局 `bin` 目录不在 `PATH`。运行 `npm prefix -g` 找到前缀，把 `<prefix>/bin` 加入 `PATH`，或重新执行 `npm install -g loopx-workflow`；也可临时用 `npx --yes --package loopx-workflow loopx-flow ...` |
 | 提示未检测到 `loopx` / 能力探针 fail-closed | 安装兼容版本 LoopX（实测 `2.3.0` / `2.4.2`）并确认 `loopx --version` 可用；若使用 `LOOPX_BIN`，确认它指向可执行文件，无效显式路径不会回退 `PATH`。无 `loopx` 时 `init`、`pre-review --l0-only` 仍可用，依赖控制面的命令会明确阻断 |
-| 体检提示 `gh` 缺失或未认证 | 两者都按 WARN 处理且修复不同：缺失需安装 GitHub CLI；已安装但未认证需运行 `gh auth login`。修复前 `pr` / `review` / `merge` / `issue` / `release-approve` 不可用；`approve contract` 除 `--prepare` 外 fail-closed；`close` 在未传 `--snapshot` 且无缓存基线时因缺 PR 快照阻断；首次未配置时选择 `single_owner` 的 `init` 与缺少完整风险记录时切换到 `single_owner` 的 `config set authorization-mode` 被拒绝；`status --next` 的 GitHub PR 权威降级为 `not_verified`。`pre-review --l0-only`、`doctor` 与 `independent`/已预置配置的 `init` 不受影响 |
+| 体检提示 `gh` 缺失或未认证 | 两者都按 WARN 处理且修复不同：缺失需安装 GitHub CLI；已安装但未认证需运行 `gh auth login`。修复前需要 GitHub 交互的命令（如 `pr` / `review` / `respond` / `merge` / `issue` / `release-approve`）不可用；`approve contract` 除 `--prepare` 外 fail-closed；`close` 在未传 `--snapshot` 且无缓存基线时因缺 PR 快照阻断，归档提交被分支保护/pre-commit 拦截而无法直推时因缺归档 PR 阻断；首次未配置时选择 `single_owner` 的 `init` 与缺少完整风险记录时切换到 `single_owner` 的 `config set authorization-mode` 被拒绝；`status --next` 的 GitHub PR 权威降级为 `not_verified`。`pre-review --l0-only`、`doctor` 与 `independent`/已预置配置的 `init` 不受影响 |
 | preflight / doctor 出现 WARN（缺四门禁、缺 `package.json`、缺目录等） | 外部仓默认轻量模式：缺四门禁、缺 `package.json`、缺空目录只为 WARN，不阻断 `init` 或 `pre-review --l0-only`；补齐 `typecheck`/`lint`/`build`/`test` 后 `loopx-flow check` 才可用。如需严格阻断，设置环境变量 `LOOPX_PREFLIGHT_STRICT=1` |
 | `git status` 出现 `.loopx/` 运行态文件 | `.loopx/` 是本地运行态，不应提交。检查 `.gitignore` 是否包含 `loopx-flow` 托管块（覆盖 `/.loopx/`）；若使用了 `--no-gitignore`，请手工忽略或删除运行态目录，不要 `git add` |
 | `EACCES` / 全局安装权限不足 | 不要用 `sudo` 改系统目录。可将 npm 全局前缀改到用户可写目录（如 `npm config set prefix ~/.npm-global` 并把 `~/.npm-global/bin` 加入 `PATH`），或临时使用 `npx` |

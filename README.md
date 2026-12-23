@@ -60,7 +60,7 @@
 
 ### 7. 轻薄能力接入壳
 
-`loopx-flow` 是包在原生能力外的薄壳：通过三层能力探针（子命令必填 flag 签名 → JSON `schema_version` 白名单与载荷结构 → 版本软提示）确认本机 LoopX 能力，关键能力缺失或载荷不兼容时 BLOCK 并输出升级诊断，非关键能力缺失时 WARN 并披露降级。标准 npm 分发包只含运行时分发白名单（`bin` / `lib` / `scripts` / `skills` / `.gitignore` 模板，以及包元数据、根 `README.md` 与 `LICENSE`）；`tests/`、`specs/` 与 `docs/` 不进入安装包。向“目录优先 + 能力协商 + polyfill 载体 + 按仓治理包”的更薄能力接入壳收薄目前处于 **Proposed 规格阶段，尚未实现**。
+`loopx-flow` 是包在原生能力外的薄壳：通过三层能力探针（子命令必填 flag 签名 → JSON `schema_version` 白名单与载荷结构 → 版本软提示）确认本机 LoopX 能力，关键能力缺失或载荷不兼容时 BLOCK 并输出升级诊断，非关键能力默认缺失时 WARN 并披露降级（一旦被显式启用，如 `merge_goal_acceptance.enabled=true`，对应能力探针未通过则转为阻断）。标准 npm 分发包只含运行时分发白名单（`bin` / `lib` / `scripts` / `skills` / `.gitignore` 模板，以及包元数据、根 `README.md` 与 `LICENSE`）；`tests/`、`specs/` 与 `docs/` 不进入安装包。向“目录优先 + 能力协商 + polyfill 载体 + 按仓治理包”的更薄能力接入壳收薄目前处于 **Proposed 规格阶段，尚未实现**。
 
 ## 全景工作流
 
@@ -72,7 +72,7 @@ flowchart LR
   P --> G1{{"Gate1 人类规格授权<br/>approve contract"}}
   G1 --> D[5. 实现<br/>todo plan / claim + TDD]
   D --> E[6. 本地门禁<br/>check + VerifyTree + 严格收据]
-  E --> F[7. PR ready 与审查<br/>integrate / pr ready / review]
+  E --> F[7. 转 Ready 与审查<br/>integrate / pr ready PR号 / review]
   F --> G2{{"Gate2 人类发布授权<br/>GitHub Approve / release-approve"}}
   G2 --> H["8. 合入与收口<br/>merge；多 PR 由 close 终验归档"]
 ```
@@ -100,7 +100,7 @@ loopx-flow --help
 | Git | 可用 `git` 命令 | `init` / `feature` / 预审依赖仓库与分支信息 |
 | Bash | Linux/macOS 默认可用 | 初始化与前置体检脚本 |
 | LoopX CLI（可选） | 实测兼容 `2.3.0` / `2.4.2` | 未安装时 `init`、`pre-review --l0-only` 与本地状态读取仍可用；依赖控制面的命令明确阻断，不伪造成功 |
-| GitHub CLI `gh`（可选） | 需要 `gh auth login` | 缺失与未认证均按 WARN 提示；影响 `pr` / `review` / `merge` / `issue` / `release-approve`，使 `approve contract`（`--prepare` 除外）、未提供 `--snapshot` 且无缓存基线的 `close`、首次未配置时选择 `single_owner` 的 `init`、缺少完整 `single_owner_risk_acceptance` 时切换为 `single_owner` 的 `config set authorization-mode` 不可用或 fail-closed（这些路径需要 `gh` 做发布前置、PR 权威读回或读取 `accepted_by`）；缺 `gh` 时 `status --next` 的 GitHub PR 权威降级为 `not_verified` |
+| GitHub CLI `gh`（可选） | 需要 `gh auth login` | 缺失与未认证均按 WARN 提示；需要 GitHub 交互的命令不可用（如 `pr` / `review` / `respond` / `merge` / `issue` / `release-approve`），并使 `approve contract`（`--prepare` 除外）因发布前置 fail-closed；`close` 无 `--snapshot`/缓存基线时无法读回 PR 权威证据，且其归档提交若被基线分支保护/pre-commit 拦截、无法直推时无法创建归档 PR，均 fail-closed；首次未配置时选择 `single_owner` 的 `init`、缺少完整 `single_owner_risk_acceptance` 时切换为 `single_owner` 的 `config set authorization-mode` 需要读取 `accepted_by`；缺 `gh` 时 `status --next` 的 GitHub PR 权威降级为 `not_verified` |
 
 LoopX 不在 `PATH` 时用 `LOOPX_BIN` 指定路径；无效显式路径 fail-closed，不回退 `PATH`。
 
@@ -143,7 +143,7 @@ loopx-flow pre-review --l0-only --json
 | `loopx-flow status --next [<name>] [--format json]` | 只读状态投影与下一步建议 |
 | `loopx-flow pre-review [--l0-only] [--json]` | L0 静态检查与 L1 双源门禁预审 |
 | `loopx-flow check [--with-ocr]` | 本地四门禁与严格质量收据 |
-| `loopx-flow approve contract <name>` | **Gate1**：仅授权人锁契约 SHA256（需先有 Draft PR） |
+| `loopx-flow approve contract <name>` | **Gate1**：仅授权人锁契约 SHA256（需先有 OPEN 且 HEAD 一致的 PR；`independent` 要求 Draft） |
 | `loopx-flow review <pr>` / `loopx-flow respond <pr>` | 原生五段式审查与复审闭环 |
 | `loopx-flow release-approve <pr>` / `loopx-flow merge <pr>` | **Gate2**：仅授权人授权并 Squash 合入；单 PR 完成停机归档 |
 | `loopx-flow close <feature>` | 多 PR 交付终验、聚合证据并归档 |
@@ -158,13 +158,13 @@ loopx-flow pre-review --l0-only --json
 | 变量 | 作用 |
 | --- | --- |
 | `LOOPX_BIN` | 显式指定 `loopx` 可执行文件路径；无效路径 fail-closed，不回退 `PATH` |
-| `LOOPX_REGISTRY` | 显式指定全局 LoopX registry 路径；不会因此创建本地默认 `.loopx/registry.json` |
+| `LOOPX_REGISTRY` | 显式指定 registry 文件路径（优先于项目默认路径；路径不存在即 fail-closed）；不会因此创建本地默认 `.loopx/registry.json` |
 | `LOOPX_TMP_DIR` | 覆盖运行工件临时目录（默认目标仓 `.loopx/tmp`） |
 | `LOOPX_PREFLIGHT_STRICT` | 设为 `1`（即 `LOOPX_PREFLIGHT_STRICT=1`）时外部仓缺四门禁/缺 `package.json` 也按错误 fail-closed |
 | `LOOPX_AGENT_ID` | 受管 Todo 租约与审批记录使用的 Agent 标识；Goal 有多个已注册 Agent 时必须唯一设置，否则 fail-closed；`approve`/`release-approve` 未设置时默认为 `loopx-flow-agent` |
 | `LOOPX_CAPABILITY_CACHE` | 设为 `off` 关闭能力探针缓存，或指定缓存文件位置 |
 
-完整变量表、内部/高级覆盖变量与 registry 真相源说明见[使用手册·环境变量参考](docs/user-guide.md#7-环境变量参考)。
+完整变量表、内部/高级覆盖变量与 registry 解析顺序说明见[使用手册·环境变量参考](docs/user-guide.md#7-环境变量参考)。
 
 ## Agent 指南 / Agent Guide
 
@@ -182,7 +182,7 @@ loopx-flow pre-review --l0-only --json
 | --- | --- |
 | `loopx-flow: command not found` | 把 `npm prefix -g` 下的 `bin/` 加入 `PATH`，或临时使用 `npx --yes --package loopx-workflow loopx-flow ...` |
 | 提示未检测到 `loopx` / 能力探针 fail-closed | 安装实测兼容版本 `2.3.0` / `2.4.2`；若使用 `LOOPX_BIN`，确认指向可执行文件。无 `loopx` 时 `init`、`pre-review --l0-only` 仍可用 |
-| 体检提示 `gh` 缺失或未认证 | 缺失需安装 GitHub CLI，未认证需 `gh auth login`；修复前 GitHub 相关命令不可用：`approve contract`（非 `--prepare`）、无 `--snapshot` 且无缓存基线的 `close` fail-closed，首次 `single_owner` `init` 与缺完整风险记录时切到 `single_owner` 的 `config set authorization-mode` 被拒绝，`status --next` 的 PR 权威降级为 `not_verified`；`pre-review --l0-only` 与 `independent`/已预置配置的 `init` 不受影响 |
+| 体检提示 `gh` 缺失或未认证 | 缺失需安装 GitHub CLI，未认证需 `gh auth login`；修复前 GitHub 相关命令（含 `respond`）不可用，`approve contract`（非 `--prepare`）fail-closed；`close` 无 `--snapshot`/缓存基线时缺 PR 快照，归档提交被分支保护/pre-commit 拦截时缺归档 PR，均 fail-closed；首次 `single_owner` `init` 与缺完整风险记录时切到 `single_owner` 的 `config set authorization-mode` 被拒绝；`status --next` 的 PR 权威降级为 `not_verified`；`pre-review --l0-only` 与 `independent`/已预置配置的 `init` 不受影响 |
 | 外部仓 `pre-review` 显示 governance/drift `skipped` | 外部目标仓的预期行为（`external-target-repo:*`），不是源码仓治理 PASS；源码仓与 linked worktree 中会实际执行 |
 | 非 TTY 运行 `loopx-flow init` 被拒绝 | 首次需在 TTY 确认授权模式，或先提交合法的 `loopx-workflow.config.json` 再初始化 |
 
