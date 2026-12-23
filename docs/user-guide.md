@@ -68,7 +68,7 @@ npm uninstall -g loopx-workflow        # 卸载
 | Node.js & npm | Node `>= 22.22.3` | 运行 `loopx-flow` 与内置校验脚本所需；`npm` 用于安装与分发 |
 | Git | 可用的 `git` 命令 | `init` / `feature` / 预审均依赖 Git 仓库与分支信息 |
 | Bash | `bash`（Linux/macOS 默认可用） | 初始化与前置体检脚本使用 |
-| LoopX CLI（可选） | 实测兼容版本 `2.3.0` / `2.4.2` | 未安装时 `init`、`pre-review --l0-only`、读取本地状态不依赖 LoopX；依赖控制面的命令会明确提示或 fail-closed，不会伪造成功 |
+| LoopX CLI（可选） | 实测兼容版本 `2.3.0` / `2.4.4` | 未安装时 `init`、`pre-review --l0-only`、读取本地状态不依赖 LoopX；依赖控制面的命令会明确提示或 fail-closed，不会伪造成功 |
 | GitHub CLI `gh`（可选） | 需要可用且已通过 `gh auth login` 认证的 `gh` | 缺失与未认证含义不同，体检按 WARN 提示。缺少可用 `gh` 时：需要 GitHub 交互的命令（如 `pr` / `review` / `respond` / `merge` / `issue` / `release-approve`）不可用；`approve contract` 除 `--prepare` 外会因无法核验远端 PR 而 fail-closed；`close` 复用 `merge` 能力域，入口能力探针即要求已安装 `gh`（缺少 `gh` 时即使传 `--snapshot` 也在进入处理函数前阻断）；`gh` 可用时，未传 `--snapshot` 且无缓存基线会先自动读回单 PR 权威证据生成快照，直接归档推送被分支保护/pre-commit 拦截时会自动改走归档分支并复用/创建归档 PR，仅当自动读回或归档 PR 闭环失败时才 fail-closed；首次未配置时选择 `single_owner` 的 `init`、缺少完整 `single_owner_risk_acceptance` 时切换到 `single_owner` 的 `config set authorization-mode` 均因需读取 `accepted_by` 而失败；`status --next` 的 GitHub PR 权威降级为 `not_verified` |
 | 审查执行器（可选，同步 `review` 完整模型审查用） | 本机 `codex` 或 `claude` CLI（默认 `codex`） | 同步 `loopx-flow review <pr>` 在完整模型审查路径调用本机审查 CLI 执行真实模型审查，需已安装并完成登录/可用；可用 `--agent-bin claude` 或 `REVIEW_AGENT_BIN` 指定，执行器不可用时返回 `NOT_VERIFIED` 并非零退出。符合纯文档路径条件的 PR 默认走静态三项检查（`--full-review` 强制完整模型审查），`review --prepare` / `--submit` 薄宿主协议也不启动本机模型子进程，均不需要该执行器 |
 
@@ -257,7 +257,7 @@ Agent 在本仓库或外部仓中操作时请遵守：
 | 现象 | 原因与处理 |
 | --- | --- |
 | `loopx-flow: command not found` | npm 全局 `bin` 目录不在 `PATH`。运行 `npm prefix -g` 找到前缀，把 `<prefix>/bin` 加入 `PATH`，或重新执行 `npm install -g loopx-workflow`；也可临时用 `npx --yes --package loopx-workflow loopx-flow ...` |
-| 提示未检测到 `loopx` / 能力探针 fail-closed | 安装兼容版本 LoopX（实测 `2.3.0` / `2.4.2`）并确认 `loopx --version` 可用；若使用 `LOOPX_BIN`，确认它指向可执行文件，无效显式路径不会回退 `PATH`。无 `loopx` 时 `init`、`pre-review --l0-only` 仍可用，依赖控制面的命令会明确阻断 |
+| 提示未检测到 `loopx` / 能力探针 fail-closed | 安装兼容版本 LoopX（实测 `2.3.0` / `2.4.4`）并确认 `loopx --version` 可用；若使用 `LOOPX_BIN`，确认它指向可执行文件，无效显式路径不会回退 `PATH`。无 `loopx` 时 `init`、`pre-review --l0-only` 仍可用，依赖控制面的命令会明确阻断 |
 | 体检提示 `gh` 缺失或未认证 | 两者都按 WARN 处理且修复不同：缺失需安装 GitHub CLI；已安装但未认证需运行 `gh auth login`。修复前需要 GitHub 交互的命令（如 `pr` / `review` / `respond` / `merge` / `issue` / `release-approve`）不可用；`approve contract` 除 `--prepare` 外 fail-closed；`close` 复用 `merge` 能力域，入口能力探针即要求已安装 `gh`（缺少 `gh` 时即使传 `--snapshot` 也在进入处理函数前阻断）；`gh` 可用时，未传 `--snapshot` 且无缓存基线会先自动读回单 PR 权威证据生成快照，直接归档推送被分支保护/pre-commit 拦截时会自动改走归档分支并复用/创建归档 PR，仅当自动读回或归档 PR 闭环失败时才 fail-closed；首次未配置时选择 `single_owner` 的 `init` 与缺少完整风险记录时切换到 `single_owner` 的 `config set authorization-mode` 被拒绝；`status --next` 的 GitHub PR 权威降级为 `not_verified`。`pre-review --l0-only`、`doctor` 与 `independent`/已预置配置的 `init` 不受影响 |
 | `review` 返回 `NOT_VERIFIED` / 审查执行器不可用 | 同步 `review <pr>` 的完整模型审查路径默认调用本机 `codex`；先安装并登录 `codex`，或用 `--agent-bin claude` / `REVIEW_AGENT_BIN=claude` 指定已安装且可用的 `claude`。纯文档 PR 的默认静态三项检查不需要本机执行器；也可改用不启动本机模型子进程的 `review <pr> --prepare` 与 `--submit` 薄宿主协议 |
 | preflight / doctor 出现 WARN（缺四门禁、缺 `package.json`、缺目录等） | 外部仓默认轻量模式：缺四门禁、缺 `package.json`、缺空目录只为 WARN，不阻断 `init` 或 `pre-review --l0-only`；补齐 `typecheck`/`lint`/`build`/`test` 后 `loopx-flow check` 才可用。如需严格阻断，设置环境变量 `LOOPX_PREFLIGHT_STRICT=1` |

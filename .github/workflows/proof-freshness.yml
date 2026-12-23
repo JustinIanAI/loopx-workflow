@@ -67,7 +67,7 @@ jobs:
       - name: Install LoopX CLI (pinned)
         run: |
           python -m venv "$RUNNER_TEMP/loopx-venv"
-          "$RUNNER_TEMP/loopx-venv/bin/pip" install --quiet --disable-pip-version-check 'loopx==2.4.2'
+          "$RUNNER_TEMP/loopx-venv/bin/pip" install --quiet --disable-pip-version-check 'loopx==2.4.4'
           echo "$RUNNER_TEMP/loopx-venv/bin" >> "$GITHUB_PATH"
 
       - name: Verify live cli-surface Proof against HEAD

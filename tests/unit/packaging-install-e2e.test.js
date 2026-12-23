@@ -178,7 +178,7 @@ function sourceFixtureFiles() {
     '使用 `loopx-flow --help`。',
     '',
     '## 先决条件 / Prerequisites',
-    'Node >= 22.22.3；兼容 loopx 2.3.0 / 2.4.2。',
+    'Node >= 22.22.3；兼容 loopx 2.3.0 / 2.4.4。',
     '',
     '## 快速开始 / Quickstart',
     '在外部仓执行 `loopx-flow init`。',
@@ -196,7 +196,7 @@ function sourceFixtureFiles() {
   const quick = [
     '# Quickstart',
     '',
-    '使用全局 `loopx-flow`；兼容 loopx 2.3.0 / 2.4.2。',
+    '使用全局 `loopx-flow`；兼容 loopx 2.3.0 / 2.4.4。',
     '',
   ].join('\n');
   return {

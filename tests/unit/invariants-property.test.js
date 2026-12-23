@@ -47,7 +47,7 @@ function makeCliSandbox({ branch = 'fast-fix/issue-99-1700000', prAuthor = 'alic
   const headOid = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
 
   fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [] }));
-  createFakeBin(path.join(dir, '.mockbin'), 'loopx', `if [[ "$1" == "--version" ]]; then echo "loopx 2.4.2"; exit 0; fi
+  createFakeBin(path.join(dir, '.mockbin'), 'loopx', `if [[ "$1" == "--version" ]]; then echo "loopx 2.4.4"; exit 0; fi
 if [[ "$1" == "--format" && "$2" == "json" && "$3" == "status" ]]; then
   echo '{"projection_envelope":{"schema_version":"loopx_projection_envelope_v0"},"registry":"'"$_d/../.loopx/registry.json"'"}'
   exit 0

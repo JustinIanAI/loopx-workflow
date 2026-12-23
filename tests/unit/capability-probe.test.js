@@ -4,8 +4,8 @@
  *
  * 第 1 层用 Contract Fake CLI 注入「必需 Flag / 子命令缺失」与「help 不可用（UNKNOWN）」；
  * 第 2 层注入「未知 schema_version」；第 3 层验证版本号变化只软提示、不阻断。
- * Fake CLI 的帮助文本按 loopx 2.3.0 锚点的真实 usage 结构编写（含 `{choice1,choice2}` 形式），
- * 另有一条真实 CLI 金丝雀用例：本机存在 loopx 2.3.x 时直接对真实帮助签名跑全量 BLOCK 能力。
+ * Fake CLI 的帮助文本按 loopx 2.4.4 锚点的真实 usage 结构编写（含 `{choice1,choice2}` 形式），
+ * 另有一条真实 CLI 金丝雀用例：本机存在 loopx 2.3.x / 2.4.4 时直接对真实帮助签名跑全量 BLOCK 能力。
  */
 const { test, after } = require('node:test');
 const assert = require('node:assert');
@@ -42,6 +42,7 @@ const ANCHOR_HELP = {
   'todo complete --help': [
     'usage: loopx todo [--format {markdown,json}] --goal-id GOAL_ID',
     '  --claim-operation-id CLAIM_OPERATION_ID',
+    '  --decision-outcome {approve,reject,cancel}',
     '  --evidence EVIDENCE'
   ].join('\n'),
   'todo add --help': [
@@ -51,10 +52,8 @@ const ANCHOR_HELP = {
     '  --task-repository TASK_REPOSITORY',
     '  --validation-command VALIDATION_COMMAND',
     '  --operation-id OPERATION_ID',
-    '  --claim-operation-id CLAIM_OPERATION_ID',
     '  --task-class {advancement_task,continuous_monitor,user_gate,user_action,blocker}',
     '  --decision-scope DECISION_SCOPE',
-    '  --decision-outcome {approve,reject,cancel}',
     '  --global-gate'
   ].join('\n'),
   'todo plan --help': [
@@ -218,17 +217,17 @@ test('goal.lifecycle accepts the real {stop,resume} choice form and rejects a mi
   assert.match(r.stderr, /--operation 缺少取值 stop/);
 });
 
-test('T5 layer 3: verified compatible anchors (2.3.0 & 2.4.2) emit no advisory; unverified version drift is a soft advisory and never blocks', () => {
-  for (const verified of ['2.3.0', '2.4.2']) {
+test('T5 layer 3: verified compatible anchors (2.3.0 & 2.4.4) emit no advisory; unverified version drift is a soft advisory and never blocks', () => {
+  for (const verified of ['2.3.0', '2.4.4']) {
     const okBin = makeFakeCli({ version: verified });
     const okMatrix = runModule(['matrix', '--scope', 'doctor', '--loopx-bin', okBin]);
     assert.strictEqual(okMatrix.status, 0);
     assert.doesNotMatch(okMatrix.stdout, /版本软提示:/, `verified anchor ${verified} should not emit version advisory`);
   }
 
-  // 2.4.0 / 2.4.1 are NOT verified: they must stay a soft advisory rather than
+  // 2.4.0 / 2.4.1 / 2.4.2 are NOT verified: they must stay a soft advisory rather than
   // being silently accepted as "same 2.4.x family" (review P3).
-  for (const unverified of ['2.4.0', '2.4.1']) {
+  for (const unverified of ['2.4.0', '2.4.1', '2.4.2']) {
     const unverifiedBin = makeFakeCli({ version: unverified });
     const unverifiedMatrix = runModule(['matrix', '--scope', 'doctor', '--loopx-bin', unverifiedBin]);
     assert.strictEqual(unverifiedMatrix.status, 0);
@@ -487,10 +486,10 @@ test('Issue #84 / P2：含空白的 CRLF 空行同样视为段落边界', () => 
   assert.match(r.stderr, /--operation 缺少取值 stop/);
 });
 
-test('real CLI canary: loopx 2.3.x satisfies every BLOCK capability', { skip: (() => {
+test('real CLI canary: verified loopx CLI satisfies every BLOCK capability', { skip: (() => {
   const r = spawnSync('loopx', ['--version'], { encoding: 'utf8' });
   const raw = `${r.stdout || ''}${r.stderr || ''}`;
-  return r.status === 0 && /2\.3\.\d+/.test(raw) ? false : 'real loopx 2.3.x CLI not available';
+  return r.status === 0 && /(?:2\.3\.\d+|2\.4\.4)\b/.test(raw) ? false : 'real compatible loopx CLI not available';
 })() }, () => {
   const result = probe.probeCapabilities({ loopxBin: 'loopx', scope: 'doctor' });
   const blockRows = result.entries.filter((entry) => entry.tier === 'BLOCK');

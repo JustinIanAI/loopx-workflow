@@ -9,7 +9,7 @@
 - **Node.js / npm**：Node `>= 22.22.3`
 - **Git**：可用 `git` 命令
 - **Bash**：Linux/macOS 默认可用
-- **LoopX CLI（可选）**：实测兼容版本 `2.3.0` / `2.4.2`。未安装时 `init`、`pre-review --l0-only` 与本地状态读取不依赖 LoopX；需要 LoopX 能力探针的命令会明确提示并阻断，不会静默降级。可用 `LOOPX_BIN` 指向可执行文件（无效路径 fail-closed，不回退 `PATH`）。
+- **LoopX CLI（可选）**：实测兼容版本 `2.3.0` / `2.4.4`。未安装时 `init`、`pre-review --l0-only` 与本地状态读取不依赖 LoopX；需要 LoopX 能力探针的命令会明确提示并阻断，不会静默降级。可用 `LOOPX_BIN` 指向可执行文件（无效路径 fail-closed，不回退 `PATH`）。
 - **GitHub CLI `gh`（可选）**：缺失与已安装但未认证（`gh auth login`）都会在体检中按 **WARN** 提示；修复前需要 GitHub 交互的命令（如 `pr` / `review` / `respond` / `merge` / `issue` / `release-approve`）与 `approve contract`（`--prepare` 除外）不可用；`close` 复用 `merge` 能力域，入口能力探针即要求已安装 `gh`（缺少 `gh` 时即使传 `--snapshot` 也在进入处理函数前阻断）；`gh` 可用时，未传 `--snapshot` 且无缓存基线会先自动读回单 PR 权威证据生成快照，直接归档推送被分支保护/pre-commit 拦截时会自动改走归档分支并复用/创建归档 PR，仅当自动读回或归档 PR 闭环失败时才 fail-closed；首次未配置时选择 `single_owner` 的 `init`，以及缺少完整 `single_owner_risk_acceptance` 时切换到 `single_owner` 的 `config set authorization-mode` 也会被拒绝（均需读取 `accepted_by`）；缺少 `gh` 时 `status --next` 的 PR 权威降级为 `not_verified`。`pre-review --l0-only`、`doctor` 与 `independent`/已预置配置的 `init` 不受影响。
 - **审查执行器（可选，同步 `review` 完整模型审查用）**：同步 `loopx-flow review <pr>` 的完整模型审查路径默认调用本机 `codex`（需已安装并登录可用），也可用 `--agent-bin claude` 或 `REVIEW_AGENT_BIN` 指定 `codex` / `claude`；执行器不可用会返回 `NOT_VERIFIED` 并非零退出。符合纯文档路径条件的 PR 默认走静态三项检查（`--full-review` 强制完整模型审查），`review --prepare` / `--submit` 薄宿主协议也不启动本机模型子进程，均不需要该执行器。
 
@@ -75,7 +75,7 @@ loopx-flow pre-review --l0-only --json
 
 - 轻量 Node 仓（有 `package.json` 但缺 `typecheck`/`lint`/`build`/`test` 四门禁）或 Python-only 仓（无 `package.json`）可正常 `init`：缺失门禁/目录在外部仓轻量模式下只显示 **WARN**，不阻断 `init` 与 `pre-review --l0-only`。`loopx-flow check` 的本地四门禁收据需补齐门禁后才可用；设置环境变量 `LOOPX_PREFLIGHT_STRICT=1` 可强制 fail-closed。
 - `gh` 缺失与未认证是两类 WARN：缺失需安装 `gh`，未认证需 `gh auth login`。两者都不会阻断 `pre-review --l0-only` 或 `independent`/已预置配置的 `init`；但 `approve contract`（`--prepare` 除外）与需要 GitHub 交互的命令（含 `respond`）会失败；`close` 复用 `merge` 能力域，入口能力探针即要求已安装 `gh`（缺少 `gh` 时即使传 `--snapshot` 也在进入处理函数前阻断）；`gh` 可用时，未传 `--snapshot` 且无缓存基线会先自动读回单 PR 权威证据生成快照，直接归档推送被分支保护/pre-commit 拦截时会自动改走归档分支并复用/创建归档 PR，仅当自动读回或归档 PR 闭环失败时才 fail-closed；首次选择 `single_owner` 的 `init` 与缺完整风险记录时切到 `single_owner` 的 `config set authorization-mode` 会拒绝写入，`status --next` 的 PR 权威降级为 `not_verified`。
-- 未安装 `loopx` 时 `doctor` 明确提示控制面不可用（按设计 fail-closed），不会因缺失门禁/`gh` 而崩溃；安装实测兼容的 `loopx 2.3.0` / `2.4.2` 后体检可完整通过。
+- 未安装 `loopx` 时 `doctor` 明确提示控制面不可用（按设计 fail-closed），不会因缺失门禁/`gh` 而崩溃；安装实测兼容的 `loopx 2.3.0` / `2.4.4` 后体检可完整通过。
 - 外部仓 `pre-review --l0-only --json` 的 `governance-invariants-lint`、`verify-tree-drift-guards`、`package-metadata-guard` 与 `user-docs-onboarding-guard` 会显式输出 `skipped`（原因 `external-target-repo:*`），零违规且不阻断；源码仓及 linked worktree 中这些检查仍会实际执行并按结果给出 PASS/失败。
 
 ### registry 真相源

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * AC-10 / TR-7 Real Isolated Completeness Canary (LoopX 2.4.2 CLI, no mock LoopX).
+ * AC-10 / TR-7 Real Isolated Completeness Canary (LoopX 2.4.4 CLI, no mock LoopX).
  * Full chain: Goal metadata + native Todo/user_gate + six native authority-source
  * artifacts, read back via status/todo/authority-sources and canonical registry,
  * idempotent second projection, isolated registry and untouched real registries.
