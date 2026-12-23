@@ -93,6 +93,7 @@ test('merge --goal-id 显式覆盖分支推导，并原样传给 readiness 与�
     headRef: 'fix/issue-19',
     readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
+  registerGoal(dir, 'issue-19-goal');
   fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment('none'));
   try {
     const r = h.run(dir, ['merge', '1', '--goal-id', 'issue-19-goal'], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
