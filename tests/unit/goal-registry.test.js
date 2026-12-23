@@ -17,6 +17,9 @@ const {
   readGoalStateStatus,
   isPartialGoalStatus,
   isActiveGoalStatus,
+  inspectProjectRegistry,
+  registryGoalStatus,
+  effectiveGoalStatus,
 } = require('../../lib/goal-registry');
 
 function tmpDir(prefix) {
@@ -201,6 +204,64 @@ test('isGoalRegistered：global/外部同名 Goal 必须 repo 归属当前项目
     assert.strictEqual(isGoalRegistered(external, unique, root), false, '外部 registry 缺省 repo 不得判定归属当前项目');
     writeRegistry(path.join(root, 'explicit', 'registry.json'), [{ id: unique, repo: root }]);
     assert.strictEqual(isGoalRegistered(external, unique, root), true, '外部 registry 显式 repo 匹配当前项目可判定已登记');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('inspectProjectRegistry：显式路径缺失/损坏 fail-closed，本地缺失视为未登记、本地损坏 fail-closed', () => {
+  const root = tmpDir('goal-registry-inspect-');
+  try {
+    const missingExplicit = inspectProjectRegistry({ registryPath: path.join(root, 'missing.json'), registryExplicit: true }, root);
+    assert.strictEqual(missingExplicit.ok, false);
+    assert.strictEqual(missingExplicit.reason, 'missing');
+    assert.match(missingExplicit.error, /显式指定的 LoopX registry 不存在/);
+
+    const corruptExplicit = path.join(root, 'explicit.json');
+    fs.writeFileSync(corruptExplicit, '{broken');
+    const badExplicit = inspectProjectRegistry({ registryPath: corruptExplicit, registryExplicit: true }, root);
+    assert.strictEqual(badExplicit.ok, false);
+    assert.strictEqual(badExplicit.reason, 'corrupt');
+    assert.match(badExplicit.error, /损坏\/无法解析/);
+
+    const missingLocal = inspectProjectRegistry({ registryPath: path.join(root, '.loopx/registry.json'), registryExplicit: false }, root);
+    assert.strictEqual(missingLocal.ok, true, '非显式本地 registry 缺失允许进入 bootstrap');
+    assert.strictEqual(missingLocal.exists, false);
+
+    const localFile = path.join(root, '.loopx/registry.json');
+    fs.mkdirSync(path.dirname(localFile), { recursive: true });
+    fs.writeFileSync(localFile, JSON.stringify({ schema_version: '0.1' }));
+    const badShape = inspectProjectRegistry({ registryPath: localFile, registryExplicit: false }, root);
+    assert.strictEqual(badShape.ok, false);
+    assert.strictEqual(badShape.reason, 'corrupt');
+    assert.match(badShape.error, /缺少 goals 数组/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('registryGoalStatus / effectiveGoalStatus：任一 registry 字段非 active 即阻断，即使状态文件为 active', () => {
+  assert.strictEqual(registryGoalStatus({ status: 'active' }), 'active');
+  assert.strictEqual(registryGoalStatus({ status: 'active', activation: { state: 'active' } }), 'active');
+  assert.strictEqual(registryGoalStatus({ status: 'active', activation: { state: 'stopped' } }), 'stopped');
+  assert.strictEqual(registryGoalStatus({ activation: { state: 'stopped' } }), 'stopped');
+  assert.strictEqual(registryGoalStatus({ activation: { status: 'stopped' } }), 'stopped');
+  assert.strictEqual(registryGoalStatus({ status: 'stopped', activation: { state: 'active' } }), 'stopped');
+  assert.strictEqual(registryGoalStatus({}), '');
+  assert.strictEqual(effectiveGoalStatus({ status: 'active', activation: { state: 'stopped' } }, 'active'), 'stopped');
+  assert.strictEqual(effectiveGoalStatus({ status: 'active' }, 'partial'), 'partial');
+  assert.strictEqual(effectiveGoalStatus({}, 'active'), 'active');
+});
+
+test('findGoalInProject：Issue Goal 前导零查询命中规范 registry 条目', () => {
+  const root = tmpDir('goal-registry-issue-zero-');
+  try {
+    const regFile = path.join(root, '.loopx', 'registry.json');
+    writeRegistry(regFile, [{ id: 'issue-49-goal', repo: root }]);
+    const hit = findGoalInProject({ registryPath: regFile, registryExplicit: false }, 'issue-049-goal', root);
+    assert.ok(hit, 'issue-049-goal 必须按规范 issue-49-goal 查询');
+    assert.strictEqual(hit.goal.id, 'issue-49-goal');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

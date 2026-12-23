@@ -496,6 +496,23 @@ test('11. issue 049 --init-goal 数值归一化为 issue-49-goal（与 check/mer
 });
 
 
+test('11b. issue 49 --init-goal --goal-id issue-049-goal 归一化并 bootstrap 规范 issue-49-goal', () => {
+  const dir = setup();
+  try {
+    const res = run(dir, ['issue', '49', '--init-goal', '--goal-id', 'issue-049-goal']);
+    assert.strictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    const log = calls(dir);
+    assert.match(log, /bootstrap[\s\S]*--goal-id issue-49-goal[\s\S]*--state-file \.loopx\/goals\/issue-49-goal\/ACTIVE_GOAL_STATE\.md/);
+    assert.match(log, /configure-goal --goal-id issue-49-goal/);
+    assert.doesNotMatch(log, /issue-049-goal/, '显式前导零别名不得生成第二份非规范 Goal');
+    const reg = JSON.parse(fs.readFileSync(path.join(dir, '.loopx/registry.json'), 'utf8'));
+    assert.ok(reg.goals.some((g) => g && g.id === 'issue-49-goal'));
+    assert.ok(!reg.goals.some((g) => g && g.id === 'issue-049-goal'));
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
 test('12. issue --goal-id 指向其他 Issue Goal（含空白/前导零）在任何 LoopX 调用前 GOAL_BINDING_CONFLICT', () => {
   for (const badGoal of ['issue-50-goal', ' issue-50-goal ', 'issue-050-goal']) {
     const dir = setup();

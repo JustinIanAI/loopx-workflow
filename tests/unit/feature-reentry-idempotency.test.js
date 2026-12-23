@@ -183,13 +183,91 @@ test('feature 重入：显式 registry 缺失时 fail-closed，不回落本地�
     sandbox.write(dir, '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
 
     const missing = path.join(dir, 'missing-registry.json');
+    const beforeBranch = sandbox.currentBranch(dir);
     const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'demo-goal'], { LOOPX_REGISTRY: missing });
     assert.notStrictEqual(res.status, 0, `显式 registry 缺失必须 fail-closed: ${res.stdout}${res.stderr}`);
     assert.match(res.stderr, /显式指定的 LoopX registry 不存在/);
     assert.doesNotMatch(res.stdout, /已登记，跳过 bootstrap/, '显式 registry 缺失不得用本地默认 registry 判定已登记');
     assert.doesNotMatch(calls(dir), /bootstrap --project/, 'fail-closed 发生在 bootstrap 之前，不得静默创建 registry');
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch, 'registry 预检失败不得切换/创建特性分支');
+    assert.strictEqual(fs.existsSync(path.join(dir, 'specs/features/demo')), false, 'registry 预检失败不得写入胶囊');
   } finally {
     sandbox.cleanup(dir);
+  }
+});
+
+test('feature 重入：显式 registry 损坏在任何分支/胶囊副作用前 fail-closed', () => {
+  const dir = sandbox.makeSandbox('feature-explicit-corrupt-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{ id: 'demo-goal', repo: dir }],
+    }, null, 2));
+    sandbox.write(dir, '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
+    const corrupt = path.join(dir, 'corrupt-registry.json');
+    fs.writeFileSync(corrupt, '{not-json');
+    const beforeBranch = sandbox.currentBranch(dir);
+    const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'demo-goal'], { LOOPX_REGISTRY: corrupt });
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /显式指定的 LoopX registry 损坏\/无法解析/);
+    assert.doesNotMatch(calls(dir), /bootstrap --project/, '损坏 registry 不得被 bootstrap 静默重建');
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch, '损坏 registry 不得切换/创建分支');
+    assert.strictEqual(fs.existsSync(path.join(dir, 'specs/features/demo')), false, '损坏 registry 不得写入胶囊');
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('feature 重入：既有本地 registry 损坏时 fail-closed，不按未登记进入创建', () => {
+  const dir = sandbox.makeSandbox('feature-local-corrupt-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    sandbox.write(dir, '.loopx/registry.json', '{broken');
+    const beforeBranch = sandbox.currentBranch(dir);
+    const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'demo-goal']);
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /LoopX registry 损坏\/无法解析/);
+    assert.doesNotMatch(calls(dir), /bootstrap --project/);
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch);
+    assert.strictEqual(fs.existsSync(path.join(dir, 'specs/features/demo')), false);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('feature 重入：state_file active 但 registry status/activation.state 非 active 时 fail-closed 零副作用', () => {
+  const variants = [
+    { name: 'status-stopped', extra: { status: 'stopped' } },
+    { name: 'activation-stopped', extra: { status: 'active', activation: { schema_version: 'loopx_goal_activation_v1', state: 'stopped' } } },
+    { name: 'activation-only-stopped', extra: { activation: { state: 'stopped' } } },
+  ];
+  for (const variant of variants) {
+    const dir = sandbox.makeSandbox(`feature-registry-${variant.name}-`);
+    try {
+      sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+      sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+        schema_version: '0.1',
+        goals: [{
+          id: 'demo-goal',
+          repo: dir,
+          state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md',
+          ...variant.extra,
+        }],
+      }, null, 2));
+      sandbox.write(dir, '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
+      const beforeBranch = sandbox.currentBranch(dir);
+      const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'demo-goal']);
+      assert.notStrictEqual(res.status, 0, `${variant.name}: ${res.stdout}${res.stderr}`);
+      assert.match(res.stdout + res.stderr, /读回 Goal 状态: stopped/, `${variant.name} 必须采用 registry 的非 active 状态`);
+      assert.match(res.stderr, /状态无法确认（stopped）/);
+      assert.doesNotMatch(res.stdout, /初始化完毕/, `${variant.name} 不得打印初始化完成`);
+      assert.doesNotMatch(calls(dir), /bootstrap --project/);
+      assert.strictEqual(sandbox.currentBranch(dir), beforeBranch, `${variant.name} 不得切换分支`);
+      assert.strictEqual(fs.existsSync(path.join(dir, 'specs/features/demo')), false, `${variant.name} 不得写入胶囊`);
+    } finally {
+      sandbox.cleanup(dir);
+    }
   }
 });
 

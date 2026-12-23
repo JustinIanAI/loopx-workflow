@@ -14,7 +14,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const sandbox = require('./helpers/m0-sandbox');
-const { issueIdFromBranch, normalizeIssueId } = require('../../lib/feature-identity');
+const { issueIdFromBranch, normalizeIssueId, normalizeIssueGoalId } = require('../../lib/feature-identity');
+const prWorkflow = require('../../lib/workflows/pr');
+const preReview = require('../../lib/workflows/pre-review-check');
 
 const GH_BODY = [
   'if [[ "${1:-}" == "--version" ]]; then echo "gh version 2.0.0"; exit 0; fi',
@@ -525,5 +527,50 @@ test('review respond 缺 headRefName 时在四门禁之前立即 fail-closed（�
     assert.doesNotMatch(res.stdout, /执行 typecheck/, '缺 headRefName 必须在校验门禁之前失败，不得先跑四门禁');
   } finally {
     sandbox.cleanup(dir);
+  }
+});
+
+
+test('normalizeIssueGoalId：仅归一 Issue Goal 前导零与空白，保留自定义 Goal', () => {
+  assert.strictEqual(normalizeIssueGoalId('issue-049-goal'), 'issue-49-goal');
+  assert.strictEqual(normalizeIssueGoalId(' issue-00049-goal '), 'issue-49-goal');
+  assert.strictEqual(normalizeIssueGoalId('issue-0-goal'), 'issue-0-goal');
+  assert.strictEqual(normalizeIssueGoalId('custom-goal'), 'custom-goal');
+  assert.strictEqual(normalizeIssueGoalId(''), '');
+});
+
+test('pr update Issue PR 预审：本地在 feature/demo 时 target.feature 必须为空，不得泄漏 demo', async () => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pr-target-issue-'));
+  let preOpts = null;
+  const original = preReview.runPreReviewCheck;
+  preReview.runPreReviewCheck = (c, o) => { preOpts = o; return { ok: false, violations: ['stub'] }; };
+  try {
+    const snapshot = {
+      number: 115, url: 'https://example.test/pr/115', state: 'OPEN', mergedAt: null,
+      headRefOid: 'a'.repeat(40), headRefName: 'fix/issue-49', baseRefName: 'main',
+      body: '', files: [{ path: 'lib/workflows/pr.js' }],
+    };
+    const ctx = {
+      projectRoot: dir, registryPath: path.join(dir, '.loopx/registry.json'), env: {},
+      branch: () => 'feature/demo',
+      featureFromBranch: () => 'demo',
+      git: () => ({ status: 0, stdout: '', stderr: '' }),
+      gh: {
+        getRepo: () => ({ ok: true, repo: 'owner/repo' }),
+        getPrSnapshot: () => ({ ok: true, pr: snapshot }),
+        listOpenPrs: () => ({ ok: true, prs: [] }),
+      },
+      out: () => {}, errt: () => {},
+      runNodeModule: () => ({ status: 0, stdout: '', stderr: '' }),
+      loopxRun: () => ({ status: 0, stdout: '{}', stderr: '' }),
+    };
+    await assert.rejects(() => prWorkflow.cmdPr(ctx, ['update', '115', '--issue', '49']), /预审准入未通过/);
+    assert.ok(preOpts, '必须进入预审并捕获参数');
+    assert.strictEqual(preOpts.feature, '', '目标 PR head 为 Issue 分支时 target.feature 必须为空');
+    assert.strictEqual(preOpts.branch, 'fix/issue-49');
+    assert.strictEqual(preOpts.goalId, 'issue-49-goal');
+  } finally {
+    preReview.runPreReviewCheck = original;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
