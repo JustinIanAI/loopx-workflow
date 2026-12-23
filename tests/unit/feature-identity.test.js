@@ -3,6 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
 const { execFileSync } = require('node:child_process');
 
 const identity = require('../../lib/feature-identity.js');
@@ -33,7 +35,10 @@ test('parseBranchIdentity: fix/issue-<id> 与非法路径片段区分处理', ()
   assert.equal(issue.kind, 'issue');
   assert.equal(issue.feature, '');
   assert.equal(issue.goal_id, 'issue-192-goal');
-  assert.equal(issue.issue, 192);
+  assert.equal(issue.issue, '192');
+  assert.strictEqual(identity.issueIdFromBranch('fix/issue-9007199254740993'), '9007199254740993');
+  assert.strictEqual(identity.parseBranchIdentity('fast-fix/issue-00049-1700000000').issue, '49');
+  assert.strictEqual(identity.issueIdFromBranch(`fix/issue-${'1' + '0'.repeat(40)}`), `1${'0'.repeat(40)}`);
 
   const traversal = identity.parseBranchIdentity('feature/../evil');
   assert.equal(traversal.kind, 'invalid');
@@ -96,6 +101,58 @@ test('resolveFeatureIdentity: PR loopx-meta 内 feature 与 goal_id 冲突时 Fa
   });
   assert.equal(conflict.ok, false);
   assert.equal(conflict.code, 'META_IDENTITY_CONFLICT');
+
+  const issueConflict = identity.resolveFeatureIdentity({
+    prMeta: { feature: 'demo', goal_id: ' issue-049-goal ' },
+    branch: 'bugfix/payment',
+  });
+  assert.equal(issueConflict.ok, false);
+  assert.equal(issueConflict.code, 'META_IDENTITY_CONFLICT');
+});
+
+test('resolveFeatureIdentity: registry Issue Goal 匹配两侧归一并拒绝规范/前导零重复条目', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'feature-identity-reg-'));
+  try {
+    const reg = path.join(dir, 'registry.json');
+    fs.writeFileSync(reg, JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'issue-049-goal', display_name: 'Issue 49', status: 'active',
+        repo: dir, state_file: '.loopx/goals/issue-049-goal/ACTIVE_GOAL_STATE.md',
+      }],
+    }));
+    for (const cliGoalId of ['issue-049-goal', 'issue-49-goal', ' issue-049-goal ']) {
+      const res = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId, branch: 'fix/issue-049', registryPath: reg, mode: 'write' });
+      assert.equal(res.ok, true, JSON.stringify(res));
+      assert.equal(res.goal_id, 'issue-49-goal');
+      assert.equal(res.goal.id, 'issue-49-goal');
+    }
+    const bound = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'issue-049-goal', registryPath: reg, mode: 'write' });
+    assert.equal(bound.ok, true, JSON.stringify(bound));
+    fs.writeFileSync(reg, JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'issue-049-goal', feature: 'demo', display_name: 'Issue 49', status: 'active',
+        repo: dir, state_file: '.loopx/goals/issue-049-goal/ACTIVE_GOAL_STATE.md',
+      }],
+    }));
+    const featureBound = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'issue-49-goal', registryPath: reg, mode: 'write' });
+    assert.equal(featureBound.ok, true, JSON.stringify(featureBound));
+    assert.equal(featureBound.goal_id, 'issue-49-goal');
+    assert.equal(featureBound.kind, 'issue');
+    fs.writeFileSync(reg, JSON.stringify({
+      schema_version: '0.1',
+      goals: [
+        { id: 'issue-049-goal', display_name: 'Issue 49', status: 'active', state_file: 'a.md' },
+        { id: 'issue-49-goal', display_name: 'Issue 49', status: 'active', state_file: 'b.md' },
+      ],
+    }));
+    const dup = identity.resolveFeatureIdentity({ cliFeature: 'demo', cliGoalId: 'issue-49-goal', registryPath: reg, mode: 'write' });
+    assert.equal(dup.ok, false);
+    assert.equal(dup.code, 'GOAL_AMBIGUOUS');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('CLI parse-branch --field feature 可直接供 bash 消费', () => {

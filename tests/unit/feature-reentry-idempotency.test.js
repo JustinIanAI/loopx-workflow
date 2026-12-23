@@ -448,3 +448,45 @@ test('feature 重入 P0：无 LOOPX_REGISTRY 且本地 registry 缺失时，不�
     sandbox.cleanup(dir);
   }
 });
+
+test('R7：feature 禁止绑定 Issue Goal——已登记 Issue Goal 时在任何分支/胶囊/bootstrap 副作用前 GOAL_BINDING_CONFLICT', () => {
+  const dir = sandbox.makeSandbox('feature-issue-goal-registered-');
+  try {
+    sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+    sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+      schema_version: '0.1',
+      goals: [{ id: 'issue-49-goal', repo: dir, state_file: '.loopx/goals/issue-49-goal/ACTIVE_GOAL_STATE.md', status: 'active' }],
+    }, null, 2));
+    sandbox.write(dir, '.loopx/goals/issue-49-goal/ACTIVE_GOAL_STATE.md', loopxStateMarkdown('active'));
+    const beforeBranch = sandbox.currentBranch(dir);
+    const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', 'issue-49-goal']);
+    assert.notStrictEqual(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*Feature demo[\s\S]*Issue Goal issue-49-goal/);
+    assert.doesNotMatch(calls(dir), /bootstrap --project|configure-goal|sync-global/);
+    assert.doesNotMatch(res.stdout, /初始化完毕/);
+    assert.strictEqual(sandbox.currentBranch(dir), beforeBranch);
+    assert.strictEqual(fs.existsSync(path.join(dir, 'specs/features/demo')), false);
+  } finally {
+    sandbox.cleanup(dir);
+  }
+});
+
+test('R7：feature 绑定 Issue Goal（含前导零/空白）无论 registry 是否已登记均 fail-closed 零副作用', () => {
+  for (const goal of ['issue-49-goal', 'issue-049-goal', ' issue-049-goal ']) {
+    const dir = sandbox.makeSandbox('feature-issue-goal-unregistered-');
+    try {
+      sandbox.mockLoopx(dir, BOOTSTRAP_MOCK);
+      sandbox.write(dir, '.loopx/registry.json', JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
+      const beforeBranch = sandbox.currentBranch(dir);
+      const res = sandbox.run(dir, ['feature', 'demo', '--goal-id', goal]);
+      assert.notStrictEqual(res.status, 0, `${goal}: ${res.stdout}${res.stderr}`);
+      assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*issue-49-goal/, goal);
+      assert.doesNotMatch(calls(dir), /bootstrap --project|configure-goal|sync-global/, `${goal}: 不得执行写入型 LoopX 调用`);
+      assert.doesNotMatch(res.stdout, /初始化完毕/);
+      assert.strictEqual(sandbox.currentBranch(dir), beforeBranch, `${goal}: 不得切换/创建分支`);
+      assert.strictEqual(fs.existsSync(path.join(dir, 'specs/features/demo')), false, `${goal}: 不得写胶囊`);
+    } finally {
+      sandbox.cleanup(dir);
+    }
+  }
+});

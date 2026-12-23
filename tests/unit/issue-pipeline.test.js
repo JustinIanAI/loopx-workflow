@@ -564,3 +564,25 @@ test('14. issue --init-goal 不把 global/其他仓库同名 Issue Goal 当作�
     fs.rmSync(codexHome, { recursive: true, force: true });
   }
 });
+
+test('R7：issue --init-goal 面对仅存在非规范前导零 Goal 条目时 fail-closed 迁移提示，不 bootstrap/configure', () => {
+  for (const invocation of [
+    ['issue', '49', '--init-goal'],
+    ['issue', '49', '--init-goal', '--goal-id', 'issue-049-goal'],
+  ]) {
+    const dir = setup();
+    try {
+      sandbox.write(dir, '.loopx/registry.json', JSON.stringify({
+        schema_version: '0.1', goals: [{ id: 'issue-049-goal', repo: dir }],
+      }, null, 2));
+      const res = run(dir, invocation);
+      assert.strictEqual(res.status, 1, `${invocation.join(' ')}: ${res.stdout}${res.stderr}`);
+      assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*issue-049-goal[\s\S]*迁移[\s\S]*issue-49-goal/);
+      const log = calls(dir);
+      assert.doesNotMatch(log, /bootstrap|configure-goal/, '非规范条目不得静默跳过 bootstrap 或 configure 规范 Goal');
+      assert.match(log, /issue-fix feasibility/, 'feasibility 之前的身份校验保持既有顺序');
+    } finally {
+      sandbox.cleanup(dir);
+    }
+  }
+});

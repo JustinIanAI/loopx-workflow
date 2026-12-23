@@ -20,6 +20,7 @@ const {
   inspectProjectRegistry,
   registryGoalStatus,
   effectiveGoalStatus,
+  findRegisteredGoal,
 } = require('../../lib/goal-registry');
 
 function tmpDir(prefix) {
@@ -262,6 +263,29 @@ test('findGoalInProject：Issue Goal 前导零查询命中规范 registry 条目
     const hit = findGoalInProject({ registryPath: regFile, registryExplicit: false }, 'issue-049-goal', root);
     assert.ok(hit, 'issue-049-goal 必须按规范 issue-49-goal 查询');
     assert.strictEqual(hit.goal.id, 'issue-49-goal');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('findRegisteredGoal：Issue Goal 前导零等价命中，并优先返回规范 ID 精确条目', () => {
+  const root = tmpDir('goal-registry-find-normalized-');
+  try {
+    const regFile = path.join(root, '.loopx', 'registry.json');
+    writeRegistry(regFile, [{ id: 'issue-049-goal', repo: root }]);
+    const hit = findRegisteredGoal({ registryPath: regFile }, 'issue-49-goal', root);
+    assert.ok(hit, 'issue-49-goal 必须命中前导零旧条目以触发迁移校验');
+    assert.strictEqual(hit.file, regFile);
+    assert.strictEqual(hit.goal.id, 'issue-049-goal');
+
+    writeRegistry(regFile, [
+      { id: 'issue-049-goal', repo: root },
+      { id: 'issue-49-goal', repo: root },
+    ]);
+    const canonical = findRegisteredGoal({ registryPath: regFile }, ' issue-049-goal ', root);
+    assert.ok(canonical);
+    assert.strictEqual(canonical.goal.id, 'issue-49-goal', '重复归一命中时必须优先规范 ID 精确条目');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

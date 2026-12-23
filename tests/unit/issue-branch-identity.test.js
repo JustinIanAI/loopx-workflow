@@ -574,3 +574,146 @@ test('pr update Issue PR 预审：本地在 feature/demo 时 target.feature 必�
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('R7：approve resolvePrFeature / merge featureFromPr 按 resolver kind 判定 Issue，不依赖 raw meta.goal_id', () => {
+  const { resolvePrFeature } = require('../../lib/workflows/approve');
+  const { featureFromPr } = require('../../lib/workflows/merge');
+  const body = '<!-- loopx-meta: {"goal_id":" issue-049-goal "} -->';
+  const ctx = {
+    featureFromBranch: () => '',
+    gh: { getPrSnapshot: () => ({ ok: true, pr: { body, files: [] } }) },
+  };
+  for (const fn of [resolvePrFeature, featureFromPr]) {
+    assert.strictEqual(fn(ctx, 9, 'bugfix/payment'), '', '空白/前导零 Issue Goal 必须解析为 Issue 交付（Feature 为空）');
+  }
+  const conflictBody = '<!-- loopx-meta: {"feature":"demo","goal_id":" issue-049-goal "} -->';
+  const conflictCtx = {
+    featureFromBranch: () => '',
+    gh: { getPrSnapshot: () => ({ ok: true, pr: { body: conflictBody, files: [] } }) },
+  };
+  for (const fn of [resolvePrFeature, featureFromPr]) {
+    assert.throws(() => fn(conflictCtx, 9, 'bugfix/payment'), /META_IDENTITY_CONFLICT/);
+  }
+});
+
+test('R7：impact marker 的 issue 归一（049/49/空白）并通过重复检测归一', () => {
+  const auth = require('../../lib/workflows/auth-gate');
+  const marker = JSON.stringify({
+    issue: ' 049 ', level: 'R1', contract_impact: 'none', adrs: [],
+    regression: ['tests/unit/fastpath-protection.test.js'], rollback: 'revert',
+  });
+  assert.strictEqual(auth.mergeImpactVerdict(`<!-- loopx-impact: ${marker} -->`, '49', ['tests/unit/fastpath-protection.test.js']), 'OK R1');
+  const dupBody = `<!-- loopx-impact: ${marker} -->\n<!-- loopx-impact: ${JSON.stringify({ ...JSON.parse(marker), issue: '49' })} -->`;
+  assert.strictEqual(auth.mergeImpactVerdict(dupBody, '49', []), 'DUPLICATE_IMPACT_MARKER');
+  const merged = auth.markerFromBody(dupBody, 'impact', '049');
+  assert.deepStrictEqual(merged, { __duplicate__: 'impact', issue: '49' });
+});
+
+test('R7：pr update --issue 显式 --goal-id 不得覆盖既有跨 Issue meta 冲突（含前导零/空白）', () => {
+  for (const [metaGoal, explicitGoal] of [['issue-50-goal', 'issue-49-goal'], [' issue-050-goal ', 'custom-goal']]) {
+    const dir = setup('fast-fix/issue-49-1700000000');
+    try {
+      const marker = {
+        issue: 49, level: 'R1', contract_impact: 'none', adrs: [],
+        regression: ['tests/unit/issue-branch-identity.test.js'], rollback: 'revert',
+      };
+      const bodyFile = setupUpdateGh(
+        dir,
+        'fast-fix/issue-49-1700000000',
+        `<!-- loopx-meta: {"goal_id":"${metaGoal}"} -->\n<!-- loopx-impact: ${JSON.stringify(marker)} -->\n`,
+      );
+      const res = run(dir, ['pr', 'update', '115', '--issue', '49', '--goal-id', explicitGoal]);
+      assert.strictEqual(res.status, 1, `${metaGoal}: ${res.stdout}${res.stderr}`);
+      assert.match(res.stderr, /GOAL_BINDING_CONFLICT[\s\S]*issue-50-goal/);
+      assert.strictEqual(fs.existsSync(bodyFile), false, '跨 Issue meta 冲突必须在写回前阻断');
+    } finally {
+      sandbox.cleanup(dir);
+    }
+  }
+});
+
+test('R7：pr ready 面对 meta.feature 与 Issue Goal 并存时 META_IDENTITY_CONFLICT fail-closed、不转 Ready', async () => {
+  let readyCalls = 0;
+  const snapshot = {
+    number: 115, url: 'https://example.test/pr/115', state: 'OPEN', mergedAt: null,
+    headRefOid: 'a'.repeat(40), headRefName: 'bugfix/payment', baseRefName: 'main', isDraft: true,
+    body: '<!-- loopx-meta: {"feature":"demo","goal_id":" issue-049-goal "} -->', files: [],
+  };
+  const ctx = {
+    branch: () => 'feature/demo',
+    featureFromBranch: () => 'demo',
+    out: () => {}, errt: () => {},
+    gh: {
+      getPrSnapshot: () => ({ ok: true, pr: snapshot }),
+      readyPr: () => { readyCalls += 1; return { ok: true }; },
+    },
+  };
+  await assert.rejects(() => prWorkflow.cmdPr(ctx, ['ready', '115']), /META_IDENTITY_CONFLICT/);
+  assert.strictEqual(readyCalls, 0);
+});
+
+test('R7：pr create/update/ready 成功后的 evidence hook 按目标身份触发，Issue 目标不投影本地 Feature', async () => {
+  const os = require('node:os');
+  const evidence = require('../../lib/workflows/evidence-builder');
+  const originalPre = preReview.runPreReviewCheck;
+  const originalEvidence = evidence.safeProjectEvidence;
+  const calls = [];
+  preReview.runPreReviewCheck = () => ({ ok: true, violations: [] });
+  evidence.safeProjectEvidence = (c, opts) => { calls.push(opts); return { ok: true }; };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-evidence-target-'));
+  const head = 'a'.repeat(40);
+  const makeCtx = (snapshot, { draft = true } = {}) => ({
+    projectRoot: dir, registryPath: path.join(dir, '.loopx/registry.json'), env: {},
+    branch: () => 'feature/demo', featureFromBranch: () => 'demo', sliceFromBranch: () => '',
+    out: () => {}, errt: () => {},
+    git: (args) => ({ status: 0, stdout: args[0] === 'rev-parse' ? `${head}\n` : 'lib/workflows/pr.js\n', stderr: '' }),
+    sha256File: () => 'b'.repeat(64),
+    runDir: () => fs.mkdtempSync(path.join(dir, 'run-')),
+    runNodeModule: (mod, args) => {
+      if (mod.includes('authentic-review')) return { status: 0, stdout: '动机\n改动思路\n具体改动\n对主干的风险\n整体评价\n', stderr: '' };
+      const cmd = args[0];
+      if (cmd === 'candidate') return { status: 0, stdout: '{}', stderr: '' };
+      if (cmd === 'index-open') return { status: 0, stdout: '[]', stderr: '' };
+      if (cmd === 'conflict') return { status: 0, stdout: '{"conflict":false}', stderr: '' };
+      if (cmd === 'topic-marker') return { status: 0, stdout: '<!-- loopx-topic: {} -->', stderr: '' };
+      return { status: 0, stdout: '{}', stderr: '' };
+    },
+    loopxRun: () => ({ status: 0, stdout: '{}', stderr: '' }),
+    gh: {
+      getRepo: () => ({ ok: true, repo: 'owner/repo' }),
+      listOpenPrs: () => ({ ok: true, prs: [] }),
+      getIssue: () => ({ ok: true, issue: { body: '- **Impact**: R1\n', title: 'fix' } }),
+      editPr: () => ({ ok: true }),
+      readyPr: () => ({ ok: true }),
+      getPrSnapshot: () => ({ ok: true, pr: snapshot }),
+    },
+  });
+  try {
+    const issueSnapshot = {
+      number: 115, url: 'https://example.test/pr/115', state: 'OPEN', mergedAt: null,
+      headRefOid: head, headRefName: 'fix/issue-49', baseRefName: 'main', isDraft: false,
+      body: '<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->\n<!-- loopx-impact: {"issue":49,"level":"R1","contract_impact":"none","adrs":[],"regression":[],"rollback":"revert"} -->',
+      files: [{ path: 'lib/workflows/pr.js' }],
+    };
+    const issueCtx = makeCtx(issueSnapshot);
+    await prWorkflow.cmdPr(issueCtx, ['update', '115', '--issue', '49']);
+    assert.strictEqual(calls.length, 0, 'Issue PR 成功路径不得按本地 feature/demo 调用 evidence hook');
+
+    const featureSnapshot = {
+      number: 116, url: 'https://example.test/pr/116', state: 'OPEN', mergedAt: null,
+      headRefOid: head, headRefName: 'feature/demo', baseRefName: 'main', isDraft: true,
+      body: '', files: [{ path: 'lib/workflows/pr.js' }],
+    };
+    const featureCtx = makeCtx(featureSnapshot);
+    await prWorkflow.cmdPr(featureCtx, ['ready', '116']);
+    assert.strictEqual(calls.length, 1, 'Feature 目标 ready 成功仍须调用 evidence hook');
+    assert.strictEqual(calls[0].feature, 'demo');
+    assert.strictEqual(calls[0].pr, '116');
+    assert.strictEqual(calls[0].branch, 'feature/demo');
+    assert.strictEqual(calls[0].autoPr, false);
+  } finally {
+    preReview.runPreReviewCheck = originalPre;
+    evidence.safeProjectEvidence = originalEvidence;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
