@@ -208,7 +208,7 @@ function setup({
     'if [[ "$*" == *"goal-acceptance verify"* ]]; then printf \'%s\\n\' ' + JSON.stringify(JSON.stringify({
       ok: true, executed: true, checks_passed: true, acceptance_ready: true, status: 'applied',
     })) + '; exit 0; fi',
-    'if [[ "$*" == *"todo list"* ]]; then printf \'%s\\n\' ' + JSON.stringify(JSON.stringify({ schema_version: 'todo_list_v0', todos: [] })) + '; exit 0; fi',
+    'if [[ "$*" == *"todo list"* ]]; then printf \'%s\\n\' ' + JSON.stringify(JSON.stringify({ projection_envelope: { schema_version: 'loopx_projection_envelope_v0' }, todos: [] })) + '; exit 0; fi',
     'if [[ "$*" == *"goal-lifecycle"* ]]; then echo \'{"ok":true}\'; exit 0; fi',
     'if [[ "$*" == *"retire-global-goal"* ]]; then echo \'{"ok":true}\'; exit 0; fi',
     'if [[ "$*" == *"sync-global"* ]]; then echo \'{"ok":true}\'; exit 0; fi',

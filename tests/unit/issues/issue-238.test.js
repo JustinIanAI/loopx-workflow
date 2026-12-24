@@ -29,8 +29,12 @@ test('issue-238: schema 协商容许附加可选字段但核心字段缺失仍�
   assert.strictEqual(ok.ok, true);
   assert.strictEqual(ok.code, 'schema_additive');
   assert.match(ok.advisory, /future_field/);
+  assert.strictEqual(probe.validatePayload('pr-review.merge-readiness', { schema_version: 'pull_request_merge_readiness_v0', ready: true, blocking_reasons: [] }).ok, true);
+  assert.strictEqual(probe.validatePayload('pr-review.merge-readiness', { schema_version: 'future_v9', ready: true, blocking_reasons: [] }).code, 'contract_unrecognized');
   assert.strictEqual(probe.validatePayload('pr-review.merge-readiness', { future_field: 1 }).code, 'contract_unrecognized');
   assert.strictEqual(probe.validatePayload('issue-fix.feasibility', { decision: { route: 'fix_pr' }, future_field: 1 }).code, 'schema_additive');
+  assert.strictEqual(probe.validatePayload('issue-fix.feasibility', { schema_version: 'issue_fix_feasibility_v0', decision: { route: 'fix_pr' } }).ok, true);
+  assert.strictEqual(probe.validatePayload('issue-fix.feasibility', { schema_version: 'future_v9', decision: { route: 'fix_pr' } }).code, 'contract_unrecognized');
   assert.strictEqual(probe.validatePayload('issue-fix.feasibility', { decision: {} }).code, 'contract_unrecognized');
 });
 
@@ -43,6 +47,10 @@ test('issue-238: 薄适配层容错噪音前缀并透传协商 advisory', () => 
     assert.strictEqual(r.status, 0);
     assert.strictEqual(r.payload.decision.route, 'fix_pr');
     assert.match(r.advisory, /future_field/);
+    fs.writeFileSync(bin, '#!/bin/bash\nprintf \'%s\\n\' \'{"schema_version":"future_v9","decision":{"route":"fix_pr"}}\'\n', { mode: 0o755 });
+    const bad = createLoopxAdapter({ cwd: path.resolve(__dirname, '../../..'), bin }).readJson('issue-fix.feasibility', []);
+    assert.notStrictEqual(bad.status, 0);
+    assert.strictEqual(bad.schema.code, 'contract_unrecognized');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
