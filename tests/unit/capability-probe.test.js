@@ -496,12 +496,22 @@ test('Issue #84 / P2：含空白的 CRLF 空行同样视为段落边界', () => 
   assert.match(r.stderr, /--operation 缺少取值 stop/);
 });
 
+test('todo.user_gate compatibility: 2.3.0 complete --help carries --decision-outcome', () => {
+  const bin = makeFakeCli({ version: '2.3.0' });
+  const result = probe.probeCapabilities({ loopxBin: bin, scope: 'todo' });
+  assert.strictEqual(result.loopx_version, '2.3.0');
+  assert.deepStrictEqual(result.blocked, []);
+  assert.strictEqual(result.entries.find((entry) => entry.id === 'todo.user_gate').status, 'PASS');
+});
+
 test('real CLI canary: verified loopx CLI satisfies every BLOCK capability', { skip: (() => {
-  const r = spawnSync('loopx', ['--version'], { encoding: 'utf8' });
+  const realBin = process.env.LOOPX_BIN || 'loopx';
+  const r = spawnSync(realBin, ['--version'], { encoding: 'utf8' });
   const raw = `${r.stdout || ''}${r.stderr || ''}`;
   return r.status === 0 && /(?:2\.3\.\d+|2\.4\.4)\b/.test(raw) ? false : 'real compatible loopx CLI not available';
 })() }, () => {
-  const result = probe.probeCapabilities({ loopxBin: 'loopx', scope: 'doctor' });
+  const realBin = process.env.LOOPX_BIN || 'loopx';
+  const result = probe.probeCapabilities({ loopxBin: realBin, scope: 'doctor' });
   const blockRows = result.entries.filter((entry) => entry.tier === 'BLOCK');
   assert.ok(blockRows.length > 0);
   for (const entry of blockRows) assert.strictEqual(entry.status, 'PASS', `${entry.id}: ${entry.detail}`);

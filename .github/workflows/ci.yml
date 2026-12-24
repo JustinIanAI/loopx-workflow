@@ -66,11 +66,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install pinned LoopX 2.4.4 in an isolated venv
+      - name: Install pinned LoopX 2.4.4 and 2.3.0 compatibility floor in isolated venvs
         run: |
           python3 -m venv "$RUNNER_TEMP/loopx-venv"
           "$RUNNER_TEMP/loopx-venv/bin/pip" install --quiet "loopx==2.4.4"
           "$RUNNER_TEMP/loopx-venv/bin/loopx" --version
+          python3 -m venv "$RUNNER_TEMP/loopx230-venv"
+          "$RUNNER_TEMP/loopx230-venv/bin/pip" install --quiet "loopx==2.3.0"
+          "$RUNNER_TEMP/loopx230-venv/bin/loopx" --version
 
       # The 2.4 Reviewer contract must be exercised against a real 2.4 runtime:
       # without LOOPX_BIN the test skips on runners with no loopx install.
@@ -78,6 +81,15 @@ jobs:
         env:
           LOOPX_BIN: ${{ runner.temp }}/loopx-venv/bin/loopx
         run: node --test tests/unit/review-model-effort-passthrough.test.js
+
+      # Prove every BLOCK capability (incl. todo.user_gate --decision-outcome)
+      # against both the 2.4.4 anchor and the declared 2.3.0 compatibility floor.
+      - name: Capability probe against real loopx 2.4.4 and 2.3.0
+        env:
+          LOOPX_CAPABILITY_CACHE: 'off'
+        run: |
+          LOOPX_BIN="$RUNNER_TEMP/loopx-venv/bin/loopx" node --test tests/unit/capability-probe.test.js
+          LOOPX_BIN="$RUNNER_TEMP/loopx230-venv/bin/loopx" node --test tests/unit/capability-probe.test.js
 
   four-gates-node25:
     name: Four Gates (Node 25)
