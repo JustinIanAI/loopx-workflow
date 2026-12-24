@@ -70,7 +70,7 @@ flowchart TB
 将高复杂度预筛、分片打包与可选深度扫描全部留在外部 `loopx extension`（`loopx-ext-review-prefilter`），由 `loopx-workflow` 通过 A1 能力协商与 `loopx capability bind/invoke` 统一调度，保持编排壳轻量：
 
 - **Layer 1（确定性 `<10s` `read_only` 预筛/打包器）**：
-  - **受控分片打包**：输出 `<=80KB` 分片；对超大文件按 hunk / symbol 边界切分，禁止暴力截断或丢失上下文。
+  - **受控分片打包**：输出 `<=80KB` 分片；对超大文件优先按 hunk / symbol 边界切分，禁止静默截断或丢失上下文。对于不可再按语义边界切分的单个超限 hunk/symbol（例如 100KB 单一字面量），采用**确定性有序续片协议（ordered continuation shards）**切分为每片严格 `<=80KB` 的无损续片并携带可重组元数据（`unit_id` / `part_index` / `part_total` / `byte_range`），确保完整重组且不破坏 `U - V` 精确覆盖；若策略禁止对特定不可拆单元（如生成物/大常量）续片，则显式返回 fail-closed 的 `oversized_unit` 阻断结论，严禁静默跳过或截断。
   - **覆盖集计算**：计算 `U - V` 未覆盖集合（本次变更全集 `U` 减去已由确定性验证/静态检查覆盖的集合 `V`），把人工与模型注意力聚焦在真正未验证的变更面。
   - **漂移检测**：执行 `anchor_gone` 锚点漂移检测，识别上轮审查引用的符号/行锚点已失效的情况。
   - **复用候选注入**：产出 `reuse-candidates.md` 喂给 `repository_reuse` 维度，防止重复造轮子与平行实现。
@@ -116,12 +116,18 @@ flowchart TB
 
 在 Wave 1 开工前，必须先修补两处 L0 守卫盲区（当前基线：`29,853` 生产代码行 / `87` 模块）：
 
-1. **修复 `scripts/l0-ratchet.js` 基线比对逻辑**：改为与 base git ref（如 `origin/main`）或冻结上限（frozen cap）比对，防止同一 PR 内通过顺手抬高工作树 `slimming-baseline.json` 绕过棘轮检查。
+1. **修复 `scripts/l0-ratchet.js` 基线比对逻辑**：显式区分**可信基准上限**（来自 base git ref 如 `origin/main` 或冻结上限 frozen cap）与**候选基线条目**（工作树 `slimming-baseline.json`），防止同一 PR 顺手抬高工作树基线绕过棘轮，同时确保 Wave 1 合法拆分不被自阻断：
+   - **新增 / 拆分模块**（如拆分 `lib/workflows/evidence-builder.js`）：仅当路径位于已授权切片写权内、在候选 `slimming-baseline.json` 按实测值精确登记（不留余量），且满足净总量不回胖与拆分父子预算守恒（`parent' + sum(children) <= parent_base`）时放行；
+   - **删除 / 缩小模块**：允许从候选基线移除或按实测值下调；
+   - **既有修改模块**：依据 `ADR 0038` 仅允许对本切片写权内实际改动的既有模块按实测值做有依据的受控调整（不设余量、记录依据）；
+   - **拒绝无依据抬高**：对未修改模块擅自提高阈值、越界修改他片基线或无依据抬高上限的 PR 一律 fail-closed 拒绝。
 2. **补全 `scripts/arch-guard.js` 覆盖白名单**：将当前硬编码的部分文件清单扩展为动态覆盖全部 `lib/workflows/*` 与 `lib/review/*`，消除新增/拆分模块脱离架构边界守护的盲区。
 
 ### 4.2 Wave 1（`S1` / `S3`）· 去子进程化与巨石模块拆分
 
-将以下性能与反熵治理项并入 Wave 1（`ADR 0038 S1–S6` 对应切片），避免带着重耦合与子进程开销进入 Wave 2：
+> **实施前置条件（写权对齐与 Gate1 授权）**：`S0`（`7709ccb`）已启用严格模式 `lib/write-scope-guard.js`，而既有 `specs/features/thin-shell-capability-adapter/slices/S1-contract.md` 与 `S3-contract.md` 的 `Allowed Write Scope` 尚未覆盖 `lib/workflows/{evidence-builder,prove-surface,auth-gate,review,pr,merge,check,status,core}.js`。因此在执行 `S1`/`S3` 去子进程化与 >1,000 行巨石拆分前，**必须先按 `ADR 0038` 独立修订对应切片 Spec 契约（将上述路径及新增拆分模块路径纳入 `Allowed Write Scope`）并重新通过 Gate1 授权**（或将各项重构明确分派至已拥有匹配写权的切片）。
+
+满足上述写权授权前置条件后，将以下性能与反熵治理项并入 Wave 1（`ADR 0038 S1–S6` 对应切片），避免带着重耦合与子进程开销进入 Wave 2：
 
 - **消除 `ctx.runNodeModule`（22 处调用点）**：改用进程内模块化调用，消除不必要的 Node 子进程启动延迟与序列化损耗。
 - **统一 `git` / `gh` 适配器**：收口分散的外部命令执行入口，确保所有 `workflows` 唯一通过 `lib/adapters/{git,gh,loopx}.js` 调用。
@@ -154,8 +160,8 @@ flowchart TB
 ```mermaid
 flowchart LR
   W0["Wave 0 · L0 守卫硬化 & 基线收口\nl0-ratchet base-ref/frozen cap\narch-guard 全覆盖 lib/workflows/* & lib/review/*\nPR #239 合入 & Active ADR <=12 整理"]
-  P135["前置对齐 · PR #135 rebase\n（须在 S2 前完成）"]
-  W1["Wave 1 · ADR 0038 S1–S6\nS1/S3 去子进程化(22处 runNodeModule) + 巨石拆分\nS2 A1 能力协商 + 统一适配器\nS4 同步审查旧轨 delete-first 退役 (Hard Gate)"]
+  P135["前置对齐 · PR #135 rebase & 切片写权修订\nPR #135 rebase（S2 前）\n修订 S1/S3 Spec Allowed Write Scope（含拆分新模块）并过 Gate1（或按写权分派）"]
+  W1["Wave 1 · ADR 0038 S1–S6\nS1/S3（经 Gate1 写权授权后）去子进程化(22处 runNodeModule) + 巨石拆分\nS2 A1 能力协商 + 统一适配器\nS4 同步审查旧轨 delete-first 退役 (Hard Gate)"]
   W2A["Wave 2 Track A · 外部扩展\nloopx-ext-review-prefilter\nLayer 1 (<10s) + Layer 2"]
   W2B["Wave 2 Track B · 薄切口接入\nreview --prepare / flag 透传+A1 / review --submit\n修订 ADR-0013 / ADR-0026 / ADR-0034"]
   W3["Wave 3 · L2 交付闭环与历史单收口\nIssue #152 / #49 closeout\nSDLC VerifyTree × loopx goal-acceptance × /no-prose\nQ01–Q10 真实 PR 全量回放验收"]
@@ -170,7 +176,7 @@ flowchart LR
 | 波次 | 目标范围 | 关键交付与前置约束 |
 |---|---|---|
 | **Wave 0** | L0 守卫硬化与基线收敛 | 修复 `scripts/l0-ratchet.js`（对比 base git ref / frozen cap）；扩展 `scripts/arch-guard.js` 覆盖全部 `lib/workflows/*` 与 `lib/review/*`；合入 PR `#239`（`fix/issue-238`）；整理 Active ADR `<=12`（归档 [ADR-0021](../adr/0021-gate2-rebind-patch-id.md)/[ADR-0022](../adr/0022-merge-verify-change-quality-receipt.md)，整合 `0037`–`0040`）。 |
-| **Wave 1** | `ADR 0038 S1–S6` 薄壳重构与反熵清债 | **S2 前完成 PR `#135` rebase**；在 `S1`/`S3` 完成去 `ctx.runNodeModule`（22 处）、统一 `git`/`gh` 适配器、并行化 L0/四门禁、`VerifyTree` 摘要去重及 >1,000 行巨石拆分；**`S4` 核实无人值守 CI 调用方后执行同步模型审查旧轨 `delete-first` 退役（Wave 2 Track B 硬门禁）**。 |
+| **Wave 1** | `ADR 0038 S1–S6` 薄壳重构与反熵清债 | **前置约束**：`S2` 前完成 PR `#135` rebase；鉴于 `S0`（`7709ccb`）已启用严格 `lib/write-scope-guard.js`，执行 `S1`/`S3` 重构前须先按 `ADR 0038` 修订 `S1`/`S3` Spec `Allowed Write Scope`（覆盖 `lib/workflows/{evidence-builder,prove-surface,auth-gate,review,pr,merge,check,status,core}.js` 及拆分新增模块路径）并重过 Gate1 授权（或按写权重新分派切片）。**关键交付**：在授权切片内完成去 `ctx.runNodeModule`（22 处）、统一 `git`/`gh` 适配器、并行化 L0/四门禁、`VerifyTree` 摘要去重及 >1,000 行巨石拆分；**`S4` 核实无人值守 CI 调用方后执行同步模型审查旧轨 `delete-first` 退役（Wave 2 Track B 硬门禁）**。 |
 | **Wave 2** | 审查体系三层落地（Track A + Track B） | **Track A**：落地外部扩展 `loopx-ext-review-prefilter`（Layer 1 确定性 `<10s` 分片/预筛 + Layer 2 可选深度扫描，双账本独立核算）。**Track B（S4 完成后启动）**：落地 `loopx-workflow` 3 处薄切口（`review --prepare`、原生参数透传 + A1 扩展调用、`review --submit` / `quality-ingest.js`），并同步修订 [ADR-0013](../adr/0013-align-review-architecture-with-loopx-philosophy.md) / [ADR-0026](../adr/0026-review-governance.md) / [ADR-0034](../adr/0034-acceptable-tree-and-thin-review-adapter.md)。 |
 | **Wave 3** | L2 端到端闭环与历史单收口 | 完成 Issue `#152` 与 Issue `#49` 收口关闭；打通 SDLC `VerifyTree` × `loopx goal-acceptance` × `/no-prose` 闭环（含 `held_out_verify_tree_attestation_v0` / `private_verify_tree_mount_v0` 只读消费）；完成 Q01–Q10 真实 PR 矩阵回放验收。 |
 
@@ -184,11 +190,11 @@ flowchart LR
 | **Q02** | `fast-fix` 与 `feature` 重入同口径及 Issue `#49` 闭环 | `#213` | `fast-fix` 与 `feature` 在 `review --prepare` / `submit` 及重入状态下口径一致，支撑 Issue `#49` 收口。 |
 | **Q03** | `loopx 2.4.4` 锚点与 `rev28` 证据契约兼容 | `#237` | 原生能力探针、证据字段与 5 段式模板 + trailing HTML markers 100% 对齐 `loopx-core`。 |
 | **Q04** | `2.x` 兼容区间、schema 协商与 `ADR 0040` 防冲突 | `#239` | `2.x` 协商通过且 Active ADR 数量守恒 `<=12`，不产生重复 `ADR 0040`。 |
-| **Q05** | 历史大变更 / 多文件分片与 `U - V` 覆盖集 | `#186` | `loopx-ext-review-prefilter` Layer 1 在 `<10s` 内完成 `<=80KB` hunk/symbol 分片并产出精确 `U - V` 与 `reuse-candidates.md`。 |
+| **Q05** | 历史大变更 / 多文件分片、超限不可拆单元与 `U - V` 覆盖集 | `#186` | `loopx-ext-review-prefilter` Layer 1 在 `<10s` 内完成 `<=80KB` hunk/symbol 分片并产出精确 `U - V` 与 `reuse-candidates.md`；对单个不可拆 `>80KB` hunk/symbol（如 100KB 字面量）验证每片严格 `<=80KB` 且续片元数据（`unit_id` / `part_index` / `part_total` / `byte_range`）可无损重组、不破坏 `U - V`（或按策略 fail-closed 输出 `oversized_unit`）。 |
 | **Q06** | `REQUEST_CHANGES` 早退与 `anchor_gone` 漂移检测 | `#196` | `unverified` 不阻断 `REQUEST_CHANGES` 早退；上轮失效锚点被准确标出 `anchor_gone`。 |
 | **Q07** | `ocr_block_severity` 配置化与 `Oracle Kind` 归因 | `#213` / `#237` | `quality-ingest.js` 正确写入 `Oracle Kind`，默认 `high+medium` 阻断，替代硬编码反熵口号。 |
 | **Q08** | `VerifyTree` 孤儿模块 / test-only 守卫与只读私有挂载 | `#186` / `#237` | 检出孤儿模块与仅测试伪覆盖；只读消费 `held_out_verify_tree_attestation_v0` / `private_verify_tree_mount_v0`，零侵入 `loopx-verify-trees`。 |
-| **Q09** | L0 棘轮硬化、双账本核算与 `S4` 退役无回归 | `#237` / `#239` | `scripts/l0-ratchet.js` 相对 base ref / frozen cap 防回胖；`scripts/arch-guard.js` 覆盖全量 `lib/workflows/*` 与 `lib/review/*`；`S4` 退役后无死代码残留。 |
+| **Q09** | L0 棘轮硬化、双账本核算与 `S4` 退役无回归 | `#237` / `#239` | 双向验证硬化后的 `scripts/l0-ratchet.js`：授权写权内的合法模块拆分（如拆分 `evidence-builder.js`，按实测值登记且父子预算/净总量不回胖）**可通过**，而无依据抬高工作树 `slimming-baseline.json` 阈值被 **fail-closed 拒绝**；`scripts/arch-guard.js` 覆盖全量 `lib/workflows/*` 与 `lib/review/*`；`S4` 退役后无死代码残留。 |
 | **Q10** | SDLC `VerifyTree` × `loopx goal-acceptance` × `/no-prose` 闭环 | `#196` / `#239` | 端到端产出结构化无废话收据与 Goal 终验结论，支撑 Issue `#152` 最终 closeout。 |
 
 ---
