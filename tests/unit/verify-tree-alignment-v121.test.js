@@ -6,7 +6,7 @@
  *   1. `lib/domain/verify-tree.js` 权威纯领域模块 + `acceptance-tree.js`/`acceptable-tree.js` 薄兼容壳
  *   2. `.loopx/state/verify-tree/` 写入 / 新读 / legacy 双读平滑迁移
  *   3. VerifyTree / AcceptanceTree（Goal 级）/ 已废止 AcceptableTree 的术语与 committed Proof 纠偏
- *   4. LoopX base 2.4.2 锚点 + doctor 仓库级 VerifyTree 与 Goal 级 AcceptanceTree 探针分栏
+ *   4. LoopX base 2.4.4 锚点 + doctor 仓库级 VerifyTree 与 Goal 级 AcceptanceTree 探针分栏
  *   5. L0 确定性反孤儿 / 术语回流 / committed Proof / ADR 引用完整性守卫
  */
 const { test, describe, after } = require('node:test');
@@ -245,12 +245,12 @@ describe('4. LoopX base 锚点与 doctor 分栏', () => {
   const probe = require('../../lib/capability-probe');
   const doctor = require('../../lib/workflows/doctor');
 
-  test('capability-probe 锚点为 2.4.2，兼容 2.3.0 / 2.4.2', () => {
-    assert.strictEqual(probe.ANCHOR.version, '2.4.2');
-    assert.deepStrictEqual(probe.ANCHOR.compatible, ['2.3.0', '2.4.2']);
+  test('capability-probe 锚点为 2.4.4，兼容 2.3.0 / 2.4.4', () => {
+    assert.strictEqual(probe.ANCHOR.version, '2.4.4');
+    assert.deepStrictEqual(probe.ANCHOR.compatible, ['2.3.0', '2.4.4']);
     const src = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/capability-probe.js'), 'utf8');
     assert.ok(!/锚点\s*`loopx 2\.3\.0`/.test(src), '过期锚点注释必须清除');
-    assert.match(src, /2\.4\.2/);
+    assert.match(src, /2\.4\.4/);
   });
 
   test('goal.acceptance 被登记为 Goal 级 AcceptanceTree 原生探针', () => {
@@ -264,7 +264,7 @@ describe('4. LoopX base 锚点与 doctor 分栏', () => {
     assert.strictEqual(typeof doctor.describeVerificationBoundaries, 'function');
     const out = doctor.describeVerificationBoundaries({
       verifyTree: { status: 'current', detail: '26 nodes' },
-      loopxVersion: '2.4.2',
+      loopxVersion: '2.4.4',
       goalAcceptance: { tier: 'WARN', status: 'available' },
     });
     assert.notStrictEqual(out.verifyTreeLabel, out.loopxBaseLabel);

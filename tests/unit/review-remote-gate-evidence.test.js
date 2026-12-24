@@ -46,7 +46,7 @@ describe('fetchRemoteGateEvidence：精确 HEAD check-runs', () => {
       run('Four Gates', HEAD, 'completed', 'success'),
       run('Four Gates (Node 25)', HEAD, 'completed', 'success'),
       run('Proof Freshness', HEAD, 'completed', 'success'),
-      run('Reviewer Contract (loopx 2.4.2)', HEAD, 'completed', 'success'),
+      run('Reviewer Contract (loopx 2.4.4)', HEAD, 'completed', 'success'),
     ]);
     const r = review.fetchRemoteGateEvidence(ctx, 194, HEAD);
     assert.deepStrictEqual(r, { head: HEAD, fourGates: 'SUCCESS', proofFreshness: 'SUCCESS' });

@@ -651,6 +651,20 @@ test('buildNativePrompt includes nested evidence specs, remote checks, and capVe
   assert.match(capped, /^English verdict:\s*REQUEST_CHANGES\s*$/m);
 });
 
+test('capVerdictInBody explains approval_blockers by type and avoids misreporting effect_check blockers', () => {
+  const base = 'Reviewer: x\n\nbody\n\nEnglish verdict: APPROVE\n';
+  const effect = capVerdictInBody(base, { approvalBlockers: ['effect_check:blocking_verdict'] });
+  assert.match(effect, /> \[VERDICT CAPPED\] 原因：机制效果评估存在 blocking verdict\/decision（approval_contradicts_evidence）/);
+  assert.doesNotMatch(effect, /unverified|unresolved/);
+  const other = capVerdictInBody(base, { approvalBlockers: ['rows[0]:unverified'] });
+  assert.match(other, /unverified 必填证据|unresolved 验证失败/);
+  assert.doesNotMatch(other, /机制效果评估/);
+  const unknown = capVerdictInBody(base, { approvalBlockers: ['walkthroughs:missing'] });
+  assert.match(unknown, /> \[VERDICT CAPPED\] 审批与证据冲突（approval_contradicts_evidence）/);
+  assert.doesNotMatch(unknown, /机制效果评估|unverified/);
+  assert.match(unknown, /^English verdict:\s*REQUEST_CHANGES$/m);
+});
+
 test('ADR-0013 schema hardening: coerces string arrays on problem_context/architecture_assessment and rejects disallowed not_applicable', () => {
   const naDisallowedContract = {
     evidence_requirements: [
@@ -938,4 +952,81 @@ test('a missing receipt stays required, a same-head not_run receipt can relax, a
   assert.strictEqual(blockedById.get('typecheck').required, true);
   assert.strictEqual(blockedById.get('typecheck').exit_code, 2);
   assert.strictEqual(blockedById.get('repository_required_checks').required, true);
+});
+
+test('LoopX 2.4.4 rev28 effect_check: prompt, normalization, validation and not_applicable mechanisms', () => {
+  const effectSpec = {
+    fields: ['verdict', 'comparison', 'evidence'],
+    verdict_values: ['aligned', 'violated', 'not_yet_proven'],
+    blocking_verdicts: ['violated', 'not_yet_proven'],
+  };
+  const contract = {
+    policy_revision: 28,
+    evidence_requirements: [{
+      evidence_id: 'change_proportionality',
+      fields: ['architecture_assessment', 'verdict'],
+      verdict_values: ['proportionate'],
+      architecture_assessment: {
+        fields: ['decision', 'reason'],
+        decision_values: ['retain', 'simplify_now', 'follow_up', 'not_yet_proven', 'not_applicable'],
+        applicable_fields: ['mechanisms', 'current_pr_boundary', 'validation_evidence'],
+        mechanism_fields: ['mechanism', 'responsibility', 'owning_boundary', 'activation_and_default', 'failure_and_recovery', 'placement_basis', 'effect_check'],
+        responsibility_values: ['invariant', 'policy', 'provider_io', 'projection', 'local_helper'],
+        effect_check: effectSpec,
+      },
+    }],
+  };
+  const mechanism = (effect) => ({
+    mechanism: 'review adapter',
+    responsibility: 'provider_io',
+    owning_boundary: 'lib/review/result-normalizer.js',
+    activation_and_default: 'always on',
+    failure_and_recovery: 'fail closed',
+    placement_basis: 'ADR-0013',
+    ...(effect === undefined ? {} : { effect_check: effect }),
+  });
+  const assessment = (overrides = {}) => ({
+    decision: 'retain',
+    reason: 'bounded adapter change',
+    current_pr_boundary: ['lib/review/', 'tests/unit/'],
+    validation_evidence: ['npm run test'],
+    mechanisms: [mechanism({ verdict: 'aligned', comparison: ['before', 'after'], evidence: ['tests/unit/review-result-normalizer.test.js'] })],
+    ...overrides,
+  });
+  const buildOne = (architecture_assessment) => buildEvidenceGraph({
+    contract,
+    plan: { required_evidence_ids: ['change_proportionality'] },
+    diff: DIFF,
+    headOid: 'a'.repeat(40),
+    pr: 37,
+    motivation: 'm',
+    validation: [],
+    modelEvidence: { change_proportionality: { status: 'verified', verdict: 'proportionate', architecture_assessment } },
+  }).change_proportionality;
+
+  const valid = buildOne(assessment());
+  assert.strictEqual(valid.status, 'verified');
+  const aa = valid.architecture_assessment;
+  assert.strictEqual(aa.current_pr_boundary, 'lib/review/；tests/unit/');
+  assert.strictEqual(aa.mechanisms[0].effect_check.comparison, 'before；after');
+  assert.strictEqual(aa.mechanisms[0].effect_check.evidence, 'tests/unit/review-result-normalizer.test.js');
+
+  assert.deepStrictEqual(buildOne(assessment({ mechanisms: [mechanism(undefined)] })), { status: 'unverified' });
+  assert.deepStrictEqual(buildOne(assessment({ mechanisms: [mechanism({ verdict: 'unknown', comparison: 'c', evidence: 'e' })] })), { status: 'unverified' });
+  const blocking = buildOne(assessment({ mechanisms: [mechanism({ verdict: 'violated', comparison: 'c', evidence: 'e' })] }));
+  assert.strictEqual(blocking.status, 'verified', 'blocking effect verdict is schema-valid and left to native blockers');
+  assert.strictEqual(blocking.architecture_assessment.mechanisms[0].effect_check.verdict, 'violated');
+  assert.strictEqual(buildOne(assessment({ decision: 'not_applicable', mechanisms: [mechanism({ verdict: 'aligned', comparison: 'c', evidence: 'e' })] })).status, 'unverified');
+  assert.strictEqual(buildOne(assessment({ decision: 'not_applicable', mechanisms: [] })).status, 'verified');
+
+  const prompt = buildStage2Prompt({
+    pr: 37, headOid: 'a'.repeat(40), branch: 'b', baseRef: 'main', reviewBody: '## 动机\nr', diff: DIFF,
+    missingIds: ['change_proportionality'], evidenceContract: contract,
+    reviewPlan: { required_evidence_ids: ['change_proportionality'], target: { base_ref: 'main' } }, validation: [],
+  });
+  assert.match(prompt, /effect_check is an OBJECT \{verdict, comparison, evidence\}/);
+  assert.match(prompt, /verdict=aligned\|violated\|not_yet_proven/);
+  assert.match(prompt, /blocking=violated\|not_yet_proven/);
+  assert.match(prompt, /decision=="not_applicable" mechanisms MUST be absent or empty/);
+  assert.match(prompt, /若契约声明 `mechanisms\[\*\]\.effect_check`/);
 });

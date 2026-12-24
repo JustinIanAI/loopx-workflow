@@ -34,7 +34,7 @@ function checkCommon(file, label, text, violations) {
       violations.push(`${file}:${idx + 1} 禁止仓库相对入口，使用全局 loopx-flow 命令`);
     }
     if (STALE_LOOPX_FLOOR.test(line)) {
-      violations.push(`${file}:${idx + 1} 过时的兼容声明；请改为实测兼容基线 2.3.0 / 2.4.2`);
+      violations.push(`${file}:${idx + 1} 过时的兼容声明；请改为实测兼容基线 2.3.0 / 2.4.4`);
     }
     if (STALE_REPO_SCRIPT_COMMAND.test(line)) {
       violations.push(`${file}:${idx + 1} 禁止仓库相对脚本命令（外部仓不存在该路径，请使用全局 loopx-flow）`);
@@ -44,8 +44,8 @@ function checkCommon(file, label, text, violations) {
     }
   });
   if (!/\bloopx-flow\b/.test(text)) violations.push(`${file} 必须包含全局 loopx-flow 命令用法`);
-  if (!text.includes('2.3.0') || !text.includes('2.4.2')) {
-    violations.push(`${file} 必须声明实测兼容基线 2.3.0 与 2.4.2`);
+  if (!text.includes('2.3.0') || !text.includes('2.4.4')) {
+    violations.push(`${file} 必须声明实测兼容基线 2.3.0 与 2.4.4`);
   }
 }
 

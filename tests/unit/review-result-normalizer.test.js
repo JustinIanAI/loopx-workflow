@@ -265,7 +265,7 @@ test('reviewSectionSizes：按可见文本统计字母数字，忽略链接与�
 });
 
 // ---------------------------------------------------------------------------
-// P2-5：loopx 2.4.2 result_check.py 边界对齐（5 条）
+// P2-5：loopx 2.4.4 result_check.py 边界对齐（5 条）
 // ---------------------------------------------------------------------------
 test('P2-5 边界 1：detail 只排除 status/verdict，仅含 reason 的 verified 行不得降级', () => {
   const input = result();
@@ -391,4 +391,70 @@ test('P3×2：reviewer 缺省由宿主补全时，Reviewer 行不一致仍记录
     declared_model: 'gpt-5.1-codex', declared_provider: 'openai',
   });
   assert.ok(repairs.some((r) => r.action === 'reviewer_line_mismatch'), JSON.stringify(repairs));
+});
+
+test('LoopX 2.4.4 rev28 effect_check：归一化数组、预检结构/blocking verdict/not_applicable mechanisms', () => {
+  const effectSpec = {
+    fields: ['verdict', 'comparison', 'evidence'],
+    verdict_values: ['aligned', 'violated', 'not_yet_proven'],
+    blocking_verdicts: ['violated', 'not_yet_proven'],
+  };
+  const pkt = packet();
+  const cpReq = pkt.agent_response_contract.review_execution_contract.evidence_requirements
+    .find((r) => r.evidence_id === 'change_proportionality');
+  cpReq.architecture_assessment = {
+    fields: ['decision', 'reason'],
+    decision_values: ['retain', 'simplify_now', 'follow_up', 'not_yet_proven', 'not_applicable'],
+    blocking_decisions: ['simplify_now', 'not_yet_proven'],
+    applicable_fields: ['mechanisms', 'current_pr_boundary', 'validation_evidence'],
+    mechanism_fields: ['mechanism', 'responsibility', 'owning_boundary', 'activation_and_default', 'failure_and_recovery', 'placement_basis', 'effect_check'],
+    responsibility_values: ['invariant', 'policy', 'provider_io', 'projection', 'local_helper'],
+    effect_check: effectSpec,
+  };
+  const makeInput = (aaOverrides = {}, effectOverrides = {}) => {
+    const input = result();
+    input.evidence.change_proportionality.verdict = 'proportionate';
+    input.evidence.change_proportionality.architecture_assessment = {
+      decision: 'retain',
+      reason: 'bounded adapter',
+      current_pr_boundary: 'lib/review/',
+      validation_evidence: 'npm run test',
+      mechanisms: [{
+        mechanism: 'normalizer',
+        responsibility: 'projection',
+        owning_boundary: 'lib/review/result-normalizer.js',
+        activation_and_default: 'always',
+        failure_and_recovery: 'fail closed',
+        placement_basis: 'ADR-0013',
+        effect_check: { verdict: 'aligned', comparison: ['with', 'without'], evidence: ['tests/unit/a.test.js'], ...effectOverrides },
+      }],
+      ...aaOverrides,
+    };
+    return input;
+  };
+
+  const { result: out, repairs } = normalizeResult(makeInput());
+  const ec = out.evidence.change_proportionality.architecture_assessment.mechanisms[0].effect_check;
+  assert.strictEqual(ec.comparison, 'with\nwithout');
+  assert.strictEqual(ec.evidence, 'tests/unit/a.test.js');
+  assert.ok(repairs.some((r) => r.path === 'evidence.change_proportionality.architecture_assessment.mechanisms[0].effect_check.comparison'
+    && r.action === 'joined_text_array'));
+  assert.strictEqual(precheckResult({ result: out, packet: pkt }).ok, true);
+
+  const missingEffect = makeInput({ mechanisms: [{ ...makeInput().evidence.change_proportionality.architecture_assessment.mechanisms[0], effect_check: undefined }] });
+  const missingCheck = precheckResult({ result: missingEffect, packet: pkt });
+  assert.strictEqual(missingCheck.ok, false);
+  assert.ok(missingCheck.missing_or_invalid_keys.some((k) => k.path === 'evidence.change_proportionality.architecture_assessment.mechanisms[0].effect_check' && k.reason === 'not_object'));
+
+  const invalidVerdict = precheckResult({ result: makeInput({}, { verdict: 'unknown' }), packet: pkt });
+  assert.strictEqual(invalidVerdict.ok, false);
+  assert.ok(invalidVerdict.missing_or_invalid_keys.some((k) => k.path.endsWith('.effect_check.verdict') && k.reason === 'invalid_verdict'));
+
+  const blocking = precheckResult({ result: normalizeResult(makeInput({}, { verdict: 'not_yet_proven' })).result, packet: pkt });
+  assert.strictEqual(blocking.ok, true, 'blocking verdict is schema-valid and reported as an approval blocker');
+  assert.ok(blocking.approval_blockers.some((k) => k.path.endsWith('.effect_check.verdict') && k.reason === 'blocking_verdict'));
+
+  const naBad = precheckResult({ result: normalizeResult(makeInput({ decision: 'not_applicable' })).result, packet: pkt });
+  assert.strictEqual(naBad.ok, false);
+  assert.ok(naBad.missing_or_invalid_keys.some((k) => k.path === 'evidence.change_proportionality.architecture_assessment.mechanisms' && k.reason === 'unexpected_mechanisms'));
 });

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * AC-7 Real Isolated CLI Canary: real LoopX 2.4.2 CLI + isolated registry/runtime/HOME.
+ * AC-7 Real Isolated CLI Canary: real LoopX 2.4.4 CLI + isolated registry/runtime/HOME.
  * Verifies `loopx-flow todo project --execute` populates real tasks + user_gate, renders
  * ACTIVE_GOAL_STATE.md, is idempotent on second run, leaves real registry files untouched,
  * and never creates a second `.loopx/registry.json` in the repo/worktree.

@@ -15,12 +15,12 @@ const HELP_SIGNATURE = [
   '  bootstrap --goal-id GOAL_ID --state-file STATE_FILE',
   '  todo claim --goal-id GOAL_ID --todo-id TODO_ID --agent-id AGENT_ID --claimed-by CLAIMED_BY',
   '             --claim-operation-id CLAIM_OPERATION_ID',
-  '  todo complete --goal-id GOAL_ID --claim-operation-id CLAIM_OPERATION_ID',
+  '  todo complete --goal-id GOAL_ID --claim-operation-id CLAIM_OPERATION_ID --decision-outcome {approve,reject,cancel}',
   '  todo add --goal-id GOAL_ID --required-write-scope REQUIRED_WRITE_SCOPES --task-domain TASK_DOMAIN',
   '           --task-repository TASK_REPOSITORY --validation-command VALIDATION_COMMAND',
-  '           --operation-id OPERATION_ID --claim-operation-id CLAIM_OPERATION_ID',
+  '           --operation-id OPERATION_ID',
   '           --task-class {advancement_task,continuous_monitor,user_gate,user_action,blocker}',
-  '           --decision-scope DECISION_SCOPE --decision-outcome {approve,reject,cancel} --global-gate',
+  '           --decision-scope DECISION_SCOPE --global-gate',
   '  todo plan --goal-id GOAL_ID --agent-id AGENT_ID --text TEXT',
   '  change-quality prepare --goal-id GOAL_ID --base-ref BASE_REF [--repo-path REPO_PATH]',
   '  change-quality record --goal-id GOAL_ID --result-json RESULT_JSON --execute --base-ref BASE_REF',
@@ -39,7 +39,7 @@ const HELP_SIGNATURE = [
 ].join('\n');
 
 const HELP_PRELUDE = `args="$*"
-if [[ "$args" == "--version" ]]; then echo "loopx 2.3.0"; exit 0; fi
+if [[ "$args" == "--version" ]]; then echo "loopx 2.4.4"; exit 0; fi
 if [[ "$args" == *"--help" ]]; then
 cat <<'LOOPX_CAPABILITY_HELP'
 ${HELP_SIGNATURE}

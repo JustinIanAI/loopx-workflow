@@ -46,10 +46,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      # LoopX 2.4.4 Effect runtime requires Node.js >= 24.21.0; Node 25 is an
+      # already-supported/CI-tested runtime (see ci.yml) and satisfies it.
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '25'
           cache: npm
 
       - name: Setup Python (LoopX CLI)
@@ -67,7 +69,7 @@ jobs:
       - name: Install LoopX CLI (pinned)
         run: |
           python -m venv "$RUNNER_TEMP/loopx-venv"
-          "$RUNNER_TEMP/loopx-venv/bin/pip" install --quiet --disable-pip-version-check 'loopx==2.4.2'
+          "$RUNNER_TEMP/loopx-venv/bin/pip" install --quiet --disable-pip-version-check 'loopx==2.4.4'
           echo "$RUNNER_TEMP/loopx-venv/bin" >> "$GITHUB_PATH"
 
       - name: Verify live cli-surface Proof against HEAD

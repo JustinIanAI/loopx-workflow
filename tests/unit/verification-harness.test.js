@@ -266,7 +266,7 @@ test('7. Proof freshness is proven live, never by a committed artifact (ADR-0034
   const workflow = fs.readFileSync(path.join(PROJECT_ROOT, '.github/workflows/proof-freshness.yml'), 'utf8');
   assert.match(workflow, /--verify-live/, 'CI must verify the Proof live');
   assert.match(workflow, /name: Proof Freshness/, 'the required status context must stay "Proof Freshness"');
-  assert.match(workflow, /loopx==2\.4\.2/, 'CI must pin the LoopX CLI version');
+  assert.match(workflow, /loopx==2\.4\.4/, 'CI must pin the LoopX CLI version');
 
   const freshness = require(FRESHNESS_SCRIPT);
   const scratch = makeScratch('vh-live-');

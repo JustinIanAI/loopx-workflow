@@ -121,7 +121,7 @@ test('AC-8: 默认 dry-run 零写入，六类 artifact 映射与脱敏输出', (
     ].sort());
     const byId = Object.fromEntries(out.artifacts.map((a) => [a.source_id, a]));
     for (const a of out.artifacts) {
-      assert.match(a.source_id, /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/, '原生 source-id 必须满足 LoopX 2.4.2 字符集正则');
+      assert.match(a.source_id, /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/, '原生 source-id 必须满足 LoopX 2.4.4 字符集正则');
     }
     assert.deepEqual(
       out.artifacts.map((a) => [a.source_id, a.logical_source_id]).sort(),
