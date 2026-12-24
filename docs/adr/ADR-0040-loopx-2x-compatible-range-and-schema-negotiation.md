@@ -13,7 +13,7 @@ LoopX 2.x 小版本（补丁/次要版本）升级会新增可选字段、调整
 ## 决策
 
 1. **兼容区间替代精确补丁号**：能力探针第 3 层使用 `ANCHOR.compatibleRange = '>=2.3.0 <3.0.0'`（金丝雀实测锚点仍为 `2.4.4`），由 `ANCHOR.allows(version)` 做数值化区间判定；`prove-surface` 版本就绪判定、`doctor` 文案与能力矩阵缓存键统一使用兼容区间。区间内任意 `2.x` 版本不输出软提示；区间外版本仅输出软提示，不阻断第 1/2 层已通过的命令。
-2. **运行时能力探测/schema 协商**：保留三层探针与未知 `schema_version` Fail-Closed；在字段契约上区分稳定核心字段与可选附加字段。新增顶层或协商子节（`decision`、`readiness_observation`）的可选/附加字段返回 `schema_additive` advisory（不阻断核心业务）；核心字段缺失/类型不符仍 Fail-Closed。`goal-acceptance.verify`、`issue-fix.feasibility`、`pr-review.merge-readiness` 使用协商式字段契约。
+2. **运行时能力探测/schema 协商**：保留三层探针与未知 `schema_version` Fail-Closed（含协商子节 `decision.schema_version` / `readiness_observation.schema_version` 存在时的白名单校验）；在字段契约上区分稳定核心字段与可选附加字段。新增顶层或协商子节（`decision`、`readiness_observation`）的可选/附加字段返回 `schema_additive` advisory（不阻断核心业务）；核心字段缺失/类型不符仍 Fail-Closed。`goal-acceptance.verify`、`issue-fix.feasibility`、`pr-review.merge-readiness` 使用协商式字段契约。
 3. **底层输出差异收口薄适配层**：`lib/adapters/loopx.js` 统一完成噪音前缀容错解析、协商契约校验与 advisory 透传；核心 workflow 只消费稳定核心字段（`decision.route`、`ready`、`blocking_reasons` 等），移除核心层裸 JSON 解析/字段猜测；`close` 读取 Goal 必需 Todo 列表失败或契约失配时不再写空 `{"todos":[]}` 继续评估，而是 Fail-Closed 保持 Goal 活跃并输出重跑指令。
 
 ## 否决

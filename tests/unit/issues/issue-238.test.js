@@ -47,6 +47,10 @@ test('issue-238: schema 协商容许附加可选字段但核心字段缺失仍�
   assert.strictEqual(probe.validatePayload('issue-fix.feasibility', { schema_version: 'issue_fix_feasibility_v0', decision: { route: 'fix_pr' } }).ok, true);
   assert.strictEqual(probe.validatePayload('issue-fix.feasibility', { schema_version: 'future_v9', decision: { route: 'fix_pr' } }).code, 'contract_unrecognized');
   assert.strictEqual(probe.validatePayload('issue-fix.feasibility', { decision: {} }).code, 'contract_unrecognized');
+  assert.strictEqual(probe.validatePayload('pr-review.merge-readiness', { ready: true, readiness_observation: { schema_version: 'pull_request_merge_readiness_observation_v0', blocking_reasons: [] } }).ok, true);
+  assert.strictEqual(probe.validatePayload('pr-review.merge-readiness', { ready: true, readiness_observation: { schema_version: 'future_v9', blocking_reasons: [] } }).code, 'contract_unrecognized');
+  assert.strictEqual(probe.validatePayload('issue-fix.feasibility', { decision: { schema_version: 'issue_fix_feasibility_decision_v0', route: 'fix_pr' } }).ok, true);
+  assert.strictEqual(probe.validatePayload('issue-fix.feasibility', { decision: { schema_version: 'future_v9', route: 'fix_pr' } }).code, 'contract_unrecognized');
 });
 
 test('issue-238: 薄适配层容错噪音前缀并透传协商 advisory', () => {
