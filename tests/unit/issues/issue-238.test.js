@@ -35,6 +35,14 @@ test('issue-238: schema 协商容许附加可选字段但核心字段缺失仍�
   assert.strictEqual(probe.validatePayload('pr-review.merge-readiness', { blocking_reasons: [] }).code, 'contract_unrecognized');
   assert.strictEqual(probe.validatePayload('pr-review.merge-readiness', { ready: true }).code, 'contract_unrecognized');
   assert.strictEqual(probe.validatePayload('pr-review.merge-readiness', { ready: 'yes', blocking_reasons: [] }).code, 'contract_unrecognized');
+  assert.strictEqual(probe.validatePayload('pr-review.merge-readiness', { ready: false, readiness_observation: { blocking_reasons: ['draft_pull_request'] } }).ok, true);
+  assert.strictEqual(probe.validatePayload('pr-review.merge-readiness', { ready: true, blocking_reasons: ['draft_pull_request'] }).code, 'contract_unrecognized');
+  const nestedFeas = probe.validatePayload('issue-fix.feasibility', { decision: { route: 'fix_pr', future_nested: 1 } });
+  assert.strictEqual(nestedFeas.code, 'schema_additive');
+  assert.match(nestedFeas.advisory, /decision\.future_nested/);
+  const nestedReady = probe.validatePayload('pr-review.merge-readiness', { ready: true, blocking_reasons: [], readiness_observation: { blocking_reasons: [], future_obs: 1 } });
+  assert.strictEqual(nestedReady.code, 'schema_additive');
+  assert.match(nestedReady.advisory, /readiness_observation\.future_obs/);
   assert.strictEqual(probe.validatePayload('issue-fix.feasibility', { decision: { route: 'fix_pr' }, future_field: 1 }).code, 'schema_additive');
   assert.strictEqual(probe.validatePayload('issue-fix.feasibility', { schema_version: 'issue_fix_feasibility_v0', decision: { route: 'fix_pr' } }).ok, true);
   assert.strictEqual(probe.validatePayload('issue-fix.feasibility', { schema_version: 'future_v9', decision: { route: 'fix_pr' } }).code, 'contract_unrecognized');
