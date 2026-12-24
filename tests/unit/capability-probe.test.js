@@ -512,7 +512,11 @@ test('real CLI canary: verified loopx CLI satisfies every BLOCK capability', { s
 })() }, () => {
   const realBin = process.env.LOOPX_BIN || 'loopx';
   const result = probe.probeCapabilities({ loopxBin: realBin, scope: 'doctor' });
-  const blockRows = result.entries.filter((entry) => entry.tier === 'BLOCK');
-  assert.ok(blockRows.length > 0);
-  for (const entry of blockRows) assert.strictEqual(entry.status, 'PASS', `${entry.id}: ${entry.detail}`);
+  const required = probe.CAPABILITIES.filter((capability) => capability.tier === 'BLOCK');
+  assert.ok(required.length > 0);
+  for (const { id } of required) {
+    const entry = result.entries.find((row) => row.id === id);
+    assert.ok(entry, `missing capability: ${id}`);
+    assert.strictEqual(entry.status, 'PASS', `${id}: ${entry.detail}`);
+  }
 });
