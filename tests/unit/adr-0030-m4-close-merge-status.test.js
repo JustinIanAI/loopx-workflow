@@ -96,7 +96,7 @@ function setupCloseSandbox({
   contractExtra = [],
   snapshot = null,
   todos = [],
-  acceptance = { ok: true, executed: true, checks_passed: true, acceptance_ready: true, status: 'passed' },
+  acceptance = { ok: true, executed: true, checks_passed: true, acceptance_ready: true, status: 'applied' },
   syncFailOnce = false,
   skipSliceEvidence = false,
 } = {}) {
@@ -154,7 +154,7 @@ test('T08: Todo 全 done 但 goal-acceptance verify --execute 未通过 → clos
       requirements: [{ id: 'REQ-PAY-1', coverage: 'complete' }],
     }),
     todos: [{ todo_id: 't1', status: 'done', required: true }],
-    acceptance: { ok: true, executed: true, checks_passed: false, acceptance_ready: false, status: 'failed' },
+    acceptance: { ok: true, executed: true, checks_passed: false, acceptance_ready: false, status: 'applied' },
   });
   try {
     const r = h.run(dir, ['close', FEATURE, '--goal-id', GOAL_ID, '--snapshot', snapshotPath], {
