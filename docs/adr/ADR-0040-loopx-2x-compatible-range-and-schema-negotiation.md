@@ -1,6 +1,6 @@
 # ADR 0040：LoopX 2.x 小版本升级无感化（兼容区间、schema 协商与薄适配层）
 
-- **状态**：Proposed（生效流程：先将本 ADR 状态提交为 Accepted 并推送，再由 Owner 在该最新 head 上发布含 `adr-accepted: <本 ADR 完整路径>` 与 `head=<最新 40 位 oid>` 的授权评论；在此之前行为变更仅存在于 PR 分支，不进入 main，不视为已生效契约）
+- **状态**：Accepted（待 Owner 在当前 PR head 发布含 `adr-accepted: <本 ADR 完整路径>` 与 `head=<最新 40 位 oid>` 的授权评论后完成契约授权；merge 同时核验本状态与 Owner 评论，作者提交本状态不构成授权）
 - **日期**：2026-12-24
 - **关联**：[ADR-0010](0010-command-contracts-and-execution-protocol.md)（命令契约与三层能力探针）、ADR 0039（2.4.4 锚点与 revision 28 证据契约）、[ADR-0034](0034-acceptable-tree-and-thin-review-adapter.md)（薄适配边界）、[ADR-0035](0035-slimming-guardrails-and-retirement.md)（精简棘轮）
 - **需求锚点**：`REQ-CAPABILITY-1`、`REQ-AVAIL-1`、`REQ-ISSUE-PIPELINE-1`
