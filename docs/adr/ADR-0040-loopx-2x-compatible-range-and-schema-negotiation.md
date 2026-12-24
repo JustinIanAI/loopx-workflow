@@ -1,6 +1,6 @@
 # ADR 0040：LoopX 2.x 小版本升级无感化（兼容区间、schema 协商与薄适配层）
 
-- **状态**：Proposed
+- **状态**：Proposed（待 Owner 在本 PR 当前 head 发布 `adr-accepted: docs/adr/ADR-0040-loopx-2x-compatible-range-and-schema-negotiation.md` 授权评论后转 Accepted；在此之前行为变更仅存在于 PR 分支，不进入 main，不视为已生效契约）
 - **日期**：2026-12-24
 - **关联**：[ADR-0010](0010-command-contracts-and-execution-protocol.md)（命令契约与三层能力探针）、ADR 0039（2.4.4 锚点与 revision 28 证据契约）、[ADR-0034](0034-acceptable-tree-and-thin-review-adapter.md)（薄适配边界）、[ADR-0035](0035-slimming-guardrails-and-retirement.md)（精简棘轮）
 - **需求锚点**：`REQ-CAPABILITY-1`、`REQ-AVAIL-1`、`REQ-ISSUE-PIPELINE-1`
