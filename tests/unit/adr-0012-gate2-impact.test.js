@@ -29,7 +29,7 @@ test('Mode B 拒绝非 accepted_by 的 Agent review 评论作为 head 证据（V
   const { dir, contractSha } = setup({
     mode: 'single_owner',
     pullReviews: '[]',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   const releaseOnly = JSON.parse(releaseComment(contractSha))
     .filter((c) => !String(c.body).includes('loopx-flow:review:'));
@@ -54,7 +54,7 @@ test('Mode B 兼容 GitHub formal review COMMENTED 状态与多页 --paginate �
   const { dir, contractSha } = setup({
     mode: 'single_owner',
     pullReviews: paginatedReviews,
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   const paginatedComments = releaseComment(contractSha);
   fs.writeFileSync(path.join(dir, 'comments.json'), paginatedComments);
@@ -69,7 +69,7 @@ test('Mode B 支持 fix/issue-* 分支走 Gate2 merge，并从分支推导每 Is
   const { dir } = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   registerGoal(dir, 'issue-19-goal');
   fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment('none'));
@@ -91,7 +91,7 @@ test('merge --goal-id 显式覆盖分支推导，并原样传给 readiness 与�
   const { dir } = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   registerGoal(dir, 'issue-19-goal');
   fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment('none'));
@@ -158,7 +158,7 @@ test('Issue 正文里的 "goal_id" 文本不能劫持 merge 的 Goal 绑定（�
   const { dir } = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({
     schema_version: '0.1', goals: [{ id: 'issue-19-goal' }, { id: 'other-goal' }]
@@ -305,7 +305,7 @@ test('本 PR 新增/修改的 ADR 不能自证：需 accepted_by 的 adr-accepte
   const { dir } = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   registerGoal(dir, 'issue-19-goal');
   setImpact(dir, {
@@ -324,7 +324,7 @@ test('本 PR 新增/修改的 ADR 不能自证：需 accepted_by 的 adr-accepte
   const authed = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   registerGoal(authed.dir, 'issue-19-goal');
   setImpact(authed.dir, {
@@ -347,7 +347,7 @@ test('R1 标记声明 contract_impact=changed 同样要求 ADR 授权评论（�
   const { dir } = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   registerGoal(dir, 'issue-19-goal');
   setImpact(dir, {

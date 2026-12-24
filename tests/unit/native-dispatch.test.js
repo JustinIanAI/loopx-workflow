@@ -97,6 +97,7 @@ if [[ "$args" == *"issue-fix feasibility"* ]]; then
     exit 1
   fi
   echo '{"decision": {"route": "fix_pr", "reason_codes": ["bounded_scope", "reproduction_confirmed"]}}'
+  if [[ "\${MOCK_FEASIBILITY_NONZERO_JSON:-}" == "1" ]]; then exit 2; fi
   exit 0
 fi
 
@@ -274,6 +275,11 @@ test('5. Issue feasibility routing: must consult loopx issue-fix feasibility and
     const blocked = runFlow(['issue', '123'], { MOCK_FEASIBILITY_FAIL: '1' });
     assert.strictEqual(blocked.status, 1, 'issue must exit 1 when feasibility fails');
     assert.match(`${blocked.stderr}${blocked.stdout}`, /可行性/);
+
+    fs.rmSync(CALLS_LOG, { force: true });
+    const nonzeroJson = runFlow(['issue', '123'], { MOCK_FEASIBILITY_NONZERO_JSON: '1' });
+    assert.strictEqual(nonzeroJson.status, 0, `non-zero exit with valid route JSON must still route: ${nonzeroJson.stderr}`);
+    assert.match(nonzeroJson.stdout, /fix_pr/);
   } finally {
     cleanupMocks();
   }
