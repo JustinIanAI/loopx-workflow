@@ -7,6 +7,13 @@
  * Fake CLI 的帮助文本按 loopx 2.4.4 锚点的真实 usage 结构编写（含 `{choice1,choice2}` 形式），
  * 另有一条真实 CLI 金丝雀用例：本机存在 loopx 2.3.x / 2.4.4 时直接对真实帮助签名跑全量 BLOCK 能力。
  */
+// Direct `node --test tests/unit/capability-probe.test.js` must stay hermetic:
+// all fake CLIs symlink to one warm dispatcher, so with the default fingerprint
+// cache (without the runner's content-keyed cache) their stale probe results
+// would collide. Disable the capability cache for this file so direct runs and
+// the reviewer's material-negative command behave like the hermetic runner.
+process.env.LOOPX_CAPABILITY_CACHE = 'off';
+
 const { test, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
