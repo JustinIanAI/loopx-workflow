@@ -39,15 +39,12 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+TARGET_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 CONFIG_PATH="${PROJECT_ROOT}/loopx-workflow.config.json"
+[[ -f "${TARGET_ROOT}/loopx-workflow.config.json" ]] && CONFIG_PATH="${TARGET_ROOT}/loopx-workflow.config.json"
 
 SCHEMA_VERSION="branch_protection_check_v0"
-# --apply 写入 main 的 required status checks（顺序稳定）：
-#   "Four Gates"      —— --check 的强制判定基线（语义未改动）
-#   "Proof Freshness" —— 交付期新鲜度门禁（required 生效属仓库设置，交 Owner）
-REQUIRED_STATUS_CONTEXTS=("Four Gates" "Proof Freshness")
-# --check 只在仓库已引入产出该 check run 的 workflow 时要求 "Proof Freshness"。
-# 合入前的 main 没有这个文件，先要求它会让所有 PR 永久 pending，故按存在性收敛。
+CUSTOM_STATUS_CHECKS_JSON="[]"
 PROOF_FRESHNESS_WORKFLOW_REL=".github/workflows/proof-freshness.yml"
 REQUIRE_PROOF_FRESHNESS="false"
 
@@ -77,14 +74,8 @@ status_check_proof_freshness_missing），文件不存在时仍以 "Four Gates" 
 EOF
 }
 
-fail() {
-    echo "[-] [setup-branch-protection] $*" >&2
-    exit 2
-}
-
-log() {
-    echo "[setup-branch-protection] $*" >&2
-}
+fail() { echo "[-] [setup-branch-protection] $*" >&2; exit 2; }
+log() { echo "[setup-branch-protection] $*" >&2; }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -151,8 +142,9 @@ esac
 #   - 合入后 (文件存在):   要求, 任何人把 context 摘掉都会被 --check 检出。
 # 不改变 "Four Gates" 基线语义与 strict 判定。
 # ---------------------------------------------------------------------------
-if [[ -f "${PROJECT_ROOT}/${PROOF_FRESHNESS_WORKFLOW_REL}" ]]; then
-    REQUIRE_PROOF_FRESHNESS="true"
+[[ -f "${TARGET_ROOT}/${PROOF_FRESHNESS_WORKFLOW_REL}" ]] && REQUIRE_PROOF_FRESHNESS="true"
+if [[ -f "$CONFIG_PATH" ]]; then
+    CUSTOM_STATUS_CHECKS_JSON="$(node "$SCRIPT_DIR/branch-protection.js" read-checks "$CONFIG_PATH" 2>/dev/null)" || fail "配置 required_status_checks 非法: $CONFIG_PATH [config_invalid]"
 fi
 
 # ---------------------------------------------------------------------------
@@ -188,7 +180,7 @@ classify_api_failure() {
 
 run_compare() {
     local raw="$1" rules_raw="${2:-[]}" out status
-    if out="$(printf '%s' "$raw" | node "$SCRIPT_DIR/branch-protection.js" compare "$MODE" "$BRANCH" "$rules_raw" "$REQUIRE_PROOF_FRESHNESS")"; then
+    if out="$(printf '%s' "$raw" | node "$SCRIPT_DIR/branch-protection.js" compare "$MODE" "$BRANCH" "$rules_raw" "$REQUIRE_PROOF_FRESHNESS" "$CUSTOM_STATUS_CHECKS_JSON")"; then
         printf '%s\n' "$out"
         return 0
     else
@@ -265,11 +257,8 @@ run_apply() {
 
     log "apply mode=${MODE} branch=${BRANCH} repo=${REPO}"
 
-    local payload contexts_json
-    # required status checks 由常量数组生成，避免 "Proof Freshness" 被静默漏写。
-    contexts_json="$(printf '"%s",' "${REQUIRED_STATUS_CONTEXTS[@]}")"
-    contexts_json="[${contexts_json%,}]"
-    if ! payload="$(node "$SCRIPT_DIR/branch-protection.js" build-payload "$MODE" "$contexts_json")"; then
+    local payload
+    if ! payload="$(node "$SCRIPT_DIR/branch-protection.js" build-payload "$MODE" "$CUSTOM_STATUS_CHECKS_JSON" "$REQUIRE_PROOF_FRESHNESS")"; then
         echo "[-] [setup-branch-protection] 生成分支保护载荷失败" >&2
         return 1
     fi

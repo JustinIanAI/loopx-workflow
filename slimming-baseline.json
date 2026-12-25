@@ -76,6 +76,11 @@
       "top_level": 4,
       "functions": 8
     },
+    "lib/domain/status-checks.js": {
+      "lines": 120,
+      "top_level": 3,
+      "functions": 19
+    },
     "lib/domain/verify-tree.js": {
       "lines": 586,
       "top_level": 7,
