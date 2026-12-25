@@ -27,8 +27,10 @@ jobs:
       - name: Run quality gates
         run: |
           # Replace with your repository's actual typecheck / lint / build / test commands.
+          # Fails closed until real quality checks are configured (prevents vacuous green Four Gates).
           if [ -f package.json ]; then
-            npm test --if-present
+            npm test
           else
-            echo "Configure your stack's test/lint/build commands in .github/workflows/ci.yml"
+            echo "ERROR: No quality gates configured. Edit .github/workflows/ci.yml with your stack's real test/lint/build commands." >&2
+            exit 1
           fi

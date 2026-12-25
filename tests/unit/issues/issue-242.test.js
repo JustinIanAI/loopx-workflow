@@ -65,6 +65,9 @@ test('issue-242: loopx-flow init --with-ci generates .github/workflows/ci.yml wi
     assert.equal(fs.existsSync(wfPath), true, 'expected .github/workflows/ci.yml to be created');
     const content = fs.readFileSync(wfPath, 'utf8');
     assert.match(content, /Four Gates/);
+    assert.ok(!/--if-present/.test(content), 'template must not pass vacuously with --if-present');
+    assert.match(content, /exit 1/, 'template must fail closed when no package.json / quality gates exist');
+    assert.match(r.stdout, /分支保护|required_status_checks/, 'init --with-ci must include branch protection guidance');
 
     // Must not auto-stage or auto-commit.
     const staged = spawnSync('git', ['diff', '--cached', '--name-only'], { cwd: dir, encoding: 'utf8' });
@@ -123,4 +126,29 @@ test('issue-242: package.json files whitelist includes templates/ci.yml.template
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.ok(Array.isArray(pkg.files) && pkg.files.includes('templates/ci.yml.template'));
   assert.equal(fs.existsSync(path.join(ROOT, 'templates/ci.yml.template')), true);
+});
+
+test('issue-242: scaffoldCiWorkflow fails closed when .github/workflows is unreadable or not a directory, and rolls back created dirs on copy error', () => {
+  const { scaffoldCiWorkflow } = require(path.join(ROOT, 'lib/infra/ci-scaffold'));
+  const dir1 = setupExternalRepo();
+  const dir2 = setupExternalRepo();
+  const badTplRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-242-badtpl-'));
+  try {
+    // Case 1: .github/workflows is a file (not a directory) -> fail-closed
+    fs.mkdirSync(path.join(dir1, '.github'), { recursive: true });
+    fs.writeFileSync(path.join(dir1, '.github', 'workflows'), 'not-a-dir\n');
+    const r1 = scaffoldCiWorkflow({ projectRoot: dir1, workflowRoot: ROOT });
+    assert.equal(r1.ok, false);
+    assert.match(String(r1.error || ''), /不是目录|无法/);
+
+    // Case 2: copyFileSync throws (template path is a directory) -> rolls back created .github dirs
+    fs.mkdirSync(path.join(badTplRoot, 'templates', 'ci.yml.template'), { recursive: true });
+    const r2 = scaffoldCiWorkflow({ projectRoot: dir2, workflowRoot: badTplRoot });
+    assert.equal(r2.ok, false);
+    assert.equal(fs.existsSync(path.join(dir2, '.github')), false, 'newly created .github must be rolled back on copy failure');
+  } finally {
+    fs.rmSync(dir1, { recursive: true, force: true });
+    fs.rmSync(dir2, { recursive: true, force: true });
+    fs.rmSync(badTplRoot, { recursive: true, force: true });
+  }
 });
