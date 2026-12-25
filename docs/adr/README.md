@@ -74,6 +74,12 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 | 0040 | <a href="ADR%2D0040-loopx-2x-compatible-range-and-schema-negotiation.md">LoopX 2.x 小版本升级无感化</a> | 兼容区间、schema 协商与薄适配层 | Proposed |
 
 > 说明：Phase 0 任务指定使用带 `ADR-` 前缀的文件名并新增 Proposed ADR（0037、0038）；仓库机械校验只统计 `NNNN-` 命名的顶层文件，Active 热读索引当前 12/12 份已满。本区仅登记 Proposed 待决项，不计入 Active；Gate1 接受时须由授权人裁决 Active 名额与 `NNNN-` 迁移，Phase 0 不移动既有 ADR、不修改测试或检查器。
+>
+> **Wave 0.4 Active `<=12` 收敛方案（待授权人 `adr-accepted:` 签批，本 PR 不擅自修改 ADR 状态）**：
+> - 归档 `0021`（`Absorbed by ADR-0020`）与 `0022`（`Absorbed by ADR-0030`）腾出 2 个 Active 名额；**归档 `0022` 时须同步迁移既有 `0004` / `0005` 指向 `ADR-0022` 的吸收引用至 `ADR-0030`**；
+> - 将 `0037`（并入 PR `#243` `required_status_checks` 与 PR `#244` `init --with-ci` 修订条款）与 `0038` 转正入 Active（稳守 12/12）；
+> - `0039`（`2.4.4` 锚点）在 PR `#239` 合入后由 `0040`（`2.x` 兼容区间与 schema 协商）取代归档，`0040` 结论并入 `0038`；
+> - 后续 Wave 2/3 增量优先修订 Active `0013` / `0026` / `0034`，不新立突破上限的 ADR。
 
 ## Archive 归档索引（23 份，仅追溯）
 
