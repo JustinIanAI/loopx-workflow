@@ -80,7 +80,7 @@ test('T7 Mode B 合法授权 + readiness 忽略列表 → merge 通过', () => {
 });
 
 test('T8 Mode B readiness 命中允许列表 → merge 非 0', () => {
-  const { dir, contractSha } = setup({ mode: 'single_owner', readiness: JSON.stringify({ blocking_reasons: ['status_checks_failed'] }) });
+  const { dir, contractSha } = setup({ mode: 'single_owner', readiness: JSON.stringify({ ready: false, blocking_reasons: ['status_checks_failed'] }) });
   fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment(contractSha));
   try {
     const r = h.run(dir, ['merge', '1', FEATURE]);
@@ -90,7 +90,7 @@ test('T8 Mode B readiness 命中允许列表 → merge 非 0', () => {
 });
 
 test('T8b Mode B readiness 命中 repository_merge_state_blocked → merge 非 0（不再忽略）', () => {
-  const { dir, contractSha } = setup({ mode: 'single_owner', readiness: JSON.stringify({ blocking_reasons: ['repository_merge_state_blocked'] }) });
+  const { dir, contractSha } = setup({ mode: 'single_owner', readiness: JSON.stringify({ ready: false, blocking_reasons: ['repository_merge_state_blocked'] }) });
   fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment(contractSha));
   try {
     const r = h.run(dir, ['merge', '1', FEATURE]);
@@ -131,7 +131,7 @@ test('R1 交付在合入前必须核验到该 Goal 的严格收据 → 缺失即
   const { dir } = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] }),
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] }),
     receiptOk: false
   });
   registerGoal(dir, 'issue-19-goal');
@@ -148,7 +148,7 @@ test('fix/issue-* 的 PR 正文缺少 loopx-impact 标记 → fail-closed（不�
   const { dir } = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   registerGoal(dir, 'issue-19-goal');
   fs.writeFileSync(path.join(dir, 'pr-body.txt'), 'no marker');
