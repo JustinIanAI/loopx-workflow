@@ -6,7 +6,7 @@
 - **仓库基线**：`origin/main@a86ff10`（PR `#244`、`#240`、`#243`、`#237`、`#213`、`#236` 已合入；Wave 0.5 L0 守卫硬化见在途 PR `#245`）
 - **授权模式**：`single_owner`（见 [loopx-workflow.config.json](../../loopx-workflow.config.json)）
 - **上游锚点**：`loopx 2.4.4`（配合在途 PR `#239` `fix/issue-238`（`MERGEABLE`）落地 `2.x` 兼容区间与 schema 协商）
-- **精简基线锚点**：[slimming-baseline.json](../../slimming-baseline.json) 当前生产面 **`29,853` 代码行 / `87` 模块**（Loop `dtlz3OTSt7o` 审计核实）
+- **精简基线锚点**：`main@a86ff10` 实测生产面 **`30,027` 代码行 / `89` 模块**（含 PR `#243` 新增 `lib/domain/status-checks.js` 与 PR `#244` 新增 `lib/infra/ci-scaffold.js`；原 `4a6fd07` 审计口径为 `29,853` 行 / `87` 模块）
 - **关联 ADR**：[ADR-0008](../adr/0008-application-orchestration-layer.md)、[ADR-0013](../adr/0013-align-review-architecture-with-loopx-philosophy.md)、[ADR-0021](../adr/0021-gate2-rebind-patch-id.md)、[ADR-0022](../adr/0022-merge-verify-change-quality-receipt.md)、[ADR-0026](../adr/0026-review-governance.md)、[ADR-0034](../adr/0034-acceptable-tree-and-thin-review-adapter.md)、[ADR-0035](../adr/0035-slimming-guardrails-and-retirement.md)、[ADR-0036](../adr/0036-native-loopx-project-state-completeness.md)，以及 Proposed 序列 `ADR 0037`～`ADR 0040`
 
 ---
@@ -19,7 +19,7 @@
 |---|---|---|
 | **主干提交基线** | `origin/main` = `4a6fd07` | PR `#237`（`loopx 2.4.4` 锚点升级与 `rev28` 证据契约适配）已合入于 PR `#213`（`5ee7ae6`，`fast-fix` 与 `feature` 重入同口径）和 PR `#236`（`66121f3`，README 首页重构与用户指南拆分）之上。 |
 | **LoopX 兼容锚点** | `loopx 2.4.4` + `2.x` 兼容区间与 schema 协商 | 由在途 PR `#239`（分支 `fix/issue-238`，状态 `MERGEABLE`）承接 `2.x` 兼容区间与 schema 协商能力，并已占用 `ADR 0040` 编号。 |
-| **生产代码体量基线** | `29,853` 生产代码行 / `87` 模块 | 以 `slimming-baseline.json` 为准（含 3 个 >1,000 行巨石模块：`lib/workflows/evidence-builder.js` 1,527 行、`lib/workflows/prove-surface.js` 1,205 行、`lib/workflows/auth-gate.js` 1,059 行）。 |
+| **生产代码体量基线** | `30,027` 生产代码行 / `89` 模块（`a86ff10`） | 以 `l0-ratchet.js` 实测为准（较 `4a6fd07` 的 `29,853` 行 / `87` 模块新增 `#243` `status-checks.js` 与 `#244` `ci-scaffold.js`；仍含 3 个 >1,000 行巨石模块：`evidence-builder.js`、`prove-surface.js`、`auth-gate.js`）。 |
 | **Phase A 硬边界** | 仅交付本路线图文档 | 零生产代码改动、零 `slimming-baseline.json` 漂移、零未授权 ADR/PRD/Design 修改。 |
 
 ---
