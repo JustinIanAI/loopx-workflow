@@ -13,7 +13,7 @@ Feature 胶囊的 `01-decisions.md` 只记录该胶囊怎么实现，并链接�
 ```markdown
 # ADR-NNNN：标题
 
-- **状态**：Proposed | Accepted | Superseded by ADR-MMMM
+- **状态**：Proposed | Accepted | Absorbed by ADR-MMMM | Superseded by ADR-MMMM
 - **日期**：2026-12-01
 
 ## 背景
@@ -41,40 +41,65 @@ Feature 胶囊的 `01-decisions.md` 只记录该胶囊怎么实现，并链接�
 
 Accepted 之前，不要把对应行为写进契约并开始实现。模板中的状态与日期为填空示例，落笔时替换为实际值。
 
-## 已落库 ADR 索引（全量，`scripts/lint-runner.js` 机械校验双向一致）
+## 生命周期
+
+- **Active 热读索引（≤12 份）** 是默认阅读面；`docs/adr/` 顶层的每份 ADR 都必须在此登记。
+- **Archive 归档索引** 只用于追溯；`docs/adr/archive/` 中的 ADR 状态必须是 `Absorbed`（结论被某份 Active ADR 完整吸收）或 `Superseded`（被后续 ADR 明确取代）。
+- `scripts/lint-runner.js`、`scripts/docs-static-check.js`、`lib/infra/acceptance-rules.js` 与 `lib/workflows/doctor.js` 共同机械校验两份索引、`ADR-NNNN` 引用完整性与 Active 上限。
+
+## Active 热读索引（12 份，`scripts/lint-runner.js` 机械校验双向一致）
 
 | 编号 | 文件 | 标题 | 状态 |
 |------|------|------|------|
 | 0001 | [0001-product-source-of-truth.md](0001-product-source-of-truth.md) | 产品正文与增量决策 | Accepted |
-| 0002 | [0002-merge-compensation.md](0002-merge-compensation.md) | 合入后的补偿与全局退役 | Accepted |
-| 0003 | [0003-approve-doctor-sync.md](0003-approve-doctor-sync.md) | 审批、体检与全局同步的失败边界 | Accepted |
-| 0004 | [0004-check-goal-identity.md](0004-check-goal-identity.md) | check 的 Goal 身份与契约门禁 | Accepted |
-| 0005 | [0005-quality-scan-pr-body.md](0005-quality-scan-pr-body.md) | 质量扫描范围与 PR 正文真实性 | Accepted |
-| 0006 | [0006-document-code-change-governance.md](0006-document-code-change-governance.md) | 文档分级与代码生命周期双轨治理 | Accepted |
-| 0007 | [0007-environment-governance.md](0007-environment-governance.md) | 控制面路由统一、运行时工件隔离与 GitHub API 预算基线 | Accepted |
 | 0008 | [0008-application-orchestration-layer.md](0008-application-orchestration-layer.md) | 应用编排层定位与权威边界 | Accepted |
-| 0009 | [0009-specification-authorization.md](0009-specification-authorization.md) | Gate 1 规格授权 | Accepted |
 | 0010 | [0010-command-contracts-and-execution-protocol.md](0010-command-contracts-and-execution-protocol.md) | 命令体系与场景操作契约 | Accepted |
-| 0011 | [0011-evidence-traceability-and-quality.md](0011-evidence-traceability-and-quality.md) | 证据契约、追溯与质量裁决 | Accepted |
-| 0012 | [0012-delivery-authorization-and-recovery.md](0012-delivery-authorization-and-recovery.md) | 交付授权、决策面与跨系统恢复 | Accepted |
 | 0013 | [0013-align-review-architecture-with-loopx-philosophy.md](0013-align-review-architecture-with-loopx-philosophy.md) | 审查管线回归 LoopX 原生文件契约与两阶段解耦 | Accepted |
-| 0014 | [0014-temp-artifact-path-remediation-and-history-sanitization.md](0014-temp-artifact-path-remediation-and-history-sanitization.md) | 临时工件与路径映射治理及历史凭据净化 | Accepted |
-| 0015 | [0015-todo-managed-execution-and-capability-probe.md](0015-todo-managed-execution-and-capability-probe.md) | 受管 Todo 执行委托与三层能力探针 | Accepted |
-| 0016 | [0016-todo-sync-and-write-scope-boundary.md](0016-todo-sync-and-write-scope-boundary.md) | 独立 todo sync 与双层写范围边界 | Accepted |
-| 0017 | [0017-review-pipeline-reliability.md](0017-review-pipeline-reliability.md) | 审查管线可靠性、复用边界与原生能力消费 | Accepted |
-| 0018 | [0018-gate1-github-signed-authorization.md](0018-gate1-github-signed-authorization.md) | Gate1 授权通道与 GitHub 评论签名（被 ADR-0019 取代） | Superseded by ADR-0019 |
-| 0019 | [0019-gate-signature-via-github.md](0019-gate-signature-via-github.md) | Gate 授权签名面迁移到 GitHub | Accepted |
 | 0020 | [0020-authorization-mode-switch.md](0020-authorization-mode-switch.md) | 授权模式切换命令与授权纪元失效 | Accepted |
 | 0021 | [0021-gate2-rebind-patch-id.md](0021-gate2-rebind-patch-id.md) | Gate2 授权复用：`gate2_rebind=patch_id` 的纯 base 前进安全边界 | Accepted |
 | 0022 | [0022-merge-verify-change-quality-receipt.md](0022-merge-verify-change-quality-receipt.md) | 合入前核验 change-quality 严格收据（覆盖全部可解析 Goal 的 PR） | Accepted |
-| 0023 | [0023-issue-impact-levels-and-fix-delivery.md](0023-issue-impact-levels-and-fix-delivery.md) | Issue 修复的影响分级与交付检查 | Accepted |
-| 0024 | [0024-resolve-runtime-registry-from-loopx.md](0024-resolve-runtime-registry-from-loopx.md) | 本地 registry 缺失时向 LoopX 解析运行时 registry | Accepted |
-| 0025 | [0025-gate1-decisions-checkpoint-not-a-precondition.md](0025-gate1-decisions-checkpoint-not-a-precondition.md) | Gate1 决策落款不再作为 `approve` 的前置 | Accepted |
 | 0026 | [0026-review-governance.md](0026-review-governance.md) | 审查治理：文档静态分流、上轮继承、单在途主题与三轮上限 | Accepted |
-| 0027 | [0027-canonical-project-registry-for-linked-worktrees.md](0027-canonical-project-registry-for-linked-worktrees.md) | linked worktree 绑定 canonical 项目 registry | Accepted |
-| 0028 | [0028-async-review-execution.md](0028-async-review-execution.md) | 审查管线异步执行（后台作业、状态机、完成标记） | Accepted |
-| 0029 | [0029-proof-field-list-additive.md](0029-proof-field-list-additive.md) | Proof 字段清单为增量开放——新增证据字段不触发契约重签 | Accepted |
 | 0030 | [0030-feature-object-model-and-multi-pr-delivery.md](0030-feature-object-model-and-multi-pr-delivery.md) | Feature 对象模型与多 PR 交付生命周期 | Accepted |
-| 0031 | [0031-review-evidence-projection.md](0031-review-evidence-projection.md) | 审查四门禁改为投影同一 head 的收据 | Accepted |
-| 0032 | [0032-empirical-context-governance-and-skill-topology.md](0032-empirical-context-governance-and-skill-topology.md) | 实证上下文治理、机械门禁下沉与原生技能拓扑收敛 | Accepted |
-| 0034 | [0034-acceptable-tree-and-thin-review-adapter.md](0034-acceptable-tree-and-thin-review-adapter.md) | AcceptableTree 分层验证与薄宿主 Review 适配器 | Accepted |
+| 0034 | [0034-acceptable-tree-and-thin-review-adapter.md](0034-acceptable-tree-and-thin-review-adapter.md) | VerifyTree 分层验证与薄宿主 Review 适配器（V1.2.1 修订） | Accepted |
+| 0035 | [0035-slimming-guardrails-and-retirement.md](0035-slimming-guardrails-and-retirement.md) | 精简硬化护栏、ADR 生命周期收敛与三条退役边界 | Accepted |
+| 0036 | [0036-native-loopx-project-state-completeness.md](0036-native-loopx-project-state-completeness.md) | 项目级 LoopX 状态完整性：Goal 身份统一、原生 Todo/Gate 幂等投影与 Evidence artifact 回挂 | Accepted |
+
+## Proposed 待决区（不计入 Active 上限 12 份）
+
+| 编号 | 文件 | 标题 | 状态 |
+|------|------|------|------|
+| 0037 | <a href="ADR%2D0037-global-packaging-and-external-onboarding.md">任务指定的 Proposed ADR</a> | 标准可分发包与外部仓库安全接入 | Proposed |
+| 0038 | <a href="ADR%2D0038-thin-shell-capability-adapter.md">薄接入壳与能力自适应适配契约</a> | 薄接入壳、能力协商、Polyfill 载体与仓库 pack 治理边界（Phase 0 Spec Anchor） | Proposed |
+| 0039 | <a href="ADR%2D0039-loopx-2-4-4-anchor-and-rev28-evidence-contract.md">LoopX 2.4.4 锚点升级与 revision 28 证据契约</a> | 2.4.4 锚点、动作专属帮助签名与 effect_check 证据适配 | Proposed |
+
+> 说明：Phase 0 任务指定使用带 `ADR-` 前缀的文件名并新增 Proposed ADR（0037、0038）；仓库机械校验只统计 `NNNN-` 命名的顶层文件，Active 热读索引当前 12/12 份已满。本区仅登记 Proposed 待决项，不计入 Active；Gate1 接受时须由授权人裁决 Active 名额与 `NNNN-` 迁移，Phase 0 不移动既有 ADR、不修改测试或检查器。
+
+## Archive 归档索引（23 份，仅追溯）
+
+| 编号 | 文件 | 标题 | 状态 |
+|------|------|------|------|
+| 0002 | [archive/0002-merge-compensation.md](archive/0002-merge-compensation.md) | 合入后的补偿与全局退役 | Absorbed by ADR-0030 |
+| 0003 | [archive/0003-approve-doctor-sync.md](archive/0003-approve-doctor-sync.md) | 审批、体检与全局同步的失败边界 | Absorbed by ADR-0010 |
+| 0004 | [archive/0004-check-goal-identity.md](archive/0004-check-goal-identity.md) | check 的 Goal 身份与契约门禁 | Absorbed by ADR-0022 |
+| 0005 | [archive/0005-quality-scan-pr-body.md](archive/0005-quality-scan-pr-body.md) | 质量扫描范围与 PR 正文真实性 | Absorbed by ADR-0022 |
+| 0006 | [archive/0006-document-code-change-governance.md](archive/0006-document-code-change-governance.md) | 文档分级与代码生命周期双轨治理 | Absorbed by ADR-0001 |
+| 0007 | [archive/0007-environment-governance.md](archive/0007-environment-governance.md) | 控制面路由统一、运行时工件隔离与 GitHub API 预算基线 | Absorbed by ADR-0010 |
+| 0009 | [archive/0009-specification-authorization.md](archive/0009-specification-authorization.md) | Gate 1 规格授权 | Absorbed by ADR-0020 |
+| 0011 | [archive/0011-evidence-traceability-and-quality.md](archive/0011-evidence-traceability-and-quality.md) | 证据契约、追溯与质量裁决 | Absorbed by ADR-0034 |
+| 0012 | [archive/0012-delivery-authorization-and-recovery.md](archive/0012-delivery-authorization-and-recovery.md) | 交付授权、决策面与跨系统恢复 | Absorbed by ADR-0030 |
+| 0014 | [archive/0014-temp-artifact-path-remediation-and-history-sanitization.md](archive/0014-temp-artifact-path-remediation-and-history-sanitization.md) | 临时工件与路径映射治理及历史凭据净化 | Absorbed by ADR-0010 |
+| 0015 | [archive/0015-todo-managed-execution-and-capability-probe.md](archive/0015-todo-managed-execution-and-capability-probe.md) | 受管 Todo 执行委托与三层能力探针 | Absorbed by ADR-0030 |
+| 0016 | [archive/0016-todo-sync-and-write-scope-boundary.md](archive/0016-todo-sync-and-write-scope-boundary.md) | 独立 todo sync 与双层写范围边界 | Superseded by ADR-0030 |
+| 0017 | [archive/0017-review-pipeline-reliability.md](archive/0017-review-pipeline-reliability.md) | 审查管线可靠性、复用边界与原生能力消费 | Absorbed by ADR-0013 |
+| 0018 | [archive/0018-gate1-github-signed-authorization.md](archive/0018-gate1-github-signed-authorization.md) | Gate1 授权通道与 GitHub 评论签名（被 ADR-0019 取代） | Superseded by ADR-0019 |
+| 0019 | [archive/0019-gate-signature-via-github.md](archive/0019-gate-signature-via-github.md) | Gate 授权签名面迁移到 GitHub | Absorbed by ADR-0020 |
+| 0023 | [archive/0023-issue-impact-levels-and-fix-delivery.md](archive/0023-issue-impact-levels-and-fix-delivery.md) | Issue 修复的影响分级与交付检查 | Absorbed by ADR-0010 |
+| 0024 | [archive/0024-resolve-runtime-registry-from-loopx.md](archive/0024-resolve-runtime-registry-from-loopx.md) | 本地 registry 缺失时向 LoopX 解析运行时 registry | Absorbed by ADR-0010 |
+| 0025 | [archive/0025-gate1-decisions-checkpoint-not-a-precondition.md](archive/0025-gate1-decisions-checkpoint-not-a-precondition.md) | Gate1 决策落款不再作为 `approve` 的前置 | Absorbed by ADR-0020 |
+| 0027 | [archive/0027-canonical-project-registry-for-linked-worktrees.md](archive/0027-canonical-project-registry-for-linked-worktrees.md) | linked worktree 绑定 canonical 项目 registry | Absorbed by ADR-0008 |
+| 0028 | [archive/0028-async-review-execution.md](archive/0028-async-review-execution.md) | 审查管线异步执行（后台作业、状态机、完成标记） | Superseded by ADR-0035 |
+| 0029 | [archive/0029-proof-field-list-additive.md](archive/0029-proof-field-list-additive.md) | Proof 字段清单为增量开放——新增证据字段不触发契约重签 | Absorbed by ADR-0034 |
+| 0031 | [archive/0031-review-evidence-projection.md](archive/0031-review-evidence-projection.md) | 审查四门禁改为投影同一 head 的收据 | Absorbed by ADR-0013 |
+| 0032 | [archive/0032-empirical-context-governance-and-skill-topology.md](archive/0032-empirical-context-governance-and-skill-topology.md) | 实证上下文治理、机械门禁下沉与原生技能拓扑收敛 | Absorbed by ADR-0008 |
+
+`0033` 为保留空号，无文件、不进入索引。

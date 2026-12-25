@@ -95,16 +95,18 @@ function measureCliSpawns() {
   const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
   const commands = [
     ['--help'],
-    ['status', '--next', '--json'],
+    ['status'],
     ['doctor'],
   ];
 
   const runs = [];
+  let cliFailures = 0;
   for (let i = 0; i < 3; i += 1) {
     fs.writeFileSync(countFile, '');
     const t0 = Date.now();
     for (const args of commands) {
-      spawnSync(path.join(ROOT, 'bin/loopx-flow'), args, { cwd: ROOT, env, stdio: 'ignore' });
+      const r = spawnSync(path.join(ROOT, 'bin/loopx-flow'), args, { cwd: ROOT, env, stdio: 'ignore' });
+      if (r.status !== 0) cliFailures += 1;
     }
     const elapsed = Date.now() - t0;
     const spawns = fs.readFileSync(countFile, 'utf8').split('\n').filter(Boolean).length;
@@ -115,6 +117,7 @@ function measureCliSpawns() {
   return {
     cli_sample_median_ms: Math.round(median(runs.map((r) => r.elapsed_ms))),
     cli_sample_node_spawns: runs[0].node_spawns,
+    cli_sample_failures: cliFailures,
   };
 }
 
@@ -175,4 +178,10 @@ if (mode === 'save') {
     const pct = b > 0 ? `${(((c - b) / b) * 100).toFixed(1)}%` : 'n/a';
     console.log(`| ${k} | ${b} | ${c} | ${c - b} (${pct}) |`);
   }
+}
+
+// ADR-0035 D1：任一子进程非 0 必须让计时/门禁脚本整体非 0，禁止静默吞错。
+if (current.unit_test_exit !== 0 || current.cli_sample_failures > 0) {
+  console.error(`[✗] 子进程失败: unit_test_exit=${current.unit_test_exit} cli_failures=${current.cli_sample_failures}`);
+  process.exit(1);
 }

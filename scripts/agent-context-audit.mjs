@@ -94,10 +94,11 @@ function activeDocs(files) {
 
 // Condition A/B snapshots under evals/agent-context/agents/ are frozen inputs of
 // the recorded v3 ablation. They intentionally keep the paths that existed when
-// the runs were captured (docs/agents/**), which the overhaul later retired.
-// Listing them here keeps the dead-link scan on for every other eval path.
+// the runs were captured (docs/agents/**, scripts/fast-fix-push.sh), which later
+// waves retired. Listing them here keeps the dead-link scan on for every other
+// eval path and every active document.
 const HISTORICAL_SNAPSHOT_PATHS = new Set([
-  'docs/agents/temp-artifacts.md',
+  'docs/agents/temp-artifacts.md', 'scripts/fast-fix-push.sh',
   'docs/agents/issue-tracker.md',
   'docs/agents/triage-labels.md',
   'docs/agents/domain.md',
@@ -196,8 +197,8 @@ function reqIds() {
 
 function adrIds(files) {
   return new Set(files
-    .filter((f) => /^docs\/adr\/(\d{4})-.+\.md$/.test(f))
-    .map((f) => f.match(/^docs\/adr\/(\d{4})-/)[1]));
+    .filter((f) => /^docs\/adr\/(?:archive\/)?(\d{4})-.+\.md$/.test(f))
+    .map((f) => f.match(/^docs\/adr\/(?:archive\/)?(\d{4})-/)[1]));
 }
 
 function cliCommands() {

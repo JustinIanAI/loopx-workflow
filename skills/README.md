@@ -8,6 +8,6 @@
 | `spec-capsule` | 阶段 1–4（Gate1 前） | `01-decisions`、`02-prd`（`REQ-*` 引用与红队假设证伪）、`03-stories` 与 `04-contract`（AC + Write Scope + `todo plan`） |
 | `tdd-anti-entropy` | 阶段 5（实现） | `todo claim` 持锁下的 `node:test` + `createHermeticRepo()` 红绿重构与 `delete-first` 清理 |
 | `systematic-debugging` | 管线 B（Issue 修复） | 根因排查、`tests/unit/issues/issue-<id>.test.js` 先红后绿、R0/R1/R2 影响分级 |
-| `verification-harness` | 阶段 6（实证） | 五维表面驱动（`Surface/Run/Drive/Observe/Isolate`）、`VerifyTree L1` Proof（`specs/archive/verification-harness/proofs/`）与三类故障归因 |
-| `code-review` | 阶段 7（审查） | 跨边界不变量反证、`LoopX 2.4.2` 四键 `Reviewer:` 契约、`ADR-0031` 同 `HEAD` 收据投影与 carryover 裁决 |
+| `verification-harness` | 阶段 6（实证） | 五维表面驱动（`Surface/Run/Drive/Observe/Isolate`）、CI/runtime `--verify-live` 只读叶节点裁决（已退役入库 Proof）与三类故障归因 |
+| `code-review` | 阶段 7（审查） | 跨边界不变量反证、`LoopX 2.4.4` 四键 `Reviewer:` 契约、`ADR-0031` 同 `HEAD` 收据投影与 carryover 裁决 |
 | `open-code-review` | 选配扫描 | `--with-ocr` 多代理辅助静态/语义扫描（非默认阻塞） |

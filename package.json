@@ -1,8 +1,23 @@
 {
   "name": "loopx-workflow",
-  "version": "1.2.0",
+  "version": "1.2.4",
   "description": "LoopX AI-Native long-running task workflow for coding and automated delivery",
-  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JustinIanAI/loopx-workflow.git"
+  },
+  "bin": {
+    "loopx-flow": "bin/loopx-flow"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "scripts",
+    "skills",
+    "templates/gitignore.template",
+    "templates/ci.yml.template"
+  ],
   "engines": {
     "node": ">=22.22.3"
   },
@@ -13,7 +28,7 @@
     "test": "npm run test:unit",
     "test:unit": "node scripts/run-unit-tests.mjs",
     "verify": "./scripts/verify.sh",
-    "prove:freshness": "node scripts/prove-freshness.js",
+    "prove:freshness": "node scripts/prove-freshness.js --verify-live",
     "test:quick": "node scripts/run-unit-tests.mjs --tier quick --from-git-diff",
     "test:premerge": "node scripts/run-unit-tests.mjs --tier premerge",
     "test:full": "node scripts/run-unit-tests.mjs --tier full"

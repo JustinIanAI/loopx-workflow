@@ -43,12 +43,19 @@ function withoutSandboxConfig(fn) {
 
 function registerE2eGoal(featureDir) {
   const contract = path.join(featureDir, '04-contract.md');
-  const sha = crypto.createHash('sha256').update(fs.readFileSync(contract)).digest('hex');
+  const contractText = fs.readFileSync(contract, 'utf8');
+  const sha = crypto.createHash('sha256').update(contractText).digest('hex');
+  const gm = contractText.match(/\*\*LoopX Goal\*\*:\s*`?([A-Za-z0-9._-]+)`?/);
+  assert.ok(gm, 'contract must declare LoopX Goal');
+  const goalId = gm[1];
   let reg = { schema_version: '0.1', goals: [] };
   try { reg = JSON.parse(fs.readFileSync(REG_PATH, 'utf8')); } catch (_) {}
   if (!Array.isArray(reg.goals)) reg.goals = [];
-  let g = reg.goals.find(x => (x.id || x.goal_id) === 'e2e-pipeline-demo-goal');
-  if (!g) { g = { id: 'e2e-pipeline-demo-goal', control_plane: {} }; reg.goals.push(g); }
+  let g = reg.goals.find(x => (x.id || x.goal_id) === goalId);
+  if (!g) {
+    g = h.fixtureGoalRecord(PROJECT_ROOT, goalId, sha);
+    reg.goals.push(g);
+  }
   if (!g.control_plane) g.control_plane = {};
   if (!g.control_plane.progress_review) g.control_plane.progress_review = {};
   g.control_plane.progress_review.contract_revision = sha;
@@ -124,6 +131,24 @@ function setupMockLoopx() {
   const mockLoopxScript = `#!/usr/bin/env bash
 ${require('./helpers/capability-stub').HELP_PRELUDE}
 args="$*"
+
+if [[ "$args" == *"bootstrap"* ]]; then
+  project=""; state=""; prev=""
+  for a in "$@"; do
+    if [[ "$prev" == "--project" ]]; then project="$a"; fi
+    if [[ "$prev" == "--state-file" ]]; then state="$a"; fi
+    prev="$a"
+  done
+  if [[ -n "$state" ]]; then
+    target="$state"
+    if [[ "$target" != /* && -n "$project" ]]; then target="$project/$target"; fi
+    mkdir -p "$(dirname "$target")"
+    printf -- "---\nstatus: active\n---\n# Active Goal State\n" > "$target"
+  fi
+  ${require('./helpers/mock-loopx-bootstrap').BOOTSTRAP_WRITER}
+  echo "[Mock LoopX] $args"
+  exit 0
+fi
 
 if [[ "$args" == *"--check-merge-readiness"* ]]; then
   if [[ "\${MOCK_LOOPX_READINESS_FAIL:-}" == "1" ]]; then
@@ -343,6 +368,15 @@ test('Merge Readiness Fail-Closed: loopx-flow merge must block when LoopX readin
   const currentHeadSha = execSync('git rev-parse HEAD', { cwd: PROJECT_ROOT, env: sandbox.env, encoding: 'utf8' }).trim();
   setupMockGh(currentHeadSha);
   setupMockLoopx();
+  const failDir = path.join(PROJECT_ROOT, 'specs/features/failclosed-demo');
+  fs.mkdirSync(failDir, { recursive: true }); // loopx-allow: hermetic sandbox root
+  const failContract = '# Contract: failclosed-demo\n\n- **LoopX Goal**: `failclosed-demo-goal`\n';
+  fs.writeFileSync(path.join(failDir, '04-contract.md'), failContract); // loopx-allow: hermetic sandbox root
+  {
+    const reg = JSON.parse(fs.readFileSync(REG_PATH, 'utf8'));
+    reg.goals.push(h.fixtureGoalRecord(PROJECT_ROOT, 'failclosed-demo-goal', h.sha256(failContract)));
+    fs.writeFileSync(REG_PATH, JSON.stringify(reg, null, 2));
+  }
   const testEnv = {
     ...sandbox.env,
     PATH: `${MOCK_BIN_DIR}:${process.env.PATH}`,
@@ -371,6 +405,7 @@ test('Merge Readiness Fail-Closed: loopx-flow merge must block when LoopX readin
     console.log('[Test E2E] Fail-closed merge readiness lock verification completed successfully!');
   } finally {
     cleanupMockGh();
+    fs.rmSync(path.join(PROJECT_ROOT, 'specs/features/failclosed-demo'), { recursive: true, force: true }); // loopx-allow: hermetic sandbox cleanup
   }
 });
 

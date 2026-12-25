@@ -16,7 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const ADR_STATUS = new Set(['Proposed', 'Accepted', 'Superseded', 'Rejected', 'Deprecated']);
+const ADR_STATUS = new Set(['Proposed', 'Accepted', 'Absorbed', 'Superseded', 'Rejected', 'Deprecated']);
 const VALID_REQ = /^REQ-[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
 
 function arg(name, def = '') {
@@ -83,7 +83,11 @@ function checkAdr(repo, head, files, accepted) {
     }
     const dateM = text.match(/^\s*-\s*\*\*日期\*\*\s*[:：]\s*(\d{4}-\d{2}-\d{2})\s*$/m);
     if (!dateM) errors.push(`${f}: 缺少合法的 "- **日期**：YYYY-MM-DD" 行`);
-    if (status === 'Accepted' && !accepted.has(f)) {
+    if (f.startsWith('docs/adr/archive/')) {
+      if (status !== 'Absorbed' && status !== 'Superseded') {
+        errors.push(`${f}: 归档 ADR 状态必须为 Absorbed/Superseded（当前 "${status}"）`);
+      }
+    } else if (status === 'Accepted' && !accepted.has(f)) {
       errors.push(`${f}: 状态为 Accepted，但当前 head 上没有 adr-accepted: ${f} 授权评论`);
     }
   }
@@ -93,7 +97,7 @@ function checkAdr(repo, head, files, accepted) {
 function checkRefs(repo, head, files) {
   const errors = [];
   const prd = existsAt(repo, head, 'docs/prd/loopx-workflow.md') ? read(repo, head, 'docs/prd/loopx-workflow.md') : '';
-  const adrFiles = listAt(repo, head, 'docs/adr');
+  const adrFiles = [...listAt(repo, head, 'docs/adr'), ...listAt(repo, head, 'docs/adr/archive')];
   for (const f of files) {
     const text = read(repo, head, f);
     for (const raw of relTargets(text)) {

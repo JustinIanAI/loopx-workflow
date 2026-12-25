@@ -11,8 +11,7 @@ const {
   FEATURE_NAME, PROOF_ARTIFACTS_DIRS, PROOF_ARTIFACTS_DIR, tempDirs,
   cleanupTempDirs, capsuleDirFor, sha256File, fileDigestOrNull, isHex64,
   makeScratch, git, outsideProofDirtyCount, independentScopeFingerprint,
-  independentScopeManifest, commitAll, prepareSourceCopy,
-  makeSquashMergedProofFixture, createFakeBin,
+  commitAll, prepareSourceCopy, createFakeBin,
 } = require('./helpers/verification-harness-helper');
 
 after(cleanupTempDirs);
@@ -24,7 +23,7 @@ test('1. Native verification-harness has zero upstream/pstack-r0 or nested .git 
   assert.strictEqual(fs.existsSync(nestedGit), false, 'Nested .git must not exist in skills/verification-harness');
 });
 
-test('2. SKILL.md & Feature Map enforce 5-dim model, 3-way triage, VerifyTree L1, and additive Proof fields', () => {
+test('2. SKILL.md & Feature Map enforce 5-dim model, 3-way triage, VerifyTree and live Proof freshness', () => {
   const skillMdPath = path.join(HARNESS_DIR, 'SKILL.md');
   const mapReadmePath = path.join(HARNESS_DIR, 'features/README.md');
   const cliSurfacePath = path.join(HARNESS_DIR, 'features/cli-surface.md');
@@ -40,7 +39,9 @@ test('2. SKILL.md & Feature Map enforce 5-dim model, 3-way triage, VerifyTree L1
   assert.match(skillMd, /^---\n[\s\S]*?name:\s*verification-harness[\s\S]*?description:/, 'SKILL.md must have valid YAML frontmatter');
   assert.ok(Buffer.byteLength(skillMd, 'utf8') <= 300, 'SKILL.md must stay <= 300 B tool-entry shell per ADR-0032 Wave 4 (Condition B)');
   assert.match(skillMd, /prove-cli-surface\.js/, 'SKILL.md must document prove-cli-surface.js invocation');
-  assert.match(skillMd, /VerifyTree L1/, 'SKILL.md must reference VerifyTree L1');
+  assert.match(skillMd, /VerifyTree/, 'SKILL.md must reference VerifyTree');
+  assert.match(skillMd, /live Proof freshness/, 'SKILL.md must reference live Proof freshness');
+  assert.ok(!/specs\/archive\/verification-harness\/proofs/.test(skillMd), 'SKILL.md must not require the retired committed Proof path');
 
   const mapReadme = fs.readFileSync(mapReadmePath, 'utf8');
   assert.match(mapReadme, /cli-surface\.md/, 'features/README.md must index cli-surface.md');
@@ -265,7 +266,7 @@ test('7. Proof freshness is proven live, never by a committed artifact (ADR-0034
   const workflow = fs.readFileSync(path.join(PROJECT_ROOT, '.github/workflows/proof-freshness.yml'), 'utf8');
   assert.match(workflow, /--verify-live/, 'CI must verify the Proof live');
   assert.match(workflow, /name: Proof Freshness/, 'the required status context must stay "Proof Freshness"');
-  assert.match(workflow, /loopx==2\.4\.2/, 'CI must pin the LoopX CLI version');
+  assert.match(workflow, /loopx==2\.4\.4/, 'CI must pin the LoopX CLI version');
 
   const freshness = require(FRESHNESS_SCRIPT);
   const scratch = makeScratch('vh-live-');

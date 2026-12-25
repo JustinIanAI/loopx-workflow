@@ -80,7 +80,6 @@ test('3. Pipeline scripts syntax and executable permissions', () => {
   const scripts = [
     'scripts/preflight-check.sh',
     'scripts/workflow-init.sh',
-    'scripts/fast-fix-push.sh',
     'skills/open-code-review/tools/run-ocr.sh',
     'bin/loopx-flow'
   ];

@@ -50,7 +50,16 @@ test('delete-first 退役验证：lib/todo-sync.js 已删除，todo sync 返回�
 
   const dir = makeSandbox('m2-retire-');
   sandboxes.push(dir);
-  mockLoopx(dir, 'exit 0');
+  mockLoopx(dir, [
+    'args="$*"',
+    'if [[ "$args" == *"bootstrap"* ]]; then',
+    '  state="" ; prev=""',
+    '  for a in "$@"; do if [[ "$prev" == "--state-file" ]]; then state="$a"; fi; prev="$a"; done',
+    '  if [[ -n "$state" ]]; then mkdir -p "$(dirname "$state")"; printf -- "---\\nstatus: active\\n---\\n# Active Goal State\\n" > "$state"; fi',
+    'fi',
+    ...require('./helpers/mock-loopx-bootstrap').BOOTSTRAP_WRITER.split('\n'),
+    'exit 0',
+  ].join('\n'));
 
   const helpRes = run(dir, ['--help']);
   assert.equal(helpRes.status, 0, helpRes.stderr);
@@ -115,7 +124,8 @@ test('todo plan（Fake CLI）：未冻结契约 fail-closed；已冻结契约只
   const sha = lockedShaFile(contractPath);
   const spec = publishSpecPackage(dir, 'demo-plan');
 
-  // 1. registry 未锁定契约 SHA 时，todo plan 必须 fail-closed
+  // 1. registry 未锁定契约 SHA 时，todo plan 必须 fail-closed（先登记 Goal 元数据，使前置检查走到 Gate1）
+  registryWithGoal(dir, 'demo-plan-goal', '0'.repeat(64));
   mockLoopx(dir, `
 if [[ "$*" == *"agent-directory"* ]]; then
   echo '{"ok":true,"schema_version":"peer_agent_directory_v0","rows":[{"agent_id":"dev-agent","registered":true}],"registered_agent_count":1,"next_cursor":null}'

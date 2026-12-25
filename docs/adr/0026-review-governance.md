@@ -3,7 +3,7 @@
 - **状态**：Accepted
 - **治理注记**：已于 v1.0.0 实现并验证，随 V1.1.0 Owner 统一签批转正（2026-12-12）。
 - **日期**：2026-11-29
-- **关联**：[ADR-0006](0006-document-code-change-governance.md)、[ADR-0013](0013-align-review-architecture-with-loopx-philosophy.md)、[ADR-0017](0017-review-pipeline-reliability.md)、[ADR-0023](0023-issue-impact-levels-and-fix-delivery.md)、`REQ-DOCS-DELIVERY-1`、`REQ-REVIEW-1`、`REQ-REVIEW-2`
+- **关联**：[ADR-0006](./archive/0006-document-code-change-governance.md)、[ADR-0013](0013-align-review-architecture-with-loopx-philosophy.md)、[ADR-0017](./archive/0017-review-pipeline-reliability.md)、[ADR-0023](./archive/0023-issue-impact-levels-and-fix-delivery.md)、`REQ-DOCS-DELIVERY-1`、`REQ-REVIEW-1`、`REQ-REVIEW-2`
 
 ## 背景
 

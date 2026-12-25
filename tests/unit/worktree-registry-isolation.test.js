@@ -43,6 +43,22 @@ test('feature 在 linked worktree 中绑定主 checkout 项目 registry，且不
     createFakeBin(mockBin, 'loopx', `set -u
 ${HELP_PRELUDE}
 printf '%s\\n' "$*" >> ${JSON.stringify(calls)}
+args="$*"
+if [[ "$args" == *"bootstrap"* ]]; then
+  project=""; state=""; prev=""
+  for a in "$@"; do
+    if [[ "$prev" == "--project" ]]; then project="$a"; fi
+    if [[ "$prev" == "--state-file" ]]; then state="$a"; fi
+    prev="$a"
+  done
+  if [[ -n "$state" ]]; then
+    target="$state"
+    if [[ "$target" != /* && -n "$project" ]]; then target="$project/$target"; fi
+    mkdir -p "$(dirname "$target")"
+    printf -- "---\nstatus: active\n---\n# Active Goal State\n" > "$target"
+  fi
+  ${require('./helpers/mock-loopx-bootstrap').BOOTSTRAP_WRITER}
+fi
 exit 0
 `);
 
@@ -190,6 +206,50 @@ exit 0
     assert.match(result.stderr, /显式指定的 LoopX registry 不存在/);
     assert.strictEqual(fs.existsSync(missing), false);
   } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('R14：linked worktree 的 Resolver 归属校验使用 canonical 主 checkout projectRoot，可读回主 registry 已登记 Goal', () => {
+  const { FlowContext } = require('../../lib/workflows/runtime');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-wt-resolver-'));
+  const mainRepo = path.join(root, 'main');
+  const wtRepo = path.join(root, 'linked-wt');
+  try {
+    makeRepo(mainRepo);
+    execFileSync('git', ['checkout', '-q', '-b', 'feature/demo'], { cwd: mainRepo });
+    fs.mkdirSync(path.join(mainRepo, 'specs/features/demo'), { recursive: true });
+    fs.writeFileSync(path.join(mainRepo, 'specs/features/demo/04-contract.md'),
+      '# Feature Contract: demo\n\n- **LoopX Goal**: `demo-goal`\n');
+    execFileSync('git', ['add', 'specs/features/demo/04-contract.md'], { cwd: mainRepo });
+    execFileSync('git', ['commit', '-qm', 'demo contract'], { cwd: mainRepo });
+    execFileSync('git', ['checkout', '-q', 'main'], { cwd: mainRepo });
+    fs.mkdirSync(path.join(mainRepo, '.loopx'), { recursive: true });
+    const mainReg = path.join(mainRepo, '.loopx/registry.json');
+    fs.writeFileSync(mainReg, JSON.stringify({
+      schema_version: '0.1',
+      goals: [{
+        id: 'demo-goal', display_name: 'Demo Goal', status: 'active', repo: mainRepo,
+        state_file: '.loopx/goals/demo-goal/ACTIVE_GOAL_STATE.md',
+      }],
+    }, null, 2));
+    execFileSync('git', ['worktree', 'add', '-q', wtRepo, 'feature/demo'], { cwd: mainRepo });
+    const ctx = new FlowContext({
+      cwd: wtRepo,
+      env: { ...process.env, HOME: path.join(root, 'home'), LOOPX_REGISTRY: '' },
+    });
+    const resolved = ctx.resolveGoalId();
+    assert.strictEqual(resolved.ok, true, `${resolved.code}: ${resolved.message}`);
+    assert.strictEqual(resolved.goalId, 'demo-goal');
+    assert.strictEqual(resolved.goal && resolved.goal.id, 'demo-goal');
+    const cliPath = path.join(PROJECT_ROOT, 'lib/feature-identity.js');
+    const cli = spawnSync(process.execPath, [
+      cliPath, 'resolve', '--feature', 'demo', '--goal-id', 'demo-goal', '--registry', mainReg, '--field', 'goal_id',
+    ], { cwd: wtRepo, encoding: 'utf8' });
+    assert.strictEqual(cli.status, 0, cli.stderr || cli.stdout);
+    assert.strictEqual(cli.stdout, 'demo-goal', 'CLI 自动探测 Git 根也必须 canonical 化为主 checkout');
+  } finally {
+    try { execFileSync('git', ['worktree', 'remove', '--force', wtRepo], { cwd: mainRepo, stdio: 'ignore' }); } catch (_) {}
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

@@ -180,8 +180,7 @@ test('4. loopx-flow init 创建项目本地沙箱，PR 正文不再回退系统 
   assert.match(fs.readFileSync(path.join(PROJECT_ROOT, 'lib/adapters/gh.js'), 'utf8'), /'--body-file',\s*'-'/, 'PR 正文发布应优先走 stdin 流式传递而非临时文件');
 
   // BSD mktemp (macOS) 要求模板末尾必须以 X 结尾，不能带 .log / .md 后缀。
-  const fastPush = fs.readFileSync(path.join(PROJECT_ROOT, 'scripts/fast-fix-push.sh'), 'utf8');
-  for (const [label, src] of [['lib/paths.sh', pathsSh], ['scripts/fast-fix-push.sh', fastPush]]) {
+  for (const [label, src] of [['lib/paths.sh', pathsSh]]) {
     const badTemplates = [...src.matchAll(/mktemp\s+(?:-d\s+)?["']([^"']*XXXXXX[^"']+)["']/g)]
       .map((m) => m[1])
       .filter((tpl) => !tpl.endsWith('X'));

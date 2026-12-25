@@ -2,6 +2,94 @@
 
 本文件记录 LoopX 应用编排层的对外交付。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [1.2.4] - 2026-12-17
+
+### 本次发版的主要目的
+
+`v1.2.3` 已让 `loopx-workflow` 完整接入 LoopX 原生状态，但工具仍只能在克隆本仓后按仓库内路径使用：`package.json` 仍是私有包、没有可执行 `bin` 与 runtime-only `files` 白名单，`npm pack` 会把 `docs/`、`specs/`、`tests/`、`evals/`、`.github/` 一并打进 535 个文件的 tarball，无法作为标准 CLI 安装；外部仓库 `init` 会自动 `git add -A` 并尝试提交，失败时还可能留下暂存态；外部仓 `pre-review --l0-only` 固定误报两条只属于本仓治理的违规；`loopx` 可用性存在两套真相源，`gh` 缺失与未认证的严重级也不一致；用户文档仍写仓库相对入口、内部 ADR 链接与过期兼容基线。
+
+`v1.2.4` 的发版目的，是把已经具备完整编排能力的 `loopx-workflow` 变成**可全局安装、经真实外部仓验证的独立 CLI 包**：让本机所有仓库与外部用户都能直接通过 `npm install -g loopx-workflow`（或 `npx`、本地 tarball）开箱运行 `loopx-flow`，在任意 git 仓库安全 `init`、`doctor` 并获得可信、零误报的 L0 准入结果，同时用永久 VerifyTree L0/L1 守卫把“可分发包 + 正确文档口径”锁成不可回退的机器门禁。
+
+### 基于上述目的，本版做了以下改动
+
+1. **目的：让 `loopx-flow` 成为可安装、可分发、可离线验证的标准 CLI 包** — `package.json` 移除 `private`，声明 MIT `license`、`repository`、`bin.loopx-flow` 与 runtime-only `files` 白名单（`bin`、`lib`、`scripts`、`skills`、`templates/gitignore.template`）；新增随包 `.gitignore` 模板，`prove-surface` 在安装态不再因缺根 `.gitignore` 报错；CLI 新增 `--version`/`-v` 并动态读取 `package.json.version`，`--help` 版本头不再硬编码 `v2.0`。真实 `npm pack` 产物由基线 **535 个文件 / 5.04 MB（unpacked；packed 1.52 MB）** 精简为 **107 个文件 / 约 481 KB（packed；unpacked 1.61 MB）**，仅含运行时分发白名单，零 `tests/`、`specs/`、`evals/`、`.github/`、`docs/` 与根 `.gitignore` 泄漏。
+2. **目的：让外部仓库 `init` 安全、幂等、失败可回滚，不再替用户暂存或提交** — `workflow-init.sh` 与 `cmdInit` 移除自动 `git add -A` 与 `git commit`，只写受控文件并给出人工检查/提交指引；`.gitignore` 改为 marker 管理块幂等更新（保留用户内容、支持 `--no-gitignore`、跟随 symlink 原子写入，异常形态 fail-closed）；bootstrap 任一步失败时完整回滚本次创建的 `.gitignore`、hook、`specs` 与 `.loopx` 工件并保留既有配置与 HEAD/暂存区；非 TTY 首次 `init` 仍 fail-closed 零写入；轻量化外部 preflight 对缺失 `package.json`/四门禁默认 WARN，明确区分 `gh` 缺失与未认证并均按 WARN 处理，严格模式统一由 `LOOPX_PREFLIGHT_STRICT=1` 控制；不再创建空的 `bin`/`scripts`/`skills` 目录，也不创建本地 `.loopx/registry.json`。
+3. **目的：让外部仓 L0 准入可信、零误报，并统一 `loopx` / `gh` 口径** — `pre-review` 只在目标仓确为本仓库源码树（含 linked worktree）时执行 `governance-invariants-lint`、`verify-tree-drift-guards` 与打包/文档守卫；外部仓对这些仅限源码树的节点显式标记 `skipped` 并写入 `skipped_l0`，保持非阻断且零误报，安装态 CLI 在源码 checkout 与 linked worktree 仍完整执行治理。新增 `resolveLoopxAvailability` 作为 adapter、能力探针、`FlowContext`、doctor 与 preflight 的唯一 `loopx` 解析口径（显式无效 `LOOPX_BIN` 一致 fail-closed，不回退 PATH；`PATH` 与活动运行时同源）；`classifyGhCli` 统一 `missing`/`unauthenticated`/`ready` 分级。
+4. **目的：让外部用户与 Agent 按文档就能完成安装与首次外部仓接入** — 重写 `README.md` 与 `docs/QUICKSTART.md` 为全局 `loopx-flow` 使用面，覆盖安装/升级/卸载、先决条件（Node `>=22.22.3`、git/bash、实测兼容 LoopX `2.3.0` / `2.4.2`、`gh` 缺失与未认证区别）、外部仓安全 `init`、`doctor` 的 WARN/skipped 解释、命令面与 Gate1/Gate2 授权人边界、环境变量、Agent 指引与故障排查；文档零内部 ADR 路径链接、零仓库相对 `bin/loopx-flow`/`scripts/**` 命令、无过期 `loopx >= 2.0.0` 口径、无本地 `.loopx/registry.json` 正向默认。
+5. **目的：把分发包与文档口径变成永久机器门禁，并用真实 tarball + 外部仓 E2E 锁住** — VerifyTree 新增 L0 节点 `package-metadata-guard`（包元数据、`bin` shebang/755、`npm pack` 白名单与泄漏拒绝）与 `user-docs-onboarding-guard`（README/QUICKSTART 必需章节、全局命令、兼容基线与禁词），以及 L1-Quick 节点 `packaging-and-onboarding`；两 L0 守卫接入 `npm run lint`、源码树 `pre-review` 与 `npm run verify`（lint 保持 12/12 后叠加两守卫与 L0 棘轮）；新增真实 `/tmp` 隔离 tarball E2E，覆盖真实 `npm pack` → 隔离本地/全局 prefix 安装与 `npx` → fresh 外部 git 仓（轻量 Node、Python-only、rich 四门禁）的 `init`/`doctor`/`pre-review` 旅程，以及源码 checkout 与 linked worktree 治理范围、失败回滚和零污染断言。
+
+### 兼容性、基线与发版边界
+
+- **兼容性**：既有本地命令面、Gate1/Gate2、防伪造 Approve、严格收据、写范围守卫与 fail-closed 语义保持不变；行为变化集中在外部分发与外部仓接入：`init` 不再自动 `git add`/`commit`（改为明确人工指引，非 TTY 首次仍零写入 fail-closed）、外部仓 `pre-review` 对源码树专属节点显式 `skipped`、`loopx` 可用性统一到单一解析入口、`gh` 缺失与未认证均为 WARN。`npm install -g loopx-workflow` / `npx` / 本地 tarball 成为正式支持的分发方式。
+- **VerifyTree 与 L0 诚实基线**：VerifyTree 共 **30 节点**（L0 **10** / L1-Quick **16** / L1-Premerge **4**），新增上述 2 个 L0 守卫与 1 个 L1-Quick 节点；`slimming-baseline.json` 当前为 **27,661L / 85 个生产模块**（历史参考基线 `32,457L`；新增 `scripts/package-metadata-guard.js`、`scripts/user-docs-onboarding-guard.js` 两个守卫模块已按实测同步），`[L0-ratchet] 精简棘轮 PASS`，无 `eslint-disable max-len`、无压行，既有安全断言零弱化。
+- **发版准备边界**：本次发版准备 PR 严格只含 `packaging-onboarding-e2e` 胶囊纯 `git mv` 归档（`specs/features/` 仅余 `.gitkeep`，归档后 `04-contract.md` SHA256 不变）、版本号 `1.2.3 → 1.2.4`、版本断言同步、目的驱动 `CHANGELOG.md` 与本 Release Notes；零 `lib/**`、`bin/**`、`scripts/**`、`docs/adr/**` 生产代码或 ADR 改动，零依赖树变更，未打 Tag、未创建 GitHub Release、未执行 `npm publish`、未在真实宿主 `npm install -g`、未修改真实/Workbench registry、未自批 Gate 2、未合并 PR。完整 PR #230–#232 证据链、真实外部仓验证与发版准备实测见 `docs/releases/v1.2.4.md`。
+
+## [1.2.3] - 2026-12-16
+
+### 本次发版的主要目的
+
+`v1.2.2` 给仓库止血瘦身之后，`loopx-workflow` 与原生 LoopX 执行链路之间仍横着一道断层：项目级 Goal 使用原生 UUID 形式（如 `goal-d6ce7145-e3d8-4a68-8443-cc6f7fa923d5`），而 workflow 多处仍按 `${feature}-goal` 拼接 Goal 身份，导致 `status --next`、Gate1 契约锁、`check`、`pr`、`merge` 等入口查不到真实 Goal；项目 registry 里的 Goal 也缺少 workflow 任务 Todo、待决 Gate 门禁，以及 PRD / 设计 / 契约 / 证据 / PR / 审查等权威来源（`authority_sources`）。结果是 LoopX 管家或 LoopX Workbench 切到 `loopx-workflow` 项目级后只能看到一个 Goal 名称，看不到完整的工作流状态。
+
+`v1.2.3` 是 V1.2 的后续小版本：不新造并行状态、不引入新的本地账本，而是把 workflow 已有的 Goal / Todo / Gate / Evidence 完整投影进 LoopX 原生状态，让 `loopx-workflow` 完整用上 LoopX 能力，也让 LoopX 能看见其 loop / goal / todo；并用真实 LoopX 2.4.2 隔离 Canary 证明整条链路可用。
+
+### 基于上述目的，本版做了以下改动
+
+1. **目的：让任何入口都能凭原生 Goal ID 找到同一个 Feature，不再依赖 `${feature}-goal` 假设** — 以 `lib/feature-identity.js` 作为唯一 Goal/Feature Resolver：综合显式 `--goal-id` / `--feature` / `--slice`、分支名、PR `loopx-meta`、当前与归档胶囊 `04-contract.md` 的 `LoopX Goal` 绑定、canonical 项目 registry 读回结果进行统一解析并在冲突/缺失时 fail-closed；`status`、`status --next`、`check`、`pr`、`review`、`merge`、`approve contract`、`todo plan`、`feature-closeout` 与 runtime registry 回退全部收敛到同一套解析规则，支持任意原生 Goal ID（含 `goal-<uuid>`），不再去查询不存在的派生 Goal。（PR #226，Slice 1）
+2. **目的：LoopX 任务列表能看到 workflow 的任务与待决门禁** — 新增 `loopx-flow todo project <feature> [--plan <file>] [--execute] [--goal-id <gid>] [--supersede <todo-id> ...]`：默认 dry-run 零写入，仅 `--execute` 写入；经原生 `todo plan-batch --dry-run` 预检、`todo add --operation-id` 与 `todo project-markdown --execute` 将契约任务幂等投影为 agent Todo（`wf-task:<feature>:<sha12>:<task_key>` 归属标记），将待决 Gate1/Gate2 以原生 `role=user`、`task_class=user_gate`、`--decision-scope`、`--global-gate` 投影；契约 SHA 或任务键漂移时旧 Todo 必须显式 `--supersede`（先 `todo claim` 再 `todo supersede`，保留历史），否则非 0 零写入；`approve contract` 与 `release-approve` 在授权后以原生 `todo complete --decision-outcome approve --evidence ...` 幂等闭环对应 Gate user_gate，重复一致结果幂等、reject/cancel 或 evidence 不一致 fail-closed，既有 Gate1 锁哈希、评论签名与 Gate2 head 绑定安全断言未弱化。（PR #227，Slice 2）
+3. **目的：让 PRD / 设计 / 契约 / 证据 / PR / 审查成为 LoopX 原生可读、可追溯且脱敏的权威来源** — 新增 `loopx-flow evidence attach <feature> [--execute] [--goal-id <gid>] [--pr <n>] [--slice <id>] [--dry-run]`：默认 dry-run 零写入，仅 `--execute` 经原生 `register-authority-source` / `update-authority-source` / `authority-sources` 投影六类 artifact（`prd` / `design` / `contract` / `evidence.<scope>` / `pr.<n>` / `review.<pr>.<head12>`），原生 source-id 统一使用 LoopX 2.4.2 合规点号 `wf.<feature>.<kind>`，本仓 JSON 同时输出单向确定性兼容字段 `logical_source_id=wf:<feature>:*`；`source_ref` 交给原生持久化为 `opaque_ref` + SHA256 并脱敏，命令不输出原始引用或正文，发现既有未脱敏来源立即 fail-closed；PRD / Design / Contract 按内容 SHA256、`05-evidence.md` 按 `${receiptHead}:${文件 SHA256}` 判定新鲜度，旧 PR / review 在解析出当前 PR 上下文时降级 `stale`、无 PR 上下文不误伤；`approve` / `check` / `pr` / `review` 接入非阻断投影钩子（失败仅 WARN），`status --next` 只读收集缺失/stale 告警并入 `drift_alarms`。真实 LoopX 2.4.2 隔离 Canary 实证：原生 CLI 拒绝含冒号 source-id，六类点号来源经 `authority-sources` 与 canonical registry `authority_registry.project_materials` 一致读回。（PR #228，Slice 3）
+4. **目的：用真实 LoopX 2.4.2 而不是 mock 证明整条链路可用** — 在隔离临时仓库与隔离 `LOOPX_REGISTRY` / `LOOPX_RUNTIME_ROOT` / `LOOPX_TMP_DIR` / `HOME` 中运行真实 `loopx` 2.4.2 CLI Canary：真实 `bootstrap`、`configure-goal`、`approve contract`、`todo project --execute`、`evidence attach --execute`、`status --goal-id --include-task-graph`、`todo list` 与 `authority-sources` 全链路读回任务、user_gate 与六类来源，二次执行幂等，沙箱仅单一 registry，且真实项目/全局 registry 前后 SHA256 / mtime / size 不变。
+
+### 兼容性、基线与发版边界
+
+- **兼容性**：新增 `todo project` 与 `evidence attach` 均为加法命令面，默认 dry-run 不写入；既有 `status`、`check`、`pr`、`review`、`merge`、`approve`、`release-approve` 的安全语义（Gate1/Gate2、防伪造 Approve、精确 HEAD 绑定、写范围守卫、fail-closed）保持不变；`todo project` / `evidence attach` 的 `--execute --dry-run`、未知参数与非法 `--pr` 均退出 2 且零写入。
+- **L0 诚实基线**：Slice 1 生产代码净降（基线保持 `25,643L`）；Slice 2 审查整改后显式调整至 `25,970L`（+327L）；Slice 2 Round 2 至 `25,972L`；Slice 3 原生投影、脱敏读回、新鲜度更新与四个非阻断钩子使总生产代码行达 **`26,682L`**（较 Slice 2 后 +710L / +2.73%，较 V1.2.2 基线 +1,039L / +4.05%），未新增生产模块（83 个）、未使用 `eslint-disable max-len`、未压行；`slimming-baseline.json` 已按逐模块实测同步，`[L0-ratchet] 精简棘轮 PASS`。该总行数对冻结 AC-11 的 `25,643L` 起点上限构成显式偏离，提请 Gate 2 审查/批准。
+- **发版准备边界**：本次发版准备 PR 严格只含 `loopx-native-adaptation` 胶囊归档（`specs/features/` → `specs/archive/`，`specs/features/` 仅余 `.gitkeep`）、版本号 `1.2.2 → 1.2.3`、CHANGELOG、Release Notes 以及版本断言同步；零 `lib/**`、`bin/**`、`scripts/**` 生产代码改动，零依赖树变更，未打 Tag、未创建 GitHub Release。完整 PR #225–#228 证据链、Gate1 契约修订授权与真实 E2E 实测见 `docs/releases/v1.2.3.md`。
+
+## [1.2.2] - 2026-12-15
+
+### 本次发版的主要目的
+
+随着前几个版本治理规则与校验能力快速沉淀，仓库积累了大量历史 ADR、过渡期脚本与冗余审查路径：它们既抬高日常维护与 AI 上下文成本，又容易产生文档/代码漂移，甚至把已经废止的旧路径继续当成现行入口。`v1.2.2` 围绕「**止血、瘦身、提效**」做三件事：用不可逆的 L0 确定性护栏锁住规模与退役边界，防止清理成果反弹；系统性退役三条历史过渡轨并归档已吸收 ADR；在不削弱任何一条安全门禁（`Never Cut`）的前提下，让仓库更轻、更快、更干净。
+
+### 基于上述目的，本版做了以下改动
+
+1. **止血护栏前置落锁，防回归反弹** — 新增单调代码棘轮（`l0-ratchet`）：以基线提交 `2211723` 的 `32,457L` 为锚点，逐模块统计去空行/纯注释后的生产代码行与 AST 节点，任何模块上升即 L0 失败，只允许随重构单调下降并写回基线；新增 `// shortcut:` 机械格式与到期阻断（缺少 `target=ADR-NNNN` / `remove-by=Wave-N` 或到期未删即失败）；新增 worktree / 已合入分支清理守卫（严格模式阻断，`doctor` 仅告警）；测试快照改为 `git archive HEAD` 解包，脏工作树与并发运行不再影响确定性。
+2. **ADR 生命周期治理，把“已吸收”变成可归档终态** — 引入 `Absorbed` 终态与 `docs/adr/archive/` 归档区，检查器同时校验 Active 与 Archive 双向索引、引用完整性与 `Superseded` 状态；批量归档 20 份已吸收 ADR，并将异步审查 ADR-0028 归档为 `Superseded by ADR-0035`，Active ADR 由 **34 份精简至 11 份（−67.6%）**，归档 23 份（20 `Absorbed` + 3 `Superseded`）。
+3. **三条历史过渡轨彻底退役，并配防回流守卫** — 退役 `scripts/fast-fix-push.sh`，Issue 修复统一走 `loopx-flow issue --execute` + `loopx-flow pr create --issue`；退役 `prove:freshness` 旧离线入库 Proof 分支，统一以 `--verify-live` 对当前 HEAD 实时验真，旧调用 fail-closed 退出 2 并给出修复命令；退役 `review --async/--status/--resume` 及 `review-job.js`、`job-handle.js` 与 `.loopx/jobs/`，旧参数 fail-closed 退出 2 并引导至 `--prepare/--submit` 薄宿主或同步 `review`；L0 棘轮对已删除路径回流直接阻断。
+4. **同步审查链路去重与契约锁死** — 先为原生 `loopx pr-review` 与同步 `review` 补齐契约黄金测试和差分测试，再实质收敛 12+ 个审查生产模块（审查编排、管线步骤、宿主委派与结果归一化等），五段式报告、精确 HEAD 绑定、失败退出码与防伪造 Approve 行为零漂移；审查后台作业相关死代码与测试夹具随之清零。
+
+### 兼容性、边界与中期 Gate 诚实结论
+
+- **兼容性**：CLI 破坏性变更仅限于已宣布退役的三条旧路径（`scripts/fast-fix-push.sh`、`prove:freshness` 无 `--verify-live` 调用、`review --async/--status/--resume`），全部返回明确退出码 2 并附带迁移指引；其余命令面、审查报告格式、Gate1/Gate2、防伪造 Approve、严格收据与写范围守卫保持兼容，依赖树零变更。
+- **中期 Gate 诚实结论**：生产代码由基线 `32,457L` 净降至 L0 口径 `25,643L`（累计 **−21.0%**，bench 物理口径 `27,824L → 27,264L`）。剩余 Top-15 生产模块中 11 个（72%）属于 `Never Cut` 的安全、授权与协议核心，继续压缩会削弱安全边界；因此按 `ADR-0035` 与契约 AC-13 的约定**诚实停在中期 Gate**，不以牺牲安全换取行数指标，不启动 Wave 4–6。
+- **发版准备边界**：本次发版准备 PR 严格只含版本号（`1.2.1 → 1.2.2`）、版本断言、CHANGELOG、Release Notes 与 `slimming-hardening` 胶囊归档，零运行时代码改动、零 ADR 改动、零依赖树变更，未打 Tag、未创建 Release；完整 7 个已合入 PR 的精确提交、审查 / Gate2 凭证与 6 项真实 E2E 实测见 `docs/releases/v1.2.2.md`。
+
+## [1.2.1] - 2026-12-14
+
+### 本次发版的主要目的
+
+这是一次 `v1.2.*` 的精准修补版（**不是 `v1.3` 大版本，不引入新能力面**），只解决一类长期债务：**验证树的命名与边界已经说不清了**。
+
+- **三名混用造成语义倒挂**：仓库自己的三层静态/单测验证树曾先后被叫作 `AcceptableTree` 与 `AcceptanceTree`，而 LoopX 上游的 Goal 级动态验收树同样叫 `AcceptanceTree`。同一个词既指“我们仓库里的 L0/L1 验证树”，又指“上游的 Goal 验收能力”，读者与自动化都难以判断在说哪一层，甚至出现“仓库树反过来代表上游能力”的倒挂。
+- **退役入库 Proof 文案自相矛盾**：`specs/archive/verification-harness/proofs/cli-surface-proof.*` 早已按 ADR-0034 D2 退役（改为 CI/runtime `--verify-live` 只读裁决），但 Skills 与报错文案仍在要求“读取入库 Proof”，把已退役的路径当成权威来源。
+- **底座边界混淆**：仓库级 VerifyTree 与 LoopX base / Goal 级 AcceptanceTree 的状态长期混在同一段输出里，一方的状态可能掩盖另一方。
+
+本版因此在**零破坏兼容**前提下完成三件事：把仓库级验证树权威正名为 `VerifyTree` 并保留全部旧名过渡；把运行时回执平滑迁移到 `.loopx/state/verify-tree/` 且严防陈旧 legacy 回执伪命中；把 4 类确定性防漂移守卫沉入 L0 Lint、把 13 处此前无单测的核心模块补进 VerifyTree L1-Quick。目标是为未来对接 LoopX 上游双树底座清零术语债与覆盖债，而不是现在就造一套重型双树运行时引擎。
+
+### 基于上述目的，本版做了以下改动
+
+1. **目的：让“仓库验证树”只有一个权威名字，同时不破坏任何既有导入** — 新增零 I/O 纯领域模块 `lib/domain/verify-tree.js`（`VERIFY_TREE_NODES` / `buildVerifyTree` / `observeVerifyTree` / `VerifyTreeProtocolError` / `testsForChangedFiles`）作为唯一权威实现；`lib/domain/acceptance-tree.js` 与 `lib/domain/acceptable-tree.js` 降级为 `@deprecated` 薄重导出壳，保留 `ACCEPTANCE_TREE_NODES`、`ACCEPTABLE_TREE_NODES` 等全部历史别名且与权威导出指向同一对象；ADR-0034 追加 V1.2.1 修订正式废止 `AcceptableTree` 术语（仅归档、发布说明、CHANGELOG、历史 ADR 与兼容壳豁免），PRD / 设计文档 / Skills / 报错文案同步改为 `VerifyTree`。（PR #212）
+2. **目的：回执目录改名时既不丢历史回执，也不让陈旧 legacy 回执伪命中** — 新回执写入 `.loopx/state/verify-tree/<node>.json`（`schema_version: loopx_verify_tree_receipt_v1`）并携带 `verify_tree_source_digest`；读取端采用**目录级权威**（新目录一旦存在就只读新目录，节点缺失/失败/损坏绝不回退 legacy）与**字段级单向优先**（`verify_tree_source_digest` 键存在即唯一校验，只有键缺失的旧回执才回退 `acceptable_tree_source_digest`）；写入端镜像 legacy 字段一个版本周期。Round 1 对抗审查拦截了初版双读的陈旧 legacy 伪命中缺口，修复提交新增反事实回归用例逐条锁死该行为。（PR #212）
+3. **目的：让读者与自动化一眼分清“仓库级 VerifyTree”和“LoopX Goal 级 AcceptanceTree”** — `doctor` 新增「验证面分栏」，以两个独立标签分别披露仓库级 VerifyTree（声明的静态/单测验证树节点数）与 LoopX base 2.4.2 + Goal 级 AcceptanceTree（`loopx goal-acceptance` 探针），二者不再合并状态或互相代表；`capability-probe` 锚点同步为 2.4.2（兼容 2.3.0 / 2.4.2），`merge` / `pre-review` 的读取口径一并收敛到同一套命名。
+4. **目的：把“术语回流 / 读退役 Proof / ADR 引用悬空 / 模块无测试”变成机器可拦的确定性失败** — `lib/infra/acceptance-rules.js` 新增 4 类 L0 守卫（`AcceptableTree` 术语回流、读取已退役入库 Proof、`ADR-NNNN` 引用完整性、VerifyTree 反孤儿覆盖），由 `scripts/lint-runner.js --verify-tree-guards` 与 L0 节点 `verify-tree-drift-guards` 执行；VerifyTree 由 22 个节点扩为 26 个（L0 7 / L1-Quick 15 / L1-Premerge 4），新增 `workflow-aux`、`domain-aux`、`infra-and-adapters` 三个 L1-Quick 面，为 13 处此前零单测的核心模块补上覆盖映射与真实行为用例。
+
+### 兼容性与已知边界
+
+- **完全向后兼容**：既有 `require('lib/domain/acceptance-tree')` / `acceptable-tree` 导入、旧回执目录与旧摘要字段全部继续可用；升级到 `1.2.1` 无需迁移脚本，旧回执在新目录出现前仍按严格 digest 校验读取，陈旧 digest 只会投影 `stale`，不会伪命中。
+- **零依赖树变更**：本次发版 PR 严格 5 个文件（`package.json`、`package-lock.json`、`tests/unit/fail-closed-hardening.test.js`、`CHANGELOG.md`、`docs/releases/v1.2.1.md`），不含任何新 ADR 或运行时代码改动；`package-lock.json` 仅改 3 处版本字段，依赖解析不变。
+- **不造重型双树运行时引擎**：本版只做术语正名、边界披露、回执迁移与防漂移守卫；真正的仓库树 ↔ LoopX 上游双树协同仍等待上游演进，留待后续版本。
+- 详细技术事实、对抗审查过程与 6 项真实 E2E 实测数据见 `docs/releases/v1.2.1.md`。
+
 ## [1.2.0] - 2026-12-14
 
 ### 本次发版的主要目的

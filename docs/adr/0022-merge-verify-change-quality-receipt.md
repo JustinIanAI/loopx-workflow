@@ -2,7 +2,7 @@
 
 - **状态**：Accepted（开关默认关闭；本状态随 V1.1.0 Wave 1A PR 提请 Owner 在 Gate2 以 `adr-accepted: docs/adr/0022-merge-verify-change-quality-receipt.md` 正式签批。范围对应 Issue #126；取代长期未合入的 PR #113 的 feature 胶囊车道方案）
 - **日期**：2026-12-12
-- **关联**：[ADR-0011](0011-evidence-traceability-and-quality.md)（决策 4：LoopX `change-quality` 是唯一质量裁决；决策 8：收据缺失/失效/未验证 → 非 0 且不得推进）、[ADR-0012](0012-delivery-authorization-and-recovery.md)（Gate2 交付授权）、[ADR-0023](0023-issue-impact-levels-and-fix-delivery.md)（Issue R0/R1/R2 交付分级）、`REQ-QUALITY-3`、`REQ-QUALITY-4`（本 ADR 回写产品正文的新增需求）、`REQ-CHECKPOINT-2`、`REQ-FAILCLOSED-1`
+- **关联**：[ADR-0011](./archive/0011-evidence-traceability-and-quality.md)（决策 4：LoopX `change-quality` 是唯一质量裁决；决策 8：收据缺失/失效/未验证 → 非 0 且不得推进）、[ADR-0012](./archive/0012-delivery-authorization-and-recovery.md)（Gate2 交付授权）、[ADR-0023](./archive/0023-issue-impact-levels-and-fix-delivery.md)（Issue R0/R1/R2 交付分级）、`REQ-QUALITY-3`、`REQ-QUALITY-4`（本 ADR 回写产品正文的新增需求）、`REQ-CHECKPOINT-2`、`REQ-FAILCLOSED-1`
 
 ## 背景
 

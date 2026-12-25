@@ -20,6 +20,7 @@ const {
   extractContractWriteScopes,
   buildCheckVerdict
 } = require('../../lib/write-scope-guard.js');
+const { fixtureGoalRecord } = require('./helpers/m0-sandbox');
 
 const flow = path.resolve(__dirname, '../../bin/loopx-flow');
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-write-scope-guard-'));
@@ -55,8 +56,8 @@ fs.writeFileSync(config, JSON.stringify({
 fs.writeFileSync(registry, JSON.stringify({
   schema_version: '0.1',
   goals: [
-    { id: 'demo-goal', control_plane: { progress_review: { contract_revision: 'x' } } },
-    { id: 'legacy-demo-goal', control_plane: { progress_review: { contract_revision: 'y' } } }
+    { ...fixtureGoalRecord(repo, 'demo-goal', 'x'), control_plane: { progress_review: { contract_revision: 'x' } } },
+    { ...fixtureGoalRecord(repo, 'legacy-demo-goal', 'y'), control_plane: { progress_review: { contract_revision: 'y' } } }
   ]
 }));
 fs.writeFileSync(path.join(repo, '.gitignore'), '.loopx/\n');
@@ -301,6 +302,7 @@ function writeLegacyCapsule() {
     '# Contract: legacy-demo',
     '',
     '- **Contract-Status**: FROZEN & APPROVED',
+    '- **LoopX Goal**: `legacy-demo-goal`',
     '',
     '## Story 执行表',
     '| Story ID | Required Write Scope | Depends On | Validation Command |',

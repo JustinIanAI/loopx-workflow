@@ -91,7 +91,7 @@ test('sync missing loopx fails with repair instructions', () => fixture(({ dir, 
     const location = execFileSync('/bin/sh', ['-c', 'command -v ' + name], { encoding: 'utf8' }).trim();
     fs.symlinkSync(location, path.join(tools, name));
   }
-  const r = run(['sync'], { PATH: tools });
+  const r = run(['sync'], { PATH: tools, CONDA_PREFIX: '', CONDA_EXE: '', VIRTUAL_ENV: '', MAMBA_ROOT_PREFIX: '' });
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stderr, /loopx.*安装|安装.*loopx/);
   assert.deepEqual(calls(), []);

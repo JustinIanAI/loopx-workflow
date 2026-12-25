@@ -1,0 +1,465 @@
+{
+  "schema_version": 1,
+  "reference_baseline_commit": "2211723",
+  "reference_baseline_total_lines": 32457,
+  "ratchet_initialized_wave": "wave-0",
+  "baseline_note": "modules 为当前 Wave 棘轮快照（Wave 1 起随下降写回，含 Wave 0 新增 scripts/l0-ratchet.js），非提交 2211723 逐模块测量；2211723 仅作 AC-1 历史基线锚点（32,457 原始行）。",
+  "current_wave": 3,
+  "scope": [
+    "lib/**",
+    "bin/loopx-flow",
+    "scripts/**"
+  ],
+  "modules": {
+    "bin/loopx-flow": {
+      "lines": 7,
+      "top_level": 0,
+      "functions": 0
+    },
+    "lib/adapters/gh.js": {
+      "lines": 585,
+      "top_level": 8,
+      "functions": 17
+    },
+    "lib/adapters/loopx.js": {
+      "lines": 86,
+      "top_level": 5,
+      "functions": 1
+    },
+    "lib/capability-probe.js": {
+      "lines": 736,
+      "top_level": 20,
+      "functions": 59
+    },
+    "lib/contract-binding.js": {
+      "lines": 921,
+      "top_level": 15,
+      "functions": 77
+    },
+    "lib/contract-spec.js": {
+      "lines": 212,
+      "top_level": 3,
+      "functions": 16
+    },
+    "lib/domain/acceptable-tree.js": {
+      "lines": 2,
+      "top_level": 2,
+      "functions": 0
+    },
+    "lib/domain/acceptance-tree.js": {
+      "lines": 13,
+      "top_level": 3,
+      "functions": 0
+    },
+    "lib/domain/conductor.js": {
+      "lines": 95,
+      "top_level": 2,
+      "functions": 5
+    },
+    "lib/domain/decisions.js": {
+      "lines": 68,
+      "top_level": 2,
+      "functions": 9
+    },
+    "lib/domain/impact-policy.js": {
+      "lines": 67,
+      "top_level": 4,
+      "functions": 8
+    },
+    "lib/domain/markers.js": {
+      "lines": 57,
+      "top_level": 2,
+      "functions": 5
+    },
+    "lib/domain/skill-readiness.js": {
+      "lines": 112,
+      "top_level": 4,
+      "functions": 8
+    },
+    "lib/domain/status-checks.js": {
+      "lines": 120,
+      "top_level": 3,
+      "functions": 19
+    },
+    "lib/domain/verify-tree.js": {
+      "lines": 586,
+      "top_level": 7,
+      "functions": 28
+    },
+    "lib/eval/blind-review.js": {
+      "lines": 130,
+      "top_level": 6,
+      "functions": 5
+    },
+    "lib/feature-closeout.js": {
+      "lines": 402,
+      "top_level": 9,
+      "functions": 24
+    },
+    "lib/feature-identity.js": {
+      "lines": 276,
+      "top_level": 3,
+      "functions": 17
+    },
+    "lib/goal-registry.js": {
+      "lines": 232,
+      "top_level": 7,
+      "functions": 32
+    },
+    "lib/infra/acceptance-rules.js": {
+      "lines": 416,
+      "top_level": 28,
+      "functions": 45
+    },
+    "lib/infra/ci-scaffold.js": {
+      "lines": 91,
+      "top_level": 6,
+      "functions": 6
+    },
+    "lib/infra/json.js": {
+      "lines": 67,
+      "top_level": 3,
+      "functions": 4
+    },
+    "lib/paths.js": {
+      "lines": 502,
+      "top_level": 13,
+      "functions": 36
+    },
+    "lib/paths.sh": {
+      "lines": 231,
+      "top_level": 0,
+      "functions": 0
+    },
+    "lib/pr-program.js": {
+      "lines": 472,
+      "top_level": 13,
+      "functions": 29
+    },
+    "lib/pr/body-generator.js": {
+      "lines": 309,
+      "top_level": 1,
+      "functions": 2
+    },
+    "lib/review-governance.js": {
+      "lines": 929,
+      "top_level": 8,
+      "functions": 74
+    },
+    "lib/review/body-format.js": {
+      "lines": 231,
+      "top_level": 4,
+      "functions": 24
+    },
+    "lib/review/budget.js": {
+      "lines": 56,
+      "top_level": 10,
+      "functions": 4
+    },
+    "lib/review/bundled-runner.js": {
+      "lines": 188,
+      "top_level": 8,
+      "functions": 33
+    },
+    "lib/review/cache-store.js": {
+      "lines": 161,
+      "top_level": 10,
+      "functions": 10
+    },
+    "lib/review/cli.js": {
+      "lines": 67,
+      "top_level": 3,
+      "functions": 1
+    },
+    "lib/review/host-delegation.js": {
+      "lines": 808,
+      "top_level": 10,
+      "functions": 56
+    },
+    "lib/review/model-runner.js": {
+      "lines": 243,
+      "top_level": 11,
+      "functions": 16
+    },
+    "lib/review/native-check.js": {
+      "lines": 9,
+      "top_level": 3,
+      "functions": 1
+    },
+    "lib/review/packet.js": {
+      "lines": 324,
+      "top_level": 8,
+      "functions": 37
+    },
+    "lib/review/pipeline-steps.js": {
+      "lines": 547,
+      "top_level": 18,
+      "functions": 33
+    },
+    "lib/review/pr-body.js": {
+      "lines": 90,
+      "top_level": 10,
+      "functions": 4
+    },
+    "lib/review/prompt-builder.js": {
+      "lines": 376,
+      "top_level": 6,
+      "functions": 29
+    },
+    "lib/review/receipt-store.js": {
+      "lines": 257,
+      "top_level": 8,
+      "functions": 32
+    },
+    "lib/review/result-normalizer.js": {
+      "lines": 498,
+      "top_level": 9,
+      "functions": 40
+    },
+    "lib/review/shell.js": {
+      "lines": 15,
+      "top_level": 3,
+      "functions": 2
+    },
+    "lib/review/state-kernel.js": {
+      "lines": 663,
+      "top_level": 18,
+      "functions": 32
+    },
+    "lib/review/verify-fixes.js": {
+      "lines": 641,
+      "top_level": 10,
+      "functions": 69
+    },
+    "lib/workflows/approve.js": {
+      "lines": 372,
+      "top_level": 9,
+      "functions": 22
+    },
+    "lib/workflows/auth-gate.js": {
+      "lines": 1059,
+      "top_level": 16,
+      "functions": 109
+    },
+    "lib/workflows/authentic-review.js": {
+      "lines": 453,
+      "top_level": 34,
+      "functions": 29
+    },
+    "lib/workflows/check.js": {
+      "lines": 331,
+      "top_level": 13,
+      "functions": 18
+    },
+    "lib/workflows/core.js": {
+      "lines": 584,
+      "top_level": 12,
+      "functions": 27
+    },
+    "lib/workflows/doctor.js": {
+      "lines": 479,
+      "top_level": 20,
+      "functions": 20
+    },
+    "lib/workflows/evidence-builder.js": {
+      "lines": 1527,
+      "top_level": 17,
+      "functions": 117
+    },
+    "lib/workflows/gate-cache.js": {
+      "lines": 173,
+      "top_level": 8,
+      "functions": 16
+    },
+    "lib/workflows/issue.js": {
+      "lines": 203,
+      "top_level": 11,
+      "functions": 7
+    },
+    "lib/workflows/merge.js": {
+      "lines": 816,
+      "top_level": 14,
+      "functions": 34
+    },
+    "lib/workflows/pipeline.js": {
+      "lines": 291,
+      "top_level": 7,
+      "functions": 15
+    },
+    "lib/workflows/sync.js": {
+      "lines": 63,
+      "top_level": 5,
+      "functions": 5
+    },
+    "lib/workflows/pr.js": {
+      "lines": 985,
+      "top_level": 13,
+      "functions": 35
+    },
+    "lib/workflows/pre-review-check.js": {
+      "lines": 687,
+      "top_level": 20,
+      "functions": 31
+    },
+    "lib/workflows/prove-surface.js": {
+      "lines": 1205,
+      "top_level": 21,
+      "functions": 43
+    },
+    "lib/workflows/quality-ingest.js": {
+      "lines": 814,
+      "top_level": 23,
+      "functions": 50
+    },
+    "lib/workflows/respond.js": {
+      "lines": 223,
+      "top_level": 7,
+      "functions": 18
+    },
+    "lib/workflows/review.js": {
+      "lines": 804,
+      "top_level": 17,
+      "functions": 43
+    },
+    "lib/workflows/runtime.js": {
+      "lines": 238,
+      "top_level": 11,
+      "functions": 1
+    },
+    "lib/workflows/status-next.js": {
+      "lines": 402,
+      "top_level": 8,
+      "functions": 24
+    },
+    "lib/workflows/status.js": {
+      "lines": 236,
+      "top_level": 8,
+      "functions": 11
+    },
+    "lib/workflows/todo-helpers.js": {
+      "lines": 195,
+      "top_level": 6,
+      "functions": 14
+    },
+    "lib/workflows/todo-project.js": {
+      "lines": 570,
+      "top_level": 13,
+      "functions": 63
+    },
+    "lib/workflows/todo.js": {
+      "lines": 402,
+      "top_level": 10,
+      "functions": 13
+    },
+    "lib/write-scope-guard.js": {
+      "lines": 392,
+      "top_level": 6,
+      "functions": 26
+    },
+    "scripts/agent-context-audit.mjs": {
+      "lines": 343,
+      "top_level": 17,
+      "functions": 24
+    },
+    "scripts/agent-context-eval.mjs": {
+      "lines": 385,
+      "top_level": 15,
+      "functions": 41
+    },
+    "scripts/arch-guard.js": {
+      "lines": 78,
+      "top_level": 12,
+      "functions": 8
+    },
+    "scripts/bench-baseline.mjs": {
+      "lines": 161,
+      "top_level": 8,
+      "functions": 20
+    },
+    "scripts/branch-protection.js": {
+      "lines": 179,
+      "top_level": 3,
+      "functions": 9
+    },
+    "scripts/docs-static-check.js": {
+      "lines": 178,
+      "top_level": 6,
+      "functions": 8
+    },
+    "scripts/gate-build.sh": {
+      "lines": 25,
+      "top_level": 0,
+      "functions": 0
+    },
+    "scripts/gate-lint.sh": {
+      "lines": 3,
+      "top_level": 0,
+      "functions": 0
+    },
+    "scripts/l0-ratchet.js": {
+      "lines": 213,
+      "top_level": 18,
+      "functions": 17
+    },
+    "scripts/lint-runner.js": {
+      "lines": 348,
+      "top_level": 7,
+      "functions": 13
+    },
+    "scripts/loopx-skill-readiness.js": {
+      "lines": 77,
+      "top_level": 3,
+      "functions": 2
+    },
+    "scripts/package-metadata-guard.js": {
+      "lines": 219,
+      "top_level": 14,
+      "functions": 14
+    },
+    "scripts/preflight-check.sh": {
+      "lines": 261,
+      "top_level": 0,
+      "functions": 0
+    },
+    "scripts/prove-freshness.js": {
+      "lines": 308,
+      "top_level": 19,
+      "functions": 18
+    },
+    "scripts/run-ocr-audit.sh": {
+      "lines": 64,
+      "top_level": 0,
+      "functions": 0
+    },
+    "scripts/run-parallel-buckets.mjs": {
+      "lines": 65,
+      "top_level": 3,
+      "functions": 12
+    },
+    "scripts/run-unit-tests.mjs": {
+      "lines": 372,
+      "top_level": 14,
+      "functions": 31
+    },
+    "scripts/setup-branch-protection.sh": {
+      "lines": 206,
+      "top_level": 0,
+      "functions": 0
+    },
+    "scripts/user-docs-onboarding-guard.js": {
+      "lines": 94,
+      "top_level": 7,
+      "functions": 0
+    },
+    "scripts/verify.sh": {
+      "lines": 9,
+      "top_level": 0,
+      "functions": 0
+    },
+    "scripts/workflow-init.sh": {
+      "lines": 142,
+      "top_level": 0,
+      "functions": 0
+    }
+  }
+}

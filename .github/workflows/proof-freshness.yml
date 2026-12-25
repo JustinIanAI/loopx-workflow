@@ -21,14 +21,8 @@ name: Proof Freshness
 #   - schedule     : periodic main-branch drift patrol.
 #   - dispatch     : manual re-run.
 #
-# `fetch-depth: 0` is required: `prove:freshness` cross-checks the Proof's
-# `scope_manifest` against `bound_head` whenever that commit is present, and the
-# current side is fingerprinted against full history. A depth-1 checkout would
-# turn that cross-check into a spurious fail-closed (exit 2).
-#
-# The recorded side itself is history-free: it is rebuilt from the content-
-# addressed `scope_manifest` carried by the Proof, so a squash-merged `main` (no
-# PR commits, no `bound_tree`) is judged normally instead of reddening forever.
+# `fetch-depth: 0` is kept so the cli-surface oracle can resolve full history
+# when it binds the live Proof to the exact HEAD tree.
 
 on:
   pull_request:
@@ -52,10 +46,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      # LoopX 2.4.4 Effect runtime requires Node.js >= 24.21.0; Node 25 is an
+      # already-supported/CI-tested runtime (see ci.yml) and satisfies it.
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '25'
           cache: npm
 
       - name: Setup Python (LoopX CLI)
@@ -73,8 +69,8 @@ jobs:
       - name: Install LoopX CLI (pinned)
         run: |
           python -m venv "$RUNNER_TEMP/loopx-venv"
-          "$RUNNER_TEMP/loopx-venv/bin/pip" install --quiet --disable-pip-version-check 'loopx==2.4.2'
+          "$RUNNER_TEMP/loopx-venv/bin/pip" install --quiet --disable-pip-version-check 'loopx==2.4.4'
           echo "$RUNNER_TEMP/loopx-venv/bin" >> "$GITHUB_PATH"
 
       - name: Verify live cli-surface Proof against HEAD
-        run: npm run prove:freshness -- --verify-live --output-dir "$RUNNER_TEMP/cli-surface-proof"
+        run: node scripts/prove-freshness.js --verify-live --output-dir "$RUNNER_TEMP/cli-surface-proof"

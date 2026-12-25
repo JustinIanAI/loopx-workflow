@@ -69,21 +69,26 @@ if [[ "$args" == *"bootstrap"* ]]; then
     echo "canonical_authority_required: state_file existed before bootstrap" >&2
     exit 1
   fi
-  if [[ -n "$state" ]]; then mkdir -p "$(dirname "$state")"; echo "# state" > "$state"; fi
+${require('./helpers/mock-loopx-bootstrap').BOOTSTRAP_WRITER}
   exit 0
 fi
 if [[ "$args" == *"sync-global"* ]]; then exit 0; fi
 exit 0
 `);
+  let boundGoalId = '';
   try {
     const r = runFlow(['feature', feature]);
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
-    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, '.loopx/goals', `${feature}-goal`, 'ACTIVE_GOAL_STATE.md')), true);
+    const contractAfter = fs.readFileSync(path.join(PROJECT_ROOT, 'specs/features', feature, '04-contract.md'), 'utf8');
+    const gm = contractAfter.match(/\*\*LoopX Goal\*\*:\s*`?([A-Za-z0-9._-]+)`?/);
+    assert.ok(gm && /^goal-[0-9a-f-]{36}$/.test(gm[1]), 'feature must bind native goal-<uuid>');
+    boundGoalId = gm[1];
+    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, '.loopx/goals', boundGoalId, 'ACTIVE_GOAL_STATE.md')), true);
     assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'specs/features', feature, 'ACTIVE_STATE.md')), false);
   } finally {
     try { execSync(`git checkout ${originalBranch}`, { cwd: PROJECT_ROOT, stdio: 'ignore' }); } catch (_) {}
     try { execSync(`git branch -D feature/${feature}`, { cwd: PROJECT_ROOT, stdio: 'ignore' }); } catch (_) {}
-    fs.rmSync(path.join(PROJECT_ROOT, '.loopx/goals', `${feature}-goal`), { recursive: true, force: true }); // loopx-allow: legacy-real-root-cleanup
+    if (boundGoalId) fs.rmSync(path.join(PROJECT_ROOT, '.loopx/goals', boundGoalId), { recursive: true, force: true }); // loopx-allow: legacy-real-root-cleanup
     cleanupCapsule(feature);
   }
 });
@@ -101,7 +106,8 @@ test('2. approve without loopx exits 1 and leaves contract unchanged', () => {
     const r = spawnSync(LOOPX_FLOW, ['approve', 'contract', feature], {
       cwd: PROJECT_ROOT,
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${onlyNode}:/usr/bin:/bin:/usr/sbin:/sbin`, LOOPX_REGISTRY: tmpRegistry },
+      env: { ...process.env, PATH: `${onlyNode}:/usr/bin:/bin:/usr/sbin:/sbin`, LOOPX_REGISTRY: tmpRegistry,
+        LOOPX_BIN: '', CONDA_PREFIX: '', CONDA_EXE: '', VIRTUAL_ENV: '', MAMBA_ROOT_PREFIX: '' },
     });
     assert.strictEqual(r.status, 1, r.stdout + r.stderr);
     assert.match(r.stderr + r.stdout, /未检测到 loopx/);
@@ -212,7 +218,8 @@ if [[ "$*" == *"todo complete"* ]]; then echo '{"schema_version":"loopx_coordina
 if [[ "$*" == *"sync-global"* ]]; then exit 0; fi
 exit 0`);
     const r = h.run(dir, ['approve', 'contract', feature]);
-    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.notStrictEqual(r.status, 0, '非法 feature 名必须 fail-closed');
+    assert.match(r.stderr, /INVALID_FEATURE_NAME|非法特性名|FAIL-CLOSED/);
     assert.strictEqual(fs.existsSync(payload), false, 'trap must not execute injected shell');
   } finally {
     h.cleanup(dir);

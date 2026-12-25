@@ -27,7 +27,7 @@ const LEGACY_EXPORTS = [
   'materializeReviewSandbox', 'formatArtifactManifest', 'assertCompactStdin', 'hostOutputTruncated',
   'stdinByteLimit', 'parsePolicyRevision', 'resolveLoopxExecutable', 'resolveReviewPolicyRevision',
   'isolatedGateEnv', 'gates', 'buildSkippedValidation', 'resolveReviewRuntimeSelection', 'runEntry',
-  'main', 'declaredModelFamily', 'resolveReviewerDeclaration', 'readJobHandle', 'writeJobHandle',
+  'main', 'declaredModelFamily', 'resolveReviewerDeclaration',
   'runStageWithState', 'readStageState', 'writeStageState', 'reviewStateDir', 'reviewStateDirForResume',
   'discoverPriorStateDir', 'pipelineLogPath', 'appendPipelineLog', 'classifyStageFailure', 'formatStageError',
   'STAGE_STATE_SCHEMA', 'MAX_STAGE_ATTEMPTS', 'MAX_TOTAL_ATTEMPTS', 'resolveMaxTotalMs',
@@ -61,7 +61,7 @@ test('生产入口真的调用分包 / 归一化 / 预检 / 微修回环 / host-
   for (const re of callSites) assert.match(src, re, `missing production call site: ${re}`);
 });
 
-test('module.exports 对现有单测 100% 向后兼容（59 个既有符号）', () => {
+test('module.exports 对现有单测 100% 向后兼容（既有导出符号）', () => {
   // 去掉 require.main 守卫后再加载，避免 CLI 副作用。
   const exported = require(IMPL);
   for (const name of LEGACY_EXPORTS) {
