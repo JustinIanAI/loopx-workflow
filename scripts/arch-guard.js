@@ -23,6 +23,24 @@ function listJs(relDir) {
     .map((e) => path.posix.join(relDir, e.name));
 }
 
+/**
+ * Recursively list all `.js` files under `relDir` (covers nested subdirs).
+ * @param {string} relDir
+ * @returns {string[]}
+ */
+function walkJs(relDir) {
+  const full = path.join(ROOT, relDir);
+  if (!fs.existsSync(full)) return [];
+  /** @type {string[]} */
+  const out = [];
+  for (const e of fs.readdirSync(full, { withFileTypes: true })) {
+    const child = path.posix.join(relDir, e.name);
+    if (e.isDirectory()) out.push(...walkJs(child));
+    else if (e.isFile() && e.name.endsWith('.js')) out.push(child);
+  }
+  return out;
+}
+
 function main() {
   const errors = [];
   const pureFiles = [...listJs('lib/domain'), ...listJs('lib/pr')];
@@ -77,7 +95,7 @@ function main() {
     'lib/review/receipt-store.js',
     'lib/review/state-kernel.js',
   ]);
-  const workflowFiles = [...listJs('lib/workflows'), ...listJs('lib/review')].sort();
+  const workflowFiles = [...walkJs('lib/workflows'), ...walkJs('lib/review')].sort();
   for (const rel of workflowFiles) {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     if (/(?:execFile|execFileSync|spawn|spawnSync)\(\s*['"](?:gh|loopx)['"]/.test(src)) {

@@ -82,3 +82,21 @@ test('arch-guard passes dynamically across all lib/workflows and lib/review modu
   const out = execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'arch-guard.js')], { encoding: 'utf8' });
   assert.match(out, /0 boundary violations/);
 });
+
+test('l0-ratchet --base-ref fails closed when baseRef is missing or candidate baseline is deleted', () => {
+  const dir = makeTempRepo();
+  try {
+    const missingRef = runRatchet(dir, { baseRef: 'nonexistent-ref' });
+    assert.equal(missingRef.ok, false);
+    assert.match(missingRef.violations.join('\n'), /不可用或解析失败/);
+
+    fs.unlinkSync(path.join(dir, 'slimming-baseline.json'));
+    execFileSync('git', ['-C', dir, 'add', '-A'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', dir, 'commit', '-m', 'delete baseline'], { stdio: 'ignore' });
+    const deletedRes = runRatchet(dir, { baseRef: 'HEAD~1' });
+    assert.equal(deletedRes.ok, false);
+    assert.match(deletedRes.violations.join('\n'), /缺失（基线文件已被删除）/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

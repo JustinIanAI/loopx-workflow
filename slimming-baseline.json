@@ -362,9 +362,9 @@
       "functions": 41
     },
     "scripts/arch-guard.js": {
-      "lines": 93,
+      "lines": 104,
       "top_level": 12,
-      "functions": 6
+      "functions": 7
     },
     "scripts/bench-baseline.mjs": {
       "lines": 161,
@@ -392,7 +392,7 @@
       "functions": 0
     },
     "scripts/l0-ratchet.js": {
-      "lines": 247,
+      "lines": 248,
       "top_level": 18,
       "functions": 18
     },

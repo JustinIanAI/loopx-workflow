@@ -189,12 +189,13 @@ function runRatchet(root = ROOT, opts = {}) {
   const violations = checkShortcuts(root, wave);
   let skipped = Object.keys(current).length === 0;
   if (!skipped) {
-    if (baseRef && !trustedBase && gitHas(root, `${baseRef}:${BASELINE}`)) {
-      violations.push(`${baseRef}:${BASELINE} 解析失败（无法读取可信基准）`);
+    if (baseRef && !trustedBase) {
+      violations.push(`${baseRef}:${BASELINE} 不可用或解析失败（fail-closed）`);
     }
     if (!baseline) {
-      if (gitHas(root, `HEAD:${BASELINE}`)) violations.push(`${BASELINE} 缺失（基线文件已被删除）`);
-      else if (!opts.update) skipped = true;
+      if (gitHas(root, `HEAD:${BASELINE}`) || (baseRef && gitHas(root, `${baseRef}:${BASELINE}`))) {
+        violations.push(`${BASELINE} 缺失（基线文件已被删除）`);
+      } else if (!opts.update) skipped = true;
     } else {
       const candMods = baseline.modules || {};
       const baseMods = (trustedBase && trustedBase.modules) || null;
