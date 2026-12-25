@@ -116,11 +116,12 @@ flowchart TB
 
 在 Wave 1 开工前，必须先修补两处 L0 守卫盲区（当前基线：`29,853` 生产代码行 / `87` 模块）：
 
-1. **修复 `scripts/l0-ratchet.js` 基线比对逻辑**：显式区分**可信基准上限**（来自 base git ref 如 `origin/main` 或冻结上限 frozen cap）与**候选基线条目**（工作树 `slimming-baseline.json`），防止同一 PR 顺手抬高工作树基线绕过棘轮，同时确保 Wave 1 合法拆分不被自阻断：
-   - **新增 / 拆分模块**（如拆分 `lib/workflows/evidence-builder.js`）：仅当路径位于已授权切片写权内、在候选 `slimming-baseline.json` 按实测值精确登记（不留余量），且满足净总量不回胖与拆分父子预算守恒（`parent' + sum(children) <= parent_base`）时放行；
+1. **修复 `scripts/l0-ratchet.js` 基线比对逻辑**：显式区分**可信基准上限**（来自 base git ref 如 `origin/main` 或冻结上限 frozen cap）与**候选基线条目**（工作树 `slimming-baseline.json`），防止同一 PR 顺手抬高工作树基线绕过棘轮，同时确保 Wave 1 合法拆分与授权独立新增不被自阻断：
+   - **既有模块拆分**（如拆分 `lib/workflows/evidence-builder.js`）：拆出的子模块路径须位于已授权切片写权内、在候选 `slimming-baseline.json` 按实测值精确登记（不留余量），且同时满足拆分父子预算守恒（`parent' + sum(children) <= parent_base`）与全仓净总量不回胖时放行；
+   - **独立新增模块**（无对应 `parent_base`，如 `ADR 0038` 授权 S2 新增 `lib/negotiation/**`、S3 新增 `lib/governance/**`）：不套用父子预算公式；仅当路径位于已授权切片 `Allowed Write Scope` 内、在候选 `slimming-baseline.json` 按实测值精确登记（不留余量）、在 PR 中显式记录契约依据，且满足净总量约束（全仓净总量不回胖或符合经 Spec/ADR 显式授权的新增预算口径并受最终审计）时放行；
    - **删除 / 缩小模块**：允许从候选基线移除或按实测值下调；
    - **既有修改模块**：依据 `ADR 0038` 仅允许对本切片写权内实际改动的既有模块按实测值做有依据的受控调整（不设余量、记录依据）；
-   - **拒绝无依据抬高**：对未修改模块擅自提高阈值、越界修改他片基线或无依据抬高上限的 PR 一律 fail-closed 拒绝。
+   - **拒绝无依据抬高或越界登记**：对未修改模块擅自提高阈值、越界修改他片基线、未获写权新增模块或无依据抬高上限的 PR 一律 fail-closed 拒绝。
 2. **补全 `scripts/arch-guard.js` 覆盖白名单**：将当前硬编码的部分文件清单扩展为动态覆盖全部 `lib/workflows/*` 与 `lib/review/*`，消除新增/拆分模块脱离架构边界守护的盲区。
 
 ### 4.2 Wave 1（`S1` / `S3`）· 去子进程化与巨石模块拆分
@@ -194,7 +195,7 @@ flowchart LR
 | **Q06** | `REQUEST_CHANGES` 早退与 `anchor_gone` 漂移检测 | `#196` | `unverified` 不阻断 `REQUEST_CHANGES` 早退；上轮失效锚点被准确标出 `anchor_gone`。 |
 | **Q07** | `ocr_block_severity` 配置化与 `Oracle Kind` 归因 | `#213` / `#237` | `quality-ingest.js` 正确写入 `Oracle Kind`，默认 `high+medium` 阻断，替代硬编码反熵口号。 |
 | **Q08** | `VerifyTree` 孤儿模块 / test-only 守卫与只读私有挂载 | `#186` / `#237` | 检出孤儿模块与仅测试伪覆盖；只读消费 `held_out_verify_tree_attestation_v0` / `private_verify_tree_mount_v0`，零侵入 `loopx-verify-trees`。 |
-| **Q09** | L0 棘轮硬化、双账本核算与 `S4` 退役无回归 | `#237` / `#239` | 双向验证硬化后的 `scripts/l0-ratchet.js`：授权写权内的合法模块拆分（如拆分 `evidence-builder.js`，按实测值登记且父子预算/净总量不回胖）**可通过**，而无依据抬高工作树 `slimming-baseline.json` 阈值被 **fail-closed 拒绝**；`scripts/arch-guard.js` 覆盖全量 `lib/workflows/*` 与 `lib/review/*`；`S4` 退役后无死代码残留。 |
+| **Q09** | L0 棘轮硬化、双账本核算与 `S4` 退役无回归 | `#237` / `#239` | 双向验证硬化后的 `scripts/l0-ratchet.js`：授权写权内的**既有模块拆分**（如拆分 `evidence-builder.js`，按实测值登记且满足 `parent' + sum(children) <= parent_base` 与净总量不回胖）与**独立新增模块**（如 S2 在 `lib/negotiation/**` 下新增无 `parent_base` 的模块，按实测值登记且满足写权、契约依据与净总量/预算约束）均**可通过**，而无依据抬高工作树 `slimming-baseline.json` 阈值或越界登记被 **fail-closed 拒绝**；`scripts/arch-guard.js` 覆盖全量 `lib/workflows/*` 与 `lib/review/*`；`S4` 退役后无死代码残留。 |
 | **Q10** | SDLC `VerifyTree` × `loopx goal-acceptance` × `/no-prose` 闭环 | `#196` / `#239` | 端到端产出结构化无废话收据与 Goal 终验结论，支撑 Issue `#152` 最终 closeout。 |
 
 ---
