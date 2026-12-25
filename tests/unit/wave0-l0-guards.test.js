@@ -88,7 +88,7 @@ test('l0-ratchet --base-ref fails closed when baseRef is missing or candidate ba
   try {
     const missingRef = runRatchet(dir, { baseRef: 'nonexistent-ref' });
     assert.equal(missingRef.ok, false);
-    assert.match(missingRef.violations.join('\n'), /不可用或解析失败/);
+    assert.match(missingRef.violations.join('\n'), /不可用、解析失败或缺少有效 modules 映射/);
 
     fs.unlinkSync(path.join(dir, 'slimming-baseline.json'));
     execFileSync('git', ['-C', dir, 'add', '-A'], { stdio: 'ignore' });
@@ -96,6 +96,13 @@ test('l0-ratchet --base-ref fails closed when baseRef is missing or candidate ba
     const deletedRes = runRatchet(dir, { baseRef: 'HEAD~1' });
     assert.equal(deletedRes.ok, false);
     assert.match(deletedRes.violations.join('\n'), /缺失（基线文件已被删除）/);
+
+    fs.writeFileSync(path.join(dir, 'slimming-baseline.json'), JSON.stringify({ schema_version: 1 }, null, 2) + '\n');
+    execFileSync('git', ['-C', dir, 'add', '-A'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', dir, 'commit', '-m', 'baseline without modules'], { stdio: 'ignore' });
+    const noModsRes = runRatchet(dir, { baseRef: 'HEAD' });
+    assert.equal(noModsRes.ok, false);
+    assert.match(noModsRes.violations.join('\n'), /缺少有效 modules 映射/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

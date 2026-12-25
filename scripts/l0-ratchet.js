@@ -189,8 +189,9 @@ function runRatchet(root = ROOT, opts = {}) {
   const violations = checkShortcuts(root, wave);
   let skipped = Object.keys(current).length === 0;
   if (!skipped) {
-    if (baseRef && !trustedBase) {
-      violations.push(`${baseRef}:${BASELINE} 不可用或解析失败（fail-closed）`);
+    const validTrusted = Boolean(trustedBase && trustedBase.modules && typeof trustedBase.modules === 'object' && !Array.isArray(trustedBase.modules));
+    if (baseRef && !validTrusted) {
+      violations.push(`${baseRef}:${BASELINE} 不可用、解析失败或缺少有效 modules 映射（fail-closed）`);
     }
     if (!baseline) {
       if (gitHas(root, `HEAD:${BASELINE}`) || (baseRef && gitHas(root, `${baseRef}:${BASELINE}`))) {
@@ -198,7 +199,7 @@ function runRatchet(root = ROOT, opts = {}) {
       } else if (!opts.update) skipped = true;
     } else {
       const candMods = baseline.modules || {};
-      const baseMods = (trustedBase && trustedBase.modules) || null;
+      const baseMods = validTrusted ? trustedBase.modules : null;
       for (const rel of Object.keys(current)) {
         const b = candMods[rel];
         if (!b) { violations.push(`新增生产模块未登记基线: ${rel}（运行 node scripts/l0-ratchet.js --update）`); continue; }
