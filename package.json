@@ -15,7 +15,8 @@
     "lib",
     "scripts",
     "skills",
-    "templates/gitignore.template"
+    "templates/gitignore.template",
+    "templates/ci.yml.template"
   ],
   "engines": {
     "node": ">=22.22.3"

@@ -76,6 +76,11 @@
       "top_level": 4,
       "functions": 8
     },
+    "lib/domain/status-checks.js": {
+      "lines": 120,
+      "top_level": 3,
+      "functions": 19
+    },
     "lib/domain/verify-tree.js": {
       "lines": 586,
       "top_level": 7,
@@ -105,6 +110,11 @@
       "lines": 416,
       "top_level": 28,
       "functions": 45
+    },
+    "lib/infra/ci-scaffold.js": {
+      "lines": 91,
+      "top_level": 6,
+      "functions": 6
     },
     "lib/infra/json.js": {
       "lines": 67,

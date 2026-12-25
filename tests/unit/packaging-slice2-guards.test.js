@@ -50,6 +50,7 @@ function makePackageFixture() {
     'scripts/preflight-check.sh',
     'scripts/git-hooks/pre-commit',
     'templates/gitignore.template',
+    'templates/ci.yml.template',
     'README.md',
     'LICENSE',
   ]) {

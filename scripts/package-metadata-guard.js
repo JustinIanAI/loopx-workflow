@@ -20,8 +20,7 @@ const REQUIRED_FILES = [
   'bin/loopx-flow',
   'scripts/workflow-init.sh',
   'scripts/preflight-check.sh',
-  'scripts/git-hooks/pre-commit',
-  'templates/gitignore.template',
+  'scripts/git-hooks/pre-commit', 'templates/gitignore.template', 'templates/ci.yml.template',
 ];
 const REQUIRED_PREFIX_FILES = [
   { prefix: 'lib/', label: 'lib/**' },
@@ -29,8 +28,8 @@ const REQUIRED_PREFIX_FILES = [
 ];
 const FORBIDDEN_PREFIXES = ['tests/', 'specs/', 'evals/', '.github/', 'docs/'];
 const FORBIDDEN_EXACT = ['.gitignore'];
-const ALLOWED_FILES_ENTRY = /^(?:package\.json|README\.md|LICENSE|bin(?:\/.*)?|lib(?:\/.*)?|scripts(?:\/.*)?|skills(?:\/.*)?|templates\/gitignore\.template)$/;
-const ALLOWED_PACK_EXACT = new Set(['package.json', 'README.md', 'LICENSE', 'templates/gitignore.template']);
+const ALLOWED_FILES_ENTRY = /^(?:package\.json|README\.md|LICENSE|bin(?:\/.*)?|lib(?:\/.*)?|scripts(?:\/.*)?|skills(?:\/.*)?|templates\/(?:gitignore|ci\.yml)\.template)$/;
+const ALLOWED_PACK_EXACT = new Set(['package.json', 'README.md', 'LICENSE', 'templates/gitignore.template', 'templates/ci.yml.template']);
 const ALLOWED_PACK_PREFIX = /^(?:bin|lib|scripts|skills)\//;
 
 /** @param {string} root @returns {string[]} */
@@ -94,8 +93,9 @@ function guardViolations(root) {
     }
   }
 
-  const templatePath = path.join(root, 'templates', 'gitignore.template');
-  if (!fs.existsSync(templatePath)) violations.push('缺少模板文件: templates/gitignore.template');
+  for (const tpl of ['templates/gitignore.template', 'templates/ci.yml.template']) {
+    if (!fs.existsSync(path.join(root, tpl))) violations.push(`缺少模板文件: ${tpl}`);
+  }
 
   const packed = inspectPack(root);
   if (packed.error) {

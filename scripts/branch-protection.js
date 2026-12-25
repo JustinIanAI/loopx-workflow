@@ -5,7 +5,7 @@
 /**
  * Typed branch protection helper (`scripts/branch-protection.js`).
  */
-const fs = require('node:fs');
+const fs = require('node:fs'), statusChecks = require('../lib/domain/status-checks');
 
 /** @param {string} configPath */
 function readAuthMode(configPath) {
@@ -19,10 +19,21 @@ function readAuthMode(configPath) {
   return 0;
 }
 
+/** @param {string} configPath */
+function readRequiredChecks(configPath) {
+  if (!configPath || !fs.existsSync(configPath)) { process.stdout.write('[]'); return 0; }
+  let config; try { config = JSON.parse(fs.readFileSync(configPath, 'utf8')); } catch (_) { return 2; }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return 2;
+  const res = statusChecks.parseConfiguredStatusChecks(config);
+  if (!res.ok) return 5;
+  process.stdout.write(JSON.stringify(res.custom ? res.checks : [])); return 0;
+}
+
 /** @param {string[]} args */
 function compareProtection(args) {
-  const [mode, branch, rulesRaw = '[]', reqProofStr = 'false'] = args;
+  const [mode, branch, rulesRaw = '[]', reqProofStr = 'false', requiredChecksRaw = ''] = args;
   const requireProofFreshness = reqProofStr === 'true';
+  const expectedChecks = statusChecks.parseExpectedChecksArg(requiredChecksRaw);
   /** @type {string[]} */
   const reasons = [];
   let protection = null;
@@ -53,23 +64,9 @@ function compareProtection(args) {
       : [];
     const rulesetStrict = Boolean(rulesetChecksRule && rulesetChecksRule.parameters && rulesetChecksRule.parameters.strict_required_status_checks_policy === true);
 
-    let statusOk = rulesetChecks.includes('Four Gates') && rulesetStrict;
-    /** @type {string[]} */
-    let contexts = [];
-    /** @type {string[]} */
-    let checks = [];
-    if (!requiredStatusChecks || typeof requiredStatusChecks !== 'object') {
-      if (!statusOk) reasons.push('required_status_checks_missing');
-    } else {
-      contexts = Array.isArray(requiredStatusChecks.contexts) ? requiredStatusChecks.contexts : [];
-      checks = Array.isArray(requiredStatusChecks.checks)
-        ? requiredStatusChecks.checks.map((/** @type {any} */ item) => (item && item.context) || '')
-        : [];
-      if (!contexts.includes('Four Gates') && !checks.includes('Four Gates') && !rulesetChecks.includes('Four Gates')) {
-        reasons.push('status_check_four_gates_missing');
-      }
-      if (requiredStatusChecks.strict !== true && !rulesetStrict) reasons.push('status_check_not_strict');
-    }
+    const { contexts, checks } = statusChecks.evaluateProtectionStatusChecks({
+      expectedChecks, requiredStatusChecks, rulesetChecks, rulesetStrict, reasons,
+    });
 
     if (requireProofFreshness) {
       const proofFreshnessPresent = contexts.includes('Proof Freshness')
@@ -147,9 +144,8 @@ function compareProtection(args) {
 
 if (require.main === module) {
   const [sub, ...rest] = process.argv.slice(2);
-  if (sub === 'read-mode') {
-    process.exit(readAuthMode(rest[0] || ''));
-  }
+  if (sub === 'read-mode') process.exit(readAuthMode(rest[0] || ''));
+  if (sub === 'read-checks') process.exit(readRequiredChecks(rest[0] || ''));
   if (sub === 'emit-check') {
     const [ok, schemaVersion, mode, branch, ...reasons] = rest;
     process.stdout.write(`${JSON.stringify({
@@ -171,8 +167,10 @@ if (require.main === module) {
     } catch (_) { process.exit(1); }
   }
   if (sub === 'build-payload') {
-    const [mode, contextsJson] = rest;
-    const contexts = JSON.parse(contextsJson || '[]');
+    const [mode, contextsJson, reqProof] = rest;
+    const contexts = reqProof !== undefined
+      ? statusChecks.buildApplyContexts(contextsJson || '[]', reqProof === 'true')
+      : JSON.parse(contextsJson || '[]');
     /** @type {Record<string, any>} */
     const payload = {
       required_status_checks: { strict: true, contexts },
@@ -201,4 +199,4 @@ if (require.main === module) {
   process.exit(2);
 }
 
-module.exports = { readAuthMode, compareProtection };
+module.exports = { readAuthMode, readRequiredChecks, compareProtection };

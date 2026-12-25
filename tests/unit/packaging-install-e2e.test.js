@@ -169,7 +169,7 @@ function sourceFixtureFiles() {
     repository: { type: 'git', url: 'https://example.test/loopx-workflow.git' },
     engines: { node: '>=22.22.3' },
     bin: { 'loopx-flow': 'bin/loopx-flow' },
-    files: ['bin', 'lib', 'scripts', 'skills', 'templates/gitignore.template'],
+    files: ['bin', 'lib', 'scripts', 'skills', 'templates/gitignore.template', 'templates/ci.yml.template'],
   };
   const readme = [
     '# LoopX',
@@ -211,6 +211,7 @@ function sourceFixtureFiles() {
     'scripts/preflight-check.sh': '#!/usr/bin/env bash\nexit 0\n',
     'scripts/git-hooks/pre-commit': '#!/usr/bin/env bash\nexit 0\n',
     'templates/gitignore.template': '/.loopx/\n',
+    'templates/ci.yml.template': 'name: CI\n',
     'skills/demo/SKILL.md': '# demo skill\n',
   };
 }
