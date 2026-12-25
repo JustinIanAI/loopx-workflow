@@ -111,6 +111,11 @@
       "top_level": 28,
       "functions": 45
     },
+    "lib/infra/ci-scaffold.js": {
+      "lines": 91,
+      "top_level": 6,
+      "functions": 6
+    },
     "lib/infra/json.js": {
       "lines": 67,
       "top_level": 3,
