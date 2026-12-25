@@ -282,9 +282,14 @@
       "functions": 34
     },
     "lib/workflows/pipeline.js": {
-      "lines": 286,
+      "lines": 291,
       "top_level": 7,
       "functions": 15
+    },
+    "lib/workflows/sync.js": {
+      "lines": 64,
+      "top_level": 5,
+      "functions": 5
     },
     "lib/workflows/pr.js": {
       "lines": 985,
