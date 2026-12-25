@@ -55,7 +55,7 @@ test('issue_goal_registered 认 CODEX_HOME 下的全局 registry 但必须 repo 
   const { dir } = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   h.write(dir, 'codexhome/loopx/registry.global.json', JSON.stringify({ schema_version: '0.1', goals: [{ id: 'issue-19-goal', repo: dir }] }));
   fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment('none'));
@@ -68,7 +68,7 @@ test('issue_goal_registered 认 CODEX_HOME 下的全局 registry 但必须 repo 
   const foreign = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   h.write(foreign.dir, 'codexhome/loopx/registry.global.json', JSON.stringify({ schema_version: '0.1', goals: [{ id: 'issue-19-goal', repo: '/nonexistent/other-checkout' }] }));
   fs.writeFileSync(path.join(foreign.dir, 'comments.json'), releaseComment('none'));
@@ -84,7 +84,7 @@ test('fix/issue-* 无显式 --goal-id 忽略单一自定义 PR meta，仍以分�
   const { dir } = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   registerGoals(dir, ['issue-19-goal', 'custom-issue-goal']);
   fs.writeFileSync(path.join(dir, 'pr-body.txt'), '<!-- loopx-meta: {"goal_id":"custom-issue-goal"} -->\n' +
@@ -100,7 +100,7 @@ test('fix/issue-* 无显式 --goal-id 忽略单一自定义 PR meta，仍以分�
     const d2 = setup({
       mode: 'single_owner',
       headRef: 'fix/issue-19',
-      readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+      readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
     }).dir;
     registerGoals(d2, ['issue-19-goal', 'custom-issue-goal']);
     fs.writeFileSync(path.join(d2, 'pr-body.txt'), '<!-- loopx-meta: {"goal_id":"custom-issue-goal"} -->\n' +
@@ -170,7 +170,7 @@ test('set -u 下无参调用 status --next / release-approve 不会报 unbound v
 test('P0-B：gh pr merge 携带 --match-head-commit，single_owner 校验操作者与 read -r 交互确认', () => {
   const { dir, contractSha } = setup({
     mode: 'single_owner',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment(contractSha));
   try {
@@ -184,7 +184,7 @@ test('P0-B：gh pr merge 携带 --match-head-commit，single_owner 校验操作�
   const mismatch = setup({
     mode: 'single_owner',
     login: 'someone-else',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   fs.writeFileSync(path.join(mismatch.dir, 'comments.json'), releaseComment(mismatch.contractSha));
   try {
@@ -544,7 +544,7 @@ test('R14：带标准 loopx-meta.goal_id 的 Issue PR 可经全局 registry 登�
   const { dir } = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   try {
     h.write(dir, 'codexhome/loopx/registry.global.json', JSON.stringify({ schema_version: '0.1', goals: [{ id: 'issue-19-goal', repo: dir }] }));
@@ -562,7 +562,7 @@ test('R14：带标准 loopx-meta.goal_id 的 Issue PR 可经全局 registry 登�
   const foreign = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   try {
     h.write(foreign.dir, 'codexhome/loopx/registry.global.json', JSON.stringify({ schema_version: '0.1', goals: [{ id: 'issue-19-goal', repo: '/nonexistent/other-checkout' }] }));
@@ -584,7 +584,7 @@ test('R14：仅全局登记的 Issue PR 补偿重跑保留隐式 Goal 解析，�
   const { dir } = setup({
     mode: 'single_owner',
     headRef: 'fix/issue-19',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   try {
     h.write(dir, 'codexhome/loopx/registry.global.json', JSON.stringify({ schema_version: '0.1', goals: [{ id: 'issue-19-goal', repo: dir }] }));
@@ -624,7 +624,7 @@ test('R14：merge 重跑保留操作者显式 Feature 参数，继续隐式解�
   const { dir, contractSha } = setup({
     mode: 'single_owner',
     headRef: 'chore/manual-delivery',
-    readiness: JSON.stringify({ blocking_reasons: ['current_head_conclusion_not_approval'] })
+    readiness: JSON.stringify({ ready: false, blocking_reasons: ['current_head_conclusion_not_approval'] })
   });
   try {
     fs.writeFileSync(path.join(dir, 'comments.json'), releaseComment(contractSha));

@@ -3,9 +3,9 @@
  * ADR-0010 决策 4/11/12 · ADR-0015 决策 4 的 T2 / T3 负向专项测试。
  *
  * 第 1 层用 Contract Fake CLI 注入「必需 Flag / 子命令缺失」与「help 不可用（UNKNOWN）」；
- * 第 2 层注入「未知 schema_version」；第 3 层验证版本号变化只软提示、不阻断。
+ * 第 2 层注入「未知 schema_version」与新增可选字段协商；第 3 层验证兼容区间内无提示、区间外仅软提示不阻断。
  * Fake CLI 的帮助文本按 loopx 2.4.4 锚点的真实 usage 结构编写（含 `{choice1,choice2}` 形式），
- * 另有一条真实 CLI 金丝雀用例：本机存在 loopx 2.3.x / 2.4.4 时直接对真实帮助签名跑全量 BLOCK 能力。
+ * 另有一条真实 CLI 金丝雀用例：本机存在兼容区间内 loopx 时直接对真实帮助签名跑全量 BLOCK 能力。
  */
 // Direct `node --test tests/unit/capability-probe.test.js` must stay hermetic:
 // all fake CLIs symlink to one warm dispatcher, so with the default fingerprint
@@ -234,31 +234,59 @@ test('goal.lifecycle accepts the real {stop,resume} choice form and rejects a mi
   assert.match(r.stderr, /--operation 缺少取值 stop/);
 });
 
-test('T5 layer 3: verified compatible anchors (2.3.0 & 2.4.4) emit no advisory; unverified version drift is a soft advisory and never blocks', () => {
-  for (const verified of ['2.3.0', '2.4.4']) {
+test('T5 layer 3: compatible range accepts every 2.x minor; out-of-range drift is a soft advisory and never blocks', () => {
+  for (const verified of ['2.3.0', '2.3.9', '2.4.0', '2.4.2', '2.4.4', '2.5.0', '2.9.9']) {
     const okBin = makeFakeCli({ version: verified });
     const okMatrix = runModule(['matrix', '--scope', 'doctor', '--loopx-bin', okBin]);
     assert.strictEqual(okMatrix.status, 0);
-    assert.doesNotMatch(okMatrix.stdout, /版本软提示:/, `verified anchor ${verified} should not emit version advisory`);
+    assert.doesNotMatch(okMatrix.stdout, /版本软提示:/, `in-range ${verified} should not emit version advisory`);
   }
 
-  // 2.4.0 / 2.4.1 / 2.4.2 are NOT verified: they must stay a soft advisory rather than
-  // being silently accepted as "same 2.4.x family" (review P3).
-  for (const unverified of ['2.4.0', '2.4.1', '2.4.2']) {
+  for (const unverified of ['2.2.9', '3.0.0']) {
     const unverifiedBin = makeFakeCli({ version: unverified });
     const unverifiedMatrix = runModule(['matrix', '--scope', 'doctor', '--loopx-bin', unverifiedBin]);
     assert.strictEqual(unverifiedMatrix.status, 0);
     assert.match(unverifiedMatrix.stdout, new RegExp(`版本软提示: loopx ${unverified.replace(/\./g, '\\.')}`));
+    assert.match(unverifiedMatrix.stdout, /不阻断/);
   }
 
-  const bin = makeFakeCli({ version: '2.9.0' });
+  const bin = makeFakeCli({ version: '3.1.0' });
   const r = runModule(['require', '--scope', 'todo', '--loopx-bin', bin]);
   assert.strictEqual(r.status, 0);
+});
 
-  const matrix = runModule(['matrix', '--scope', 'doctor', '--loopx-bin', bin]);
-  assert.strictEqual(matrix.status, 0);
-  assert.match(matrix.stdout, /版本软提示: loopx 2\.9\.0/);
-  assert.match(matrix.stdout, /不阻断/);
+test('T3 negotiation: additive optional fields emit advisory and never block; missing core fields still fail closed', () => {
+  const passed = JSON.parse(fs.readFileSync(path.join(__dirname, '../fixtures/goal-acceptance/verify-executed-passed.json'), 'utf8'));
+  const okWithExtra = probe.validatePayload('goal-acceptance.verify', { ...passed, optional_future_field: true });
+  assert.strictEqual(okWithExtra.ok, true);
+  assert.strictEqual(okWithExtra.code, 'schema_additive');
+  assert.match(okWithExtra.advisory, /optional_future_field/);
+  const cli = runModule(['assert-schema', '--consumer', 'goal-acceptance.verify'], JSON.stringify({ ...passed, optional_future_field: true }));
+  assert.strictEqual(cli.status, 0, cli.stderr);
+  assert.match(cli.stderr, /schema 协商: 新增可选字段: optional_future_field/);
+
+  const feas = probe.validatePayload('issue-fix.feasibility', { decision: { route: 'fix_pr', reason_codes: ['bounded_scope'] } });
+  assert.strictEqual(feas.ok, true);
+  assert.strictEqual(probe.validatePayload('issue-fix.feasibility', { decision: { route: 'fix_pr' }, additive_meta: 1 }).code, 'schema_additive');
+  assert.strictEqual(probe.validatePayload('issue-fix.feasibility', { decision: {} }).code, 'contract_unrecognized');
+
+  const readiness = probe.validatePayload('pr-review.merge-readiness', { ready: true, blocking_reasons: [] });
+  assert.strictEqual(readiness.ok, true);
+  assert.strictEqual(probe.validatePayload('pr-review.merge-readiness', { ready: false, blocking_reasons: ['draft_pull_request'], additive_meta: 1 }).code, 'schema_additive');
+  assert.strictEqual(probe.validatePayload('pr-review.merge-readiness', { schema_version: 'x' }).code, 'contract_unrecognized');
+});
+
+test('adapter boundary: noisy feasibility/readiness JSON is parsed and negotiated in lib/adapters/loopx.js', () => {
+  const { createLoopxAdapter } = require('../../lib/adapters/loopx');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capability-adapter-'));
+  sandboxes.push(dir);
+  const bin = path.join(dir, 'loopx');
+  fs.writeFileSync(bin, '#!/bin/bash\nprintf \'[WARN] noisy prefix {not-json} {"decision":{"route":"fix_pr","reason_codes":["bounded_scope"]},"schema_additive_field":true}\\n\'\n', { mode: 0o755 });
+  const adapter = createLoopxAdapter({ cwd: PROJECT_ROOT, bin });
+  const r = adapter.readJson('issue-fix.feasibility', []);
+  assert.strictEqual(r.status, 0);
+  assert.strictEqual(r.payload.decision.route, 'fix_pr');
+  assert.match(r.advisory, /schema_additive_field/);
 });
 
 test('T3: unknown schema_version fails closed with the diagnostic card', () => {
@@ -515,7 +543,7 @@ test('real CLI canary: verified loopx CLI satisfies every BLOCK capability', { s
   const realBin = process.env.LOOPX_BIN || 'loopx';
   const r = spawnSync(realBin, ['--version'], { encoding: 'utf8' });
   const raw = `${r.stdout || ''}${r.stderr || ''}`;
-  return r.status === 0 && /(?:2\.3\.\d+|2\.4\.4)\b/.test(raw) ? false : 'real compatible loopx CLI not available';
+  return r.status === 0 && /\b2\.(?:[3-9]|[1-9]\d)\.\d+\b/.test(raw) ? false : 'real compatible loopx CLI not available';
 })() }, () => {
   const realBin = process.env.LOOPX_BIN || 'loopx';
   const result = probe.probeCapabilities({ loopxBin: realBin, scope: 'doctor' });

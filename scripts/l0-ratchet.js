@@ -173,25 +173,60 @@ function checkWorktreeLeaks(root, opts = {}) {
   }
   return { ok: !opts.strict || warnings.length === 0, warnings };
 }
-/** @param {string} root @param {{update?: boolean, wave?: number, strict?: boolean, retentionDays?: number}} [opts] */
+/** @param {string} root @param {string} baseRef */
+function loadBaselineAtRef(root, baseRef) {
+  const raw = gitOut(root, ['show', `${baseRef}:${BASELINE}`]);
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch (_) { return null; }
+}
+/** @param {string} root @param {{update?: boolean, wave?: number, strict?: boolean, retentionDays?: number, baseRef?: string}} [opts] */
 function runRatchet(root = ROOT, opts = {}) {
   const baseline = loadBaseline(root);
+  const baseRef = String(opts.baseRef || '').trim();
+  const trustedBase = baseRef ? loadBaselineAtRef(root, baseRef) : null;
   const wave = Number.isInteger(opts.wave) ? opts.wave : Number(baseline && baseline.current_wave) || 0;
   const current = measureTree(root);
   const violations = checkShortcuts(root, wave);
   let skipped = Object.keys(current).length === 0;
   if (!skipped) {
+    const validTrusted = Boolean(trustedBase && trustedBase.modules && typeof trustedBase.modules === 'object' && !Array.isArray(trustedBase.modules));
+    if (baseRef && !validTrusted) {
+      violations.push(`${baseRef}:${BASELINE} 不可用、解析失败或缺少有效 modules 映射（fail-closed）`);
+    }
     if (!baseline) {
-      if (gitHas(root, `HEAD:${BASELINE}`)) violations.push(`${BASELINE} 缺失（基线文件已被删除）`);
-      else if (!opts.update) skipped = true;
+      if (gitHas(root, `HEAD:${BASELINE}`) || (baseRef && gitHas(root, `${baseRef}:${BASELINE}`))) {
+        violations.push(`${BASELINE} 缺失（基线文件已被删除）`);
+      } else if (!opts.update) skipped = true;
     } else {
+      const candMods = baseline.modules || {};
+      const baseMods = validTrusted ? trustedBase.modules : null;
       for (const rel of Object.keys(current)) {
-        const b = (baseline.modules || {})[rel];
+        const b = candMods[rel];
         if (!b) { violations.push(`新增生产模块未登记基线: ${rel}（运行 node scripts/l0-ratchet.js --update）`); continue; }
         for (const k of METRICS) {
           const cur = current[rel][k];
-          const old = Number(b[k]) || 0;
-          if (cur > old) violations.push(`${rel} ${LABELS[k]} ${cur} > 基线 ${old}（+${cur - old}）`);
+          const cand = Number(b[k]) || 0;
+          if (cur > cand) violations.push(`${rel} ${LABELS[k]} ${cur} > 基线 ${cand}（+${cur - cand}）`);
+          if (baseMods) {
+            const tb = baseMods[rel];
+            if (tb) {
+              const baseVal = Number(tb[k]) || 0;
+              if (cand > baseVal) violations.push(`${rel} 候选基线 ${LABELS[k]} ${cand} > 可信基准(${baseRef}) ${baseVal}（禁止无依据抬高阈值）`);
+            } else if (cand !== cur) {
+              violations.push(`${rel} 独立新增模块基线 ${LABELS[k]} ${cand} != 实测 ${cur}（必须零余量精确登记）`);
+            }
+          }
+        }
+      }
+      if (baseMods) {
+        for (const [rel, tb] of Object.entries(baseMods)) {
+          const cb = candMods[rel];
+          if (!cb || Object.prototype.hasOwnProperty.call(current, rel)) continue;
+          for (const k of METRICS) {
+            const cand = Number(cb[k]) || 0;
+            const baseVal = Number(tb[k]) || 0;
+            if (cand > baseVal) violations.push(`${rel} 已删除/未变化模块候选基线 ${LABELS[k]} ${cand} > 可信基准(${baseRef}) ${baseVal}`);
+          }
         }
       }
     }
@@ -219,10 +254,12 @@ function arg(argv, name, def = '') {
 function main(argv) {
   const root = path.resolve(arg(argv, '--root', ROOT));
   const wave = arg(argv, '--wave');
+  const baseRef = arg(argv, '--base-ref', '');
   const r = runRatchet(root, {
     update: argv.includes('--update'),
     strict: argv.includes('--strict-worktrees') || process.env.LOOPX_STRICT_WORKTREE_GUARD === '1',
     wave: wave === '' ? undefined : Number(wave),
+    baseRef: baseRef || undefined,
   });
   for (const w of r.warnings) process.stdout.write(`[WARN] ${w}\n`);
   for (const v of r.violations) process.stdout.write(`[✗] ${v}\n`);
