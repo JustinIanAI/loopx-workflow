@@ -135,19 +135,22 @@ describe('gate-lint Fail-Closed 与负向突变守卫', { concurrency: true }, (
 });
 
 describe('loopx-flow 现码止血', { concurrency: true }, () => {
-  test('readinessJson 容忍非 JSON 前置噪声（含伪大括号）', () => {
-    const { readinessJson } = require('../../lib/workflows/auth-gate');
+  test('readiness 非 JSON 前置噪声（含伪大括号）由薄适配层容错提取', () => {
+    const { extractFirstJsonObject } = require('../../lib/infra/json');
     const noisy = '[WARN] 前置 {not-json} 噪声 {"ready":true,"blocking_reasons":[]}';
-    const ok = readinessJson(noisy);
+    const ok = extractFirstJsonObject(noisy);
     assert.ok(ok, '必须能提取 JSON');
-    assert.strictEqual(JSON.parse(ok).ready, true);
-    assert.strictEqual(readinessJson('no json at all'), '', '无 JSON 时必须解析失败');
+    assert.strictEqual(ok.ready, true);
+    assert.strictEqual(extractFirstJsonObject('no json at all'), null, '无 JSON 时必须解析失败');
   });
 
-  test('Mode A/B 非 0 readiness JSON 捕获仍保留完整 stdout+stderr', () => {
+  test('Mode A/B readiness 统一经薄适配层 readLoopxJson 解析，核心层不再裸解析', () => {
     const src = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/auth-gate.js'), 'utf8');
-    const hits = src.match(/readinessJson\(`\$\{r\.stdout\}\$\{r\.stderr\}`\)/g) || [];
-    assert.strictEqual(hits.length, 2, 'Mode A/B 两处 readiness 捕获必须合并 stdout+stderr');
+    const hits = src.match(/readLoopxJson\('pr-review\.merge-readiness'/g) || [];
+    assert.strictEqual(hits.length, 2, 'Mode A/B 两处 readiness 必须经适配层协商契约读取');
+    assert.doesNotMatch(src, /function readinessJson\(/, '核心层不得保留第二套裸 JSON 解析');
+    const adapterSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/adapters/loopx.js'), 'utf8');
+    assert.match(adapterSrc, /extractFirstJsonObject/, '噪音前缀容错必须收口在薄适配层');
   });
 
   test('cmdPr create 透传 --base 与 passthru 参数', () => {

@@ -245,9 +245,11 @@ describe('4. LoopX base 锚点与 doctor 分栏', () => {
   const probe = require('../../lib/capability-probe');
   const doctor = require('../../lib/workflows/doctor');
 
-  test('capability-probe 锚点为 2.4.4，兼容 2.3.0 / 2.4.4', () => {
+  test('capability-probe 使用兼容区间 >=2.3.0 <3.0.0，金丝雀锚点为 2.4.4', () => {
     assert.strictEqual(probe.ANCHOR.version, '2.4.4');
-    assert.deepStrictEqual(probe.ANCHOR.compatible, ['2.3.0', '2.4.4']);
+    assert.strictEqual(probe.ANCHOR.compatibleRange, '>=2.3.0 <3.0.0');
+    for (const version of ['2.3.0', '2.4.4', '2.5.0', '2.9.9']) assert.strictEqual(probe.ANCHOR.allows(version), true, version);
+    for (const version of ['2.2.9', '3.0.0', '4.1.0']) assert.strictEqual(probe.ANCHOR.allows(version), false, version);
     const src = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/capability-probe.js'), 'utf8');
     assert.ok(!/锚点\s*`loopx 2\.3\.0`/.test(src), '过期锚点注释必须清除');
     assert.match(src, /2\.4\.4/);
