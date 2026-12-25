@@ -6,7 +6,7 @@
 
 ## 2026-12-01 修订：linked worktree registry 对齐主干（历史修订）
 
-本胶囊原 AC-4 / T4 断言「linked worktree 缺本地 registry 即 exit 1」，那是 Gate1 签署（2026-12-01T06:30Z）时的正确行为。此后 `REQ-CONTRACT-LOCK-1` 与 [ADR-0027](../../../docs/adr/0027-canonical-project-registry-for-linked-worktrees.md)（决策 2/5）已随 PR #134 于 2026-12-01T07:12Z 合入 `main`，把 registry 求值固化为四级顺序，并点名 linked worktree 使用 canonical 主 checkout 的项目 registry、canonical 缺失才 fail-closed。主干产品需求晚于签署时间，故本契约随之修订：`sync` 与其它命令同源，不设例外。
+本胶囊原 AC-4 / T4 断言「linked worktree 缺本地 registry 即 exit 1」，那是 Gate1 签署（2026-12-01T06:30Z）时的正确行为。此后 `REQ-CONTRACT-LOCK-1` 与 [ADR-0027](../../../docs/adr/archive/0027-canonical-project-registry-for-linked-worktrees.md)（决策 2/5）已随 PR #134 于 2026-12-01T07:12Z 合入 `main`，把 registry 求值固化为四级顺序，并点名 linked worktree 使用 canonical 主 checkout 的项目 registry、canonical 缺失才 fail-closed。主干产品需求晚于签署时间，故本契约随之修订：`sync` 与其它命令同源，不设例外。
 
 - linked worktree 绑定 canonical 主 checkout 的 `<main>/.loopx/registry.json`；
 - canonical registry 存在 → 正常同步，argv 必须带 `--registry <main>/.loopx/registry.json`，不得在 worktree 内生成 `.loopx/registry.json` 影子，不得 bootstrap；
@@ -39,7 +39,7 @@ interface SyncCommandContract {
 | `tests/unit/sync-command-environments.test.js`（新增） | Mock/真实 LoopX、linked worktree/非 Git、全部/指定 Goal 目标内容与指纹 |
 | `skills/verification-harness/features/cli-surface.md` | sync 结果边界与反例维护说明 |
 | 实时 Proof | 按 ADR-0034 运行 prove:freshness --verify-live，生成于运行态目录，不纳入 Git 跟踪 |
-| `README.md` | 新入口示例、失败及重跑指引 |
+| `docs/user-guide.md` | 新入口示例、失败及重跑指引（`README.md` 已精简为首页导航） |
 | `docs/prd/loopx-workflow.md` | REQ-FACADE-1 命令表加入 sync，REQ-FAILCLOSED-1 明确新入口同等失败语义 |
 | `docs/design/loopx-workflow-design.md` | 命令表、依赖、输出及失败矩阵与追溯 |
 | `specs/features/sync-command/*` | 授权状态、实际证据；05-evidence 的实施结果由 ingest 生成 |
