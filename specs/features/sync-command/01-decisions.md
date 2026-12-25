@@ -1,6 +1,6 @@
 # 实现取舍：sync-command
 
-- **Status**: DRAFT
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-25 11:01:45)
 - 历史方案共识与 Gate1 授权保留在 PR #135；本次 Node 架构适配及契约字节更新的签署，以最终 HEAD 的新 Gate1 准备材料为准，不代签或改写历史授权。
 - 追溯：REQ-FACADE-1、REQ-FACADE-2、REQ-FAILCLOSED-1、REQ-CONTRACT-LOCK-1；ADR-0024、ADR-0027、ADR-0034。
 

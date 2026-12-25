@@ -4,7 +4,7 @@
 - 本轮修复基线：以 PR 最新 head 与 ingest 生成的 `05-evidence.md` 为准，不在本文件写死历史 head；历史验证不代表新提交通过。
 - 本轮：按主干 v1.2.0 Node 编排器迁移 sync，保持 AC-1～AC-8 语义，清理旧草稿措辞；不改变其他命令的授权与生命周期。
 - Goal：`sync-command-goal`；范围仍为 GitHub #6 第 4 项。
-- **Contract Status**: DRAFT
+- **Contract Status**: FROZEN & APPROVED
 - Gate1：以 04-contract.md 的 Contract-Status、01-decisions.md 的 Status 及对应契约锁/user_gate 为准；历史授权不替代对新 contract_sha/spec_commit 的签署，正文不另行维护审批状态副本。
 - 按用户要求：修复验证后正常提交推送、验证 CI、发布新 prepare；不代签、不自动批准、不合并。
 - registry：遵循 REQ-CONTRACT-LOCK-1 / ADR-0027 的 canonical 主 checkout 规则，sync 不设独立路径例外。

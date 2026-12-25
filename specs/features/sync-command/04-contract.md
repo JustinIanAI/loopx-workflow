@@ -1,6 +1,6 @@
 # sync-command 契约
 
-- **Contract-Status**: DRAFT
+- **Contract-Status**: FROZEN & APPROVED
 - **LoopX Goal**: sync-command-goal
 - 授权追溯：既有 Owner 签批与 user_gate 作为历史保留；本次 Node 架构适配更新契约字节，当前状态仅以上方 Contract-Status 及最终 HEAD 的新 Gate1 签署为准。
 - 引用：REQ-FACADE-1、REQ-FACADE-2、REQ-FAILCLOSED-1、REQ-CONTRACT-LOCK-1；ADR-0003、ADR-0007、ADR-0009、ADR-0024、ADR-0027。
