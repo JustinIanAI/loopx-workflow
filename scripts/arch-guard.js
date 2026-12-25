@@ -57,16 +57,33 @@ function main() {
     }
   }
 
-  // Wave 4 hard guards: workflows must go through adapters, must not exit the
-  // process themselves, and the retired shell workflow directory must not return.
-  const newWorkflowFiles = ['pipeline.js', 'runtime.js', 'auth-gate.js', 'core.js', 'status.js', 'check.js', 'issue.js', 'todo.js', 'approve.js', 'pr.js', 'review.js', 'merge.js'].map((f) => `lib/workflows/${f}`);
-  const workflowFiles = newWorkflowFiles.filter((rel) => fs.existsSync(path.join(ROOT, rel)));
+  // Wave 4 hard guards: dynamically cover ALL lib/workflows/** and lib/review/**
+  // so newly added or split modules cannot bypass adapter/exit boundaries.
+  // Legacy CLI entrypoints that still call process.exit() are pinned in an
+  // explicit shrinking allowlist (Wave 1 S1/S4/S5/S6 retire them).
+  const LEGACY_PROCESS_EXIT_ALLOWLIST = new Set([
+    'lib/workflows/authentic-review.js',
+    'lib/workflows/doctor.js',
+    'lib/workflows/gate-cache.js',
+    'lib/workflows/prove-surface.js',
+    'lib/workflows/quality-ingest.js',
+    'lib/workflows/respond.js',
+    'lib/workflows/status-next.js',
+    'lib/review/budget.js',
+    'lib/review/cache-store.js',
+    'lib/review/cli.js',
+    'lib/review/pipeline-steps.js',
+    'lib/review/pr-body.js',
+    'lib/review/receipt-store.js',
+    'lib/review/state-kernel.js',
+  ]);
+  const workflowFiles = [...listJs('lib/workflows'), ...listJs('lib/review')].sort();
   for (const rel of workflowFiles) {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     if (/(?:execFile|execFileSync|spawn|spawnSync)\(\s*['"](?:gh|loopx)['"]/.test(src)) {
       errors.push(`${rel}: workflows must call lib/adapters/{gh,loopx}.js instead of executing gh/loopx directly`);
     }
-    if (/process\.exit\(/.test(src)) {
+    if (!LEGACY_PROCESS_EXIT_ALLOWLIST.has(rel) && /process\.exit\(/.test(src)) {
       errors.push(`${rel}: workflows must return an exit code, not call process.exit()`);
     }
   }
