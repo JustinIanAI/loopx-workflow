@@ -240,7 +240,7 @@ test('W11b P2 回归：goal-acceptance.verify 用真实字段契约，不再要�
   const passed = JSON.parse(goalAcceptanceFixture('verify-executed-passed.json'));
   const failed = JSON.parse(goalAcceptanceFixture('verify-executed-failed.json'));
   const planned = JSON.parse(goalAcceptanceFixture('verify-planned.json'));
-  assert.deepStrictEqual(probe.validatePayload('goal-acceptance.verify', passed), { ok: true, code: null, reason: 'goal-acceptance 真实载荷契约匹配' });
+  assert.deepStrictEqual(probe.validatePayload('goal-acceptance.verify', passed), { ok: true, code: null, advisory: '', reason: 'goal-acceptance 真实载荷契约匹配' });
   assert.strictEqual(probe.validatePayload('goal-acceptance.verify', failed).ok, true, '失败载荷仍是合法契约，由 merge 判 acceptance_failed');
   assert.strictEqual(probe.validatePayload('goal-acceptance.verify', planned).ok, true, 'planned 是合法契约，由 merge 判未执行');
 

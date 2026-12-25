@@ -3,10 +3,10 @@
 - **状态**：Phase A Documentation Alignment（路线图对齐基线；不含生产代码、`slimming-baseline.json` 或未授权 ADR/PRD 变更）
 - **日期**：2026-12-24
 - **文档分级**：L3 实施计划与路线图留档（依据 [ADR-0001](../adr/0001-product-source-of-truth.md) 与 [ADR-0006](../adr/archive/0006-document-code-change-governance.md)，本文件不替代 `docs/prd/loopx-workflow.md`、`docs/design/loopx-workflow-design.md` 与 `docs/adr/` 产品正文）
-- **仓库基线**：`origin/main@4a6fd07`（PR `#237` 合入于 PR `#213` `5ee7ae6` 与 PR `#236` `66121f3` 之上）
+- **仓库基线**：`origin/main@a86ff10`（PR `#244`、`#240`、`#243`、`#237`、`#213`、`#236` 已合入；Wave 0.5 L0 守卫硬化见在途 PR `#245`）
 - **授权模式**：`single_owner`（见 [loopx-workflow.config.json](../../loopx-workflow.config.json)）
 - **上游锚点**：`loopx 2.4.4`（配合在途 PR `#239` `fix/issue-238`（`MERGEABLE`）落地 `2.x` 兼容区间与 schema 协商）
-- **精简基线锚点**：[slimming-baseline.json](../../slimming-baseline.json) 当前生产面 **`29,853` 代码行 / `87` 模块**（Loop `dtlz3OTSt7o` 审计核实）
+- **精简基线锚点**：`main@a86ff10` 实测生产面 **`30,027` 代码行 / `89` 模块**（含 PR `#243` 新增 `lib/domain/status-checks.js` 与 PR `#244` 新增 `lib/infra/ci-scaffold.js`；原 `4a6fd07` 审计口径为 `29,853` 行 / `87` 模块）
 - **关联 ADR**：[ADR-0008](../adr/0008-application-orchestration-layer.md)、[ADR-0013](../adr/0013-align-review-architecture-with-loopx-philosophy.md)、[ADR-0021](../adr/0021-gate2-rebind-patch-id.md)、[ADR-0022](../adr/0022-merge-verify-change-quality-receipt.md)、[ADR-0026](../adr/0026-review-governance.md)、[ADR-0034](../adr/0034-acceptable-tree-and-thin-review-adapter.md)、[ADR-0035](../adr/0035-slimming-guardrails-and-retirement.md)、[ADR-0036](../adr/0036-native-loopx-project-state-completeness.md)，以及 Proposed 序列 `ADR 0037`～`ADR 0040`
 
 ---
@@ -19,7 +19,7 @@
 |---|---|---|
 | **主干提交基线** | `origin/main` = `4a6fd07` | PR `#237`（`loopx 2.4.4` 锚点升级与 `rev28` 证据契约适配）已合入于 PR `#213`（`5ee7ae6`，`fast-fix` 与 `feature` 重入同口径）和 PR `#236`（`66121f3`，README 首页重构与用户指南拆分）之上。 |
 | **LoopX 兼容锚点** | `loopx 2.4.4` + `2.x` 兼容区间与 schema 协商 | 由在途 PR `#239`（分支 `fix/issue-238`，状态 `MERGEABLE`）承接 `2.x` 兼容区间与 schema 协商能力，并已占用 `ADR 0040` 编号。 |
-| **生产代码体量基线** | `29,853` 生产代码行 / `87` 模块 | 以 `slimming-baseline.json` 为准（含 3 个 >1,000 行巨石模块：`lib/workflows/evidence-builder.js` 1,527 行、`lib/workflows/prove-surface.js` 1,205 行、`lib/workflows/auth-gate.js` 1,059 行）。 |
+| **生产代码体量基线** | `30,027` 生产代码行 / `89` 模块（`a86ff10`） | 以 `l0-ratchet.js` 实测为准（较 `4a6fd07` 的 `29,853` 行 / `87` 模块新增 `#243` `status-checks.js` 与 `#244` `ci-scaffold.js`；仍含 3 个 >1,000 行巨石模块：`evidence-builder.js`、`prove-surface.js`、`auth-gate.js`）。 |
 | **Phase A 硬边界** | 仅交付本路线图文档 | 零生产代码改动、零 `slimming-baseline.json` 漂移、零未授权 ADR/PRD/Design 修改。 |
 
 ---
@@ -71,7 +71,7 @@ flowchart TB
 
 - **Layer 1（确定性 `<10s` `read_only` 预筛/打包器）**：
   - **受控分片打包**：输出 `<=80KB` 分片；对超大文件优先按 hunk / symbol 边界切分，禁止静默截断或丢失上下文。对于不可再按语义边界切分的单个超限 hunk/symbol（例如 100KB 单一字面量），采用**确定性有序续片协议（ordered continuation shards）**切分为每片严格 `<=80KB` 的无损续片并携带可重组元数据（`unit_id` / `part_index` / `part_total` / `byte_range`），确保完整重组且不破坏 `U - V` 精确覆盖；若策略禁止对特定不可拆单元（如生成物/大常量）续片，则显式返回 fail-closed 的 `oversized_unit` 阻断结论，严禁静默跳过或截断。
-  - **覆盖集计算**：计算 `U - V` 未覆盖集合（本次变更全集 `U` 减去已由确定性验证/静态检查覆盖的集合 `V`），把人工与模型注意力聚焦在真正未验证的变更面。
+  - **覆盖集计算**：计算 `U - V` 未覆盖集合——**`U` 为当前完整变更全集，`V` 严格限定为上一轮已完成语义审查且本轮相关文件 / 1-hop 依赖 / base / 策略均未漂移的有效已审复用单元**（静态检查通过只产出 `static-pass-summary.md` 防止模型重复做 lint/格式扫描，**绝不得抵扣语义审查覆盖 `V`**）；`本轮必做 = (U - V) ∪ 上轮未审且仍适用项 ∪ delta 与 1-hop 失效项 ∪ 未关闭 findings ∪ 跨片整体检查`，`批准缺口 > 0` 严禁 `APPROVE`（闭合反例 Q01）。
   - **漂移检测**：执行 `anchor_gone` 锚点漂移检测，识别上轮审查引用的符号/行锚点已失效的情况。
   - **复用候选注入**：产出 `reuse-candidates.md` 喂给 `repository_reuse` 维度，防止重复造轮子与平行实现。
   - **Precision-over-Recall 三级严重度**：严格采用精度优先于召回的三级严重度分级，抑制低信噪比噪声。
