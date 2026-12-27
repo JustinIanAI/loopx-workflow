@@ -2,7 +2,7 @@
 
 - **状态**：Absorbed by ADR-0010
 - **日期**：2026-11-28
-- **关联**：[ADR-0006](0006-document-code-change-governance.md)、[ADR-0011](0011-evidence-traceability-and-quality.md)、[ADR-0012](0012-delivery-authorization-and-recovery.md)、[ADR-0022](../0022-merge-verify-change-quality-receipt.md)、`REQ-ISSUE-PIPELINE-1`
+- **关联**：[ADR-0006](0006-document-code-change-governance.md)、[ADR-0011](0011-evidence-traceability-and-quality.md)、[ADR-0012](0012-delivery-authorization-and-recovery.md)、[ADR-0022](0022-merge-verify-change-quality-receipt.md)、`REQ-ISSUE-PIPELINE-1`
 
 ## 背景
 

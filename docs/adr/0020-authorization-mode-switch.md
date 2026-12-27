@@ -2,7 +2,7 @@
 
 - **状态**：Accepted
 - **日期**：2026-12-12
-- **关联**：[ADR-0009](./archive/0009-specification-authorization.md)（Gate1 规格授权）、[ADR-0012](./archive/0012-delivery-authorization-and-recovery.md)（交付授权）、[ADR-0019](./archive/0019-gate-signature-via-github.md)（GitHub 评论签名）、[ADR-0021](0021-gate2-rebind-patch-id.md)（Gate2 rebind）、Issue [#126](https://github.com/JustinIanAI/loopx-workflow/issues/126)、旧 PR [#99](https://github.com/JustinIanAI/loopx-workflow/pull/99)（仅作需求参考）
+- **关联**：[ADR-0009](./archive/0009-specification-authorization.md)（Gate1 规格授权）、[ADR-0012](./archive/0012-delivery-authorization-and-recovery.md)（交付授权）、[ADR-0019](./archive/0019-gate-signature-via-github.md)（GitHub 评论签名）、[ADR-0021](./archive/0021-gate2-rebind-patch-id.md)（Gate2 rebind，已由本 ADR 吸收）、Issue [#126](https://github.com/JustinIanAI/loopx-workflow/issues/126)、旧 PR [#99](https://github.com/JustinIanAI/loopx-workflow/pull/99)（仅作需求参考）
 - **编号说明**：`0020`/`0021` 为 V1.1.0 Wave 2 保留编号。
 
 ## 背景
@@ -78,6 +78,13 @@ ADR-0021 的 rebind 候选必须匹配当前纪元。因此：
 - 设计 §3 命令表新增 `config set authorization-mode` 行，§3.1 增加对应契约行；
 - `usage()` 登记该命令；
 - `node scripts/prove-freshness.js --verify-live` 必须通过（CLI 表面与文档一致）。
+
+### D7：吸收 ADR-0021 — `gate2_rebind=patch_id` 安全判据
+
+- **配置默认值与合法值**：`gate2_rebind` 默认关闭（未配置 / `false` / `null` / `"off"`，仅接受精确 head 授权）；唯一合法开启值为 `"patch_id"`，其余非法值一律 fail-closed。
+- **候选选择与祖先/拓扑约束**：只扫描绑定同一 `pr`、`contract_sha` 与 `authorization_mode_epoch`（如存在）的历史 `gate=2` 授权评论；历史授权 head 必须是当前 head 的祖先，且沿首父链前进期间**不得存在任何新的非合并提交**，同时所有非第一父节点均必须为目标 `base` 的祖先（仅允许纯 base merge-in 前进）。
+- **双指纹校验与失败回退**：必须同时通过 post-image 内容指纹与 `git patch-id --verbatim` 逐字节一致校验；任意代码/空白变动、rebase/force-push、`contract_sha` 或 `authorization_mode_epoch` 漂移、以及 git 校验不可用均一律回退 fail-closed，要求重新签批当前精确 head 的 Gate2。
+- **完整历史追溯**：[archive/0021-gate2-rebind-patch-id.md](./archive/0021-gate2-rebind-patch-id.md)。
 
 ## 否决
 

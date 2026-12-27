@@ -146,13 +146,17 @@ describe('AC-4 harness 快照与子进程退出码', () => {
 
 
 describe('AC-5/AC-6 ADR 生命周期收敛', () => {
-  // PR #225 授权新增 ADR-0036（已 Accepted）：Active ADR 快照由 11 更新为 12（仍满足 ≤12 上限）。
-  test('真实仓库 Active=12、Archive=23，0028 归档为 Superseded by ADR-0035 且索引/引用一致', () => {
+  // Wave 0.4 收敛：归档 ADR-0021（Absorbed by ADR-0020）与 ADR-0022（Absorbed by ADR-0030），Active 降至 10 份腾出 0037/0038 名额。
+  test('真实仓库 Active=10、Archive=25，0021/0022/0028 归档状态与索引/引用一致', () => {
     const adrDir = path.join(PROJECT_ROOT, 'docs/adr');
     const active = fs.readdirSync(adrDir).filter((n) => ADR_NAME.test(n));
     const archived = fs.readdirSync(path.join(adrDir, 'archive')).filter((n) => ADR_NAME.test(n));
-    assert.strictEqual(active.length, 12);
-    assert.strictEqual(archived.length, 23);
+    assert.strictEqual(active.length, 10);
+    assert.strictEqual(archived.length, 25);
+    assert.ok(!active.includes('0021-gate2-rebind-patch-id.md'));
+    assert.ok(!active.includes('0022-merge-verify-change-quality-receipt.md'));
+    assert.ok(archived.includes('0021-gate2-rebind-patch-id.md'));
+    assert.ok(archived.includes('0022-merge-verify-change-quality-receipt.md'));
     assert.ok(!active.includes('0028-async-review-execution.md'));
     assert.ok(archived.includes('0028-async-review-execution.md'));
     const adr0028 = fs.readFileSync(path.join(adrDir, 'archive', '0028-async-review-execution.md'), 'utf8');

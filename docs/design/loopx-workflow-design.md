@@ -650,8 +650,8 @@ Wave 0–3 护栏与退役边界已按切片落地（Wave 3-C1/C2/C3 含中期 G
 - **终态**：`Absorbed` 与 `Superseded` 并列。归档文件状态行写 `Absorbed by ADR-NNNN` 或 `Superseded by ADR-NNNN`。
 - **目录与索引**：归档固定 `docs/adr/archive/`；`docs/adr/README.md` 拆为 Active 热读索引（≤12）与 Archive 索引。
 - **检查器**：`scripts/docs-static-check.js` 接受 `Absorbed`，归档的 `Absorbed`/`Superseded` 不要求 `adr-accepted` 评论，`ADR-NNNN` 引用完整性同时扫描顶层与 archive；`lib/infra/acceptance-rules.js` 的双向索引覆盖 archive；`lib/workflows/doctor.js` 将 `Absorbed` 视为 settled。
-- **名单**：Active 11 份为 `0001`、`0008`、`0010`、`0013`、`0020`、`0021`、`0022`、`0026`、`0030`、`0034`、`0035`；最终归档 23 份（20 份 `Absorbed` + `0016`/`0018`/`0028` 三份 `Superseded`）。`0033` 为保留空号。
-- **波次**：Wave 0 归档 20 份 `Absorbed` + `0016`/`0018`，Active 为 12（含仍在现行的 `0028`，≤12）；Wave 3-C3 退役 `--async` 后 `0028` 归档为 `Superseded by ADR-0035`，Active 稳定为 11。
+- **名单**：Wave 0.4 现行 Active 10 份为 `0001`、`0008`、`0010`、`0013`、`0020`、`0026`、`0030`、`0034`、`0035`、`0036`（腾出 2 个名额供 `0037`/`0038` 转正）；归档 25 份（含新归档 `0021` `Absorbed by ADR-0020`、`0022` `Absorbed by ADR-0030` 及 `0016`/`0018`/`0028` 三份 `Superseded`）。`0033` 为保留空号。
+- **波次**：历史 Wave 0 归档 20 份 `Absorbed` + `0016`/`0018`（Active=12）；Wave 3-C3 归档 `0028`（Active=11）；Wave 0.4 归档 `0021`/`0022` 并把核心判据分别吸收至 `0020`/`0030`（Active=10、Archive=25）。
 
 ### 13.5 三条退役边界
 
