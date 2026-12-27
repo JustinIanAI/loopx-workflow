@@ -152,6 +152,7 @@ loopx-flow pre-review --l0-only --json
 | `loopx-flow doctor` | 前置环境、轻量/严格门禁与 LoopX/GitHub 就绪度体检 |
 | `loopx-flow feature <name>` | 创建 `feature/<name>` 分支并生成 `specs/features/<name>/` 胶囊与 Goal（需要 LoopX 能力探针通过） |
 | `loopx-flow status [--next] [<name>] [--format json]` | 查看状态；`status --next` 为只读多权威下一步投影，不写文件或改 Goal |
+| `loopx-flow sync [--goal-id <gid>]` | 独立同步所选源 registry 的全部 Goal（或指定 Goal）至全局 registry |
 | `loopx-flow pre-review [--l0-only] [--json] [--base <ref>] [--allow-unverified-gates]` | 预审准入：L0 静态检查与 L1 双源门禁；`--l0-only --json` 适合离线/外部仓自检 |
 | `loopx-flow check [feature] [--with-ocr] [--goal-id <gid>] [--role <spec_anchor/slice/full>] [--slice <id>] [--write-scope <path>]` | 执行本地四门禁与质量收据（要求干净工作区与四门禁配置） |
 | `loopx-flow approve contract <name> [--prepare] [--interactive]` | **Gate1 契约审批**：仅授权人执行并锁定契约 SHA256 |

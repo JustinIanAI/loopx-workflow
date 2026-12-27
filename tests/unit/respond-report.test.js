@@ -10,7 +10,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const HELPER = path.join(PROJECT_ROOT, 'skills/code-review/scripts/respond-report.js');
@@ -60,12 +60,11 @@ function makeArtifactDir(overrides = {}) {
 }
 
 function runHelper(args) {
-  try {
-    const out = execFileSync('node', [HELPER, ...args], { cwd: PROJECT_ROOT, encoding: 'utf8', timeout: 60000 });
-    return { code: 0, out };
-  } catch (err) {
-    return { code: err.status ?? 1, out: `${err.stdout || ''}${err.stderr || ''}` };
-  }
+  // Fixture note: mock PR SHA/CLIs; temporary cwd may have no Git HEAD.
+  // Do not prefix the captured output — assertions must see the real captured output only.
+  const r = spawnSync('node', [HELPER, ...args], { cwd: PROJECT_ROOT, encoding: 'utf8', timeout: 60000 });
+  return { code: r.status ?? 1,
+    out: `${r.stdout || ''}${r.stderr || ''}${r.error || ''}` };
 }
 
 test('1. Native five-section response is generated from the review artifact', () => {
