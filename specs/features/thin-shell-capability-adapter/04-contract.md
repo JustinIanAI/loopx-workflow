@@ -5,7 +5,7 @@
 - **Contract-Status**: DRAFT（Phase 0 Spec Anchor；Gate1 待授权人审批冻结；冻结前不得按此开始实现）
 - **Feature**: `thin-shell-capability-adapter`
 - **Feature Branch**: `feature/thin-shell-capability-adapter/phase0-contract-capsule`（Phase 0）；S0 预置与实现切片 S1–S6 各自从 `origin/main` 干净基线开独立分支并独立提 PR（S0：`feature/thin-shell-capability-adapter/S0`；切片：`feature/thin-shell-capability-adapter/Sn`）
-- **LoopX Goal**: 未绑定（Phase 0 为 docs-only Spec Anchor；不伪造 Goal/Todo ID；是否建立、绑定或豁免由授权人按现有交付流程决定）
+- **LoopX Goal**: thin-shell-capability-adapter-goal
 - **Primary ADR**: ADR 0038（Proposed；登记于 [ADR 索引](../../../docs/adr/README.md) Proposed 待决区；Gate1 后由授权人决定接受与命名迁移）
 - **基线**: `origin/main` @ `2d617573480abbb7d7b5e28d9b0f3d29802a3e8c`（1.2.4）
 - **交付模型**: Phase 0 单 PR（Spec Anchor，0 生产代码）+ 1 个强制前置预置 PR（`S0` Pre-S1 Contract-Binding Integration，非 Story）+ 6 个实现切片（`S1`–`S6`；写范围按单契约文件逐片绑定，显式共享文件与有序写权见 §6.2），每片独立 PR / 独立 Gate2 / 经 `loopx-flow merge` 合入
