@@ -206,9 +206,10 @@ Todo 是 LoopX Goal 内具有稳定身份、依赖关系、执行权限和生命
    - 多 PR 并行开发期间，单 PR 证据以 **LoopX `change-quality` Receipt + GitHub PR Body / Review / CI** 为权威；若需在 Git 内落盘单 PR 切片证据，写入独立路径 `specs/features/<f>/evidence/pr-<n>.md`（或 `<slice_id>.md`），禁止多个并行 PR 争写同一份 `specs/features/<f>/05-evidence.md`；
    - 聚合汇总版 `specs/features/<f>/05-evidence.md` 统一在 Feature Final Acceptance（`loopx-flow close <feature>`）时生成或核验并随归档提交。
 3. **Stacked / Parallel PR 及通用 Goal 的 `change-quality` 收据语义（吸收 ADR-0022，含 0004/0005）**：
-   - **开关与默认态**：`merge_require_quality_receipt` 默认关闭（显式配置为布尔真值才开启；非法类型 fail-closed）。
+   - **开关与默认态**：`merge_require_quality_receipt` 默认关闭（仅显式配置为布尔 `true` 才开启；非布尔值打印 `[WARN]` 并按关闭处理，与 `lib/workflows/merge.js::qualityReceiptGateEnabled` 及 `REQ-QUALITY-4` 一致）。
    - **适用范围与无 Goal 行为**：开启后覆盖**全部可解析 Goal 的 PR**（含 Feature 多 PR、单 PR 与普通 Issue R1/R2 修复 PR，即使没有并行切片）；无 Goal 的 PR（如纯文档 / R0）记录审计跳过，不得伪造收据。
-   - **核验时点与失败关闭**：必须在 `merge` 放行前完成收据核验；收据缺失、过期、`ok !== true`、`goal_id` 不匹配或 `check` 目标不可验证时一律 Fail-Closed 非 0，提示重跑 `loopx-flow check --goal-id <gid>`。
+   - **核验时点、状态与精确绑定**：必须在 LoopX readiness 通过与二次 HEAD 确认之后、执行 Squash 合入之前完成收据核验；收据必须同时满足 `status === "valid"`、`ok === true`、`goal_id` 一致、绑定当前精确 PR `headRefOid` 及可解析远程基线（`base` 已知时拒绝基线失配），任一项不满足即 Fail-Closed 非 0，提示重跑 `loopx-flow check --goal-id <gid>`。
+   - **质量扫描范围与 PR 正文真实性（吸收 `ADR-0005`）**：质量扫描优先使用 LoopX scope 的 `base_commit`，否则取 `git merge-base origin/main HEAD`，覆盖已提交与未提交改动（排除 `tests/` 与适配器自身）；独立运行 `ingest` 时必须执行四门禁且失败非 0；PR 逐文件说明与验证状态必须来自真实 diff / 门禁结果或模型输出，不可得时写 `NOT_PROVIDED`，禁止使用固定文案冒充已验证。
    - **历史追溯**：[archive/0022-merge-verify-change-quality-receipt.md](./archive/0022-merge-verify-change-quality-receipt.md)、[archive/0004-check-goal-identity.md](./archive/0004-check-goal-identity.md)、[archive/0005-quality-scan-pr-body.md](./archive/0005-quality-scan-pr-body.md)。
    - **Stacked PR**：父 PR 合入前针对 `origin/main` 跑的 `check` 仅作开发预检，不得作为最终 Gate2 收据；父 PR Squash 合入且本 PR 完成 rebase 到最新目标分支后，必须基于新的精确 `headRefOid` 重跑 `check` 生成绑定目标基线的严格收据。
    - **Parallel PR**：同一 `goal_id` 上多个 worktree 并行运行 `check` 时，必须按目标 PR 的精确 `headRefOid` 与 `scope_fingerprint`（`merge-base(base_ref, headRefOid)..headRefOid`）校验收据有效性；`merge` 前若发现 LoopX Goal 最新收据被兄弟切片覆盖或 `scope_fingerprint` 不匹配当前 PR，Fail-Closed 要求本 PR 在其 worktree 重跑/核验本 PR 精确收据后放行。
