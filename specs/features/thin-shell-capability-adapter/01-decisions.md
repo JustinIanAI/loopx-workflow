@@ -1,7 +1,7 @@
 # thin-shell-capability-adapter — 01-decisions
 
 - **Feature**: `thin-shell-capability-adapter`
-- **Status**: PROPOSED（Phase 0 Spec Anchor；Gate1 待授权人审批，冻结前不进入实现）
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-27 12:37:13)
 - **Phase**: Phase 0 — Contract Capsule（规格/契约/文档）
 - **基线**: `origin/main` @ `2d617573480abbb7d7b5e28d9b0f3d29802a3e8c`（1.2.4）
 - **锁定 Owner 决策**: A1 + B1 + C1（不可推翻或弱化；见 D1–D3）
@@ -11,7 +11,7 @@
 
 ## D0 Phase 0 Spec Anchor 边界
 
-- **Status**: PROPOSED
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-27 12:37:13)
 - 本 PR 仅交付 `specs/features/thin-shell-capability-adapter/{00-INDEX,01-decisions,02-prd,03-stories,04-contract,05-evidence}.md`、`specs/features/thin-shell-capability-adapter/slices/S0-contract.md`…`S6-contract.md` 七个独立锚点（S0 非 Story 预置 + S1–S6 切片）、带 `ADR-` 前缀的 Proposed ADR 文件、`docs/adr/README.md` Proposed 登记，以及 `docs/prd/loopx-workflow.md` 与 `docs/design/loopx-workflow-design.md` 第 14 节 Proposed 锚点；总计 17 个 docs/specs Markdown 文件。
 - **零生产面变更**：不修改 `package.json`、`bin/`、`lib/`、`scripts/`、`tests/`、`slimming-baseline.json`、`skills/`、`templates/`、`.github/` 或任何其它项目；不移动既有 ADR；不修改检查器或测试。
 - 不运行实际 `approve contract`（Gate1）、`release-approve`（Gate2）或未授权 `merge`；不向 `main` 直接推送；不自我审查/自我批准；不合并 PR。仅允许在隔离临时目录与只读前提下生成 `--prepare` 模板（若执行，结果如实记录；无论如何不写 contract/registry）。
@@ -21,7 +21,7 @@
 
 ## D1 [A1] 能力真相源与协商方式
 
-- **Status**: PROPOSED（Owner 选择 A1；不得退回 A2 或以 polyfill 静默覆盖原生）
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-27 12:37:13)
 - **上下文/源码实证**：
   - 当前 `lib/capability-probe.js` 为 workflow 侧硬编码 14 项能力表 + 三层探针（`--help` 签名、`schema_version` 白名单/payload 契约、`--version` 软提示），`ANCHOR 2.4.2`、兼容 `2.3.0/2.4.2`，未消费 LoopX 原生能力目录（`wf:lib/capability-probe.js:L19-L158`）。
   - LoopX 原生已提供 `capability list/show/inspect` 与目录/详情包 `loopx_capability_catalog_v0` / `loopx_capability_detail_v0`，含能力状态、provider readiness 与 `implemented_protocols`（`loopx:loopx/capabilities/catalog.py:L54-L56,L349-L415`）；扩展清单已有 `requires_loopx_api` 整数兼容评估（`loopx:loopx/extensions/manifest.py:L706-L741`）。
@@ -59,7 +59,7 @@
 
 ## D2 [B1] Polyfill 载体、delete-first 清理与无损退役
 
-- **Status**: PROPOSED（Owner 选择 B1；不得改为只靠 `// shortcut:` 或独立扩展包承载核心 polyfill）
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-27 12:37:13)
 - **上下文/源码实证**：
   - 评审双轨并存：宿主委派薄宿主协议（`wf:lib/review/host-delegation.js` 1002 行、`result-normalizer.js` 587 行、`verify-fixes.js` 791 行）与同步回退路径（`wf:lib/workflows/authentic-review.js` 559 行、`lib/review/pipeline-steps.js` 626 行、`state-kernel.js` 808 行、`model-runner.js` 280 行、`bundled-runner.js` 225 行、`prompt-builder.js` 421 行等）并存。
   - 已弃用空 re-export 壳：`wf:lib/domain/acceptance-tree.js`（31 行）与 `acceptable-tree.js`（13 行），仅保留历史导入别名；`lib/infra/acceptance-rules.js` 与 `lib/domain/verify-tree.js` 节点仍引用它们。
@@ -82,7 +82,7 @@
 
 ## D3 [C1] 仓库级治理归属、通用引擎与仓库 pack
 
-- **Status**: PROPOSED（Owner 选择 C1；不得退回 C3 或整体委托 C2）
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-27 12:37:13)
 - **上下文/源码实证**：
   - 本地 registry 默认冲突：`wf:lib/workflows/runtime.js:L86-L98` 与 `wf:lib/paths.sh:L100-L109` 默认 `<root>/.loopx/registry.json`，与全局/项目级 registry 真相源方向及外部仓零侵入承诺不一致；`scripts/preflight-check.sh:L118-L161` 另有第三份 `resolve_loopx_bin`。
   - 硬编码源码仓规则：`wf:lib/write-scope-guard.js:L277-L282` 白名单 workflow PRD/Design；`wf:scripts/docs-static-check.js:L99-L100` 硬编码 workflow PRD/ADR；`wf:lib/domain/verify-tree.js:L176-L567` 30 个节点输入绑定 `lib/...`、`scripts/lint-runner.js`、`specs/features`、`docs/adr`；`wf:scripts/preflight-check.sh:L258-L275` 硬编码 7 个核心技能；`wf:lib/workflows/pre-review-check.js:L238-L251` 对存在 `<root>/scripts/arch-guard.js` 的仓运行源码仓规则。
@@ -101,7 +101,7 @@
 
 ## D4 六条不变量与永久薄壳职责
 
-- **Status**: PROPOSED（所有切片验收必须保持）
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-27 12:37:13)
 - **六条不变量**：
   1. 单一原生执行边界：只有 `lib/adapters/loopx.js` 执行 `loopx`、只有 `lib/adapters/gh.js` 执行 `gh`；workflows 不直接 spawn、不自行 `process.exit()`；由 `scripts/arch-guard.js` 与新增 pack/polyfill 规则守护。
   2. 不建第二状态权威：Goal/Todo/Lease/Gate/质量收据/验收执行权威在 LoopX；本地只允许可丢弃运行态（`.loopx/tmp`、`.loopx/cache`、`.loopx/state/...`）并受 `.gitignore` 管理块覆盖。
@@ -113,7 +113,7 @@
 
 ## D5 交付切片与验收纪律
 
-- **Status**: PROPOSED
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-27 12:37:13)
 - 实现拆分非 Story 强制前置预置 `S0` 与 6 个业务切片 `S1`–`S6`，写范围按单契约文件逐片绑定、显式共享 token 有序写权且可独立授权（精确 token、共享表、AC、验证见 `04-contract.md` §2/§6）：**S0** Pre-S1 Contract-Binding Integration（`lib/contract-binding.js` 单一选择器 + `lib/write-scope-guard.js` 切片锚点严格模式：仅主 `04-contract.md` 顶部逐字节精确 marker `<!-- loopx-contract-scope-binding: strict-slice-anchors-v1 -->` 的显式 opt-in Feature 启用严格锚点模式，从可信 Gate1 `approved_base_revision` 不可变 tree 读取并校验 `frozenAnchorDigests`（Gate1 冻结时由授权人/CI 发布至持久不可变 `refs/loopx/contract-freezes/<feature>/<approved-base-revision>` 或等价 annotated tag fallback；fresh clone 按确定 ref 从 `origin` 自动 fetch 并核验 OID，squash+`--delete-branch` 后仍可解析且不要求其为 `main` 祖先；冻结记录合并后不改写）；未声明 marker 的 legacy Feature 含 ADR 0030 `billing` 的 `slice-a`/`slice-b` 保留主契约行为、不限制切片 ID 为 `S0`–`S6` 且不要求独立锚点；禁用 `buildCheckVerdict` 全部隐式 allowlist 放行，仅接受锚点显式 token，切片分支改 04/05/PRD/Design/ADR/其它锚点 exit 1，且实现 PR 按受保护路径内容/摘要（非 ancestry）修改冻结主契约/任意锚点含自己/`00`–`04` 即使 `contract_sha` 未变均 `SLICE_ANCHOR_MODIFIED` 非零、缺失/非法 base、持久 freeze ref/tag 缺失/指向非该提交/对象不可用或摘要不符 `SLICE_ANCHOR_UNVERIFIED` fail-closed）接入 `pr`/`pre-review`/`todo`/`check`/`review` 实时 scope guard，按分支/PR/CLI 身份选择对应冻结 `slices/<Sn>-contract.md` 或主 `04-contract.md`，不 union、不回退，主契约维持 Phase 0 文档范围身份并拒绝实现路径、跨片拒绝，S0 锚点 9 精确 token（含 `lib/write-scope-guard.js` 与 `slimming-baseline.json` 按 §4.2 有界写权），未合并不得开始 S1）；S1 registry/路径解析统一与 `paths.sh` 收敛；S2 协商核心（A1）与可观测输出；S3 通用治理引擎 + 仓库 pack + P1/P2/P5/P6 + 空壳删除 + preflight pack 化；S4 评审/PR 双轨 delete-first + P3/P4/P7；S5 证据与交付生命周期 P8/P9/P10 + 原生委托；S6 源码仓工具迁入 pack `tools/`、包面、最终基线审计与自身模块行写回及证据汇总（不执行 D 删除/不删除 `lib/polyfills/**`）。S0–S6 对 `slimming-baseline.json` 均仅按 `04-contract.md` §4.2 有界写权处理本片锚点内实际新增/修改/删除生产模块的精确行（新增登记实测指标；合同所需实现实际改动自身既有模块时按实测精确调整并记录依据与前后值、不设余量；删除/缩小则删除/下调；禁止越界改他片行或无依据抬高无关阈值；S6 负责登记/调整自身新 pack 工具与旧工具行并最终审计全部 S0–S5 行），P1–P10 的 D 退役删除与伴随清理仅由所属 S3/S4/S5 在各自锚点内执行。
 - 依赖顺序：`Phase 0 → Gate1 授权冻结 → S0 → S1 → S2 → S3 → S4 → S5 → S6 → Feature 终验/归档（按 ADR-0030 流程）`；S0 由 Gate1 冻结记录指定的 Pre-S1 Integration Owner / `workflow-platform` 维护者负责，从 `origin/main` 开 `feature/thin-shell-capability-adapter/S0`，独立 PR、独立 Gate2、`loopx-flow merge`，不得由 S1–S6 worker 顺带提交或自批。Gate1 冻结对象为主契约 `04-contract.md` 的 Phase 0 的 17 个文档 token（16 精确路径 + 1 个受限 ADR 文件名模式 token `docs/adr/ADR-003*8-thin-shell-capability-adapter.md`；按规范 `ADR-NNNN` 命名与同后缀只命中 Proposed ADR 0038，不命中 `ADR-003*9-...`；这是受限匹配而非任意全路径单文件排他，未来迁移 `NNNN-` 文件名须随 Spec 修订与检查器精确引用支持一并调整）与七个独立锚点 `slices/S0-contract.md` 与 `slices/S1-contract.md`…`S6-contract.md`（各锚点只含 §6.1 对应行精确 token，单契约文件绑定，不取并集；S0 9、S1 13、S2 12、S3 52、S4 33、S5 31、S6 27；显式共享仅限 §6.2 表列全切片 `slimming-baseline.json`、S0 与 S3/S4/S5 接线文件及主契约-S6 `05-evidence.md` 的有序写权）；S1 前须按单契约文件逐片记录 `write-scope-guard check-subset` 正例（每锚点自身范围 exit 0）、负例（任意有序跨片 `Si ∪ Sj` 42/42、主契约叠加实现路径、`ADR-003*9-...` 非匹配 exit 1）及冻结 SHA256，并在可信 Gate1 冻结记录/gate metadata 记录 `approved_base_revision`（含冻结主契约+七锚点的 40-hex Git commit OID `P`）与 `frozenAnchorDigests`（主契约+七锚点 SHA256 映射），在合并前由授权人/CI 将 `P` 推送至持久不可变 `refs/loopx/contract-freezes/<feature>/<approved-base-revision>`（或等价 annotated tag fallback，peel 后 commit 等于 `P`）并核验远端 ref 解析 OID 精确等于 `P` 后才完成冻结（每个 ref 不得移动/删除/复用，`loopx-flow merge` squash+`--delete-branch` 后冻结记录与 `approved_base_revision` 保持不变、不改写为 squash commit，仅授权 Spec 修订重过 Gate1 发布新 OID/新 ref 且保留旧 ref），确认主契约顶部精确 opt-in marker `<!-- loopx-contract-scope-binding: strict-slice-anchors-v1 -->`，且校验 21 组无序 token 交集与 §6.2 共享表一致；显式 opt-in Feature 切片锚点 live 守卫必须启用严格模式（从持久 freeze ref/tag 固定并校验的批准不可变修订读取主契约/锚点与摘要（不依赖 squash 后 ancestry），禁用隐式 allowlist）并经临时仓负例（S3 改 04/05/PRD/Design/ADR/其它锚点 exit 1；合法 S3 路径 exit 0；实现 PR 改自己/其它冻结锚点或新增/删除/改名即使 `contract_sha` 未变 `SLICE_ANCHOR_MODIFIED` exit 1；缺失/非法 base、持久 freeze ref/tag 缺失/指向非该提交/对象不可用或摘要不符 fail-closed）及 legacy ADR 0030 `billing`/`slice-b` 成功回归验证，并强制覆盖 Gate1 冻结→`gh pr merge --squash --delete-branch`→经 upload-pack 远端传输 fresh clone `main` 的 S0 正负回归（先确认无批准提交对象，再证明 selector 按确定 ref 自动 fetch/核验 OID 与摘要后 live 命令通过、不报 `SLICE_ANCHOR_UNVERIFIED`；未持久化/ref 缺失或指向非该提交/对象不可达/摘要不符 fail-closed；含 annotated tag fallback，squash 后自改冻结锚点仍 `SLICE_ANCHOR_MODIFIED`，Spec 修订新 ref 且旧 ref 原 OID 保留），最终门禁以 S0 接入的 live `pr create --write-scope`/`pre-review --l0-only`/`todo`/`check` 回归为准，不得以人工 `check-subset` 替代；每片（含 S0）独立 PR、独立 Gate2、经 `loopx-flow merge` 合入，仅声明对应锚点范围，不修改冻结 `00`–`04`、任意 `slices/*-contract.md` 锚点或同一 `05-evidence.md`（`slimming-baseline.json` 由各片按 §4.2 有界写权仅处理自身锚点内实际新增/修改/删除生产模块的精确行，不属 Phase 0 文档；`REQ-FEATURE-MULTI-PR-1`；唯一的 Phase 0 文档例外是 S6 最终证据汇总更新 `05-evidence.md`，其它 Phase 0 文档及 Design/PRD/ADR 仍不授权）。如冻结契约或范围需变更，另开 Spec 修订 PR 并重过 Gate1。
 - 实现前先完成 ADR 0038 的授权接受/命名裁决与 PRD/Design 对应条目确认；每片在 clean tree 跑 `loopx-flow doctor`（改代码前）、`npm run verify`、对等/决策矩阵测试、真实 `npm pack` 外部仓旅程回归与 D6 守卫，证据回填 `05-evidence.md`（由 S6/最终证据 PR 统一汇总；各切片证据先入 PR 正文或约定记录）。

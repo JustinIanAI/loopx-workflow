@@ -2,7 +2,7 @@
 
 <!-- loopx-contract-scope-binding: strict-slice-anchors-v1 -->
 
-- **Contract-Status**: DRAFT（Phase 0 Spec Anchor；Gate1 待授权人审批冻结；冻结前不得按此开始实现）
+- **Contract-Status**: FROZEN & APPROVED
 - **Feature**: `thin-shell-capability-adapter`
 - **Feature Branch**: `feature/thin-shell-capability-adapter/phase0-contract-capsule`（Phase 0）；S0 预置与实现切片 S1–S6 各自从 `origin/main` 干净基线开独立分支并独立提 PR（S0：`feature/thin-shell-capability-adapter/S0`；切片：`feature/thin-shell-capability-adapter/Sn`）
 - **LoopX Goal**: thin-shell-capability-adapter-goal
