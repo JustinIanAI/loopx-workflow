@@ -50,3 +50,16 @@ test('findGate1IndependentComment finds gate=1 comment on feature/<name>/<segmen
   });
   assert.equal(auth.findGate1IndependentComment(ctx, 'demo', sha, 'author1', commit), 'reviewer2');
 });
+
+test('findGate1 helpers refuse implementation slice branches (S0..S6 / slice-*)', () => {
+  const sha = 'e'.repeat(64);
+  const commit = 'f'.repeat(40);
+  const body = `<!-- loopx-flow:gate1-authorization:demo@${sha} -->\ngate=1;mode=single_owner;contract_sha=${sha};spec_commit=${commit};approver=owner1`;
+  for (const sliceBranch of ['feature/demo/S1', 'feature/demo/slice-a']) {
+    const ctx = makeCtx(sliceBranch, {
+      [sliceBranch]: { pr: 300, comments: [{ author: { login: 'owner1' }, body }] },
+    });
+    assert.equal(auth.findGate1SingleOwnerComment(ctx, 'demo', sha, commit, 'owner1'), '');
+    assert.equal(auth.findGate1IndependentComment(ctx, 'demo', sha, 'author1', commit), '');
+  }
+});
