@@ -7,7 +7,7 @@
 - **授权模式**：`single_owner`（见 [loopx-workflow.config.json](../../loopx-workflow.config.json)）
 - **上游锚点**：`loopx 2.4.4`（配合在途 PR `#239` `fix/issue-238`（`MERGEABLE`）落地 `2.x` 兼容区间与 schema 协商）
 - **精简基线锚点**：`main@a86ff10` 实测生产面 **`30,027` 代码行 / `89` 模块**（含 PR `#243` 新增 `lib/domain/status-checks.js` 与 PR `#244` 新增 `lib/infra/ci-scaffold.js`；原 `4a6fd07` 审计口径为 `29,853` 行 / `87` 模块）
-- **关联 ADR**：[ADR-0008](../adr/0008-application-orchestration-layer.md)、[ADR-0013](../adr/0013-align-review-architecture-with-loopx-philosophy.md)、[ADR-0021](../adr/0021-gate2-rebind-patch-id.md)、[ADR-0022](../adr/0022-merge-verify-change-quality-receipt.md)、[ADR-0026](../adr/0026-review-governance.md)、[ADR-0034](../adr/0034-acceptable-tree-and-thin-review-adapter.md)、[ADR-0035](../adr/0035-slimming-guardrails-and-retirement.md)、[ADR-0036](../adr/0036-native-loopx-project-state-completeness.md)，以及 Proposed 序列 `ADR 0037`～`ADR 0040`
+- **关联 ADR**：[ADR-0008](../adr/0008-application-orchestration-layer.md)、[ADR-0013](../adr/0013-align-review-architecture-with-loopx-philosophy.md)、[ADR-0021](../adr/archive/0021-gate2-rebind-patch-id.md)、[ADR-0022](../adr/archive/0022-merge-verify-change-quality-receipt.md)、[ADR-0026](../adr/0026-review-governance.md)、[ADR-0034](../adr/0034-acceptable-tree-and-thin-review-adapter.md)、[ADR-0035](../adr/0035-slimming-guardrails-and-retirement.md)、[ADR-0036](../adr/0036-native-loopx-project-state-completeness.md)，以及 Proposed 序列 `ADR 0037`～`ADR 0040`
 
 ---
 
@@ -104,7 +104,7 @@ flowchart TB
 | **R1** | 在 `loopx-workflow` 内建设 6-Stage 重型审查框架或自研模型调度器 | 违背薄编排壳定位（[ADR-0008](../adr/0008-application-orchestration-layer.md) / `ADR 0038`），会加剧代码膨胀与双轨维护；重型预筛/扫描归外部扩展 `loopx-ext-review-prefilter`，模型与路由归 `loopx-core`。 |
 | **R2** | 在生产代码中硬编码私有仓库名、Lark 通知逻辑或固定模型 ID | 破坏通用可分发包边界（`ADR 0037` / `ADR 0038 C1`）；私有信息走 base-trusted 配置与 `private_verify_tree_mount_v0`，通知走原生 `lark-reviewer-notification`，模型选择走 `--reviewer-model-family`。 |
 | **R3** | 在 `docs_or_comment_only` 分流中跳过代码注释或 `README.md` / `AGENTS.md` / `skills/**` / `.github/**` | 代码注释可能影响解析/契约注解，`README.md`、`AGENTS.md`、`skills/**` 与 `.github/**` 直接影响 Agent 行为、用户接入与 CI 门禁安全，均不得走纯文档豁免通道。 |
-| **R4** | 新立 `ADR 0040` 或突破 Active ADR `<=12` 上限 | `ADR 0040` 已被在途 PR `#239` 占用；须严格执行 Active ADR `<=12`（[ADR-0035](../adr/0035-slimming-guardrails-and-retirement.md)）：归档 [ADR-0021](../adr/0021-gate2-rebind-patch-id.md) / [ADR-0022](../adr/0022-merge-verify-change-quality-receipt.md)，整合 `0037`–`0040`，并在 Wave 2 / Wave 3 修订 [ADR-0013](../adr/0013-align-review-architecture-with-loopx-philosophy.md) / [ADR-0026](../adr/0026-review-governance.md) / [ADR-0034](../adr/0034-acceptable-tree-and-thin-review-adapter.md)。 |
+| **R4** | 新立 `ADR 0040` 或突破 Active ADR `<=12` 上限 | `ADR 0040` 已被在途 PR `#239` 占用；须严格执行 Active ADR `<=12`（[ADR-0035](../adr/0035-slimming-guardrails-and-retirement.md)）：归档 [ADR-0021](../adr/archive/0021-gate2-rebind-patch-id.md) / [ADR-0022](../adr/archive/0022-merge-verify-change-quality-receipt.md)，整合 `0037`–`0040`，并在 Wave 2 / Wave 3 修订 [ADR-0013](../adr/0013-align-review-architecture-with-loopx-philosophy.md) / [ADR-0026](../adr/0026-review-governance.md) / [ADR-0034](../adr/0034-acceptable-tree-and-thin-review-adapter.md)。 |
 
 ---
 
@@ -176,7 +176,7 @@ flowchart LR
 
 | 波次 | 目标范围 | 关键交付与前置约束 |
 |---|---|---|
-| **Wave 0** | L0 守卫硬化与基线收敛 | 修复 `scripts/l0-ratchet.js`（对比 base git ref / frozen cap）；扩展 `scripts/arch-guard.js` 覆盖全部 `lib/workflows/*` 与 `lib/review/*`；合入 PR `#239`（`fix/issue-238`）；整理 Active ADR `<=12`（归档 [ADR-0021](../adr/0021-gate2-rebind-patch-id.md)/[ADR-0022](../adr/0022-merge-verify-change-quality-receipt.md)，整合 `0037`–`0040`）。 |
+| **Wave 0** | L0 守卫硬化与基线收敛 | 修复 `scripts/l0-ratchet.js`（对比 base git ref / frozen cap）；扩展 `scripts/arch-guard.js` 覆盖全部 `lib/workflows/*` 与 `lib/review/*`；合入 PR `#239`（`fix/issue-238`）；整理 Active ADR `<=12`（归档 [ADR-0021](../adr/archive/0021-gate2-rebind-patch-id.md)/[ADR-0022](../adr/archive/0022-merge-verify-change-quality-receipt.md)，整合 `0037`–`0040`）。 |
 | **Wave 1** | `ADR 0038 S1–S6` 薄壳重构与反熵清债 | **前置约束**：`S2` 前完成 PR `#135` rebase；鉴于 `S0`（`7709ccb`）已启用严格 `lib/write-scope-guard.js`，执行 `S1`/`S3` 重构前须先按 `ADR 0038` 修订 `S1`/`S3` Spec `Allowed Write Scope`（覆盖 `lib/workflows/{evidence-builder,prove-surface,auth-gate,review,pr,merge,check,status,core}.js` 及拆分新增模块路径）并重过 Gate1 授权（或按写权重新分派切片）。**关键交付**：在授权切片内完成去 `ctx.runNodeModule`（22 处）、统一 `git`/`gh` 适配器、并行化 L0/四门禁、`VerifyTree` 摘要去重及 >1,000 行巨石拆分；**`S4` 核实无人值守 CI 调用方后执行同步模型审查旧轨 `delete-first` 退役（Wave 2 Track B 硬门禁）**。 |
 | **Wave 2** | 审查体系三层落地（Track A + Track B） | **Track A**：落地外部扩展 `loopx-ext-review-prefilter`（Layer 1 确定性 `<10s` 分片/预筛 + Layer 2 可选深度扫描，双账本独立核算）。**Track B（S4 完成后启动）**：落地 `loopx-workflow` 3 处薄切口（`review --prepare`、原生参数透传 + A1 扩展调用、`review --submit` / `quality-ingest.js`），并同步修订 [ADR-0013](../adr/0013-align-review-architecture-with-loopx-philosophy.md) / [ADR-0026](../adr/0026-review-governance.md) / [ADR-0034](../adr/0034-acceptable-tree-and-thin-review-adapter.md)。 |
 | **Wave 3** | L2 端到端闭环与历史单收口 | 完成 Issue `#152` 与 Issue `#49` 收口关闭；打通 SDLC `VerifyTree` × `loopx goal-acceptance` × `/no-prose` 闭环（含 `held_out_verify_tree_attestation_v0` / `private_verify_tree_mount_v0` 只读消费）；完成 Q01–Q10 真实 PR 矩阵回放验收。 |

@@ -71,7 +71,7 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 | 0039 | <a href="ADR%2D0039-loopx-2-4-4-anchor-and-rev28-evidence-contract.md">LoopX 2.4.4 锚点升级与 revision 28 证据契约</a> | 2.4.4 锚点、动作专属帮助签名与 effect_check 证据适配 | Proposed |
 | 0040 | <a href="ADR%2D0040-loopx-2x-compatible-range-and-schema-negotiation.md">LoopX 2.x 小版本升级无感化</a> | 兼容区间、schema 协商与薄适配层 | Accepted |
 
-> 说明：Phase 0 任务指定使用带 `ADR-` 前缀的文件名并新增 Proposed ADR（0037、0038）；仓库机械校验只统计 `NNNN-` 命名的顶层文件，Active 热读索引当前 12/12 份已满。本区仅登记 Proposed 待决项，不计入 Active；Gate1 接受时须由授权人裁决 Active 名额与 `NNNN-` 迁移，Phase 0 不移动既有 ADR、不修改测试或检查器。
+> 说明：Phase 0 历史时期 Active 热读索引曾为 12/12 满额，本区保留 `ADR-` 前缀文件登记。**Wave 0.4 已归档 `0021`/`0022`，当前 Active 为 10/12（已腾出 2 个名额供 `0037`/`0038` 转正）**；`0040` 已在 PR `#239` 获 Owner 接受并标为 `Accepted`，暂留本区仅等待 `NNNN-` 文件名迁移与合并入 `0038`。Gate1 接受 `0037`/`0038` 时由授权人签批转正。
 >
 > **Wave 0.4 Active `<=12` 收敛方案（待授权人 `adr-accepted:` 签批，本 PR 不擅自修改 ADR 状态）**：
 > - 归档 `0021`（`Absorbed by ADR-0020`）与 `0022`（`Absorbed by ADR-0030`）腾出 2 个 Active 名额；**归档 `0022` 时须同步迁移既有 `0004` / `0005` 指向 `ADR-0022` 的吸收引用至 `ADR-0030`**；
