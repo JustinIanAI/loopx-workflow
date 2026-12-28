@@ -88,6 +88,8 @@ describe('S2 §7.2: wf_polyfill_manifest_v0 validator', () => {
   test('rejects invalid status_floor, malformed null shapes, empty IDs, and switch mismatch', () => {
     assert.strictEqual(validatePolyfillManifest(confirmedManifest({ target_native: { status_floor: 'beta' } })).ok, false);
     assert.strictEqual(validatePolyfillManifest(confirmedManifest({ target_native: { capability_id: '' } })).ok, false);
+    assert.strictEqual(validatePolyfillManifest(confirmedManifest({ target_native: { capability_id: '<native-capability-id-from-catalog>' } })).ok, false);
+    assert.strictEqual(validatePolyfillManifest(confirmedManifest({ target_native: { capability_id: 'fake-id' } }), { knownCapabilityIds: ['real-id'] }).ok, false);
     assert.strictEqual(validatePolyfillManifest(confirmedManifest({ target_native: { capability_id: null, protocols: [{ id: 'x', schema_version: '' }], must_be_declared: true } })).ok, false);
     assert.strictEqual(validatePolyfillManifest(confirmedManifest({ target_native: { capability_id: null, protocols: [], must_be_declared: false } })).ok, false);
     assert.strictEqual(validatePolyfillManifest(confirmedManifest({ switch: { kind: 'env', name: 'X', default: 'enabled' }, enabled_by_default: false })).ok, false);
@@ -111,6 +113,14 @@ describe('S2 §7.2: unique effective switch precedence', () => {
     const bad = resolveEffectiveSwitch(mEnabled, { SW: 'maybe' });
     assert.strictEqual(bad.valid, false);
     assert.strictEqual(bad.enabled, false);
+
+    // Explicit empty string or null MUST fail closed rather than falling back to default
+    const badEmpty = resolveEffectiveSwitch(mEnabled, { SW: '' });
+    assert.strictEqual(badEmpty.valid, false);
+    assert.strictEqual(badEmpty.enabled, false);
+    const badNull = resolveEffectiveSwitch(mEnabled, { SW: null });
+    assert.strictEqual(badNull.valid, false);
+    assert.strictEqual(badNull.enabled, false);
   });
 });
 
@@ -138,7 +148,7 @@ describe('S2 §7.0: authoritative 14-row A1 resolution table', () => {
     assert.strictEqual(r2.decision, 'blocked');
     assert.strictEqual(r2.row, 'catalog_probe_incompatible');
 
-    // Row 3: default_enabled false without explicit enable -> blocked
+    // Row 3: default_enabled false or omitted (even with provider_state.enabled=true) without explicit enable -> blocked
     const r3 = resolveCapability(confirmedManifest(), {
       catalogAvailable: true,
       catalogEntry: { id: 'demo-native-cap', status: 'active-preview', default_enabled: false, provider_state: { ready: true } },
@@ -148,6 +158,15 @@ describe('S2 §7.0: authoritative 14-row A1 resolution table', () => {
     });
     assert.strictEqual(r3.decision, 'blocked');
     assert.strictEqual(r3.reason, 'not_enabled');
+    const r3Unknown = resolveCapability(confirmedManifest(), {
+      catalogAvailable: true,
+      catalogEntry: { id: 'demo-native-cap', status: 'active-preview', provider_state: { enabled: true, ready: true } },
+      explicitEnableEvidence: false,
+      probeStatus: 'pass',
+      localSelfCheck: 'pass',
+    });
+    assert.strictEqual(r3Unknown.decision, 'blocked');
+    assert.strictEqual(r3Unknown.reason, 'not_enabled');
 
     // Row 4: provider_state.ready false -> blocked (never polyfill)
     const r4 = resolveCapability(confirmedManifest(), {
@@ -224,6 +243,7 @@ describe('S2 §7.0: authoritative 14-row A1 resolution table', () => {
 
     assert.strictEqual(resolveCapability(m, { catalogAvailable: true, catalogEntry: entry, protocolDeclared: 'not_declared', localSelfCheck: 'pass' }).decision, 'polyfill');
     assert.strictEqual(resolveCapability(m, { catalogAvailable: true, catalogEntry: entry, protocolDeclared: 'not_declared', localSelfCheck: 'pass', switchOverrides: { SW_A: 'disabled' } }).decision, 'blocked');
+    assert.strictEqual(resolveCapability(m, { catalogAvailable: true, catalogEntry: entry, protocolDeclared: 'unknown', probeStatus: 'pass', localSelfCheck: 'pass' }).decision, 'blocked');
     assert.strictEqual(resolveCapability(m, { catalogAvailable: true, catalogEntry: null, localSelfCheck: 'pass' }).decision, 'polyfill');
     assert.strictEqual(resolveCapability(m, { catalogAvailable: true, catalogEntry: null, localSelfCheck: 'pass', required: false, switchOverrides: { SW_A: 'false' } }).decision, 'warn');
   });
@@ -245,16 +265,32 @@ describe('S2 §7.3 & cache fingerprint & LoopxAdapter catalog', () => {
 
     assert.strictEqual(evaluateRetireWhen(unconfirmedManifest(), {}).retire_ready, false);
 
-    const digests = { manifest_digest: 'aaa', fixtures_digest: 'bbb', protocol_fingerprint: 'ccc' };
+    const baseSha = 'a'.repeat(40);
+    const digests = { baseline_revision: baseSha, manifest_digest: 'aaa', fixtures_digest: 'bbb', protocol_fingerprint: 'ccc' };
     const ctxOk = {
       catalogAvailable: true,
       catalogEntry: { id: 'demo-native-cap', status: 'active-preview', default_enabled: true, provider_state: { ready: true } },
       declaredProtocols: { demo_proto_v1: { declared: true, probe_pass: true } },
-      receipt: { baseline_revision: '1111', ...digests, parity_status: 'pass', replay_regressions: 0 },
+      receipt: {
+        baseline_revision: baseSha,
+        baseline_verified: true,
+        manifest_digest: 'aaa',
+        fixtures_digest: 'bbb',
+        protocol_fingerprint: 'ccc',
+        parity: { status: 'pass' },
+        replay: { regressions: 0 },
+      },
       expectedDigests: digests,
     };
     assert.strictEqual(evaluateRetireWhen(confirmedManifest(), ctxOk).retire_ready, true);
     assert.strictEqual(evaluateRetireWhen(confirmedManifest(), { ...ctxOk, expectedDigests: { ...digests, fixtures_digest: 'drift' } }).retire_ready, false);
+    // Unverified or non-40-hex baseline must fail closed
+    assert.strictEqual(evaluateRetireWhen(confirmedManifest(), { ...ctxOk, receipt: { ...ctxOk.receipt, baseline_revision: '1111' } }).retire_ready, false);
+    assert.strictEqual(evaluateRetireWhen(confirmedManifest(), { ...ctxOk, receipt: { ...ctxOk.receipt, baseline_verified: false } }).retire_ready, false);
+    // resolver_ci alone must never self-certify retirement
+    const ciOnly = confirmedManifest();
+    ciOnly.retire_when.all = [{ type: 'resolver_ci', resolver: 'negotiation', command: 'doctor --format json', field: 'retire_ready', equals: true }];
+    assert.strictEqual(evaluateRetireWhen(ciOnly, {}).retire_ready, false);
   });
 
   test('buildCacheKey invalidates on every input dimension', () => {
