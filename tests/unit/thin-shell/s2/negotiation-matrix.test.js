@@ -132,11 +132,31 @@ describe('S2 §7.0: authoritative 14-row A1 resolution table', () => {
       catalogAvailable: true,
       catalogEntry: { id: 'demo-native-cap', status: 'experimental', default_enabled: false, provider_state: { ready: true } },
       explicitEnableEvidence: true,
+      protocolDeclared: 'declared',
       probeStatus: 'pass',
       localSelfCheck: 'pass',
     });
     assert.strictEqual(r1.decision, 'native');
     assert.strictEqual(r1.allow_native_delegation, true);
+    // Omitted protocolDeclared when must_be_declared=true must block
+    const r1Unk = resolveCapability(mExp, {
+      catalogAvailable: true,
+      catalogEntry: { id: 'demo-native-cap', status: 'experimental', default_enabled: false, provider_state: { ready: true } },
+      explicitEnableEvidence: true,
+      probeStatus: 'pass',
+      localSelfCheck: 'pass',
+    });
+    assert.strictEqual(r1Unk.decision, 'blocked');
+    assert.strictEqual(r1Unk.reason, 'protocol_declaration_unknown');
+    // Unrecognized capability_id via knownCapabilityIds is rejected before native delegation
+    const r1Fake = resolveCapability(mExp, {
+      knownCapabilityIds: ['other-real-cap'],
+      catalogAvailable: false,
+      probeStatus: 'pass',
+      localSelfCheck: 'pass',
+    });
+    assert.strictEqual(r1Fake.decision, 'blocked');
+    assert.strictEqual(r1Fake.row, 'manifest_invalid');
 
     // Row 2: probe incompatible -> blocked (never polyfill)
     const r2 = resolveCapability(confirmedManifest(), {
@@ -273,20 +293,21 @@ describe('S2 §7.3 & cache fingerprint & LoopxAdapter catalog', () => {
       declaredProtocols: { demo_proto_v1: { declared: true, probe_pass: true } },
       receipt: {
         baseline_revision: baseSha,
-        baseline_verified: true,
         manifest_digest: 'aaa',
         fixtures_digest: 'bbb',
         protocol_fingerprint: 'ccc',
         parity: { status: 'pass' },
         replay: { regressions: 0 },
       },
+      baselineVerification: { baseline_revision: baseSha, strict_ancestor: true, digests_recomputed: true },
       expectedDigests: digests,
     };
     assert.strictEqual(evaluateRetireWhen(confirmedManifest(), ctxOk).retire_ready, true);
     assert.strictEqual(evaluateRetireWhen(confirmedManifest(), { ...ctxOk, expectedDigests: { ...digests, fixtures_digest: 'drift' } }).retire_ready, false);
-    // Unverified or non-40-hex baseline must fail closed
-    assert.strictEqual(evaluateRetireWhen(confirmedManifest(), { ...ctxOk, receipt: { ...ctxOk.receipt, baseline_revision: '1111' } }).retire_ready, false);
-    assert.strictEqual(evaluateRetireWhen(confirmedManifest(), { ...ctxOk, receipt: { ...ctxOk.receipt, baseline_verified: false } }).retire_ready, false);
+    // Missing or mismatched independent baselineVerification must fail closed (never trust receipt self-claim)
+    assert.strictEqual(evaluateRetireWhen(confirmedManifest(), { ...ctxOk, baselineVerification: null }).retire_ready, false);
+    assert.strictEqual(evaluateRetireWhen(confirmedManifest(), { ...ctxOk, receipt: { ...ctxOk.receipt, baseline_revision: '0'.repeat(40), baseline_verified: true } }).retire_ready, false);
+    assert.strictEqual(evaluateRetireWhen(confirmedManifest(), { ...ctxOk, expectedDigests: { manifest_digest: 'aaa', fixtures_digest: 'bbb', protocol_fingerprint: 'ccc' } }).retire_ready, false);
     // resolver_ci alone must never self-certify retirement
     const ciOnly = confirmedManifest();
     ciOnly.retire_when.all = [{ type: 'resolver_ci', resolver: 'negotiation', command: 'doctor --format json', field: 'retire_ready', equals: true }];
