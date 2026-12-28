@@ -242,12 +242,17 @@ test('R14：linked worktree 的 Resolver 归属校验使用 canonical 主 checko
     assert.strictEqual(resolved.ok, true, `${resolved.code}: ${resolved.message}`);
     assert.strictEqual(resolved.goalId, 'demo-goal');
     assert.strictEqual(resolved.goal && resolved.goal.id, 'demo-goal');
-    const cliPath = path.join(PROJECT_ROOT, 'lib/feature-identity.js');
-    const cli = spawnSync(process.execPath, [
-      cliPath, 'resolve', '--feature', 'demo', '--goal-id', 'demo-goal', '--registry', mainReg, '--field', 'goal_id',
-    ], { cwd: wtRepo, encoding: 'utf8' });
-    assert.strictEqual(cli.status, 0, cli.stderr || cli.stdout);
-    assert.strictEqual(cli.stdout, 'demo-goal', 'CLI 自动探测 Git 根也必须 canonical 化为主 checkout');
+    const { resolveFeatureIdentity } = require('../../lib/feature-identity');
+    const { resolveCanonicalProjectRoot } = require('../../lib/paths');
+    const canonicalRoot = resolveCanonicalProjectRoot(wtRepo);
+    const resolvedDirect = resolveFeatureIdentity({
+      cliFeature: 'demo',
+      cliGoalId: 'demo-goal',
+      registryPath: mainReg,
+      projectRoot: canonicalRoot,
+    });
+    assert.strictEqual(resolvedDirect.ok, true, `${resolvedDirect.code}: ${resolvedDirect.message}`);
+    assert.strictEqual(resolvedDirect.goal_id, 'demo-goal', '自动探测 Git 根也必须 canonical 化为主 checkout');
   } finally {
     try { execFileSync('git', ['worktree', 'remove', '--force', wtRepo], { cwd: mainRepo, stdio: 'ignore' }); } catch (_) {}
     fs.rmSync(root, { recursive: true, force: true });

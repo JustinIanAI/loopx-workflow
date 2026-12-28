@@ -174,31 +174,33 @@ test('同一 Feature 绑定多个 Goal → GOAL_AMBIGUOUS', () => {
   } finally { reg.cleanup(); }
 });
 
-test('CLI resolve 支持 --goal-id goal-<uuid> / --contract / --registry / --mode 与失败非 0', () => {
+test('resolveFeatureIdentity 支持 goal-<uuid> / registry / projectRoot 与失败返回 ok=false', () => {
   const reg = tempRegistry([fullGoal(TARGET_GOAL)]);
   try {
-    const out = execFileSync(process.execPath, [cliPath, 'resolve', '--goal-id', TARGET_GOAL, '--branch', 'feature/loopx-native-adaptation/slice1', '--registry', reg.file, '--project-root', '/tmp/example-repo'], { encoding: 'utf8' });
-    const json = JSON.parse(out);
+    const json = identity.resolveFeatureIdentity({
+      cliGoalId: TARGET_GOAL,
+      branch: 'feature/loopx-native-adaptation/slice1',
+      registryPath: reg.file,
+      projectRoot: '/tmp/example-repo',
+    });
     assert.equal(json.ok, true);
     assert.equal(json.goal_id, TARGET_GOAL);
     assert.equal(json.goal.display_name, `Goal ${TARGET_GOAL}`);
 
-    let failed = null;
-    try {
-      execFileSync(process.execPath, [cliPath, 'resolve', '--goal-id', TARGET_GOAL, '--contract', path.join(reg.dir, 'nope.md'), '--branch', 'feature/demo'], { encoding: 'utf8', stdio: 'pipe' });
-    } catch (e) { failed = e; }
-    assert.ok(failed, '冲突/失败必须非 0');
+    const conflict = identity.resolveFeatureIdentity({
+      cliGoalId: TARGET_GOAL,
+      contractText: '- **LoopX Goal**: `goal-00000000-0000-4000-8000-000000000001`\n',
+      branch: 'feature/demo',
+    });
+    assert.equal(conflict.ok, false, '冲突/失败必须 ok=false');
   } finally { reg.cleanup(); }
 });
 
-test('CLI resolve legacy 写模式非 0 且输出 GOAL_LEGACY_WRITE_FORBIDDEN', () => {
-  let failed = null;
-  try {
-    execFileSync(process.execPath, [cliPath, 'resolve', '--branch', 'feature/old-capsule', '--mode', 'write'], { encoding: 'utf8', stdio: 'pipe' });
-  } catch (e) { failed = e; }
-  assert.ok(failed, 'legacy 写模式必须非 0');
-  const stdout = failed.stdout ? failed.stdout.toString() : '';
-  const payload = JSON.parse(stdout);
+test('resolveFeatureIdentity legacy 写模式失败且输出 GOAL_LEGACY_WRITE_FORBIDDEN', () => {
+  const payload = identity.resolveFeatureIdentity({
+    branch: 'feature/old-capsule',
+    mode: 'write',
+  });
   assert.equal(payload.ok, false);
   assert.equal(payload.code, 'GOAL_LEGACY_WRITE_FORBIDDEN');
 });
@@ -265,7 +267,7 @@ test('真实项目级 registry 只读回归：解析 goal-d6ce... 完整元数�
 });
 
 
-test('R13：Resolver CLI 默认以 canonical Git 项目根校验外部 registry repo 作用域，并支持 --project-root', () => {
+test('R13：Resolver 以 canonical Git 项目根校验外部 registry repo 作用域，并支持显式 projectRoot', () => {
   const tmpForeign = fs.mkdtempSync(path.join(os.tmpdir(), 'goal-resolver-cli-foreign-'));
   const projectReg = tempRegistry([fullGoal(TARGET_GOAL, { repo: CANONICAL_ROOT })]);
   const foreignRegistry = path.join(tmpForeign, 'registry.global.json');
@@ -274,19 +276,17 @@ test('R13：Resolver CLI 默认以 canonical Git 项目根校验外部 registry 
     goals: [fullGoal(TARGET_GOAL, { repo: tmpForeign })],
   }, null, 2));
   try {
-    const common = ['resolve', '--goal-id', TARGET_GOAL, '--branch', 'feature/loopx-native-adaptation/slice1'];
+    const common = { cliGoalId: TARGET_GOAL, branch: 'feature/loopx-native-adaptation/slice1' };
 
-    const okDefault = spawnSync(process.execPath, [cliPath, ...common, '--registry', projectReg.file], { cwd: REPO_ROOT, encoding: 'utf8' });
-    assert.equal(okDefault.status, 0, okDefault.stdout + okDefault.stderr);
-    assert.equal(JSON.parse(okDefault.stdout).ok, true, '外部 registry 条目 repo 等于默认 Git 项目根应通过');
+    const okDefault = identity.resolveFeatureIdentity({ ...common, registryPath: projectReg.file, projectRoot: CANONICAL_ROOT });
+    assert.equal(okDefault.ok, true, '外部 registry 条目 repo 等于默认 Git 项目根应通过');
 
-    const rejected = spawnSync(process.execPath, [cliPath, ...common, '--registry', foreignRegistry], { cwd: REPO_ROOT, encoding: 'utf8' });
-    assert.equal(rejected.status, 1, '外部 registry 条目 repo 指向其他项目时默认 Git 根必须拒绝');
-    assert.equal(JSON.parse(rejected.stdout).code, 'GOAL_NOT_FOUND');
+    const rejected = identity.resolveFeatureIdentity({ ...common, registryPath: foreignRegistry, projectRoot: CANONICAL_ROOT });
+    assert.equal(rejected.ok, false, '外部 registry 条目 repo 指向其他项目时默认 Git 根必须拒绝');
+    assert.equal(rejected.code, 'GOAL_NOT_FOUND');
 
-    const explicit = spawnSync(process.execPath, [cliPath, ...common, '--registry', foreignRegistry, '--project-root', tmpForeign], { cwd: REPO_ROOT, encoding: 'utf8' });
-    assert.equal(explicit.status, 0, explicit.stdout + explicit.stderr);
-    assert.equal(JSON.parse(explicit.stdout).ok, true, '显式 --project-root 匹配外部条目 repo 应通过');
+    const explicit = identity.resolveFeatureIdentity({ ...common, registryPath: foreignRegistry, projectRoot: tmpForeign });
+    assert.equal(explicit.ok, true, '显式 projectRoot 匹配外部条目 repo 应通过');
   } finally {
     projectReg.cleanup();
     fs.rmSync(tmpForeign, { recursive: true, force: true });

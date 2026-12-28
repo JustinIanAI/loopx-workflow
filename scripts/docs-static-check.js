@@ -19,9 +19,9 @@ const { execFileSync } = require('node:child_process');
 const ADR_STATUS = new Set(['Proposed', 'Accepted', 'Absorbed', 'Superseded', 'Rejected', 'Deprecated']);
 const VALID_REQ = /^REQ-[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
 
-function arg(name, def = '') {
-  const i = process.argv.indexOf(name);
-  return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : def;
+function argFrom(argv, name, def = '') {
+  const i = argv.indexOf(name);
+  return i >= 0 && i + 1 < argv.length ? argv[i + 1] : def;
 }
 
 function git(repo, args) {
@@ -153,31 +153,33 @@ function checkMarkdown(repo, head, files) {
   return errors;
 }
 
-function main() {
-  const repo = path.resolve(arg('--repo', process.cwd()));
-  const base = arg('--base');
-  const head = arg('--head', 'HEAD');
+function runDocsStaticCheck(argv = process.argv.slice(2), io = {}) {
+  const out = typeof io.stdout === 'function' ? io.stdout : (s) => process.stdout.write(s);
+  const err = typeof io.stderr === 'function' ? io.stderr : (s) => process.stderr.write(s);
+  const repo = path.resolve(argFrom(argv, '--repo', process.cwd()));
+  const base = argFrom(argv, '--base');
+  const head = argFrom(argv, '--head', 'HEAD');
   const accepted = new Set(
-    arg('--adr-accepted', '').split(',').map((s) => normalize(s)).filter(Boolean),
+    argFrom(argv, '--adr-accepted', '').split(',').map((s) => normalize(s)).filter(Boolean),
   );
   if (!base) {
-    process.stderr.write('缺少 --base <ref>\n');
+    err('缺少 --base <ref>\n');
     return 2;
   }
   let changed = [];
   try {
     changed = git(repo, ['diff', '--name-only', `${base}...${head}`]).split(/\r?\n/).map(normalize).filter(Boolean);
   } catch (e) {
-    process.stderr.write(`无法计算 diff: ${e.message}\n`);
+    err(`无法计算 diff: ${e.message}\n`);
     return 1;
   }
   const docsOnly = changed.length > 0 && changed.every(isDocs);
   if (!docsOnly) {
     const msg = `不是纯文档 diff（${changed.length} 个文件，含非 docs/specs Markdown）`;
-    if (process.argv.includes('--json')) {
-      process.stdout.write(`${JSON.stringify({ ok: false, docs_only: false, scope: changed, checks: [], errors: [msg] })}\n`);
+    if (argv.includes('--json')) {
+      out(`${JSON.stringify({ ok: false, docs_only: false, scope: changed, checks: [], errors: [msg] })}\n`);
     } else {
-      process.stdout.write(`${msg}\n`);
+      out(`${msg}\n`);
     }
     return 3;
   }
@@ -192,17 +194,21 @@ function main() {
   ];
   const errors = [...adrErrors, ...refErrors, ...mdErrors];
   const result = { ok: errors.length === 0, docs_only: true, scope: changed, checks, errors };
-  if (process.argv.includes('--json')) {
-    process.stdout.write(`${JSON.stringify(result)}\n`);
+  if (argv.includes('--json')) {
+    out(`${JSON.stringify(result)}\n`);
   } else {
-    process.stdout.write('Docs-only static verification (ADR-0006 / REQ-DOCS-DELIVERY-1)\n');
-    process.stdout.write(`Scope: ${base}...${head} (${changed.length} files, all docs/specs)\n`);
+    out('Docs-only static verification (ADR-0006 / REQ-DOCS-DELIVERY-1)\n');
+    out(`Scope: ${base}...${head} (${changed.length} files, all docs/specs)\n`);
     for (const [i, c] of checks.entries()) {
-      process.stdout.write(`[${i + 1}/3] ${c.id.padEnd(16)} ${c.status.toUpperCase()}  ${c.detail}\n`);
+      out(`[${i + 1}/3] ${c.id.padEnd(16)} ${c.status.toUpperCase()}  ${c.detail}\n`);
     }
-    process.stdout.write('Not covered: semantic claims ("已实现"), runtime behavior (file set has none)\n');
+    out('Not covered: semantic claims ("已实现"), runtime behavior (file set has none)\n');
   }
   return errors.length ? 1 : 0;
 }
 
-process.exit(main());
+if (require.main === module) {
+  process.exit(runDocsStaticCheck(process.argv.slice(2)));
+}
+
+module.exports = { runDocsStaticCheck };

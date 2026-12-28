@@ -41,14 +41,14 @@ wf_resolve_repo_root() {
 wf_main_checkout_root() {
     local root="${1:-$REPO_ROOT}"
     [[ -n "$root" ]] || return 1
-    node "$WORKFLOW_ROOT/lib/paths.js" --main-checkout-root "$root" 2>/dev/null
+    node "$WORKFLOW_ROOT/scripts/paths-cli.js" --main-checkout-root "$root" 2>/dev/null
 }
 
 # linked worktree 的 canonical 项目根是主 checkout；独立 clone 的 canonical 根是自身。
 wf_canonical_project_root() {
     local root="${1:-$REPO_ROOT}"
     [[ -n "$root" ]] || return 1
-    node "$WORKFLOW_ROOT/lib/paths.js" --canonical-project-root "$root" 2>/dev/null
+    node "$WORKFLOW_ROOT/scripts/paths-cli.js" --canonical-project-root "$root" 2>/dev/null
 }
 
 wf_init_paths() {
@@ -80,7 +80,7 @@ wf_init_paths() {
     LOOPX_REGISTRY_EXPLICIT=0
     REGISTRY_ARGS=()
     REGISTRY_BOOTSTRAP_ARGS=()
-    _state_out="$(node "$WORKFLOW_ROOT/lib/paths.js" --resolve-registry-state "$EFFECTIVE_ROOT" --canonical "$WF_CANONICAL_PROJECT_ROOT" --is-git "$IS_GIT_REPO" --explicit "$_reg_override" 2>/dev/null || true)"
+    _state_out="$(node "$WORKFLOW_ROOT/scripts/paths-cli.js" --resolve-registry-state "$EFFECTIVE_ROOT" --canonical "$WF_CANONICAL_PROJECT_ROOT" --is-git "$IS_GIT_REPO" --explicit "$_reg_override" 2>/dev/null || true)"
     while IFS= read -r _reg_line; do
         case "$_reg_line" in
             PATH=*) LOOPX_REGISTRY_PATH="${_reg_line#PATH=}" ;;
@@ -115,12 +115,12 @@ wf_registry_display_flag() {
 wf_is_linked_worktree() {
     local root="${1:-$REPO_ROOT}"
     [[ -n "$root" ]] || return 1
-    node "$WORKFLOW_ROOT/lib/paths.js" --is-linked-worktree "$root" 2>/dev/null
+    node "$WORKFLOW_ROOT/scripts/paths-cli.js" --is-linked-worktree "$root" 2>/dev/null
 }
 
 # ADR-0024 / TR-REGISTRY-1：薄包装委托 lib/paths.js 单一真相源向 LoopX 索取运行时 registry。
 wf_loopx_default_registry() {
-    node "$WORKFLOW_ROOT/lib/paths.js" --loopx-default-registry "$EFFECTIVE_ROOT"
+    node "$WORKFLOW_ROOT/scripts/paths-cli.js" --loopx-default-registry "$EFFECTIVE_ROOT"
 }
 
 # 强制校验 LoopX registry 存在；linked worktree 使用 canonical 主 checkout 的项目
@@ -240,7 +240,7 @@ wf_cleanup() {
 
 wf_discover_base_ref() {
     local root="${1:-$EFFECTIVE_ROOT}"
-    node "$WORKFLOW_ROOT/lib/paths.js" --discover-base-ref "$root" 2>/dev/null
+    node "$WORKFLOW_ROOT/scripts/paths-cli.js" --discover-base-ref "$root" 2>/dev/null
 }
 
 fi

@@ -108,7 +108,7 @@ fi
 if [[ "$NO_GITIGNORE" == "true" ]]; then
     echo "==> [Workflow Init] 跳过 .gitignore 管理块（--no-gitignore）：.loopx/ 运行态可能出现在 git status"
 else
-    GITIGNORE_STATUS="$(node "$WORKFLOW_ROOT/lib/paths.js" --init-gitignore "$IGNORE_FILE")"
+    GITIGNORE_STATUS="$(node "$WORKFLOW_ROOT/scripts/paths-cli.js" --init-gitignore "$IGNORE_FILE")"
     echo "==> [Workflow Init] .gitignore 管理块已就绪（${GITIGNORE_STATUS}）"
 fi
 
