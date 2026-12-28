@@ -70,31 +70,29 @@ wf_init_paths() {
         WF_CANONICAL_PROJECT_ROOT="$(wf_canonical_project_root "$REPO_ROOT" 2>/dev/null || true)"
     fi
 
+    local _reg_override="" _reg_line="" _has_reg_arg=0 _has_boot_arg=0 _state_out=""
     if [[ -n "$explicit_registry" ]]; then
-        LOOPX_REGISTRY_PATH="$explicit_registry"
-        LOOPX_REGISTRY_EXPLICIT=1
+        _reg_override="$explicit_registry"
     elif [[ -n "${LOOPX_REGISTRY:-}" ]]; then
-        LOOPX_REGISTRY_PATH="$LOOPX_REGISTRY"
-        LOOPX_REGISTRY_EXPLICIT=1
-    elif [[ -n "$WF_CANONICAL_PROJECT_ROOT" && "$WF_CANONICAL_PROJECT_ROOT" != "$EFFECTIVE_ROOT" ]]; then
-        LOOPX_REGISTRY_PATH="$WF_CANONICAL_PROJECT_ROOT/.loopx/registry.json"
-        LOOPX_REGISTRY_EXPLICIT=0
-    elif [[ -f "$EFFECTIVE_ROOT/.loopx/registry.json" ]]; then
-        LOOPX_REGISTRY_PATH="$EFFECTIVE_ROOT/.loopx/registry.json"
-        LOOPX_REGISTRY_EXPLICIT=0
-    else
-        # TR-REGISTRY-1: 普通仓不再默认绑定 <repo>/.loopx/registry.json
-        LOOPX_REGISTRY_PATH=""
-        LOOPX_REGISTRY_EXPLICIT=0
+        _reg_override="$LOOPX_REGISTRY"
     fi
-
+    LOOPX_REGISTRY_PATH=""
+    LOOPX_REGISTRY_EXPLICIT=0
     REGISTRY_ARGS=()
     REGISTRY_BOOTSTRAP_ARGS=()
-    if [[ -n "$LOOPX_REGISTRY_PATH" && -f "$LOOPX_REGISTRY_PATH" ]]; then
+    _state_out="$(node "$WORKFLOW_ROOT/lib/paths.js" --resolve-registry-state "$EFFECTIVE_ROOT" --canonical "$WF_CANONICAL_PROJECT_ROOT" --is-git "$IS_GIT_REPO" --explicit "$_reg_override" 2>/dev/null || true)"
+    while IFS= read -r _reg_line; do
+        case "$_reg_line" in
+            PATH=*) LOOPX_REGISTRY_PATH="${_reg_line#PATH=}" ;;
+            EXPLICIT=*) LOOPX_REGISTRY_EXPLICIT="${_reg_line#EXPLICIT=}" ;;
+            HAS_REG_ARG=*) _has_reg_arg="${_reg_line#HAS_REG_ARG=}" ;;
+            HAS_BOOT_ARG=*) _has_boot_arg="${_reg_line#HAS_BOOT_ARG=}" ;;
+        esac
+    done <<< "$_state_out"
+    if [[ "$_has_reg_arg" == "1" && -n "$LOOPX_REGISTRY_PATH" ]]; then
         REGISTRY_ARGS=(--registry "$LOOPX_REGISTRY_PATH")
-    elif [[ -n "$LOOPX_REGISTRY_PATH" && -n "$WF_CANONICAL_PROJECT_ROOT" && "$WF_CANONICAL_PROJECT_ROOT" != "$EFFECTIVE_ROOT" ]]; then
-        # 仅 bootstrap 允许创建尚不存在的目标；status/pr/release-approve 等只读命令
-        # 不得因此丢失原有的运行时 registry 回退。
+    fi
+    if [[ "$_has_boot_arg" == "1" && -n "$LOOPX_REGISTRY_PATH" ]]; then
         REGISTRY_BOOTSTRAP_ARGS=(--registry "$LOOPX_REGISTRY_PATH")
     fi
 }

@@ -122,12 +122,12 @@
       "functions": 4
     },
     "lib/paths.js": {
-      "lines": 654,
+      "lines": 667,
       "top_level": 13,
-      "functions": 38
+      "functions": 39
     },
     "lib/paths.sh": {
-      "lines": 200,
+      "lines": 202,
       "top_level": 0,
       "functions": 0
     },

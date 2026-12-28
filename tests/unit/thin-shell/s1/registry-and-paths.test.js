@@ -133,6 +133,20 @@ describe('S1 TR-REGISTRY-1: resolveLoopxDefaultRegistry & fail-closed FlowContex
     });
     assert.strictEqual(res.ok, true);
     assert.strictEqual(res.path, runtimeReg);
+
+    // Trailing warning/log after a valid JSON object must still parse via extractFirstJsonObject
+    const resNoise = paths.resolveLoopxDefaultRegistry({
+      runLoopx: () => ({
+        status: 1,
+        stdout: `warning: preamble\n${JSON.stringify({
+          ok: false,
+          registry: runtimeReg,
+          projection_envelope: { schema_version: 'loopx_projection_envelope_v0' },
+        })}\nwarning: trailing log\n`,
+      }),
+    });
+    assert.strictEqual(resNoise.ok, true);
+    assert.strictEqual(resNoise.path, runtimeReg);
   });
 
   test('missing envelope or unknown schema fails closed without guessing global path', () => {
@@ -259,9 +273,30 @@ describe('S1 lib/paths.js CLI exports & lib/paths.sh thin-shell delegation', () 
     const shSource = fs.readFileSync(PATHS_SH, 'utf8');
     assert.ok(shSource.includes('--is-linked-worktree'));
     assert.ok(shSource.includes('--main-checkout-root'));
-    assert.ok(shSource.includes('--canonical-project-root'));
-    assert.ok(shSource.includes('--loopx-default-registry'));
+    assert.strictEqual(shSource.includes('--canonical-project-root'), true);
+    assert.strictEqual(shSource.includes('--loopx-default-registry'), true);
+    assert.strictEqual(shSource.includes('--resolve-registry-state'), true);
     assert.strictEqual(shSource.includes('worktree list --porcelain'), false, 'paths.sh must not duplicate git worktree parsing');
     assert.strictEqual(shSource.includes('assert-schema --consumer status'), false, 'paths.sh must not duplicate status schema parsing');
+
+    // Explicit missing registry in a linked worktree must NOT populate REGISTRY_BOOTSTRAP_ARGS
+    const missingExplicit = path.join(base, 'dir with space', 'missing.json');
+    const scriptExp = [
+      'set -euo pipefail',
+      `source ${JSON.stringify(PATHS_SH)}`,
+      `wf_init_paths ${JSON.stringify(missingExplicit)}`,
+      'printf "EXPLICIT=%s\\n" "$LOOPX_REGISTRY_EXPLICIT"',
+      'printf "REG_ARGS=%s\\n" "${#REGISTRY_ARGS[@]}"',
+      'printf "BOOT_ARGS=%s\\n" "${#REGISTRY_BOOTSTRAP_ARGS[@]}"',
+    ].join('\n');
+    const rExp = spawnSync('bash', ['-c', scriptExp], {
+      cwd: wtReal,
+      env: { ...process.env, LOOPX_REGISTRY: '' },
+      encoding: 'utf8',
+    });
+    assert.strictEqual(rExp.status, 0, rExp.stderr);
+    assert.match(rExp.stdout, /^EXPLICIT=1$/m);
+    assert.match(rExp.stdout, /^REG_ARGS=0$/m);
+    assert.match(rExp.stdout, /^BOOT_ARGS=0$/m);
   });
 });
