@@ -39,43 +39,16 @@ wf_resolve_repo_root() {
 }
 
 wf_main_checkout_root() {
-    local root="${1:-$REPO_ROOT}" is_bare="" first="" wt_list="" cur="" bare=0 line=""
+    local root="${1:-$REPO_ROOT}"
     [[ -n "$root" ]] || return 1
-    is_bare="$(git -C "$root" rev-parse --is-bare-repository 2>/dev/null || echo "true")"
-    [[ "$is_bare" == "false" ]] || return 1
-    # worktree list 的第一个非 bare checkout 是主 checkout；它不依赖 .git 目录名，
-    # 兼容 --separate-git-dir 与自定义 git dir。bare 条目不能作为项目根。
-    wt_list="$(git -C "$root" worktree list --porcelain 2>/dev/null)" || return 1
-    while IFS= read -r line; do
-        case "$line" in
-            "worktree "*) cur="${line#worktree }"; bare=0 ;;
-            bare) bare=1 ;;
-            HEAD\ *)
-                if [[ "$bare" -eq 0 && -n "$cur" && -d "$cur" ]]; then
-                    first="$cur"
-                    break
-                fi
-                ;;
-        esac
-    done <<< "$wt_list"
-    [[ -n "$first" && -d "$first" ]] || return 1
-    # 主 checkout 已删除/改名时，首个非 bare 条目可能是另一个 linked worktree；
-    # 它不能充当 canonical 项目根，否则会把 Goal 写回附属工作区。
-    wf_is_linked_worktree "$first" && return 1
-    (cd "$first" && pwd -P)
+    node "$WORKFLOW_ROOT/lib/paths.js" --main-checkout-root "$root" 2>/dev/null
 }
 
 # linked worktree 的 canonical 项目根是主 checkout；独立 clone 的 canonical 根是自身。
 wf_canonical_project_root() {
-    local root="${1:-$REPO_ROOT}" main_root=""
+    local root="${1:-$REPO_ROOT}"
     [[ -n "$root" ]] || return 1
-    if wf_is_linked_worktree "$root"; then
-        main_root="$(wf_main_checkout_root "$root" 2>/dev/null || true)"
-        [[ -n "$main_root" ]] || return 1
-        printf '%s' "$main_root"
-    else
-        printf '%s' "$root"
-    fi
+    node "$WORKFLOW_ROOT/lib/paths.js" --canonical-project-root "$root" 2>/dev/null
 }
 
 wf_init_paths() {
@@ -103,16 +76,23 @@ wf_init_paths() {
     elif [[ -n "${LOOPX_REGISTRY:-}" ]]; then
         LOOPX_REGISTRY_PATH="$LOOPX_REGISTRY"
         LOOPX_REGISTRY_EXPLICIT=1
+    elif [[ -n "$WF_CANONICAL_PROJECT_ROOT" && "$WF_CANONICAL_PROJECT_ROOT" != "$EFFECTIVE_ROOT" ]]; then
+        LOOPX_REGISTRY_PATH="$WF_CANONICAL_PROJECT_ROOT/.loopx/registry.json"
+        LOOPX_REGISTRY_EXPLICIT=0
+    elif [[ -f "$EFFECTIVE_ROOT/.loopx/registry.json" ]]; then
+        LOOPX_REGISTRY_PATH="$EFFECTIVE_ROOT/.loopx/registry.json"
+        LOOPX_REGISTRY_EXPLICIT=0
     else
-        LOOPX_REGISTRY_PATH="${WF_CANONICAL_PROJECT_ROOT:-$EFFECTIVE_ROOT}/.loopx/registry.json"
+        # TR-REGISTRY-1: 普通仓不再默认绑定 <repo>/.loopx/registry.json
+        LOOPX_REGISTRY_PATH=""
         LOOPX_REGISTRY_EXPLICIT=0
     fi
 
     REGISTRY_ARGS=()
     REGISTRY_BOOTSTRAP_ARGS=()
-    if [[ -f "$LOOPX_REGISTRY_PATH" ]]; then
+    if [[ -n "$LOOPX_REGISTRY_PATH" && -f "$LOOPX_REGISTRY_PATH" ]]; then
         REGISTRY_ARGS=(--registry "$LOOPX_REGISTRY_PATH")
-    elif [[ -n "$WF_CANONICAL_PROJECT_ROOT" && "$WF_CANONICAL_PROJECT_ROOT" != "$EFFECTIVE_ROOT" ]]; then
+    elif [[ -n "$LOOPX_REGISTRY_PATH" && -n "$WF_CANONICAL_PROJECT_ROOT" && "$WF_CANONICAL_PROJECT_ROOT" != "$EFFECTIVE_ROOT" ]]; then
         # 仅 bootstrap 允许创建尚不存在的目标；status/pr/release-approve 等只读命令
         # 不得因此丢失原有的运行时 registry 回退。
         REGISTRY_BOOTSTRAP_ARGS=(--registry "$LOOPX_REGISTRY_PATH")
@@ -135,60 +115,35 @@ wf_registry_display_flag() {
 }
 
 wf_is_linked_worktree() {
-    local root="${1:-$REPO_ROOT}" git_dir="" common_dir=""
+    local root="${1:-$REPO_ROOT}"
     [[ -n "$root" ]] || return 1
-    git_dir="$(git -C "$root" rev-parse --git-dir 2>/dev/null || true)"
-    common_dir="$(git -C "$root" rev-parse --git-common-dir 2>/dev/null || true)"
-    [[ -n "$git_dir" && -n "$common_dir" ]] || return 1
-    git_dir="$(cd "$root" && cd "$git_dir" && pwd -P)"
-    common_dir="$(cd "$root" && cd "$common_dir" && pwd -P)"
-    [[ "$git_dir" != "$common_dir" ]]
+    node "$WORKFLOW_ROOT/lib/paths.js" --is-linked-worktree "$root" 2>/dev/null
 }
 
-# ADR-0024：向 LoopX 索取它自己解析出的 registry 路径。
-# D1 迁移后权威 registry 位于 runtime_root（默认 ~/.loopx/registry.global.json），
-# <repo>/.loopx/registry.json 只是旧的 per-project 位置。编排器不猜路径、也不拼兜底：
-# `loopx --format json status` 回显当前生效的 registry。取不到（loopx 缺失、JSON 不可解析、
-# 路径不存在）时返回 1，调用方保持原有 fail-closed 语义。
+# ADR-0024 / TR-REGISTRY-1：薄包装委托 lib/paths.js 单一真相源向 LoopX 索取运行时 registry。
 wf_loopx_default_registry() {
-    local json="" resolved=""
-    command -v loopx >/dev/null 2>&1 || return 1
-    # `loopx status` 在 `ok:false`（如 registry 内存在既有契约错误）时仍输出含 `registry`
-    # 的合法 JSON，但退出码为 1——因此只看输出能否解析，不看退出码。
-    json="$(loopx --format json status 2>/dev/null || true)"
-    [[ -n "$json" ]] || return 1
-    # 唯一入口 + schema_version 白名单：先经 `assert-schema` 校验（含前后缀容忍的第一段 JSON
-    # 提取），再把 `registry` 字段作为结果。旧契约载荷不得被当成功解析后传给 check/merge
-    # （REQ-CAPABILITY-1②，#111 复审 Finding 2）。
-    if ! resolved="$(printf '%s' "$json" | node "$WORKFLOW_ROOT/lib/capability-probe.js" assert-schema --consumer status --field registry 2>/dev/null)"; then
-        echo "[-] [FAIL-CLOSED] loopx status 载荷不可解析、schema_version 不在白名单或缺 registry 字段，拒绝按成功解析（REQ-CAPABILITY-1②）。" >&2
-        return 1
-    fi
-    [[ -n "$resolved" && -f "$resolved" ]] || return 1
-    printf '%s' "$resolved"
+    node "$WORKFLOW_ROOT/lib/paths.js" --loopx-default-registry "$EFFECTIVE_ROOT"
 }
 
 # 强制校验 LoopX registry 存在；linked worktree 使用 canonical 主 checkout 的项目
 # registry。canonical 文件缺失时 fail-closed，不再回落到 worktree 本地影子文件。
 wf_require_registry() {
     wf_require_repo_root
-    if [[ -f "$LOOPX_REGISTRY_PATH" ]]; then
+    if [[ -n "$LOOPX_REGISTRY_PATH" && -f "$LOOPX_REGISTRY_PATH" ]]; then
         REGISTRY_ARGS=(--registry "$LOOPX_REGISTRY_PATH")
         return 0
     fi
     if [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 0 ]] && wf_is_linked_worktree "$REPO_ROOT"; then
         local main_root=""
         main_root="$(wf_main_checkout_root "$REPO_ROOT" 2>/dev/null || true)"
-        echo "[-] [FAIL-CLOSED] 项目 registry 缺失: $LOOPX_REGISTRY_PATH" >&2
+        echo "[-] [FAIL-CLOSED] 项目 registry 缺失: ${LOOPX_REGISTRY_PATH:-<unset>}" >&2
         if [[ -n "$main_root" ]]; then
             echo "    可选：(1) 在主 checkout 执行 loopx bootstrap --project \"$main_root\" --goal-id <goal>" >&2
         fi
-        echo "          (2) 显式指定 --registry \"$LOOPX_REGISTRY_PATH\" 或导出 LOOPX_REGISTRY" >&2
+        echo "          (2) 显式指定 --registry \"${LOOPX_REGISTRY_PATH:-<path>}\" 或导出 LOOPX_REGISTRY" >&2
         exit 1
     fi
     # ADR-0024：非附属 worktree 且未显式指定时，改用 LoopX 自报的运行时 registry。
-    # 这不是放松 fail-closed —— 只有 LoopX 报出一个真实存在的 registry 才放行；
-    # 解析不出就落到下面的原有阻断。
     if [[ "$LOOPX_REGISTRY_EXPLICIT" -eq 0 ]]; then
         local resolved=""
         if resolved="$(wf_loopx_default_registry)" && [[ -n "$resolved" ]]; then
@@ -203,7 +158,7 @@ wf_require_registry() {
         echo "    修复指令: 检查 --registry / LOOPX_REGISTRY 指向的路径是否正确（显式路径错误时不要改用 bootstrap——那会覆盖你写错的路径）" >&2
         exit 1
     fi
-    echo "[-] [FAIL-CLOSED] 本地 LoopX registry 缺失: $LOOPX_REGISTRY_PATH" >&2
+    echo "[-] [FAIL-CLOSED] 本地 LoopX registry 缺失（未默认绑定 <repo>/.loopx/registry.json）" >&2
     echo "    修复指令: loopx bootstrap --project \"$REPO_ROOT\"（或通过 --registry / LOOPX_REGISTRY 显式指定）" >&2
     exit 1
 }

@@ -122,12 +122,12 @@
       "functions": 4
     },
     "lib/paths.js": {
-      "lines": 502,
+      "lines": 654,
       "top_level": 13,
-      "functions": 36
+      "functions": 38
     },
     "lib/paths.sh": {
-      "lines": 231,
+      "lines": 200,
       "top_level": 0,
       "functions": 0
     },
@@ -322,7 +322,7 @@
       "functions": 43
     },
     "lib/workflows/runtime.js": {
-      "lines": 238,
+      "lines": 233,
       "top_level": 11,
       "functions": 1
     },
