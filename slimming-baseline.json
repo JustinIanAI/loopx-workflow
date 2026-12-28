@@ -32,9 +32,9 @@
       "functions": 59
     },
     "lib/contract-binding.js": {
-      "lines": 921,
-      "top_level": 15,
-      "functions": 77
+      "lines": 917,
+      "top_level": 16,
+      "functions": 76
     },
     "lib/contract-spec.js": {
       "lines": 212,
@@ -57,24 +57,24 @@
       "functions": 5
     },
     "lib/domain/decisions.js": {
-      "lines": 68,
-      "top_level": 2,
-      "functions": 9
+      "lines": 64,
+      "top_level": 3,
+      "functions": 8
     },
     "lib/domain/impact-policy.js": {
-      "lines": 67,
-      "top_level": 4,
+      "lines": 71,
+      "top_level": 6,
       "functions": 8
     },
     "lib/domain/markers.js": {
-      "lines": 57,
+      "lines": 293,
       "top_level": 2,
-      "functions": 5
+      "functions": 23
     },
     "lib/domain/skill-readiness.js": {
-      "lines": 112,
-      "top_level": 4,
-      "functions": 8
+      "lines": 108,
+      "top_level": 5,
+      "functions": 7
     },
     "lib/domain/status-checks.js": {
       "lines": 120,
@@ -82,9 +82,14 @@
       "functions": 19
     },
     "lib/domain/verify-tree.js": {
-      "lines": 586,
+      "lines": 587,
       "top_level": 7,
       "functions": 28
+    },
+    "lib/domain/write-scope.js": {
+      "lines": 96,
+      "top_level": 2,
+      "functions": 10
     },
     "lib/eval/blind-review.js": {
       "lines": 130,
@@ -142,9 +147,9 @@
       "functions": 2
     },
     "lib/review-governance.js": {
-      "lines": 929,
+      "lines": 679,
       "top_level": 8,
-      "functions": 74
+      "functions": 55
     },
     "lib/review/body-format.js": {
       "lines": 231,
@@ -172,9 +177,9 @@
       "functions": 1
     },
     "lib/review/host-delegation.js": {
-      "lines": 808,
-      "top_level": 10,
-      "functions": 56
+      "lines": 801,
+      "top_level": 11,
+      "functions": 53
     },
     "lib/review/model-runner.js": {
       "lines": 243,
@@ -207,12 +212,12 @@
       "functions": 29
     },
     "lib/review/receipt-store.js": {
-      "lines": 257,
-      "top_level": 8,
-      "functions": 32
+      "lines": 240,
+      "top_level": 9,
+      "functions": 31
     },
     "lib/review/result-normalizer.js": {
-      "lines": 498,
+      "lines": 494,
       "top_level": 9,
       "functions": 40
     },
@@ -227,9 +232,9 @@
       "functions": 32
     },
     "lib/review/verify-fixes.js": {
-      "lines": 641,
+      "lines": 494,
       "top_level": 10,
-      "functions": 69
+      "functions": 61
     },
     "lib/workflows/approve.js": {
       "lines": 372,
@@ -237,9 +242,9 @@
       "functions": 22
     },
     "lib/workflows/auth-gate.js": {
-      "lines": 1059,
+      "lines": 1033,
       "top_level": 16,
-      "functions": 109
+      "functions": 102
     },
     "lib/workflows/authentic-review.js": {
       "lines": 453,
@@ -286,11 +291,6 @@
       "top_level": 7,
       "functions": 15
     },
-    "lib/workflows/sync.js": {
-      "lines": 64,
-      "top_level": 5,
-      "functions": 5
-    },
     "lib/workflows/pr.js": {
       "lines": 985,
       "top_level": 13,
@@ -322,7 +322,7 @@
       "functions": 43
     },
     "lib/workflows/runtime.js": {
-      "lines": 233,
+      "lines": 240,
       "top_level": 11,
       "functions": 1
     },
@@ -335,6 +335,11 @@
       "lines": 236,
       "top_level": 8,
       "functions": 11
+    },
+    "lib/workflows/sync.js": {
+      "lines": 64,
+      "top_level": 5,
+      "functions": 5
     },
     "lib/workflows/todo-helpers.js": {
       "lines": 195,
@@ -352,14 +357,14 @@
       "functions": 13
     },
     "lib/write-scope-guard.js": {
-      "lines": 392,
-      "top_level": 6,
-      "functions": 26
+      "lines": 314,
+      "top_level": 7,
+      "functions": 17
     },
     "scripts/agent-context-audit.mjs": {
-      "lines": 343,
-      "top_level": 17,
-      "functions": 24
+      "lines": 341,
+      "top_level": 18,
+      "functions": 23
     },
     "scripts/agent-context-eval.mjs": {
       "lines": 385,
@@ -367,9 +372,9 @@
       "functions": 41
     },
     "scripts/arch-guard.js": {
-      "lines": 104,
-      "top_level": 12,
-      "functions": 7
+      "lines": 154,
+      "top_level": 14,
+      "functions": 10
     },
     "scripts/bench-baseline.mjs": {
       "lines": 161,

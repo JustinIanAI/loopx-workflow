@@ -24,21 +24,74 @@ function listJs(relDir) {
 }
 
 /**
- * Recursively list all `.js` files under `relDir` (covers nested subdirs).
+ * Recursively list all `.js`/`.mjs` files under `relDir` (covers nested subdirs).
  * @param {string} relDir
+ * @param {string} [rootDir]
  * @returns {string[]}
  */
-function walkJs(relDir) {
-  const full = path.join(ROOT, relDir);
+function walkCode(relDir, rootDir = ROOT) {
+  const full = path.join(rootDir, relDir);
   if (!fs.existsSync(full)) return [];
   /** @type {string[]} */
   const out = [];
   for (const e of fs.readdirSync(full, { withFileTypes: true })) {
     const child = path.posix.join(relDir, e.name);
-    if (e.isDirectory()) out.push(...walkJs(child));
-    else if (e.isFile() && e.name.endsWith('.js')) out.push(child);
+    if (e.isDirectory()) out.push(...walkCode(child, rootDir));
+    else if (e.isFile() && /\.(?:js|mjs)$/.test(e.name)) out.push(child);
   }
   return out;
+}
+
+/** @type {Record<string, string>} */
+const CANONICAL_HELPER_MODULES = {
+  protectedCodeRanges: 'lib/domain/markers.js',
+  findJsonObjectEnd: 'lib/domain/markers.js',
+  assertJsonNoDuplicateKeys: 'lib/domain/markers.js',
+  hasDuplicateJsonKeys: 'lib/domain/markers.js',
+  encodeMarkerJson: 'lib/domain/markers.js',
+  stripFencedCodeBlocks: 'lib/domain/markers.js',
+  stripProtectedCode: 'lib/domain/markers.js',
+  unwrapFencedCode: 'lib/domain/markers.js',
+  stripFences: 'lib/domain/markers.js',
+  stripFencesAndCode: 'lib/domain/markers.js',
+  reviewMarker: 'lib/domain/markers.js',
+  isolatedGateEnv: 'lib/workflows/runtime.js',
+  normalizePath: 'lib/domain/write-scope.js',
+  isScopeCoveredBy: 'lib/domain/write-scope.js',
+  classifyChangedFiles: 'lib/domain/impact-policy.js',
+  parseBranchIdentity: 'lib/feature-identity.js',
+  matchPacketPr: 'lib/review/result-normalizer.js',
+};
+
+/**
+ * Reject local definitions of consolidated security parser and gate helpers outside their canonical modules.
+ * @param {string} [rootDir]
+ * @returns {string[]}
+ */
+function checkDuplicateDefinitions(rootDir = ROOT) {
+  /** @type {string[]} */
+  const violations = [];
+  const rules = Object.entries(CANONICAL_HELPER_MODULES).map(([name, canonical]) => ({
+    name,
+    canonical,
+    re: new RegExp(`\\bfunction\\s+${name}\\s*\\(|\\b(?:const|let|var)\\s+${name}\\s*=\\s*(?:async\\s*)?(?:function|\\()`),
+  }));
+  const files = [...walkCode('lib', rootDir), ...walkCode('scripts', rootDir)].sort();
+  for (const rel of files) {
+    const src = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+    const lines = src.split('\n');
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const line = lines[idx];
+      if (/^\s*\/\//.test(line)) continue;
+      for (const rule of rules) {
+        if (rel === rule.canonical) continue;
+        if (rule.re.test(line)) {
+          violations.push(`${rel}:${idx + 1}: duplicate definition of ${rule.name}; import from ${rule.canonical}`);
+        }
+      }
+    }
+  }
+  return violations;
 }
 
 function main() {
@@ -95,7 +148,7 @@ function main() {
     'lib/review/receipt-store.js',
     'lib/review/state-kernel.js',
   ]);
-  const workflowFiles = [...walkJs('lib/workflows'), ...walkJs('lib/review')].sort();
+  const workflowFiles = [...walkCode('lib/workflows'), ...walkCode('lib/review')].filter((f) => f.endsWith('.js')).sort();
   for (const rel of workflowFiles) {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     if (/(?:execFile|execFileSync|spawn|spawnSync)\(\s*['"](?:gh|loopx)['"]/.test(src)) {
@@ -131,6 +184,10 @@ function main() {
   const authority = checkSingleApprovalAuthority(ROOT);
   for (const violation of authority.violations) errors.push(`approval-authority: ${violation}`);
 
+  for (const violation of checkDuplicateDefinitions(ROOT)) {
+    errors.push(`duplicate-definition: ${violation}`);
+  }
+
   if (errors.length) {
     process.stderr.write(errors.map((e) => `[arch-guard] ${e}`).join('\n') + '\n');
     process.exit(1);
@@ -138,4 +195,9 @@ function main() {
   process.stdout.write(`arch-guard: checked ${pureFiles.length} pure domain/pr modules, 0 boundary violations\n`);
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = {
+  CANONICAL_HELPER_MODULES,
+  checkDuplicateDefinitions,
+};

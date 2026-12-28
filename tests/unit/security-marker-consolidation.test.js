@@ -1,0 +1,252 @@
+'use strict';
+
+const { test, describe, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const markers = require('../../lib/domain/markers');
+const writeScope = require('../../lib/domain/write-scope');
+const impactPolicy = require('../../lib/domain/impact-policy');
+const decisions = require('../../lib/domain/decisions');
+const skillReadiness = require('../../lib/domain/skill-readiness');
+const rg = require('../../lib/review-governance');
+const verifyFixes = require('../../lib/review/verify-fixes');
+const receiptStore = require('../../lib/review/receipt-store');
+const runtime = require('../../lib/workflows/runtime');
+const writeScopeGuard = require('../../lib/write-scope-guard');
+const contractBinding = require('../../lib/contract-binding');
+const featureIdentity = require('../../lib/feature-identity');
+const hostDelegation = require('../../lib/review/host-delegation');
+const resultNormalizer = require('../../lib/review/result-normalizer');
+const archGuard = require('../../scripts/arch-guard');
+
+const tmpDirs = [];
+function makeTmpDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-consolidate-'));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+after(() => {
+  for (const dir of tmpDirs) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+  }
+});
+
+describe('1. Canonical hardened marker parser primitives (lib/domain/markers.js)', () => {
+  test('findJsonObjectEnd enforces opening-brace guard and ignores braces in strings', () => {
+    assert.strictEqual(markers.findJsonObjectEnd('abc {}', 0), -1);
+    const src = '{"a":"} --> \\" {","b":{"c":1}} -->';
+    const end = markers.findJsonObjectEnd(src, 0);
+    assert.strictEqual(src.slice(0, end + 1), '{"a":"} --> \\" {","b":{"c":1}}');
+  });
+
+  test('assertJsonNoDuplicateKeys rejects direct, nested, and unicode-escaped duplicate keys', () => {
+    assert.doesNotThrow(() => markers.assertJsonNoDuplicateKeys('{"a":1,"b":{"c":[1,2]}}'));
+    assert.throws(() => markers.assertJsonNoDuplicateKeys('{"verdict":"REQUEST_CHANGES","verdict":"APPROVE"}'), SyntaxError);
+    assert.throws(() => markers.assertJsonNoDuplicateKeys('{"a":{"k":1,"k":2}}'), SyntaxError);
+    assert.throws(() => markers.assertJsonNoDuplicateKeys('{"status":"open","\\u0073tatus":"fixed"}'), SyntaxError);
+  });
+
+  test('tilde fences, unclosed fences, inline code, embedded closing braces, and duplicate keys fail closed across all marker types', () => {
+    const markerPayloads = [
+      {
+        name: 'loopx-meta',
+        valid: '{"goal_id":"g1","note":"contains } --> safely"}',
+        dup: '{"goal_id":"g1","goal_id":"g2"}',
+        parse: (body) => markers.extractHtmlCommentJson(body, 'loopx-meta'),
+        checkValid: (res) => assert.strictEqual(res.note, 'contains } --> safely'),
+      },
+      {
+        name: 'loopx-impact',
+        valid: '{"issue":42,"level":"R1","note":"x } --> y"}',
+        dup: '{"issue":42,"level":"R0","level":"R2"}',
+        parse: (body) => markers.extractHtmlCommentJson(body, 'loopx-impact'),
+        checkValid: (res) => assert.strictEqual(res.note, 'x } --> y'),
+      },
+      {
+        name: 'loopx-topic',
+        valid: '{"key":"adr:0001","roots":["adr:0001"],"note":"} -->"}',
+        dup: '{"key":"a","key":"b","roots":["adr:0001"]}',
+        parse: (body) => rg.parseTopicMarker(body),
+        checkValid: (res) => assert.deepStrictEqual(res.roots, ['adr:0001']),
+      },
+      {
+        name: 'loopx-review-findings',
+        valid: '{"schema_version":"loopx_review_findings_v1","pr":7,"head":"abcdef1","verdict":"APPROVE","findings":[{"id":"f1","severity":"P3","file":"a.js","line":1,"summary":"uses } --> here"}],"p3":[]}',
+        dup: '{"schema_version":"loopx_review_findings_v1","pr":7,"head":"abcdef1","verdict":"REQUEST_CHANGES","verdict":"APPROVE","findings":[],"p3":[]}',
+        parse: (body) => rg.parseFindingsMarker(body),
+        checkValid: (res) => assert.strictEqual(res.findings[0].summary, 'uses } --> here'),
+      },
+      {
+        name: 'loopx-review-verify',
+        valid: '{"schema_version":"loopx_review_verify_v1","pr":7,"head":"abcdef1","verify_cycle":1,"manifest_hash":"abc","receipt_id":"r1","verdict":"APPROVE","items":[{"key":"k","disposition":"fixed","evidence":"ok } -->"}],"new_p0_p1":[]}',
+        dup: '{"schema_version":"loopx_review_verify_v1","pr":7,"head":"abcdef1","verify_cycle":1,"manifest_hash":"abc","receipt_id":"r1","verdict":"NOT_VERIFIED","verdict":"APPROVE","items":[],"new_p0_p1":[]}',
+        parse: (body) => verifyFixes.parseReviewVerifyMarker(body),
+        checkValid: (res) => assert.strictEqual(res.items[0].evidence, 'ok } -->'),
+      },
+    ];
+
+    for (const tc of markerPayloads) {
+      const comment = `<!-- ${tc.name}: ${tc.valid} -->`;
+      // Valid with embedded `} -->` inside JSON string
+      const parsed = tc.parse(comment);
+      assert.ok(parsed, `${tc.name}: valid marker with embedded closing brace must parse`);
+      tc.checkValid(parsed);
+
+      // Tilde fence
+      assert.strictEqual(tc.parse(`~~~\n${comment}\n~~~`), null, `${tc.name}: tilde fence must be ignored`);
+      // Backtick fence
+      assert.strictEqual(tc.parse(`\`\`\`\n${comment}\n\`\`\``), null, `${tc.name}: backtick fence must be ignored`);
+      // Unclosed fence
+      assert.strictEqual(tc.parse(`\`\`\`\n${comment}`), null, `${tc.name}: unclosed backtick fence must fail closed`);
+      assert.strictEqual(tc.parse(`~~~\n${comment}`), null, `${tc.name}: unclosed tilde fence must fail closed`);
+      // Inline code (single and double backticks)
+      assert.strictEqual(tc.parse(`Example: \`${comment}\``), null, `${tc.name}: inline code must be ignored`);
+      assert.strictEqual(tc.parse(`Example: \`\` ${comment} \`\``), null, `${tc.name}: double-backtick inline code must be ignored`);
+      // Duplicate JSON key
+      assert.strictEqual(tc.parse(`<!-- ${tc.name}: ${tc.dup} -->`), null, `${tc.name}: duplicate JSON keys must fail closed`);
+    }
+  });
+
+  test('buildFindingsMarker and buildReviewVerifyMarker round-trip special characters safely', () => {
+    const findingsText = rg.buildFindingsMarker({
+      pr: 99,
+      head: 'ABCDEF1',
+      verdict: 'REQUEST_CHANGES',
+      findings: [{ id: 'F1', severity: 'P1', file: 'lib/a.js', line: 10, summary: 'avoid `<!--` and } --> in output' }],
+      p3: [],
+    });
+    const reparsedFindings = rg.parseFindingsMarker(findingsText);
+    assert.strictEqual(reparsedFindings.findings[0].summary, 'avoid `<!--` and } --> in output');
+
+    const verifyText = verifyFixes.buildReviewVerifyMarker({
+      pr: 99,
+      head: 'ABCDEF1',
+      verify_cycle: 1,
+      manifest_hash: 'deadbeef',
+      receipt_id: 'rec-1',
+      verdict: 'APPROVE',
+      items: [{ key: 'k1', disposition: 'fixed', evidence: 'escaped `<!-- } -->`' }],
+      new_p0_p1: [],
+    });
+    const reparsedVerify = verifyFixes.parseReviewVerifyMarker(verifyText);
+    assert.strictEqual(reparsedVerify.items[0].evidence, 'escaped `<!-- } -->`');
+  });
+
+  test('stripFencedCodeBlocks, unwrapFencedCode, and reviewMarker are shared across modules', () => {
+    assert.strictEqual(decisions.stripFencedCodeBlocks, markers.stripFencedCodeBlocks);
+    assert.strictEqual(verifyFixes.stripFencedCodeBlocks, markers.stripFencedCodeBlocks);
+    assert.strictEqual(hostDelegation.reviewMarker, markers.reviewMarker);
+    assert.strictEqual(markers.reviewMarker(42, 'AbCd123'), '<!-- loopx-flow:review:42@abcd123 -->');
+    assert.strictEqual(markers.stripFencedCodeBlocks('ok\n```\n<!-- hidden -->'), 'ok\n');
+    const repair = skillReadiness.evaluateDoctorPayload({
+      checks: [],
+      fix: '~~~bash\nloopx doctor --fix\n~~~',
+    }).repair;
+    assert.strictEqual(repair, 'loopx doctor --fix');
+  });
+});
+
+describe('2. Shared isolatedGateEnv across receipt-store and runtime', () => {
+  test('receipt-store and runtime export the exact same isolatedGateEnv function', () => {
+    assert.strictEqual(receiptStore.isolatedGateEnv, runtime.isolatedGateEnv);
+    const cleaned = runtime.isolatedGateEnv({
+      PATH: '/usr/bin',
+      LOOPX_TMP_DIR: '/tmp/x',
+      LOOPX_KEEP_TMP: '1',
+      LOOPX_REGISTRY: '/tmp/reg.json',
+      REVIEW_MODEL: 'gpt-5',
+      REVIEW_CUSTOM_FUTURE_FLAG: 'yes',
+      LC_ALL: 'C.UTF-8',
+      LANG: 'C.UTF-8',
+      LC_CTYPE: 'C.UTF-8',
+    }, { platform: 'darwin' });
+
+    assert.strictEqual(cleaned.PATH, '/usr/bin');
+    assert.strictEqual(cleaned.LOOPX_TMP_DIR, undefined);
+    assert.strictEqual(cleaned.LOOPX_KEEP_TMP, undefined);
+    assert.strictEqual(cleaned.LOOPX_REGISTRY, undefined);
+    assert.strictEqual(cleaned.REVIEW_MODEL, undefined);
+    assert.strictEqual(cleaned.REVIEW_CUSTOM_FUTURE_FLAG, undefined);
+    assert.strictEqual(cleaned.LC_ALL, 'en_US.UTF-8');
+    assert.strictEqual(cleaned.LANG, 'en_US.UTF-8');
+    assert.strictEqual(cleaned.LC_CTYPE, 'en_US.UTF-8');
+  });
+});
+
+describe('3. Shared normalizePath, three-probe isScopeCoveredBy, and classifyChangedFiles', () => {
+  test('write-scope-guard and review-governance share canonical normalizePath and isScopeCoveredBy', () => {
+    assert.strictEqual(writeScopeGuard.normalizePath, writeScope.normalizePath);
+    assert.strictEqual(writeScopeGuard.isScopeCoveredBy, writeScope.isScopeCoveredBy);
+    assert.strictEqual(rg.normalizePath, writeScope.normalizePath);
+
+    // Backslash normalization occurs before stripping `./`
+    assert.strictEqual(writeScope.normalizePath('.\\lib\\domain\\markers.js'), 'lib/domain/markers.js');
+    // Three-probe empty-string check: `lib/*.js` can match `lib/.js` while `lib/*a*.js` requires `a`
+    assert.strictEqual(writeScope.isScopeCoveredBy('lib/*.js', 'lib/*a*.js'), false);
+    assert.strictEqual(writeScope.isScopeCoveredBy('lib/foo-*.js', 'lib/*.js'), true);
+    assert.strictEqual(rg.scopesOverlap('.\\lib\\a\\x.js', 'lib/a/**'), true);
+  });
+
+  test('impact-policy normalizes paths in classifyChangedFiles and review-governance preserves { docsOnly, roots }', () => {
+    const res = impactPolicy.classifyChangedFiles(['.\\docs\\guide.md', './specs/features/demo/00-context.md']);
+    assert.strictEqual(res.pureDocs, true);
+    assert.deepStrictEqual(res.codeFiles, []);
+
+    const adrRes = impactPolicy.classifyChangedFiles(['.\\docs\\adr\\0001-demo.md']);
+    assert.deepStrictEqual(adrRes.adrFiles, ['docs/adr/0001-demo.md']);
+
+    const govRes = rg.classifyChangedFiles(['.\\docs\\adr\\0001-demo.md']);
+    assert.deepStrictEqual(govRes, { docsOnly: true, roots: ['adr:0001'] });
+  });
+});
+
+describe('4. Unified parseBranchIdentity and matchPacketPr', () => {
+  test('contract-binding delegates parseBranchIdentity to feature-identity with isSafeSegment and fix/issue-N', () => {
+    assert.strictEqual(contractBinding.parseBranchIdentity, featureIdentity.parseBranchIdentity);
+    assert.strictEqual(contractBinding.parseBranchIdentity('feature/../evil').kind, 'invalid');
+    assert.strictEqual(contractBinding.parseBranchIdentity('feature/../evil').feature, '');
+    assert.deepStrictEqual(contractBinding.parseBranchIdentity('fix/issue-042'), {
+      kind: 'issue',
+      feature: '',
+      goal_id: 'issue-42-goal',
+      slice_id: null,
+      issue: '42',
+    });
+    assert.deepStrictEqual(contractBinding.parseBranchIdentity('feature/demo/S1'), {
+      kind: 'feature',
+      feature: 'demo',
+      goal_id: '',
+      slice_id: 'S1',
+      issue: null,
+    });
+  });
+
+  test('host-delegation and result-normalizer share matchPacketPr with 2-arg and 3-arg forms', () => {
+    assert.strictEqual(hostDelegation.matchPacketPr, resultNormalizer.matchPacketPr);
+    const packet = { pull_requests: [{ number: 12, head_oid: 'AbCd1234', review_action_kind: 'review' }] };
+    assert.strictEqual(resultNormalizer.matchPacketPr(packet, '12@abcd1234').number, 12);
+    assert.strictEqual(hostDelegation.matchPacketPr(packet, 12, 'ABCD1234').number, 12);
+    assert.strictEqual(resultNormalizer.matchPacketPr(packet, ''), null);
+  });
+});
+
+describe('5. Architecture guard rejects duplicate definitions outside canonical modules', () => {
+  test('checkDuplicateDefinitions passes on repository and blocks local duplicates in temp fixture', () => {
+    const repoRoot = path.resolve(__dirname, '../..');
+    assert.deepStrictEqual(archGuard.checkDuplicateDefinitions(repoRoot), []);
+
+    const dir = makeTmpDir();
+    fs.mkdirSync(path.join(dir, 'lib', 'workflows'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'lib', 'workflows', 'rogue.js'),
+      "'use strict';\nfunction isolatedGateEnv(env) { return env; }\nfunction protectedCodeRanges(t) { return []; }\n",
+    );
+    const violations = archGuard.checkDuplicateDefinitions(dir);
+    assert.ok(violations.some((v) => v.includes('isolatedGateEnv') && v.includes('lib/workflows/runtime.js')));
+    assert.ok(violations.some((v) => v.includes('protectedCodeRanges') && v.includes('lib/domain/markers.js')));
+  });
+});
