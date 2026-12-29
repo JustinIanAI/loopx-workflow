@@ -11,8 +11,8 @@
 - **目标**：为 `--prepare` / `--submit` 建立分阶段墙钟基线（5–10 PR），消除单次调用内的冗余 GitHub API 请求，优先使用经精确 SHA 核验的本地 `git diff`，并安全接入 base-trusted `.loopx/pr-review-profile.json`。
 - **关键改动面**：
   - `lib/review/host-delegation.js`、`lib/workflows/review.js`：引入同一有效期内的请求级只读 snapshot / check-runs 缓存（显式豁免 `--submit` 发布前的远端 HEAD 零漂移独立复核）与 `timings.json` 分阶段打点。
-  - `lib/review/packet.js`：增加本地可信 `git diff`（核验 `baseOid` 与 `headRefOid` 存在、`git merge-base` 可解析共同祖先（含能解析共同祖先的浅克隆）且本地三点 diff 成功时走 `local_git`；仅在缺对象、无共同祖先或本地 diff 失败时透明回退 `gh pr diff`）及 base-trusted `.loopx/pr-review-profile.json` 读取器（仅读 `origin/<baseRef>`，拒绝 PR Head）。
-  - `.gitignore`、`templates/gitignore.template`、`lib/paths.js`、`scripts/git-hooks/pre-commit`、`lib/packs/loopx-workflow/tools/lint-runner.js`：调整为 `/.loopx/*` + `!/.loopx/pr-review-profile.json`，同步适配 `init` 模板校验与 `gitignoreCoversLoopx`（兼容旧规则与新受限例外），并在提交钩子与 L0 跟踪面守卫中仅豁免 `.loopx/pr-review-profile.json` 路径（保留内容扫描与其他 `.loopx/*` 拦截）。
+  - `lib/review/packet.js`：增加本地可信 `git diff`（核验非浅克隆 `is-shallow-repository === false`、`baseOid` 与 `headRefOid` 存在、`git merge-base` 可解析共同祖先且本地三点 diff 成功时走 `local_git`；任何浅克隆、缺对象、无共同祖先或本地 diff 失败一律 fail-closed 透明回退 `gh pr diff`）及 base-trusted `.loopx/pr-review-profile.json` 读取器（仅读 `origin/<baseRef>`，拒绝 PR Head）。
+  - `.gitignore`、`templates/gitignore.template`、`lib/paths.js`、`scripts/git-hooks/pre-commit`、`lib/packs/loopx-workflow/tools/lint-runner.js`：调整为 `!/.loopx/` + `/.loopx/*` + `!/.loopx/pr-review-profile.json`（先放行根目录遍历以兼容旧项目管理块外既有 `.loopx/`），同步适配 `init` 模板校验与 `gitignoreCoversLoopx`（兼容旧规则与新受限例外），并在提交钩子与 L0 跟踪面守卫中仅豁免 `.loopx/pr-review-profile.json` 路径（保留内容扫描与其他 `.loopx/*` 拦截）。
 - **关联 AC**: `AC-S1-1`、`AC-S1-2`、`AC-S1-3`、`AC-S1-4`
 
 ---
