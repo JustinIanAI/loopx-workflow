@@ -342,9 +342,9 @@
       "functions": 74
     },
     "lib/review/body-format.js": {
-      "lines": 231,
+      "lines": 218,
       "top_level": 4,
-      "functions": 24
+      "functions": 20
     },
     "lib/review/budget.js": {
       "lines": 56,
@@ -367,9 +367,9 @@
       "functions": 1
     },
     "lib/review/host-delegation.js": {
-      "lines": 842,
-      "top_level": 11,
-      "functions": 56
+      "lines": 874,
+      "top_level": 12,
+      "functions": 57
     },
     "lib/review/model-runner.js": {
       "lines": 243,
@@ -442,9 +442,9 @@
       "functions": 109
     },
     "lib/workflows/authentic-review.js": {
-      "lines": 453,
-      "top_level": 34,
-      "functions": 29
+      "lines": 477,
+      "top_level": 35,
+      "functions": 32
     },
     "lib/workflows/check.js": {
       "lines": 346,
@@ -512,9 +512,9 @@
       "functions": 18
     },
     "lib/workflows/review.js": {
-      "lines": 859,
-      "top_level": 18,
-      "functions": 50
+      "lines": 866,
+      "top_level": 19,
+      "functions": 51
     },
     "lib/workflows/runtime.js": {
       "lines": 233,
@@ -660,6 +660,11 @@
       "lines": 142,
       "top_level": 0,
       "functions": 0
+    },
+    "lib/review/coverage.js": {
+      "lines": 137,
+      "top_level": 4,
+      "functions": 11
     }
   }
 }
