@@ -95,8 +95,8 @@ describe('运行时工件隔离（INV-ENV-3）', () => {
   test('.gitignore 覆盖 .loopx/**/*.lock 与 .loopx/goals/', () => {
     const ignore = fs.readFileSync(path.join(PROJECT_ROOT, '.gitignore'), 'utf8');
     assert.ok(
-      /^\.loopx\/$/m.test(ignore) || (/^\.loopx\/\*\*\/\*\.lock$/m.test(ignore) && /^\.loopx\/goals\/$/m.test(ignore)),
-      '应忽略整个 .loopx/ 目录或覆盖 .loopx/**/*.lock 与 .loopx/goals/',
+      /^\/?\.loopx\/\*?$/m.test(ignore) || (/^\.loopx\/\*\*\/\*\.lock$/m.test(ignore) && /^\.loopx\/goals\/$/m.test(ignore)),
+      '应忽略整个 .loopx/ 目录（含 /.loopx/* 受限白名单）或覆盖 .loopx/**/*.lock 与 .loopx/goals/',
     );
     assert.match(ignore, /^\.codex\/$/m, '应忽略 .codex 私有状态');
     for (const probe of ['.loopx/goals/g1/state.md', '.loopx/tmp/a.lock', '.loopx/cache/reviews/1@abc.json']) {
