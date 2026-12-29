@@ -101,7 +101,7 @@ test('1. 生产源码（bin/scripts/skills/lib）静态卫生守卫（零豁免�
 
 test('2. .gitignore 与 Git 跟踪边界：.loopx/.codex/qa-acceptance 不入库且零凭据/本机路径泄露', () => {
   const ignore = fs.readFileSync(path.join(PROJECT_ROOT, '.gitignore'), 'utf8');
-  assert.match(ignore, /^\.loopx\/$/m, '.gitignore 必须整目录忽略项目私有运行态 .loopx/');
+  assert.match(ignore, /^\/?\.loopx\/\*?$/m, '.gitignore 必须整目录忽略项目私有运行态 .loopx/（含 /.loopx/* 受限白名单）');
   assert.match(ignore, /^\.codex\/$/m, '.gitignore 必须忽略 .codex/');
 
   for (const probe of ['.loopx/tmp/probe-artifact.json', '.loopx/cache/reviews/1@abc.json', '.loopx/registry.json']) {
@@ -115,7 +115,7 @@ test('2. .gitignore 与 Git 跟踪边界：.loopx/.codex/qa-acceptance 不入库
   const leakedRuntime = execFileSync('git', ['ls-files', '.loopx', '.codex', 'qa-acceptance'], {
     cwd: PROJECT_ROOT,
     encoding: 'utf8'
-  }).trim();
+  }).split('\n').map((s) => s.trim()).filter((s) => s && s !== '.loopx/pr-review-profile.json').join('\n');
   assert.strictEqual(leakedRuntime, '', `运行态/私有目录禁止被 Git 跟踪: ${leakedRuntime}`);
 
   const trackedFiles = execFileSync('git', ['ls-files'], { cwd: PROJECT_ROOT, encoding: 'utf8' })

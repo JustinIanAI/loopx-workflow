@@ -25,8 +25,10 @@ __pycache__/
 coverage/
 *.log
 
-# LoopX 项目本地私有运行态与工作流临时/缓存目录（ADR-0007 / D2：整目录不入 Git）
-.loopx/
+# LoopX 项目本地私有运行态与工作流临时/缓存目录（ADR-0007 / ADR-0034 Wave 2：默认忽略运行态，仅白名单 base-trusted 审查配置）
+!/.loopx/
+/.loopx/*
+!/.loopx/pr-review-profile.json
 
 # LoopX local IDE runtime state (goal leases / active states)
 .codex/
