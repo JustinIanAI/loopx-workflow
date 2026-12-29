@@ -99,6 +99,24 @@ PR #129 曾试图用一行 `AGENTS.md` 规则解决第 4 点，但它在自述�
 
 **影响**：`lib/review/verify-fixes.js` 承载确定性状态机；`review`/`authentic-review` 接入 `--verify-fixes`；`auth-gate.reviewVerifyApproval` 强化为 JSON 交叉校验。状态保持 `Accepted`，由 Owner 在 PR Gate2 签批 `adr-accepted`。
 
+## Amendment（Wave 2 · Goal 2 Proposed — `U − V` 语义覆盖集与 `REQUEST_CHANGES` 精简早退）
+
+> **状态注记**：本修订为 Goal 2（`review-thin-orchestration-and-coverage-goal`）规格锚点（尚未实现，随 Goal 2 `S2`–`S4` 落地；不改变现有 Active 状态与 `≤12` 数量上限，待 Gate1 随 `adr-accepted` 签批生效）。
+
+**背景**：多轮复审目前仅继承上轮 P0–P2 findings（Decision 2），尚未结构化追踪「当前 PR 完整变更全集 `U`」与「上轮已完成有效语义审查且未漂移的单元集合 `V`」的差集 `U − V`。当首轮因高价值 P0/P1 早退发出 `REQUEST_CHANGES`，次轮只修补 A 处而未触碰 B 处时，若缺乏 `U − V` 覆盖集追踪与批准缺口门禁，可能漏审 B 处并误发 `APPROVE`（反例 Q01/Q06）；同时，静态 lint/格式检查通过的单元若被误计入 `V`，也会造成语义审查被静态检查架空的安全缺口。
+
+**决策**：
+
+1. **`U − V` 语义覆盖集严格定义（防静态抵扣）**：
+   - `U` 为当前 PR 精确 HEAD 相对 base 的完整受审变更全集（排除明确剥离并披露的生成物，但绝不排除代码注释、`README.md`、`AGENTS.md`、`skills/**`、`.github/**`）。
+   - `V` **严格限定**为「上一轮已完成语义审查、且本轮相关文件 / 1-hop 依赖 / base / 策略均未漂移的有效已审单元」。静态检查（L0/L1/lint/格式）通过仅产出 `static-pass-summary.md` 防止模型重复做 lint 扫描，**绝不得抵扣语义审查覆盖 `V`**。
+   - 本轮必审集合定义为：`required_units = (U − V) ∪ 上轮未审且仍适用项 ∪ delta 与 1-hop 失效项 ∪ 未关闭 findings ∪ 跨片整体检查`。
+   - **批准缺口硬门禁**：当 `approval_gap = |required_units \ covered_this_round| > 0` 时，严禁发布 `APPROVE`（fail-closed 阻断或封顶为 `REQUEST_CHANGES`）。
+2. **`REQUEST_CHANGES` 早退与精简撰写**：
+   - 遵循 `loopx-core` 原生 `review_action_kind` 与早退契约：`unverified` 非阻断性检查不阻塞高价值 `REQUEST_CHANGES` 提前反馈；但 `REQUEST_CHANGES` 报告仍必须记录本轮实际已审单元集合 `covered_units` 与未审缺口 `uncovered_units`（随尾部结构化标记持久化），供次轮精确计算 `U − V`，杜绝首轮早退导致次轮漏审。
+3. **100% 复用 `loopx-core` 五段式与尾部 HTML markers**：
+   - 清理 `lib/review/body-format.js` 中基于中文标题正则硬插块（如 `/(^|\n)(#+\s*动机[\s\S]*?)(?=\n#+\s*改动思路)/`）的脆弱拼装逻辑；五段式正文结构与尾部 HTML markers 完全以 `loopx-core` 原生 `review_template` 与 `check-result` 契约为唯一权威，编排层仅做确定性元数据包装与只读校验。
+
 ## 修订记录
 
 | revision | 日期 | 原因 |
@@ -106,3 +124,4 @@ PR #129 曾试图用一行 `AGENTS.md` 规则解决第 4 点，但它在自述�
 | r1 | 2026-12-02 | 补全 summary 账本投影：findings 表新增 `类型` 列（缺省 `未标注`）；末轮 verdict 在账本闭环后只作历史结论，正文不得与 Gate2 结论矛盾；明确第 3 轮后的修复裁决通道为 `--ledger`（须与 `--reports-file` 同用、覆盖全部 review head、`fixed`/`declined` 必须带 evidence）；账本裁决条目在「处置」列显式标注。决策主体与轮次上限不变。 |
 | r2 | 2026-12-13 | Amendment（V1.2 / Refs #133）：新增 `--verify-fixes` 独立验证周期（最多 2 周期）、findings manifest hash 精确绑定、逐条核销分级证据、`review-summary` 终局消费，以及 review-verify JSON 交叉校验（PR #207 Codex P3）。状态保持 Accepted。 |
 | r3 | 2026-12-13 | PR #210 Codex Round 2 收敛：accepted_by 信任根、REST 数字 ID upsert、跨轮全量核销基线、auth-gate 与发布侧共用证据硬约束。状态保持 Accepted。 |
+| r4 | 2026-12-29 | Amendment（Wave 2 · Goal 2 Proposed）：新增 `U − V` 语义覆盖集追踪（静态检查不抵扣 `V`、`approval_gap > 0` 禁 `APPROVE`）、`REQUEST_CHANGES` 早退未审缺口持久化，以及清理 `body-format.js` 正则硬插以 100% 复用 `loopx-core` 五段式与尾部 HTML markers（待 Goal 2 S2–S4 实现与 Gate1 签批）。 |

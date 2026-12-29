@@ -473,6 +473,26 @@ ADR-0028 曾定义 `--async`/`--status`/`--resume` 后台作业、四态句柄�
 - **删除与回流阻断**：后台作业句柄、worker 模块、轮询/续跑分支与作业目录清理逻辑已删除；L0 精简棘轮的退役路径守卫在旧作业模块同名回流时立即 fail-closed 失败。
 - **零退化证明**：退役前后由原生 `loopx pr-review` 契约黄金测试、同步契约黄金测试与 Real-CLI Canary 证明 packet、`--check-result`、`pull_request_review_result_v1` 归一化、失败退出码与五段式发布零退化。
 
+### 8.5 审查薄编排、三切口与 `U − V` 语义覆盖集（Goal 2 Proposed，尚未实现）
+
+> **状态注记**：本节为 Goal 2（`review-thin-orchestration-and-coverage-goal`，`REQ-REVIEW-7`、ADR-0026 r4、ADR-0034 Wave 2 Amendment）的目标设计，尚未实现；实现随 Goal 2 `S1`–`S4` 切片逐步合入并回填实测证据。
+
+1. **S1 · 墙钟基线、请求去重与 Base 可信配置**：
+   - `lib/review/host-delegation.js` 与 `lib/workflows/review.js` 引入请求级 snapshot/check-runs 去重上下文，并输出分阶段耗时 `timings.json`（落 `.loopx/tmp/review-pr<pr>-<head10>/`）。
+   - `lib/review/packet.js` 新增可信本地 diff 路径：先校验 `baseOid` 与 `headRefOid` 均存在于本地对象库，再执行 `git diff --no-ext-diff <baseOid>...<headRefOid>`（或三点/两点与 GitHub PR diff 对齐的规范形式），本地缺对象时透明回退 `gh pr diff`。
+   - 读取 `.loopx/pr-review-profile.json` 严格经 `git show <trustedBaseRef>:.loopx/pr-review-profile.json`（只信 base ref，绝不读 PR Head 或未跟踪工作树）；`.gitignore` 与 `templates/gitignore.template` 增加 `!.loopx/pr-review-profile.json`。
+2. **S2 · `U − V` 覆盖集、早退保真与模板纯净复用**：
+   - 新增纯领域/审查辅助模块计算并校验 `U − V` 覆盖集：`V` 仅来自上轮经验证的语义审查覆盖标记且未发生文件/1-hop 依赖/base/策略漂移的单元；`static-pass-summary.md` 绝不抵扣 `V`；`approval_gap > 0` 时 `--submit` 拒绝 `APPROVE`。
+   - `REQUEST_CHANGES` 早退报告持久化 `covered_units` 与 `uncovered_units` 尾部结构化标记，确保次轮不丢未审面。
+   - 清理 `lib/review/body-format.js` 对中文标题的正则硬插，全面对齐 `loopx-core` 原生五段式模板与 trailing HTML markers。
+3. **S3 · 三薄切口、原生参数透传与 A1 扩展调用**：
+   - `--prepare` 确定性 fast-fail 并生成 `static-pass-summary.md`；
+   - `lib/workflows/review.js` 解析并透传 `--risk-lane {fast_lane,slow_lane,all}`、`--reviewer-model-family {gpt,gemini,claude,deepseek,qwen}` 与 `suggested_reasoning_effort`；非法值 fail-closed 退出码 2；
+   - 通过 `lib/negotiation/resolver.js`（A1）按需调用外部扩展 `loopx-ext-review-prefilter`（已绑定扩展故障 fail-closed `BLOCK`）；
+   - `--submit` 在 `check-result` 前执行 `anchor_gone` 锚点漂移预检与 `approval_gap` 门禁。
+4. **S4 · Q01–Q10 反例与真实 PR 回放**：
+   - 落地覆盖 Q01–Q10 反例矩阵的自动化单测与真实 PR 配对回放套件，并在 `loopx-flow close review-thin-orchestration-and-coverage` 终验前归档证据。
+
 ## 9. 资产
 
 ```

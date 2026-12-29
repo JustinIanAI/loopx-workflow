@@ -69,3 +69,20 @@
 - **退役入库 Proof 的措辞修正（supersedes ADR-0011 决策 5 的 2026-12-08 增补与 ADR-0032 中的 committed Proof 表述）**：Git 入库的 `specs/archive/verification-harness/proofs/cli-surface-proof.{json,md}` 已按 D2 退役，仅保留 CI/runtime `--verify-live` 只读叶节点裁决；`skills/**` 与活跃错误文案不得再称其为“入库 Proof”或要求读取该路径。
 - **运行时收据平滑迁移**：新回执写 `.loopx/state/verify-tree/<node>.json`（`schema_version: loopx_verify_tree_receipt_v1`）与 `verify_tree_source_digest`；读取端双读并回退 legacy `.loopx/state/acceptable-tree/` 与 `acceptable_tree_source_digest`，写入端镜像 legacy 字段一个版本周期，零破坏升级。
 - **L0 机械守卫**：`lib/infra/acceptance-rules.js` 新增术语回流、退役 Proof 读取、ADR-NNNN 引用完整性与 VerifyTree 反孤儿覆盖四类确定性守卫，由 `scripts/lint-runner.js --verify-tree-guards` 与 pre-review L0 节点 `verify-tree-drift-guards` 共同执行。
+
+## 修订（Wave 2 · Goal 2 Proposed — 薄编排三切口、可信本地 Diff 与 Base 可信配置面 — 2026-12-29）
+
+> **状态注记**：本修订为 Goal 2（`review-thin-orchestration-and-coverage-goal`）规格锚点（尚未实现，随 Goal 2 `S1`–`S4` 落地；不新立 ADR 编号以严守 Active ADR `≤12` 护栏，待 Gate1 随 `adr-accepted` 签批生效）。
+
+在保留 D1–D4 与 V1.2.1 `VerifyTree` 边界的基础上，进一步收紧 `review` 薄宿主适配器为「三处薄切口 + 可观测墙钟基线 + A1 外部扩展调用」：
+
+1. **分阶段墙钟打点与请求去重（Goal 2 S1）**：
+   - 在 `--prepare` / `--submit` 全链路记录结构化分阶段墙钟耗时（`pre_review_ms` / `snapshot_ms` / `diff_ms` / `packet_ms` / `prefilter_ms` / `check_result_ms` / `publish_ms` / `readback_ms`），落入运行目录 `timings.json` 并在 5–10 真实 PR 上建立可复现基线。
+   - 单次命令生命周期内对同一 PR 的远端 snapshot（`gh pr view`）与 check-runs 实施请求级去重缓存，并在本地已存在精确 `base..headRefOid` 可信对象（经 `git rev-parse --verify` 核验对象存在且 SHA 精确匹配）时优先使用本地 `git diff`，仅在本地缺对象时回退 `gh pr diff`。
+   - 引入 base-trusted `.loopx/pr-review-profile.json` 读取面（仅从可信 base ref 如 `origin/<baseRef>` 读取，绝不从不受信任的 PR Head 读取策略配置）；同步在 `.gitignore` 与 `templates/gitignore.template` 增加 `!.loopx/pr-review-profile.json` 白名单（其余 `.loopx/` 运行态仍严格忽略）。
+2. **三处薄切口与原生参数透传（Goal 2 S3）**：
+   - **切口 1 · `review --prepare`**：执行确定性 `fast-fail` 并汇总生成 `static-pass-summary.md`（仅告知模型哪些静态项已通过、避免重复 lint，绝不抵扣 `U − V` 语义覆盖）。
+   - **切口 2 · 原生参数透传 + A1 扩展调用**：透传 `loopx-core` 原生 `--risk-lane`、`--reviewer-model-family` 与 `suggested_reasoning_effort`；通过 A1 能力协商（`lib/negotiation/resolver.js`）检测外部扩展 `loopx-ext-review-prefilter`（`loopx capability bind/invoke`）——已绑定扩展故障时 fail-closed `BLOCK`，未绑定/未安装时明确披露降级状态并保持原生 `--prepare` 可用。
+   - **切口 3 · `review --submit` 锚点漂移预检**：在调用原生 `check-result` 与发布前执行确定性 `anchor_gone` 锚点漂移预检与 `U − V` 批准缺口校验（`approval_gap > 0` 拒绝 `APPROVE`），复用 `loopx-core` 五段式模板与 trailing HTML markers。
+3. **不做什么（显式否决边界 R1–R3）**：
+   - 严禁在 `loopx-workflow` 内自建 6-Stage 重型审查框架或模型调度器（R1）；严禁硬编码私有仓库名、Lark 通知或固定模型 ID（R2）；严禁在 `docs_or_comment_only` 中豁免代码注释、`README.md`、`AGENTS.md`、`skills/**`、`.github/**`（R3）。
