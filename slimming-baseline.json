@@ -201,6 +201,36 @@
       "top_level": 0,
       "functions": 0
     },
+    "lib/polyfills/evidence-builder/index.js": {
+      "lines": 19,
+      "top_level": 5,
+      "functions": 2
+    },
+    "lib/polyfills/evidence-builder/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
+      "functions": 0
+    },
+    "lib/polyfills/feature-lifecycle/index.js": {
+      "lines": 19,
+      "top_level": 5,
+      "functions": 2
+    },
+    "lib/polyfills/feature-lifecycle/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
+      "functions": 0
+    },
+    "lib/polyfills/four-gate-bridge/index.js": {
+      "lines": 28,
+      "top_level": 5,
+      "functions": 3
+    },
+    "lib/polyfills/four-gate-bridge/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
+      "functions": 0
+    },
     "lib/polyfills/host-review/index.js": {
       "lines": 19,
       "top_level": 5,
@@ -387,7 +417,7 @@
       "functions": 29
     },
     "lib/workflows/check.js": {
-      "lines": 331,
+      "lines": 346,
       "top_level": 13,
       "functions": 18
     },
@@ -407,7 +437,7 @@
       "functions": 117
     },
     "lib/workflows/gate-cache.js": {
-      "lines": 173,
+      "lines": 175,
       "top_level": 8,
       "functions": 16
     },
