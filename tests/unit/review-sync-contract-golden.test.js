@@ -71,7 +71,7 @@ test('黄金：--prepare/--submit 共享上下文、评论渲染与 receipt 缓�
     const prepared = await hostDelegation.prepareReview({ repoRoot: dir, pr: 321, repo: 'o/r', headOid: HEAD, feature: 'slimming-hardening', deps });
     assert.deepStrictEqual([prepared.status, prepared.pr, prepared.head_oid, prepared.removed_generated, prepared.reused_evidence_commands],
       ['prepared', 321, HEAD, ['package-lock.json'], ['gh pr diff 321 --repo o/r']]);
-    assert.deepStrictEqual(Object.keys(prepared.files), ['packet.json', 'pr.diff', 'diff-index.md', 'evidence-output.md', 'gate-projection.json', 'prior-findings.json', 'generated-files.md', 'timings.json']);
+    assert.deepStrictEqual(Object.keys(prepared.files), ['packet.json', 'pr.diff', 'diff-index.md', 'evidence-output.md', 'gate-projection.json', 'prior-findings.json', 'generated-files.md', 'coverage-plan.json', 'static-pass-summary.md', 'timings.json']);
     assert.deepStrictEqual(seen.evidenceCommands, []);
     assert.ok(!fs.readFileSync(prepared.files['pr.diff'], 'utf8').includes('package-lock.json'));
     assert.match(fs.readFileSync(prepared.files['evidence-output.md'], 'utf8'), /复用已拉取 PR diff/);
@@ -88,7 +88,9 @@ test('黄金：--prepare/--submit 共享上下文、评论渲染与 receipt 缓�
       [true, 'published', 321, HEAD, 'REQUEST_CHANGES', { ok: true, commentId: 77, mode: 'updated' }, true]);
     const { body, ctx } = published.captured;
     const findingsMarker = rg.buildFindingsMarker({ pr: 321, head: HEAD, verdict: 'REQUEST_CHANGES', findings: VALID.findings, p3: [] });
-    assert.strictEqual(body, `${BODY.trimEnd()}\n\n${findingsMarker}\n\n${hostDelegation.reviewMarker(321, HEAD)}`);
+    const covMod = require('../../lib/review/coverage');
+    const covMarker = covMod.buildCoverageMarker(covMod.parseCoverageMarker(body));
+    assert.strictEqual(body, `${BODY.trimEnd()}\n\n${findingsMarker}\n\n${covMarker}\n\n${hostDelegation.reviewMarker(321, HEAD)}`);
     assert.deepStrictEqual([ctx.pr, ctx.repo, ctx.headOid, ctx.reviewMode, ctx.event, ctx.commitId], [321, 'o/r', HEAD, 'upsert', 'REQUEST_CHANGES', HEAD]);
     assert.strictEqual(ctx.result.review_body, BODY);
     assert.deepStrictEqual([ctx.result.host_facts.head_oid, ctx.result.host_facts.diff_stats,
