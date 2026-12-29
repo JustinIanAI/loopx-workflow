@@ -201,12 +201,42 @@
       "top_level": 0,
       "functions": 0
     },
+    "lib/polyfills/host-review/index.js": {
+      "lines": 19,
+      "top_level": 5,
+      "functions": 2
+    },
+    "lib/polyfills/host-review/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
+      "functions": 0
+    },
+    "lib/polyfills/prestart-dedupe/index.js": {
+      "lines": 43,
+      "top_level": 4,
+      "functions": 6
+    },
+    "lib/polyfills/prestart-dedupe/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
+      "functions": 0
+    },
     "lib/polyfills/repo-guards/index.js": {
       "lines": 19,
       "top_level": 5,
       "functions": 2
     },
     "lib/polyfills/repo-guards/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
+      "functions": 0
+    },
+    "lib/polyfills/topic-conflict/index.js": {
+      "lines": 19,
+      "top_level": 5,
+      "functions": 2
+    },
+    "lib/polyfills/topic-conflict/manifest.js": {
       "lines": 28,
       "top_level": 3,
       "functions": 0

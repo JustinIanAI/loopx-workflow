@@ -26,7 +26,7 @@ const {
   reviewWorkDir,
 } = require('../../lib/review/host-delegation');
 const review = require('../../lib/workflows/review');
-const { getNode, testsForChangedFiles } = require('../../lib/domain/acceptance-tree');
+const { getNode, testsForChangedFiles } = require('../../lib/domain/verify-tree');
 
 const HEAD = 'b'.repeat(40);
 const OTHER_HEAD = 'c'.repeat(40);
