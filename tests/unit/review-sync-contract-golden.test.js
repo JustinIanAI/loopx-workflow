@@ -71,7 +71,7 @@ test('黄金：--prepare/--submit 共享上下文、评论渲染与 receipt 缓�
     const prepared = await hostDelegation.prepareReview({ repoRoot: dir, pr: 321, repo: 'o/r', headOid: HEAD, feature: 'slimming-hardening', deps });
     assert.deepStrictEqual([prepared.status, prepared.pr, prepared.head_oid, prepared.removed_generated, prepared.reused_evidence_commands],
       ['prepared', 321, HEAD, ['package-lock.json'], ['gh pr diff 321 --repo o/r']]);
-    assert.deepStrictEqual(Object.keys(prepared.files), ['packet.json', 'pr.diff', 'diff-index.md', 'evidence-output.md', 'gate-projection.json', 'prior-findings.json', 'generated-files.md', 'coverage-plan.json', 'timings.json']);
+    assert.deepStrictEqual(Object.keys(prepared.files), ['packet.json', 'pr.diff', 'diff-index.md', 'evidence-output.md', 'gate-projection.json', 'prior-findings.json', 'generated-files.md', 'coverage-plan.json', 'static-pass-summary.md', 'timings.json']);
     assert.deepStrictEqual(seen.evidenceCommands, []);
     assert.ok(!fs.readFileSync(prepared.files['pr.diff'], 'utf8').includes('package-lock.json'));
     assert.match(fs.readFileSync(prepared.files['evidence-output.md'], 'utf8'), /复用已拉取 PR diff/);
