@@ -95,6 +95,35 @@ test('AC-S1-1: prepareReview writes timings.json (loopx_review_timings_v1) and r
     assert.equal(sub.ok, false);
     assert.equal(sub.stage, 'head_drift', JSON.stringify(sub));
     assert.equal(remoteHeadCalls, 1);
+
+    // Dry-run and real submit must preserve prepare_stages_ms without overwriting prior prepare timings
+    const drySub = await submitReview({
+      repoRoot: dir, pr: 101, repo: 'owner/repo', headOid: headA, draftPath, workDir: prep.workDir, dryRun: true,
+      deps: { runCheckResult: async () => ({ status: 0, parsed: { ok: true } }), readRemoteHead: async () => headA },
+    });
+    assert.equal(drySub.ok, true);
+    const timingsPath = prep.files['timings.json'];
+    const afterDry = JSON.parse(fs.readFileSync(timingsPath, 'utf8'));
+    assert.equal(afterDry.mode, 'prepare');
+    assert.equal(typeof afterDry.prepare_stages_ms.pre_review_ms, 'number');
+    assert.equal(typeof afterDry.dry_run_stages_ms.check_result_ms, 'number');
+
+    let pubBody = '';
+    const realSub = await submitReview({
+      repoRoot: dir, pr: 101, repo: 'owner/repo', headOid: headA, draftPath, workDir: prep.workDir,
+      deps: {
+        runCheckResult: async () => ({ status: 0, parsed: { ok: true } }),
+        readRemoteHead: async () => headA,
+        publish: async (b) => { pubBody = b; return { ok: true, commentId: 42, mode: 'created' }; },
+        readback: async () => pubBody,
+      },
+    });
+    assert.equal(realSub.ok, true);
+    const afterSub = JSON.parse(fs.readFileSync(timingsPath, 'utf8'));
+    assert.equal(afterSub.mode, 'submit');
+    assert.equal(typeof afterSub.prepare_stages_ms.pre_review_ms, 'number');
+    assert.equal(typeof afterSub.submit_stages_ms.publish_ms, 'number');
+    assert.equal(typeof afterSub.submit_stages_ms.readback_ms, 'number');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
