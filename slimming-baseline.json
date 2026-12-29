@@ -417,7 +417,7 @@
       "functions": 29
     },
     "lib/workflows/check.js": {
-      "lines": 331,
+      "lines": 346,
       "top_level": 13,
       "functions": 18
     },
@@ -437,7 +437,7 @@
       "functions": 117
     },
     "lib/workflows/gate-cache.js": {
-      "lines": 173,
+      "lines": 175,
       "top_level": 8,
       "functions": 16
     },
