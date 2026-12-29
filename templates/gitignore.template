@@ -1,5 +1,7 @@
 # LoopX runtime state (managed by loopx-workflow)
-/.loopx/
+!/.loopx/
+/.loopx/*
+!/.loopx/pr-review-profile.json
 qa-acceptance/
 .cache/
 *.tmp
