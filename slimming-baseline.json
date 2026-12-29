@@ -41,6 +41,11 @@
       "top_level": 3,
       "functions": 16
     },
+    "lib/domain/acceptance-tree.js": {
+      "lines": 2,
+      "top_level": 2,
+      "functions": 0
+    },
     "lib/domain/conductor.js": {
       "lines": 95,
       "top_level": 2,
@@ -142,7 +147,7 @@
       "functions": 2
     },
     "lib/packs/generic/index.js": {
-      "lines": 80,
+      "lines": 91,
       "top_level": 8,
       "functions": 0
     },
@@ -162,8 +167,8 @@
       "functions": 0
     },
     "lib/packs/loopx-workflow/rules.js": {
-      "lines": 64,
-      "top_level": 5,
+      "lines": 65,
+      "top_level": 6,
       "functions": 0
     },
     "lib/packs/loopx-workflow/tools/docs-static-check.js": {

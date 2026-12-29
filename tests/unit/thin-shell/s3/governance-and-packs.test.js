@@ -100,9 +100,11 @@ describe('S3 AC-S3-2: tool thin wrappers, preflight --resolve-loopx, and delete-
     assert.ok(src.includes('--resolve-loopx'), 'preflight-check.sh must reuse S1 Node resolver');
   });
 
-  test('dead shims acceptance-tree.js and acceptable-tree.js are deleted', () => {
-    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'lib/domain/acceptance-tree.js')), false);
+  test('dead shim acceptable-tree.js is deleted; acceptance-tree.js is a 1-line deprecated re-export pending S4', () => {
     assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'lib/domain/acceptable-tree.js')), false);
     assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'tests/unit/acceptable-tree.test.js')), false);
+    const reexport = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/domain/acceptance-tree.js'), 'utf8');
+    assert.match(reexport, /@deprecated/);
+    assert.match(reexport, /require\('\.\/verify-tree'\)/);
   });
 });

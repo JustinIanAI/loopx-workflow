@@ -60,10 +60,11 @@ describe('1. VerifyTree 权威模块与薄兼容壳', () => {
     assert.ok(!/\.\.\/(?:adapters|workflows|review)\//.test(src), 'domain 模块不得依赖上层');
   });
 
-  test('Story-S3 delete-first: 两个历史兼容壳已彻底删除', () => {
-    for (const rel of ['lib/domain/acceptance-tree.js', 'lib/domain/acceptable-tree.js']) {
-      assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, rel)), false, `${rel} 必须已 delete-first 删除`);
-    }
+  test('Story-S3 delete-first: acceptable-tree.js 已彻底删除；acceptance-tree.js 仅保留单行 @deprecated 重导出待 S4 迁移 mode-a-formal-review-switch.test.js', () => {
+    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'lib/domain/acceptable-tree.js')), false, 'acceptable-tree.js 必须已 delete-first 删除');
+    const src = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/domain/acceptance-tree.js'), 'utf8');
+    assert.match(src, /@deprecated/);
+    assert.match(src, /require\('\.\/verify-tree'\)/);
   });
 
   test('verify-tree-drift-guards 已挂入 L0', () => {

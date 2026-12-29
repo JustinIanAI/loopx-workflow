@@ -21,9 +21,10 @@ test('P5 workflow-docs-spec manifest, env switch, self-check fail-closed, and go
   assert.strictEqual(on.allow_native_delegation, false);
   assert.strictEqual(on.retire_ready, false);
 
-  // Golden CLI check: script exists and fails closed when --base is missing
+  // Golden CLI check: script exists and fails closed with explicit --base error when omitted
   assert.ok(fs.existsSync(polyfill.impl.scriptPath));
   const r = spawnSync(process.execPath, [polyfill.impl.scriptPath], { encoding: 'utf8' });
-  assert.notStrictEqual(r.status, 0);
+  assert.strictEqual(r.status, 2);
+  assert.match(r.stderr, /--base/);
   assert.strictEqual(polyfill.evaluateRetireWhen({}).retire_ready, false);
 });
