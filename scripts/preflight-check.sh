@@ -114,62 +114,19 @@ done
 
 LOOPX_RESOLVED_BIN=""
 LOOPX_RESOLVE_ERROR=""
-LOOPX_EXPLICIT=false
-resolve_loopx_bin() {
-    LOOPX_RESOLVED_BIN=""
-    LOOPX_RESOLVE_ERROR=""
-    local explicit="${LOOPX_BIN:-}"
-    explicit="${explicit#"${explicit%%[![:space:]]*}"}"
-    explicit="${explicit%"${explicit##*[![:space:]]}"}"
-    if [[ -n "$explicit" ]]; then
-        LOOPX_EXPLICIT=true
-        local candidate=""
-        if [[ "$explicit" == */* || "$explicit" == *\\* ]]; then
-            if [[ "$explicit" = /* ]]; then candidate="$explicit"; else candidate="$PWD/$explicit"; fi
-            if [[ -f "$candidate" && -x "$candidate" ]]; then LOOPX_RESOLVED_BIN="$candidate"; return 0; fi
-        else
-            candidate="$(command -v -- "$explicit" 2>/dev/null || true)"
-            if [[ -n "$candidate" && -f "$candidate" && -x "$candidate" ]]; then LOOPX_RESOLVED_BIN="$candidate"; return 0; fi
-        fi
-        LOOPX_RESOLVE_ERROR="LOOPX_BIN=$explicit does not point to an executable file. Refusing to fall back to PATH (fail-closed)."
-        return 1
-    fi
-    local from_path
-    from_path="$(command -v loopx 2>/dev/null || true)"
-    if [[ -n "$from_path" && -f "$from_path" && -x "$from_path" ]]; then LOOPX_RESOLVED_BIN="$from_path"; return 0; fi
-    local candidate=""
-    if [[ -n "${CONDA_PREFIX:-}" ]]; then
-        for candidate in "$CONDA_PREFIX/bin/loopx" "$CONDA_PREFIX/Scripts/loopx.exe"; do
-            if [[ -f "$candidate" && -x "$candidate" ]]; then LOOPX_RESOLVED_BIN="$candidate"; return 0; fi
-        done
-    fi
-    if [[ -n "${CONDA_EXE:-}" ]]; then
-        candidate="$(dirname "$CONDA_EXE")/loopx"
-        if [[ -f "$candidate" && -x "$candidate" ]]; then LOOPX_RESOLVED_BIN="$candidate"; return 0; fi
-    fi
-    if [[ -n "${VIRTUAL_ENV:-}" ]]; then
-        for candidate in "$VIRTUAL_ENV/bin/loopx" "$VIRTUAL_ENV/Scripts/loopx.exe"; do
-            if [[ -f "$candidate" && -x "$candidate" ]]; then LOOPX_RESOLVED_BIN="$candidate"; return 0; fi
-        done
-    fi
-    if [[ -n "${MAMBA_ROOT_PREFIX:-}" ]]; then
-        for candidate in "$MAMBA_ROOT_PREFIX/bin/loopx" "$MAMBA_ROOT_PREFIX/Scripts/loopx.exe"; do
-            if [[ -f "$candidate" && -x "$candidate" ]]; then LOOPX_RESOLVED_BIN="$candidate"; return 0; fi
-        done
-    fi
-    return 1
-}
-
 for tool in "${RECOMMENDED_TOOLS[@]}"; do
     if [[ "$tool" == "loopx" ]]; then
-        if resolve_loopx_bin; then
+        if LOOPX_RESOLVED_BIN="$(node "$WORKFLOW_ROOT/lib/paths.js" --resolve-loopx 2>&1)"; then
             echo -e "      - 推荐工具 ${tool}: ${GREEN}INSTALLED${NC} (${LOOPX_RESOLVED_BIN})"
             if ! verify_loopx_skill_readiness; then
                 ERRORS=$((ERRORS + 1))
             fi
         else
+            LOOPX_RESOLVE_ERR_RAW="$LOOPX_RESOLVED_BIN"
+            LOOPX_RESOLVED_BIN=""
             echo -e "      - 推荐工具 ${tool}: ${YELLOW}NOT FOUND (部分控制面特性受限)${NC}"
-            if [[ -n "$LOOPX_RESOLVE_ERROR" ]]; then
+            if [[ -n "${LOOPX_BIN:-}" && -n "$LOOPX_RESOLVE_ERR_RAW" ]]; then
+                LOOPX_RESOLVE_ERROR="$LOOPX_RESOLVE_ERR_RAW"
                 echo -e "      ${RED}[FAIL-CLOSED] ${LOOPX_RESOLVE_ERROR}${NC}"
                 ERRORS=$((ERRORS + 1))
             else
