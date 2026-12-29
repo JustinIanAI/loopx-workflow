@@ -25,7 +25,7 @@ fi
 # ------------------------------------------------------------------------------
 STAGED_FILES="$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null || true)"
 if [[ -n "$STAGED_FILES" ]]; then
-    FORBIDDEN_PATHS="$(printf '%s\n' "$STAGED_FILES" | grep -E '^(\.loopx/|\.codex/|qa-acceptance/)' || true)"
+    FORBIDDEN_PATHS="$(printf '%s\n' "$STAGED_FILES" | grep -E '^(\.loopx/|\.codex/|qa-acceptance/)' | grep -vxF '.loopx/pr-review-profile.json' || true)" # loopx-allow: pr-review-profile allowlist (AC-S1-3)
     if [[ -n "$FORBIDDEN_PATHS" ]]; then
         echo -e "\033[0;31m[!] [FAIL-CLOSED] 禁止提交私有运行态/验收残留目录 (.loopx/ .codex/ qa-acceptance/):\033[0m" >&2
         printf '%s\n' "$FORBIDDEN_PATHS" | sed 's/^/    - /' >&2

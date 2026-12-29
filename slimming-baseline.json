@@ -87,9 +87,9 @@
       "functions": 10
     },
     "lib/eval/blind-review.js": {
-      "lines": 130,
-      "top_level": 6,
-      "functions": 5
+      "lines": 2,
+      "top_level": 2,
+      "functions": 0
     },
     "lib/feature-closeout.js": {
       "lines": 402,
@@ -176,6 +176,16 @@
       "top_level": 6,
       "functions": 0
     },
+    "lib/packs/loopx-workflow/tools/blind-review.js": {
+      "lines": 130,
+      "top_level": 6,
+      "functions": 5
+    },
+    "lib/packs/loopx-workflow/tools/branch-protection.js": {
+      "lines": 177,
+      "top_level": 3,
+      "functions": 9
+    },
     "lib/packs/loopx-workflow/tools/docs-static-check.js": {
       "lines": 178,
       "top_level": 6,
@@ -191,19 +201,84 @@
       "top_level": 7,
       "functions": 13
     },
+    "lib/packs/loopx-workflow/tools/prove-freshness.js": {
+      "lines": 308,
+      "top_level": 19,
+      "functions": 18
+    },
+    "lib/packs/loopx-workflow/tools/prove-surface.js": {
+      "lines": 1205,
+      "top_level": 21,
+      "functions": 43
+    },
+    "lib/packs/loopx-workflow/tools/setup-branch-protection.sh": {
+      "lines": 202,
+      "top_level": 0,
+      "functions": 0
+    },
     "lib/packs/schema.js": {
       "lines": 39,
       "top_level": 3,
       "functions": 1
     },
     "lib/paths.js": {
-      "lines": 667,
+      "lines": 676,
       "top_level": 13,
-      "functions": 39
+      "functions": 40
     },
     "lib/paths.sh": {
       "lines": 202,
       "top_level": 0,
+      "functions": 0
+    },
+    "lib/polyfills/evidence-builder/index.js": {
+      "lines": 19,
+      "top_level": 5,
+      "functions": 2
+    },
+    "lib/polyfills/evidence-builder/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
+      "functions": 0
+    },
+    "lib/polyfills/feature-lifecycle/index.js": {
+      "lines": 19,
+      "top_level": 5,
+      "functions": 2
+    },
+    "lib/polyfills/feature-lifecycle/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
+      "functions": 0
+    },
+    "lib/polyfills/four-gate-bridge/index.js": {
+      "lines": 28,
+      "top_level": 5,
+      "functions": 3
+    },
+    "lib/polyfills/four-gate-bridge/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
+      "functions": 0
+    },
+    "lib/polyfills/host-review/index.js": {
+      "lines": 19,
+      "top_level": 5,
+      "functions": 2
+    },
+    "lib/polyfills/host-review/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
+      "functions": 0
+    },
+    "lib/polyfills/prestart-dedupe/index.js": {
+      "lines": 43,
+      "top_level": 4,
+      "functions": 6
+    },
+    "lib/polyfills/prestart-dedupe/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
       "functions": 0
     },
     "lib/polyfills/repo-guards/index.js": {
@@ -212,6 +287,16 @@
       "functions": 2
     },
     "lib/polyfills/repo-guards/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
+      "functions": 0
+    },
+    "lib/polyfills/topic-conflict/index.js": {
+      "lines": 19,
+      "top_level": 5,
+      "functions": 2
+    },
+    "lib/polyfills/topic-conflict/manifest.js": {
       "lines": 28,
       "top_level": 3,
       "functions": 0
@@ -287,8 +372,8 @@
       "functions": 1
     },
     "lib/review/host-delegation.js": {
-      "lines": 801,
-      "top_level": 11,
+      "lines": 835,
+      "top_level": 12,
       "functions": 53
     },
     "lib/review/model-runner.js": {
@@ -302,8 +387,8 @@
       "functions": 1
     },
     "lib/review/packet.js": {
-      "lines": 324,
-      "top_level": 8,
+      "lines": 327,
+      "top_level": 9,
       "functions": 37
     },
     "lib/review/pipeline-steps.js": {
@@ -315,6 +400,11 @@
       "lines": 90,
       "top_level": 10,
       "functions": 4
+    },
+    "lib/review/prepare-helpers.js": {
+      "lines": 149,
+      "top_level": 7,
+      "functions": 10
     },
     "lib/review/prompt-builder.js": {
       "lines": 376,
@@ -352,7 +442,7 @@
       "functions": 22
     },
     "lib/workflows/auth-gate.js": {
-      "lines": 1033,
+      "lines": 1040,
       "top_level": 16,
       "functions": 102
     },
@@ -362,7 +452,7 @@
       "functions": 29
     },
     "lib/workflows/check.js": {
-      "lines": 331,
+      "lines": 346,
       "top_level": 13,
       "functions": 18
     },
@@ -382,7 +472,7 @@
       "functions": 117
     },
     "lib/workflows/gate-cache.js": {
-      "lines": 173,
+      "lines": 175,
       "top_level": 8,
       "functions": 16
     },
@@ -412,9 +502,9 @@
       "functions": 31
     },
     "lib/workflows/prove-surface.js": {
-      "lines": 1205,
-      "top_level": 21,
-      "functions": 43
+      "lines": 7,
+      "top_level": 2,
+      "functions": 0
     },
     "lib/workflows/quality-ingest.js": {
       "lines": 814,
@@ -427,9 +517,9 @@
       "functions": 18
     },
     "lib/workflows/review.js": {
-      "lines": 804,
-      "top_level": 17,
-      "functions": 43
+      "lines": 859,
+      "top_level": 18,
+      "functions": 50
     },
     "lib/workflows/runtime.js": {
       "lines": 240,
@@ -492,9 +582,9 @@
       "functions": 20
     },
     "scripts/branch-protection.js": {
-      "lines": 179,
-      "top_level": 3,
-      "functions": 9
+      "lines": 7,
+      "top_level": 1,
+      "functions": 0
     },
     "scripts/docs-static-check.js": {
       "lines": 7,
@@ -537,9 +627,9 @@
       "functions": 0
     },
     "scripts/prove-freshness.js": {
-      "lines": 308,
-      "top_level": 19,
-      "functions": 18
+      "lines": 7,
+      "top_level": 1,
+      "functions": 0
     },
     "scripts/run-ocr-audit.sh": {
       "lines": 64,
@@ -557,7 +647,7 @@
       "functions": 31
     },
     "scripts/setup-branch-protection.sh": {
-      "lines": 206,
+      "lines": 3,
       "top_level": 0,
       "functions": 0
     },
