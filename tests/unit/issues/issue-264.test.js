@@ -99,8 +99,9 @@ test('Issue #264: rejects unauthorized commenter, wrong head, missing epoch, and
     { author: { login: 'attacker' }, body: `head=${HEAD}\nauthorization_mode_epoch=ep1\nadr-accepted: docs/adr/0026-review-governance.md` },
     // Wrong head
     { author: { login: 'JustinIanAI' }, body: `head=${OTHER_HEAD}\nauthorization_mode_epoch=ep1\nadr-accepted: docs/adr/0026-review-governance.md` },
-    // Missing epoch when epoch is configured
+    // Missing epoch or prefix-colliding epoch (ep10 != ep1) when epoch is configured
     { author: { login: 'JustinIanAI' }, body: `head=${HEAD}\nadr-accepted: docs/adr/0026-review-governance.md` },
+    { author: { login: 'JustinIanAI' }, body: `gate=2;head=${HEAD};authorization_mode_epoch=ep10\nadr-accepted: docs/adr/0026-review-governance.md` },
     // Inside fenced code block
     { author: { login: 'JustinIanAI' }, body: '```text\n' + `head=${HEAD}\nauthorization_mode_epoch=ep1\nadr-accepted: docs/adr/0026-review-governance.md\n` + '```' },
   ], { epoch: 'ep1' });
@@ -109,9 +110,27 @@ test('Issue #264: rejects unauthorized commenter, wrong head, missing epoch, and
   } finally { ctx.cleanup(); }
 });
 
+test('Issue #264: mixed heads in one comment only accepts ADR lines explicitly bound to target head', () => {
+  const ctx = makeCtx([
+    {
+      author: { login: 'JustinIanAI' },
+      body: [
+        `adr-accepted: docs/adr/0026-review-governance.md head=${OTHER_HEAD}`,
+        `adr-accepted: docs/adr/0034-acceptable-tree-and-thin-review-adapter.md head=${HEAD}`,
+        'adr-accepted: docs/adr/0035-slimming-guardrails-and-retirement.md',
+      ].join('\n'),
+    },
+  ]);
+  try {
+    assert.deepEqual(auth.prAdrAcceptedPaths(ctx, 262, HEAD), [
+      'docs/adr/0034-acceptable-tree-and-thin-review-adapter.md',
+    ]);
+  } finally { ctx.cleanup(); }
+});
+
 test('Issue #264: independent mode trusts only Mode A approver and supports trailing head=', () => {
   const ctx = makeCtx([
-    { author: { login: 'pr-author' }, body: `adr-accepted: docs/adr/0026-review-governance.md\nhead=${HEAD}` },
+    { author: { login: 'pr-author' }, body: `adr-accepted: docs/adr/0035-slimming-guardrails-and-retirement.md\nhead=${HEAD}` },
     { author: { login: 'reviewer-b' }, body: `adr-accepted: docs/adr/0026-review-governance.md\nadr-accepted: docs/adr/0034-acceptable-tree-and-thin-review-adapter.md\nhead=${HEAD}` },
   ], {
     mode: 'independent',
