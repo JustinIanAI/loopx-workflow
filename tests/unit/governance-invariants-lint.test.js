@@ -17,7 +17,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const rules = require('../../lib/infra/acceptance-rules');
-const tree = require('../../lib/domain/acceptance-tree');
+const tree = require('../../lib/domain/verify-tree');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 

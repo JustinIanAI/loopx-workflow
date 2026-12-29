@@ -19,7 +19,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const pre = require('../../lib/workflows/pre-review-check');
-const { getNode, computeNodeInputDigest, testsForChangedFiles } = require('../../lib/domain/acceptance-tree');
+const { getNode, computeNodeInputDigest, testsForChangedFiles } = require('../../lib/domain/verify-tree');
 
 const AFFECTED_FILE = 'lib/workflows/pre-review-check.js';
 const READ_DIGEST = () => 'digest:v1';

@@ -15,21 +15,21 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const tree = require('../../lib/domain/acceptance-tree');
+const tree = require('../../lib/domain/verify-tree');
 
 const {
   LAYERS,
   STATES,
-  AcceptanceTreeProtocolError,
+  VerifyTreeProtocolError,
   normalizeRef,
   refsOverlap,
   validateNode,
-  buildAcceptanceTree,
-  ACCEPTANCE_TREE_NODES,
+  buildVerifyTree,
+  VERIFY_TREE_NODES,
   TREE,
   getNode,
   computeNodeInputDigest,
-  observeAcceptanceTree,
+  observeVerifyTree,
   isBlocked,
   testsForChangedFiles,
 } = tree;
@@ -74,21 +74,21 @@ describe('validateNode：三角色两两不相交（协议硬约束）', () => {
   test('checker 与 input_refs 相交 → 抛协议错误', () => {
     assert.throws(
       () => validateNode(node({ input_refs: ['scripts'] })),
-      (err) => err instanceof AcceptanceTreeProtocolError && /checker.*input_refs/.test(err.message),
+      (err) => err instanceof VerifyTreeProtocolError && /checker.*input_refs/.test(err.message),
     );
   });
 
   test('input_refs 与 output_refs 相交 → 抛协议错误', () => {
     assert.throws(
       () => validateNode(node({ output_refs: ['lib/receipt.json'] })),
-      (err) => err instanceof AcceptanceTreeProtocolError && /input_refs.*output_refs/.test(err.message),
+      (err) => err instanceof VerifyTreeProtocolError && /input_refs.*output_refs/.test(err.message),
     );
   });
 
   test('checker 与 output_refs 相交 → 抛协议错误', () => {
     assert.throws(
       () => validateNode(node({ output_refs: ['scripts'] })),
-      (err) => err instanceof AcceptanceTreeProtocolError && /checker.*output_refs/.test(err.message),
+      (err) => err instanceof VerifyTreeProtocolError && /checker.*output_refs/.test(err.message),
     );
   });
 
@@ -102,7 +102,7 @@ describe('validateNode：三角色两两不相交（协议硬约束）', () => {
 
 describe('TREE：仓库声明式验收树', () => {
   test('节点唯一、全部通过协议校验，覆盖三层', () => {
-    assert.strictEqual(TREE.length, ACCEPTANCE_TREE_NODES.length);
+    assert.strictEqual(TREE.length, VERIFY_TREE_NODES.length);
     const ids = new Set(TREE.map((n) => n.id));
     assert.strictEqual(ids.size, TREE.length, '节点 id 必须唯一');
     for (const n of TREE) validateNode(n);
@@ -112,7 +112,7 @@ describe('TREE：仓库声明式验收树', () => {
   });
 
   test('重复 id 的树被拒绝', () => {
-    assert.throws(() => buildAcceptanceTree([node(), node()]), /duplicate node id/);
+    assert.throws(() => buildVerifyTree([node(), node()]), /duplicate node id/);
   });
 
   test('getNode 命中与未命中', () => {
@@ -167,7 +167,7 @@ describe('computeNodeInputDigest：输入摘要', () => {
     const baseNode = getNode('acceptance-tree-core');
     const oldDigest = computeNodeInputDigest(baseNode, io);
     const changed = { ...baseNode, checker: { ...baseNode.checker, args: ['--strict'] } };
-    const obs = observeAcceptanceTree({
+    const obs = observeVerifyTree({
       nodes: [changed],
       io,
       receipts: { 'acceptance-tree-core': { source_digest: oldDigest, status: 'passed' } },
@@ -176,43 +176,43 @@ describe('computeNodeInputDigest：输入摘要', () => {
   });
 });
 
-describe('observeAcceptanceTree：六态投影', () => {
+describe('observeVerifyTree：六态投影', () => {
   const io = { readDigest: (ref) => (ref.includes('missing') ? null : `digest:${ref}`) };
   const nodes = [getNode('acceptance-tree-core')];
   const liveDigital = computeNodeInputDigest(nodes[0], io);
 
   test('无回执 → unverified', () => {
-    const obs = observeAcceptanceTree({ nodes, io, receipts: {} });
+    const obs = observeVerifyTree({ nodes, io, receipts: {} });
     assert.strictEqual(obs.nodes[0].state, STATES.UNVERIFIED);
     assert.ok(obs.plan.l1QuickTests.length > 0, '未验证节点应产生待跑单测计划');
   });
 
   test('摘要一致 + passed → current', () => {
-    const obs = observeAcceptanceTree({ nodes, io, receipts: { 'acceptance-tree-core': { source_digest: liveDigital, status: 'passed' } } });
+    const obs = observeVerifyTree({ nodes, io, receipts: { 'acceptance-tree-core': { source_digest: liveDigital, status: 'passed' } } });
     assert.strictEqual(obs.nodes[0].state, STATES.CURRENT);
     assert.deepStrictEqual(obs.plan.affectedSurfaces, []);
   });
 
   test('摘要一致 + recorded → recorded（非阻塞）', () => {
-    const obs = observeAcceptanceTree({ nodes, io, receipts: { 'acceptance-tree-core': { source_digest: liveDigital, status: 'recorded' } } });
+    const obs = observeVerifyTree({ nodes, io, receipts: { 'acceptance-tree-core': { source_digest: liveDigital, status: 'recorded' } } });
     assert.strictEqual(obs.nodes[0].state, STATES.RECORDED);
     assert.strictEqual(isBlocked(obs), false);
   });
 
   test('摘要漂移 → stale', () => {
-    const obs = observeAcceptanceTree({ nodes, io, receipts: { 'acceptance-tree-core': { source_digest: 'old', status: 'passed' } } });
+    const obs = observeVerifyTree({ nodes, io, receipts: { 'acceptance-tree-core': { source_digest: 'old', status: 'passed' } } });
     assert.strictEqual(obs.nodes[0].state, STATES.STALE);
   });
 
   test('摘要一致 + failed → failed，并视为 blocker', () => {
-    const obs = observeAcceptanceTree({ nodes, io, receipts: { 'acceptance-tree-core': { source_digest: liveDigital, status: 'failed' } } });
+    const obs = observeVerifyTree({ nodes, io, receipts: { 'acceptance-tree-core': { source_digest: liveDigital, status: 'failed' } } });
     assert.strictEqual(obs.nodes[0].state, STATES.FAILED);
     assert.strictEqual(isBlocked(obs), true);
   });
 
   test('输入不可读 → unavailable，并视为 blocker', () => {
     const missingIo = { readDigest: () => null };
-    const obs = observeAcceptanceTree({ nodes, io: missingIo, receipts: {} });
+    const obs = observeVerifyTree({ nodes, io: missingIo, receipts: {} });
     assert.strictEqual(obs.nodes[0].state, STATES.UNAVAILABLE);
     assert.strictEqual(isBlocked(obs), true);
   });
@@ -235,22 +235,6 @@ describe('testsForChangedFiles：反向测试映射', () => {
     const r = testsForChangedFiles(['UNMAPPED.md']);
     assert.deepStrictEqual(r.surfaces, []);
     assert.deepStrictEqual(r.tests, []);
-  });
-});
-
-describe('Q5 命名：AcceptableTree → AcceptanceTree 与兼容壳', () => {
-  test('历史 acceptable-tree.js 是同一对象的薄重导出', () => {
-    const legacy = require('../../lib/domain/acceptable-tree');
-    assert.strictEqual(legacy, tree, '兼容壳必须与主模块导出同一对象');
-    assert.strictEqual(legacy.AcceptanceTreeProtocolError, AcceptanceTreeProtocolError);
-    assert.strictEqual(legacy.ACCEPTANCE_TREE_NODES, ACCEPTANCE_TREE_NODES);
-  });
-
-  test('旧命名别名仍可用（不断裂历史引用）', () => {
-    assert.strictEqual(tree.AcceptableTreeProtocolError, AcceptanceTreeProtocolError);
-    assert.strictEqual(tree.buildAcceptableTree, buildAcceptanceTree);
-    assert.strictEqual(tree.ACCEPTABLE_TREE_NODES, ACCEPTANCE_TREE_NODES);
-    assert.strictEqual(tree.observeAcceptableTree, observeAcceptanceTree);
   });
 });
 
