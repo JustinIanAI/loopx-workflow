@@ -39,6 +39,19 @@ test('S6 migrated pack tools exist and thin wrappers delegate identically', () =
   );
 });
 
+test('S6 migrated setup-branch-protection.sh preserves strict bash security invariants', () => {
+  const packScript = path.join(ROOT, 'lib/packs/loopx-workflow/tools/setup-branch-protection.sh');
+  const wrapperScript = path.join(ROOT, 'scripts/setup-branch-protection.sh');
+  for (const scriptPath of [wrapperScript, packScript]) {
+    const stat = fs.statSync(scriptPath);
+    assert.ok((stat.mode & 0o111) !== 0, `${scriptPath} must be executable`);
+    const text = fs.readFileSync(scriptPath, 'utf8');
+    assert.match(text, /^#!\/usr\/bin\/env bash/m, `${scriptPath} must declare bash shebang`);
+    assert.match(text, /set -euo pipefail/, `${scriptPath} must enable strict bash mode`);
+    assert.doesNotMatch(text, /(^|[^\w])eval\s+/, `${scriptPath} must not use eval`);
+  }
+});
+
 test('S6 final 05-evidence.md records Wave 1 S0-S6 rollup and audit_scope', () => {
   const ev = fs.readFileSync(path.join(ROOT, 'specs/features/thin-shell-capability-adapter/05-evidence.md'), 'utf8');
   assert.match(ev, /## 9\. Wave 1 最终收尾汇总（Story-S6）/);
@@ -48,4 +61,5 @@ test('S6 final 05-evidence.md records Wave 1 S0-S6 rollup and audit_scope', () =
   assert.match(ev, /#260/);
   assert.match(ev, /#261/);
   assert.match(ev, /pre_merge_only/);
+  assert.match(ev, /required: false/);
 });

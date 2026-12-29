@@ -493,7 +493,7 @@
     },
     "lib/workflows/prove-surface.js": {
       "lines": 7,
-      "top_level": 1,
+      "top_level": 2,
       "functions": 0
     },
     "lib/workflows/quality-ingest.js": {

@@ -312,7 +312,7 @@
 全部 10 个载体（`verify-tree`、`write-scope`、`topic-conflict`、`prestart-dedupe`、`workflow-docs-spec`、`repo-guards`、`host-review`、`four-gate-bridge`、`evidence-builder`、`feature-lifecycle`）均保持 `wf_polyfill_manifest_v0` 唯一未确认形态：
 - `target_native.capability_id: null`、`protocols: []`、`must_be_declared: true`
 - `allow_native_delegation: false`、`retire_when: false`
-- 显式 operator env override 始终优先于 `switch.default` 与 `enabled_by_default`，未自检（`localSelfCheck: 'unknown'`）统一 fail-closed 为 `blocked`。
+- 显式 operator env override 始终优先于 `switch.default` 与 `enabled_by_default`；未自检（`localSelfCheck: 'unknown'`）按 `required` 语义 fail-closed：必需载体（`required: true`）返回 `'blocked'`，可选载体（`required: false`，如 `prestart-dedupe`）返回 `'warn'`。
 
 ### 9.3 §7.5 退役回执与审计边界声明
 
@@ -324,3 +324,19 @@ Wave 1（`S0`–`S6`）**未执行**任何 P1–P10 的 D 退役删除（未删�
 ### 9.4 `slimming-baseline.json` 最终审计
 
 `Story-S6` 按零余量登记新增的 5 个 `lib/packs/loopx-workflow/tools/{prove-surface.js,prove-freshness.js,blind-review.js,branch-protection.js,setup-branch-protection.sh}` 实测行，并下调对应的 5 个薄委托包装模块行；其余 S0–S5 模块行保持不变，未越界修改他片基线。
+
+### 9.5 S6 实测验证矩阵与未解决事项（P3）
+
+| 项目 | 命令 / 依据 | 退出码 / 状态 |
+|---|---|---|
+| S6 迁移工具 + 薄包装 + 安全回归 + 最终汇总 | `node --test tests/unit/thin-shell/s6/pack-tools-and-baseline.test.js tests/unit/slimming-wave0-guardrails.test.js tests/unit/adr-0012-gate2.test.js tests/unit/copy-workflow-runtime.test.js` | exit 0 (PASS) |
+| 静态门禁 | `npm run typecheck && npm run lint && npm run build` | exit 0 (12/12 + L0-ratchet PASS) |
+| L0 预审 | `./bin/loopx-flow pre-review --l0-only --json` | exit 0 (9/9 L0 PASS) |
+| 远端 CI | PR #263 `gh pr checks`（`Four Gates`、`Four Gates (Node 25)`、`Proof Freshness`、`Reviewer Contract (loopx 2.4.4)`、`HeyDeer Review`） | 5/5 SUCCESS on `d883d9e` |
+| D6 外部 pack fixture / 真实原生委托 | 目标原生能力未确认（`capability_id: null`） | `not_applicable` / 未在 Wave 1 启用 |
+| 独立 D 退役 / refs 回放 | Wave 1 未执行任何 P1–P10 退役删除 | `pre_merge_only` (`post_merge_reproducible: false`) |
+
+**跨切片遗留 P3（不在 S6 27-token 写范围内，登记后续跟进）**：
+1. `lib/workflows/doctor.js:187` 缓存指纹目前仅对旧包装 `scripts/setup-branch-protection.sh` 计算哈希，后续修改 `doctor.js` 的 PR 应补充 `lib/packs/loopx-workflow/tools/{setup-branch-protection.sh,branch-protection.js}` 指纹。
+2. `tests/unit/fastpath-protection.test.js:250-253` 当前仅检查包装脚本，S6 已在 `tests/unit/thin-shell/s6/pack-tools-and-baseline.test.js` 中对实际执行的 pack 脚本补齐同等 `shebang` / `set -euo pipefail` / 禁 `eval` 断言。
+3. P8/P9/P10 `bridge_cache_key` 全量写入与 `merge.js` 原生委托前置裁决待上游 LoopX 确认对应原生能力后接入。
