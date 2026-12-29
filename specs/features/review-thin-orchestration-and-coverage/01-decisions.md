@@ -11,8 +11,8 @@
 
 - **选择**：
   1. 在 `lib/review/host-delegation.js` 与 `lib/workflows/review.js` 中为单次 `--prepare` / `--submit` 调用注入轻量的请求级上下文缓存（仅限同一有效期内的只读等价查询，缓存同一 PR 的初始 `gh pr view` 快照与精确 HEAD check-runs），避免同一命令生命周期内重复请求 GitHub API；**显式豁免 `--submit` 发布前的远端 HEAD 零漂移复核（必须绕过缓存重新读取远端 HEAD）**，防止校验期间新推提交被缓存遮蔽。
-  2. 在 `lib/review/packet.js` 中增加可信本地 `git diff` 路径：仅当 `git rev-parse --verify <baseOid>^{commit}` 与 `<headRefOid>^{commit}` 均在本地对象库存在且精确匹配、**且 `git merge-base <baseOid> <headRefOid>` 可解析共同祖先、且 `git diff --no-ext-diff <baseOid>...<headRefOid>` 成功执行**时走本地 diff；缺失任一提交对象、浅克隆缺少共同祖先或本地 diff 失败时透明回退 `gh pr diff`。
-  3. 仅通过 `git show <trustedBaseRef>:.loopx/pr-review-profile.json` 读取 base-trusted 审查配置文件，**严禁**从不受信任的 PR Head 或未提交工作树读取策略配置；同步将 `.gitignore`（原 `.loopx/`）与 `templates/gitignore.template`（原 `/.loopx/`）调整为允许遍历 `.loopx` 目录、默认忽略其下全部子项并仅放行配置文件（`/.loopx/*` + `!/.loopx/pr-review-profile.json`），确保新配置文件可正常 `git add` 交付到可信 base 且其余 `.loopx/*` 运行态仍严格忽略。
+  2. 在 `lib/review/packet.js` 中增加可信本地 `git diff` 路径：仅当 `git rev-parse --verify <baseOid>^{commit}` 与 `<headRefOid>^{commit}` 均在本地对象库存在且精确匹配、**且 `git merge-base <baseOid> <headRefOid>` 可解析共同祖先（含能解析共同祖先的浅克隆）、且 `git diff --no-ext-diff <baseOid>...<headRefOid>` 成功执行**时走本地 diff（`diff_source === 'local_git'`）；仅在缺失任一提交对象、无法解析共同祖先（如浅克隆未覆盖共同祖先）或本地 diff 失败时透明回退 `gh pr diff`（`diff_source === 'gh_pr_diff'`）。
+  3. 仅通过 `git show <trustedBaseRef>:.loopx/pr-review-profile.json` 读取 base-trusted 审查配置文件，**严禁**从不受信任的 PR Head 或未提交工作树读取策略配置；同步将 `.gitignore`（原 `.loopx/`）与 `templates/gitignore.template`（原 `/.loopx/`）调整为 `/.loopx/*` + `!/.loopx/pr-review-profile.json`，并同步适配 `lib/paths.js`（`applyGitignoreBlock` / `gitignoreCoversLoopx` 兼容旧规则与新受限例外，确保 `loopx-flow init` 默认初始化通过）、`scripts/git-hooks/pre-commit` 与 `lib/packs/loopx-workflow/tools/lint-runner.js`（路径拦截仅豁免 `.loopx/pr-review-profile.json`，保留内容凭据扫描与其他 `.loopx/*` 运行态拦截），确保新配置文件可在特性分支正常暂存、提交并过 L0 门禁交付到可信 base。
   4. 分阶段墙钟耗时统一写入运行目录 `.loopx/tmp/review-pr<pr>-<head10>/timings.json`，用于 5–10 真实 PR 基线对比。
 - **否决**：直接读工作区 `.loopx/pr-review-profile.json`（PR Head 可篡改策略绕过审查）；无校验直接取本地 `HEAD` diff（本地分支可能落后或偏离 PR 精确 `headRefOid`）。
 
@@ -42,5 +42,5 @@
 
 ## D5. 写域正交与 L0 精简棘轮自律
 
-- **写域正交**：Goal 2 仅触碰 `lib/review/**`、`lib/workflows/review.js`、`lib/workflows/authentic-review.js`、`.gitignore`、`templates/gitignore.template`、对应测试与 `slimming-baseline.json` 中本切片实改行；不触碰 Goal 3 写域（`lib/workflows/quality-ingest.js`、`lib/domain/verify-tree.js`、`lib/infra/acceptance-rules.js`、`lib/workflows/doctor.js`、`lib/workflows/merge.js`、`lib/workflows/evidence-builder.js`），确保 Wave 2 双轨零冲突并行。
+- **写域正交**：Goal 2 仅触碰 `lib/review/**`、`lib/workflows/review.js`、`lib/workflows/authentic-review.js`、`lib/paths.js`、`scripts/git-hooks/pre-commit`、`lib/packs/loopx-workflow/tools/lint-runner.js`、`.gitignore`、`templates/gitignore.template`、对应测试与 `slimming-baseline.json` 中本切片实改行；不触碰 Goal 3 写域（`lib/workflows/quality-ingest.js`、`lib/domain/verify-tree.js`、`lib/infra/acceptance-rules.js`、`lib/workflows/doctor.js`、`lib/workflows/merge.js`、`lib/workflows/evidence-builder.js`），确保 Wave 2 双轨零冲突并行。
 - **L0 棘轮自律**：遵循 `REQ-SLIMMING-1`，新增纯逻辑模块（如 `lib/review/coverage.js`）按实测值零余量登记，同时在 S2 清理 `body-format.js` 正则硬插并在 S1–S4 严控净行数与函数增长，保证每切片 `npm run verify` 与 `node scripts/l0-ratchet.js` 全绿。
