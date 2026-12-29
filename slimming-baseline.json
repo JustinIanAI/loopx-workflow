@@ -82,9 +82,9 @@
       "functions": 28
     },
     "lib/eval/blind-review.js": {
-      "lines": 130,
-      "top_level": 6,
-      "functions": 5
+      "lines": 2,
+      "top_level": 2,
+      "functions": 0
     },
     "lib/feature-closeout.js": {
       "lines": 402,
@@ -171,6 +171,16 @@
       "top_level": 6,
       "functions": 0
     },
+    "lib/packs/loopx-workflow/tools/blind-review.js": {
+      "lines": 130,
+      "top_level": 6,
+      "functions": 5
+    },
+    "lib/packs/loopx-workflow/tools/branch-protection.js": {
+      "lines": 177,
+      "top_level": 3,
+      "functions": 9
+    },
     "lib/packs/loopx-workflow/tools/docs-static-check.js": {
       "lines": 178,
       "top_level": 6,
@@ -185,6 +195,21 @@
       "lines": 348,
       "top_level": 7,
       "functions": 13
+    },
+    "lib/packs/loopx-workflow/tools/prove-freshness.js": {
+      "lines": 308,
+      "top_level": 19,
+      "functions": 18
+    },
+    "lib/packs/loopx-workflow/tools/prove-surface.js": {
+      "lines": 1205,
+      "top_level": 21,
+      "functions": 43
+    },
+    "lib/packs/loopx-workflow/tools/setup-branch-protection.sh": {
+      "lines": 202,
+      "top_level": 0,
+      "functions": 0
     },
     "lib/packs/schema.js": {
       "lines": 39,
@@ -467,9 +492,9 @@
       "functions": 31
     },
     "lib/workflows/prove-surface.js": {
-      "lines": 1205,
-      "top_level": 21,
-      "functions": 43
+      "lines": 7,
+      "top_level": 2,
+      "functions": 0
     },
     "lib/workflows/quality-ingest.js": {
       "lines": 814,
@@ -547,9 +572,9 @@
       "functions": 20
     },
     "scripts/branch-protection.js": {
-      "lines": 179,
-      "top_level": 3,
-      "functions": 9
+      "lines": 7,
+      "top_level": 1,
+      "functions": 0
     },
     "scripts/docs-static-check.js": {
       "lines": 7,
@@ -592,9 +617,9 @@
       "functions": 0
     },
     "scripts/prove-freshness.js": {
-      "lines": 308,
-      "top_level": 19,
-      "functions": 18
+      "lines": 7,
+      "top_level": 1,
+      "functions": 0
     },
     "scripts/run-ocr-audit.sh": {
       "lines": 64,
@@ -612,7 +637,7 @@
       "functions": 31
     },
     "scripts/setup-branch-protection.sh": {
-      "lines": 206,
+      "lines": 3,
       "top_level": 0,
       "functions": 0
     },
