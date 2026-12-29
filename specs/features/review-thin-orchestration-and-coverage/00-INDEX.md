@@ -6,8 +6,8 @@
 - **Branch**: `feature/review-thin-orchestration-and-coverage`
 - **LoopX Goal**: `review-thin-orchestration-and-coverage-goal`
 - **Phase**: Phase 0 — Spec Anchor / Contract Capsule（仅规格、ADR 修订与契约文档；不修改生产代码、测试或 `slimming-baseline.json`）
-- **Current Status**: `IN_PROGRESS (Stage 1~4 Spec Anchor Ready for Gate1)`
-- **Contract Status**: `DRAFT (Pending Approval)`
+- **Current Status**: APPROVED (Stage 5 TDD Ready)
+- **Contract Status**: FROZEN & APPROVED
 - **基线提交**: `main` @ `6c48354`（Goal 1 `S4` PR `#260` 已合入，满足 Goal 2 启动前置条件）
 - **关联 ADR（修订既有 Active ADR，严守 Active ≤ 12）**:
   - [ADR-0026](../../../docs/adr/0026-review-governance.md)（r4 Proposed Amendment：`U − V` 语义覆盖集、`REQUEST_CHANGES` 早退保真、清理 `body-format.js` 正则硬插）
