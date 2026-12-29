@@ -142,8 +142,8 @@
       "functions": 2
     },
     "lib/packs/generic/index.js": {
-      "lines": 63,
-      "top_level": 7,
+      "lines": 80,
+      "top_level": 8,
       "functions": 0
     },
     "lib/packs/index.js": {
@@ -152,7 +152,7 @@
       "functions": 1
     },
     "lib/packs/loopx-workflow/manifest.js": {
-      "lines": 18,
+      "lines": 21,
       "top_level": 3,
       "functions": 0
     },
@@ -162,8 +162,8 @@
       "functions": 0
     },
     "lib/packs/loopx-workflow/rules.js": {
-      "lines": 37,
-      "top_level": 4,
+      "lines": 64,
+      "top_level": 5,
       "functions": 0
     },
     "lib/packs/loopx-workflow/tools/docs-static-check.js": {
@@ -197,7 +197,7 @@
       "functions": 0
     },
     "lib/polyfills/repo-guards/index.js": {
-      "lines": 10,
+      "lines": 19,
       "top_level": 5,
       "functions": 2
     },
@@ -207,7 +207,7 @@
       "functions": 0
     },
     "lib/polyfills/verify-tree/index.js": {
-      "lines": 10,
+      "lines": 19,
       "top_level": 5,
       "functions": 2
     },
@@ -217,7 +217,7 @@
       "functions": 0
     },
     "lib/polyfills/workflow-docs-spec/index.js": {
-      "lines": 10,
+      "lines": 19,
       "top_level": 5,
       "functions": 2
     },
@@ -227,7 +227,7 @@
       "functions": 0
     },
     "lib/polyfills/write-scope/index.js": {
-      "lines": 10,
+      "lines": 19,
       "top_level": 5,
       "functions": 2
     },
