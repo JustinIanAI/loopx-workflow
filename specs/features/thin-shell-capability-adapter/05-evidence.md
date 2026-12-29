@@ -327,14 +327,19 @@ Wave 1（`S0`–`S6`）**未执行**任何 P1–P10 的 D 退役删除（未删�
 
 ### 9.5 S6 实测验证矩阵与未解决事项（P3）
 
-| 项目 | 命令 / 依据 | 退出码 / 状态 |
-|---|---|---|
-| S6 迁移工具 + 薄包装 + 安全回归 + 最终汇总 | `node --test tests/unit/thin-shell/s6/pack-tools-and-baseline.test.js tests/unit/slimming-wave0-guardrails.test.js tests/unit/adr-0012-gate2.test.js tests/unit/copy-workflow-runtime.test.js` | exit 0 (PASS) |
-| 静态门禁 | `npm run typecheck && npm run lint && npm run build` | exit 0 (12/12 + L0-ratchet PASS) |
-| L0 预审 | `./bin/loopx-flow pre-review --l0-only --json` | exit 0 (9/9 L0 PASS) |
-| 远端 CI | PR #263 `gh pr checks`（`Four Gates`、`Four Gates (Node 25)`、`Proof Freshness`、`Reviewer Contract (loopx 2.4.4)`、`HeyDeer Review`） | 5/5 SUCCESS on `d883d9e` |
-| D6 外部 pack fixture / 真实原生委托 | 目标原生能力未确认（`capability_id: null`） | `not_applicable` / 未在 Wave 1 启用 |
-| 独立 D 退役 / refs 回放 | Wave 1 未执行任何 P1–P10 退役删除 | `pre_merge_only` (`post_merge_reproducible: false`) |
+| 切片 / 项目 | 验证范围 / 命令 | 退出码 / 实测结果 | 验证基线 |
+|---|---|---|---|
+| `S1`–`S5`（历史已合入） | 各自 PR CI 5/5 + 官方五段式 `APPROVE` + Mode B Gate2 合入（`#252` `df4c7c3`、`#253` `49f30cd`、`#259` `79a45e6`、`#260` `6c48354`、`#261` `b751267`） | 5/5 MERGED（详细逐条证据见各 PR 与 §9.1） | 各 PR 合入提交 |
+| S6 迁移工具 + 薄包装 + Bash 安全回归 + 最终汇总 | `node --test tests/unit/thin-shell/s6/pack-tools-and-baseline.test.js tests/unit/slimming-wave0-guardrails.test.js tests/unit/adr-0012-gate2.test.js tests/unit/copy-workflow-runtime.test.js` | exit 0（3/3 S6 + 9/9 slimming + 19/19 gate2/copy PASS） | `ef81028` |
+| 源码仓 D6 严格治理 & 外部仓 pack 选择 & S3 包装 | `node --test tests/unit/thin-shell/s3/governance-and-packs.test.js` | exit 0（8/8 PASS，`strict_d6: true` 与 `generic` `not_applicable` 均实测） | `ef81028` |
+| 真实 tarball 打包与外部仓库离线旅程 | `node --test tests/unit/packaging-install-e2e.test.js` | exit 0（14/14 PASS，含 tarball 仅含运行时、外部仓 init/doctor/L0 skip、checkout+worktree D6） | `ef81028` |
+| 静态门禁 | `npm run typecheck && npm run lint && npm run build` | exit 0（12/12 + L0-ratchet PASS） | `ef81028` |
+| L0 预审 | `./bin/loopx-flow pre-review --l0-only --json` | exit 0（9/9 L0 PASS） | `d883d9e` |
+| 真实原生委托 | 目标原生能力未确认（`capability_id: null`、`allow_native_delegation: false`） | `not_applicable`（Wave 1 按契约禁止启用） | Wave 1 |
+| 独立 D 退役 / refs 回放 | Wave 1 未执行任何 P1–P10 退役删除 | `pre_merge_only`（`post_merge_reproducible: false`） | Wave 1 |
+| delete-first 引用图审计 / 跨切片 sandbox 独立复跑 | 本文件 §9.1 汇总前序 PR，S6 未单独复跑全量 S1–S5 离线沙盒 | `unverified`（由前序各 PR CI 5/5 覆盖；S6 PR CI 执行全量 `Four Gates`） | PR #263 |
+
+> 注：本文件提交自身将产生新的 `HEAD`，该提交的远端 CI 5/5 结论以 PR #263 最终状态为准。
 
 **跨切片遗留 P3（不在 S6 27-token 写范围内，登记后续跟进）**：
 1. `lib/workflows/doctor.js:187` 缓存指纹目前仅对旧包装 `scripts/setup-branch-protection.sh` 计算哈希，后续修改 `doctor.js` 的 PR 应补充 `lib/packs/loopx-workflow/tools/{setup-branch-protection.sh,branch-protection.js}` 指纹。
