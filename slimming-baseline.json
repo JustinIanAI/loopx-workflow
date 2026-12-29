@@ -367,9 +367,9 @@
       "functions": 1
     },
     "lib/review/host-delegation.js": {
-      "lines": 874,
-      "top_level": 12,
-      "functions": 57
+      "lines": 910,
+      "top_level": 13,
+      "functions": 58
     },
     "lib/review/model-runner.js": {
       "lines": 243,
@@ -512,8 +512,8 @@
       "functions": 18
     },
     "lib/workflows/review.js": {
-      "lines": 866,
-      "top_level": 19,
+      "lines": 888,
+      "top_level": 20,
       "functions": 51
     },
     "lib/workflows/runtime.js": {
@@ -665,6 +665,11 @@
       "lines": 137,
       "top_level": 4,
       "functions": 11
+    },
+    "lib/review/thin-cuts.js": {
+      "lines": 183,
+      "top_level": 9,
+      "functions": 10
     }
   }
 }
