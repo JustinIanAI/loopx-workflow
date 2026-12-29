@@ -209,7 +209,7 @@ test('AC-S1-3: base-trusted profile ignores PR Head tampering; .gitignore upgrad
     const prof = readBaseTrustedReviewProfile(repoDir, 'main');
     assert.equal(prof.ok, true);
     assert.equal(prof.found, true);
-    assert.equal(prof.base_ref, 'origin/main');
+    assert.equal(prof.base_ref, 'refs/remotes/origin/main');
     assert.deepEqual(prof.profile, { risk_lane: 'fast_lane' });
 
     // Staging any other .loopx/* file must STILL be blocked by pre-commit hook

@@ -115,7 +115,7 @@ test('2. .gitignore 与 Git 跟踪边界：.loopx/.codex/qa-acceptance 不入库
   const leakedRuntime = execFileSync('git', ['ls-files', '.loopx', '.codex', 'qa-acceptance'], {
     cwd: PROJECT_ROOT,
     encoding: 'utf8'
-  }).trim();
+  }).split('\n').map((s) => s.trim()).filter((s) => s && s !== '.loopx/pr-review-profile.json').join('\n');
   assert.strictEqual(leakedRuntime, '', `运行态/私有目录禁止被 Git 跟踪: ${leakedRuntime}`);
 
   const trackedFiles = execFileSync('git', ['ls-files'], { cwd: PROJECT_ROOT, encoding: 'utf8' })
