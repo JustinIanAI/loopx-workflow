@@ -286,3 +286,41 @@
 - **R9 证据回填提交**: 仅修改本文件（`specs/features/thin-shell-capability-adapter/05-evidence.md`）；紧随 R9 内容验证提交 `9773eddecac47c3d392a16375d52887f9eea4d86` 之后形成最终 HEAD。回填后在最终 HEAD 上复跑要求校验（`docs-static-check`、`contract-spec verify` 主契约+七锚点、`write-scopes`/交集、`write-scope-guard check-subset` 正例/负例/42 有序并集、`npm run lint`、`pre-review --l0-only --json`、`typecheck`、`build`、`arch-guard`、8 个相关单测含 ADR0030、`l0-ratchet`、`git diff --check`、`shasum` 确认契约与锚点 SHA 未变、17 文件清单与 `git status --porcelain`），实际结果记录于 PR #234 正文与协调报告；因回填不修改 `04-contract.md`/七锚点/其它契约内容，`AC-P0-2`/`AC-P0-3` 结论保持一致。
 - **PR 信息**: 分支 `feature/thin-shell-capability-adapter/phase0-contract-capsule` 推送后维护 Ready（非 Draft）PR #234（https://github.com/JustinIanAI/loopx-workflow/pull/234）针对 `main`；最终 40 位 HEAD_OID 与状态摘要记录于交付报告与 PR 正文。
 - **未解决/人工介入项**: 需授权人评审 ADR 0038 并决定接受/命名迁移（如迁移 Active 命名需同步调整配额与引用）与 Gate1 授权；实现（`S0` 预置与 `S1`–`S6`）尚未开始（符合 Phase 0 预期）；本机环境 `todo.user_gate` BLOCK 与 LoopX 版本差异属环境事项，由后续环境维护处理。
+
+
+## 9. Wave 1 最终收尾汇总（Story-S6）
+
+- **完成日期**: 2026-12-29
+- **Feature / Goal**: `thin-shell-capability-adapter` / `thin-shell-capability-adapter-goal`（ADR 0038）
+- **锁定契约摘要 (`contract_sha`)**: `ad2a6e8c8f45ae1395ed9dabdf71e43c7cf7ff4b44618e071c30e582611da821`
+- **持久 Gate1 冻结 ref**: `refs/loopx/contract-freezes/thin-shell-capability-adapter/9e690a4c07f5650348976ac07b3574a7b28ad5af`
+
+### 9.1 已合入切片总览（S0–S6）
+
+| 切片 | PR | 合入 Commit | 核心交付 |
+|---|---|---|---|
+| `S0` | Pre-S1 集成预置 | 已合入 `main` | §6.4 严格锚点选择器、不可变冻结锁、fresh-clone post-squash 回归 |
+| `Story-S1` | `#252` | `df4c7c3` | 单一源 `lib/paths.js`、薄壳 `lib/paths.sh`、统一 `lib/workflows/runtime.js` |
+| `Story-S2` | `#253` | `49f30cd` | `lib/negotiation/`（14 行 A1 表、`wf_polyfill_manifest_v0`、唯一有效开关、§7.5 `hasFreshVerifiedReceipt`）与 `doctor.js` 摘要 |
+| `Story-S3` | `#259` | `79a45e6` | `lib/governance/`、`lib/packs/{generic,loopx-workflow}`、迁移 `lint-runner`/`docs-static-check`/`l0-ratchet` 与 P1/P2/P5/P6 载体 |
+| `Story-S4` | `#260` | `6c48354` | P7/P3/P4 载体（`host-review`、`topic-conflict`、`prestart-dedupe` 默认关闭只读）、迁移 `mode-a-formal-review-switch.test.js` |
+| `Story-S5` | `#261` | `b751267` | P8/P9/P10 载体（`four-gate-bridge`、`evidence-builder`、`feature-lifecycle`）、`check.js` P8/P9 开关消费、`gate-cache.js` 可选 `expectedBridgeKey`、S5 静态字面测试 |
+| `Story-S6` | 本 PR | 待合入 | 迁移 5 个源码工具至 `lib/packs/loopx-workflow/tools/`（保留薄委托包装）、最终 `slimming-baseline.json` 审计与本汇总 |
+
+### 9.2 P1–P10 载体与 §7.2 唯一有效开关核验
+
+全部 10 个载体（`verify-tree`、`write-scope`、`topic-conflict`、`prestart-dedupe`、`workflow-docs-spec`、`repo-guards`、`host-review`、`four-gate-bridge`、`evidence-builder`、`feature-lifecycle`）均保持 `wf_polyfill_manifest_v0` 唯一未确认形态：
+- `target_native.capability_id: null`、`protocols: []`、`must_be_declared: true`
+- `allow_native_delegation: false`、`retire_when: false`
+- 显式 operator env override 始终优先于 `switch.default` 与 `enabled_by_default`，未自检（`localSelfCheck: 'unknown'`）统一 fail-closed 为 `blocked`。
+
+### 9.3 §7.5 退役回执与审计边界声明
+
+Wave 1（`S0`–`S6`）**未执行**任何 P1–P10 的 D 退役删除（未删除 `lib/polyfills/**`，未创建退役 refs/tags），因此：
+- `post_merge_reproducible: false`
+- `audit_scope: "pre_merge_only"`
+- 后续上游 LoopX 版本确认具体原生能力并满足 §7.5 B→R→D→E 条件后，再按 attempt-scoped `refs/loopx/retirements/<polyfill-id>/<attempt-id>/{B,R,D,E}` 执行独立退役 PR。
+
+### 9.4 `slimming-baseline.json` 最终审计
+
+`Story-S6` 按零余量登记新增的 5 个 `lib/packs/loopx-workflow/tools/{prove-surface.js,prove-freshness.js,blind-review.js,branch-protection.js,setup-branch-protection.sh}` 实测行，并下调对应的 5 个薄委托包装模块行；其余 S0–S5 模块行保持不变，未越界修改他片基线。
