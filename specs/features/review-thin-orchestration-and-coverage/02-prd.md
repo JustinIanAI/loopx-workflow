@@ -26,7 +26,7 @@
 
 | 假设 ID | 承重假设 | 证伪条件（一旦成立即失败） | 最廉价验证方式 |
 |---|---|---|---|
-| **H1** | 本地仓库在 `baseOid` 与 `headRefOid` 均存在时，`git diff --no-ext-diff <baseOid>...<headRefOid>` 与 `gh pr diff` 文件集合一致且显著更快。 | 同一 PR 本地 diff 与远端 `gh pr diff` 变更文件集合不一致，或本地缺对象时报错未回退。 | Hermetic 临时 git 仓 + 真实 PR 配对单测对比文件集与缺对象回退路径。 |
+| **H1** | 本地仓库在 `baseOid` 与 `headRefOid` 存在且共同祖先可解析时，`git diff --no-ext-diff <baseOid>...<headRefOid>` 与 `gh pr diff` 文件集合一致且显著更快。 | 同一 PR 本地 diff 与远端 `gh pr diff` 变更文件集合不一致，或浅克隆/缺对象/缺共同祖先时报错未回退。 | Hermetic 临时 git 仓（含浅克隆缺共同祖先场景）+ 真实 PR 配对单测对比文件集与回退路径。 |
 | **H2** | 仅从可信 base ref（`origin/<baseRef>`）读取 `.loopx/pr-review-profile.json` 能完全阻断 PR Head 篡改审查配置。 | PR 分支修改 `.loopx/pr-review-profile.json` 能影响当次 `--prepare`/`--submit` 策略。 | 构造 PR Head 篡改 profile 的负向单测，断言生效策略仍取自 base ref。 |
 | **H3** | `U − V` 覆盖集 + 早退未审清单持久化能 100% 闭合「双 P1 首轮早退、次轮只修 A 漏审 B」反例。 | 次轮仅修复 A 且未审 B 时，`--submit` 放行 `APPROVE` 或未把 B 列入 `required_units`。 | 自动化双轮反例测试（覆盖 Q01/Q06），断言 `approval_gap > 0` 必阻断 `APPROVE`。 |
 | **H4** | 清理 `body-format.js` 正则硬插后，现有全部原生五段式与 `check-result` 黄金测试依然全绿。 | 移除正则硬插导致 `loopx pr-review --check-result` 失败或既有单测回归。 | `npm run verify` + 黄金契约测试全量运行。 |

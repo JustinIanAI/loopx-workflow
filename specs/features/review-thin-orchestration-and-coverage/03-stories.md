@@ -10,9 +10,9 @@
 
 - **目标**：为 `--prepare` / `--submit` 建立分阶段墙钟基线（5–10 PR），消除单次调用内的冗余 GitHub API 请求，优先使用经精确 SHA 核验的本地 `git diff`，并安全接入 base-trusted `.loopx/pr-review-profile.json`。
 - **关键改动面**：
-  - `lib/review/host-delegation.js`、`lib/workflows/review.js`：引入请求级 snapshot / check-runs 缓存与 `timings.json` 分阶段打点。
-  - `lib/review/packet.js`：增加本地可信 `git diff`（核验 `baseOid` 与 `headRefOid` 存在，缺对象透明回退 `gh pr diff`）及 base-trusted `.loopx/pr-review-profile.json` 读取器（仅读 `origin/<baseRef>`，拒绝 PR Head）。
-  - `.gitignore`、`templates/gitignore.template`：添加 `!.loopx/pr-review-profile.json` 白名单。
+  - `lib/review/host-delegation.js`、`lib/workflows/review.js`：引入同一有效期内的请求级只读 snapshot / check-runs 缓存（显式豁免 `--submit` 发布前的远端 HEAD 零漂移独立复核）与 `timings.json` 分阶段打点。
+  - `lib/review/packet.js`：增加本地可信 `git diff`（核验 `baseOid` 与 `headRefOid` 存在、`git merge-base` 可解析共同祖先且本地三点 diff 成功，浅克隆/缺祖先/缺对象透明回退 `gh pr diff`）及 base-trusted `.loopx/pr-review-profile.json` 读取器（仅读 `origin/<baseRef>`，拒绝 PR Head）。
+  - `.gitignore`、`templates/gitignore.template`：调整为 `/.loopx/*` + `!/.loopx/pr-review-profile.json`（允许遍历 `.loopx` 目录并仅放行配置文件）。
 - **关联 AC**: `AC-S1-1`、`AC-S1-2`、`AC-S1-3`、`AC-S1-4`
 
 ---
@@ -22,7 +22,7 @@
 - **目标**：引入确定性 `U − V` 语义覆盖集计算与批准缺口门禁，保障早退复审零漏审，并清理 `body-format.js` 中文标题正则硬插以 100% 复用 `loopx-core` 原生五段式模板与 trailing HTML markers。
 - **关键改动面**：
   - `lib/review/coverage.js`（新增纯模块）：实现 `U`、`V`（静态检查不抵扣 `V`）、`required_units`、`approval_gap` 计算与尾部结构化标记序列化/解析。
-  - `lib/review/host-delegation.js`：在 `--prepare` 输出覆盖集工作项清单；在 `--submit` 校验 `approval_gap === 0` 方可 `APPROVE`，并在 `REQUEST_CHANGES` 早退时持久化 `covered_units` / `uncovered_units`。
+  - `lib/review/host-delegation.js`、`lib/workflows/authentic-review.js`：在 `--prepare` 输出覆盖集工作项清单；在**所有可发布 `APPROVE` 的语义审查路径**（`--submit` 与同步 `authentic-review.js`）共享同一覆盖校验，强制 `approval_gap === 0` 方可 `APPROVE`，并在 `REQUEST_CHANGES` 早退时持久化 `covered_units` / `uncovered_units`。
   - `lib/review/body-format.js`：delete-first 清理对中文标题的正则硬插，对齐 `loopx-core` 原生五段式与 trailing HTML markers。
 - **关联 AC**: `AC-S2-1`、`AC-S2-2`、`AC-S2-3`、`AC-S2-4`
 

@@ -478,11 +478,11 @@ ADR-0028 曾定义 `--async`/`--status`/`--resume` 后台作业、四态句柄�
 > **状态注记**：本节为 Goal 2（`review-thin-orchestration-and-coverage-goal`，`REQ-REVIEW-7`、ADR-0026 r4、ADR-0034 Wave 2 Amendment）的目标设计，尚未实现；实现随 Goal 2 `S1`–`S4` 切片逐步合入并回填实测证据。
 
 1. **S1 · 墙钟基线、请求去重与 Base 可信配置**：
-   - `lib/review/host-delegation.js` 与 `lib/workflows/review.js` 引入请求级 snapshot/check-runs 去重上下文，并输出分阶段耗时 `timings.json`（落 `.loopx/tmp/review-pr<pr>-<head10>/`）。
-   - `lib/review/packet.js` 新增可信本地 diff 路径：先校验 `baseOid` 与 `headRefOid` 均存在于本地对象库，再执行 `git diff --no-ext-diff <baseOid>...<headRefOid>`（或三点/两点与 GitHub PR diff 对齐的规范形式），本地缺对象时透明回退 `gh pr diff`。
-   - 读取 `.loopx/pr-review-profile.json` 严格经 `git show <trustedBaseRef>:.loopx/pr-review-profile.json`（只信 base ref，绝不读 PR Head 或未跟踪工作树）；`.gitignore` 与 `templates/gitignore.template` 增加 `!.loopx/pr-review-profile.json`。
+   - `lib/review/host-delegation.js` 与 `lib/workflows/review.js` 引入请求级只读 snapshot/check-runs 去重上下文（显式豁免 `--submit` 发布前的远端 HEAD 零漂移复核，发布前必须绕过缓存重读），并输出分阶段耗时 `timings.json`（落 `.loopx/tmp/review-pr<pr>-<head10>/`）。
+   - `lib/review/packet.js` 新增可信本地 diff 路径：先校验 `baseOid` 与 `headRefOid` 均存在于本地对象库、且 `git merge-base <baseOid> <headRefOid>` 成功解析共同祖先，再执行 `git diff --no-ext-diff <baseOid>...<headRefOid>`；缺对象、浅克隆缺共同祖先或本地 diff 失败时透明回退 `gh pr diff`。
+   - 读取 `.loopx/pr-review-profile.json` 严格经 `git show <trustedBaseRef>:.loopx/pr-review-profile.json`（只信 base ref，绝不读 PR Head 或未提交工作树）；`.gitignore` 与 `templates/gitignore.template` 改为 `/.loopx/*` + `!/.loopx/pr-review-profile.json`（允许 Git 遍历 `.loopx` 目录，默认忽略其下全部内容并仅放行配置文件）。
 2. **S2 · `U − V` 覆盖集、早退保真与模板纯净复用**：
-   - 新增纯领域/审查辅助模块计算并校验 `U − V` 覆盖集：`V` 仅来自上轮经验证的语义审查覆盖标记且未发生文件/1-hop 依赖/base/策略漂移的单元；`static-pass-summary.md` 绝不抵扣 `V`；`approval_gap > 0` 时 `--submit` 拒绝 `APPROVE`。
+   - 新增纯领域/审查辅助模块计算并校验 `U − V` 覆盖集：`V` 仅来自上轮经验证的语义审查覆盖标记且未发生文件/1-hop 依赖/base/策略漂移的单元；`static-pass-summary.md` 绝不抵扣 `V`；`approval_gap > 0` 时所有可发布 `APPROVE` 的语义审查路径（`--submit` 与同步 `lib/workflows/authentic-review.js`）均拒绝 `APPROVE`。
    - `REQUEST_CHANGES` 早退报告持久化 `covered_units` 与 `uncovered_units` 尾部结构化标记，确保次轮不丢未审面。
    - 清理 `lib/review/body-format.js` 对中文标题的正则硬插，全面对齐 `loopx-core` 原生五段式模板与 trailing HTML markers。
 3. **S3 · 三薄切口、原生参数透传与 A1 扩展调用**：

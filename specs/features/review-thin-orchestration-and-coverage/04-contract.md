@@ -66,7 +66,7 @@ export interface PrefilterDispatchResult {
 
 1. **Base-Trusted Profile 隔离**：`.loopx/pr-review-profile.json` 只能从可信 base ref 读取，绝不从 PR Head 或未提交工作区读取。
 2. **静态不抵扣语义覆盖**：`static-pass-summary.md` 仅作防重复 lint 提示，绝不得写入 `verified_reuse_units`（`V`）。
-3. **批准缺口硬禁令**：`approval_gap > 0` 时 `--submit` 严禁发布 `APPROVE`（退出非 0 或按契约阻断/封顶 `REQUEST_CHANGES`）。
+3. **批准缺口硬禁令（全路径统一）**：`approval_gap > 0` 时，所有可发布 `APPROVE` 的语义审查路径（`--submit` 与同步 `lib/workflows/authentic-review.js`）均严禁发布 `APPROVE`（退出非 0 或按契约阻断/封顶 `REQUEST_CHANGES`）。
 4. **敏感文档与注释零豁免**：`README.md`、`AGENTS.md`、`skills/**`、`.github/**` 及代码注释绝不进入 `docs_or_comment_only` 免审通道。
 5. **已绑定扩展故障 Fail-Closed**：A1 协商检测到 `loopx-ext-review-prefilter` 已绑定时，调用失败/超时/非合法 JSON 必须返回 `BLOCK` 非 0，严禁静默跳过。
 6. **100% 复用原生五段式**：不自造第二套审查报告模板或正则硬插章节；发布唯一准入条件仍为原生 `loopx pr-review --check-result` 返回 `ok === true`。
@@ -75,12 +75,12 @@ export interface PrefilterDispatchResult {
 
 | AC | Story | 可核验断言（Observable Oracle） |
 |---|---|---|
-| `AC-S1-1` | `Story-S1` | `review --prepare` 与 `--submit` 在运行目录产出合法 `timings.json`（`schema_version: loopx_review_timings_v1`），含各阶段毫秒耗时与 `diff_source`，单次调用内同一 PR 的 `gh pr view`/check-runs 请求计数严格去重（不重复拉取）。 |
-| `AC-S1-2` | `Story-S1` | 本地对象库存在精确 `baseOid` 与 `headRefOid` 时，`packet.js` 走本地 `git diff`（`diff_source === 'local_git'`）且变更文件集与 `gh pr diff` 一致；本地缺对象时透明回退 `gh pr diff`（`diff_source === 'gh_pr_diff'`）。 |
-| `AC-S1-3` | `Story-S1` | 仅从可信 base ref 读取 `.loopx/pr-review-profile.json`；当 PR Head 篡改该文件时，生效策略仍与 base ref 一致；`.gitignore` 与 `templates/gitignore.template` 含 `!.loopx/pr-review-profile.json` 白名单且其余 `.loopx/` 运行态仍被忽略。 |
+| `AC-S1-1` | `Story-S1` | `review --prepare` 与 `--submit` 在运行目录产出合法 `timings.json`（`schema_version: loopx_review_timings_v1`），含各阶段毫秒耗时与 `diff_source`；单次调用内同一有效期的只读 `gh pr view`/check-runs 查询严格去重，**但 `--submit` 发布前的远端 HEAD 零漂移复核必须绕过缓存重新读取远端 HEAD**（反例单测：初始快照为 A、校验期间远端推进到 B 时必须拒绝发布）。 |
+| `AC-S1-2` | `Story-S1` | 本地对象库存在精确 `baseOid` 与 `headRefOid`、可解析共同祖先（`git merge-base` 成功）且本地三点 `git diff` 成功时，`packet.js` 走本地 `git diff`（`diff_source === 'local_git'`）且变更文件集与 `gh pr diff` 一致；本地缺对象、浅克隆缺共同祖先或本地 diff 失败时透明回退 `gh pr diff`（`diff_source === 'gh_pr_diff'`，附浅克隆缺共同祖先回退单测）。 |
+| `AC-S1-3` | `Story-S1` | 仅从可信 base ref 读取 `.loopx/pr-review-profile.json`；当 PR Head 篡改该文件时，生效策略仍与 base ref 一致；`.gitignore` 与 `templates/gitignore.template` 采用 `/.loopx/*` + `!/.loopx/pr-review-profile.json`（允许遍历目录并仅放行配置文件），并通过 `git check-ignore` / `git add --dry-run` 验证新建 `.loopx/pr-review-profile.json` 可正常加入索引且其他 `.loopx/*` 运行态仍被忽略。 |
 | `AC-S1-4` | `Story-S1` | 记录 5–10 真实 PR 的 `--prepare` / `--submit` 分阶段墙钟基线数据并写入 `05-evidence.md`（不伪造数据，离线或单测场景标注真实口径）。 |
 | `AC-S2-1` | `Story-S2` | `lib/review/coverage.js` 精确计算 `U`、`V`、`required_units` 与 `approval_gap`；注入静态检查通过摘要时 `V` 不增加；修改 `README.md`/`AGENTS.md`/`skills/**`/`.github/**` 或代码注释时均落入 `U` 不免审。 |
-| `AC-S2-2` | `Story-S2` | 构造双 P1（A/B）反例：首轮早退发 `REQUEST_CHANGES` 并持久化 `covered_units`/`uncovered_units`；次轮仅修复 A 时，B 仍在 `required_units` 中，若未审查 B 则 `approval_gap > 0` 且 `--submit` 拒绝 `APPROVE`。 |
+| `AC-S2-2` | `Story-S2` | 构造双 P1（A/B）反例：首轮早退发 `REQUEST_CHANGES` 并持久化 `covered_units`/`uncovered_units`；次轮仅修复 A 时，B 仍在 `required_units` 中，若未审查 B 则 `approval_gap > 0`，无论次轮走 `--submit` 还是转走同步 `review`（`lib/workflows/authentic-review.js`）均必阻断 `APPROVE`。 |
 | `AC-S2-3` | `Story-S2` | `REQUEST_CHANGES` 早退在存在 `unverified` 非阻断检查时不被错误拦截，高价值阻断意见可即时发布并保留完整覆盖集尾部标记。 |
 | `AC-S2-4` | `Story-S2` | `lib/review/body-format.js` 已删除针对中文标题的正则硬插代码，五段式与 trailing HTML markers 100% 复用 `loopx-core` 原生契约，全部黄金契约测试与 `npm run verify` 通过。 |
 | `AC-S3-1` | `Story-S3` | `review --prepare` 执行确定性 fast-fail（L0/L1 失败即停机不装配工作包），通过时在工作包写出 `static-pass-summary.md` 并显式标注「不抵扣语义覆盖 `V`」。 |
@@ -95,7 +95,7 @@ export interface PrefilterDispatchResult {
 
 - **In scope**：
   - `lib/review/**`（`host-delegation.js`、`packet.js`、`body-format.js`、`result-normalizer.js` 及新增纯模块 `lib/review/coverage.js` 等）
-  - `lib/workflows/review.js`
+  - `lib/workflows/review.js`、`lib/workflows/authentic-review.js`
   - `.gitignore`、`templates/gitignore.template`
   - `slimming-baseline.json`（按 `REQ-SLIMMING-1` 有界写权，仅登记/调整本 Feature 实改模块精确行）
   - `tests/unit/**`、`tests/fixtures/**`（审查薄编排、覆盖集与 Q01–Q10 反例单测）
@@ -106,7 +106,7 @@ export interface PrefilterDispatchResult {
   - Goal 4 写域：沙箱 V2（`runDir/repo`）、独立 `adversary` 视角、`run-ocr.sh` 退役
   - Goal 5 外部仓：`loopx-ext-review-prefilter` 本体实现（主仓只通过 A1 协议调用）
   - 路线图否决项 R1–R4（不建 6-Stage 框架、不硬编码私有仓/Lark/模型 ID、不免审敏感文档/注释、不新立 ADR 编号）
-- **Allowed Write Scope**: `lib/review/**`, `lib/workflows/review.js`, `.gitignore`, `templates/gitignore.template`, `slimming-baseline.json`, `tests/unit/**`, `tests/fixtures/**`, `specs/features/review-thin-orchestration-and-coverage/**`, `docs/adr/0026-review-governance.md`, `docs/adr/0034-acceptable-tree-and-thin-review-adapter.md`, `docs/prd/loopx-workflow.md`, `docs/design/loopx-workflow-design.md`
+- **Allowed Write Scope**: `lib/review/**`, `lib/workflows/review.js`, `lib/workflows/authentic-review.js`, `.gitignore`, `templates/gitignore.template`, `slimming-baseline.json`, `tests/unit/**`, `tests/fixtures/**`, `specs/features/review-thin-orchestration-and-coverage/**`, `docs/adr/0026-review-governance.md`, `docs/adr/0034-acceptable-tree-and-thin-review-adapter.md`, `docs/prd/loopx-workflow.md`, `docs/design/loopx-workflow-design.md`
 
 ## 4. 五维 Verification Plan
 

@@ -23,7 +23,8 @@
 | 环境与能力体检 | `./bin/loopx-flow doctor` | `real` | `passed` | Preflight 6/6 PASS、A1 能力目录 33 项可用、ADR 状态一致、Active 10/12 |
 | L0 实时预审准入 | `./bin/loopx-flow pre-review --l0-only` | `real` | `passed` | VerifyTree 30 节点 + L0 全部 9 项守卫 PASS（受影响 L1 节点 0 个，纯文档 PR） |
 | 静态四门禁（Typecheck/Lint/Build） | `npm run typecheck && npm run lint && npm run build` | `real` | `passed` | `tsc --noEmit`、`gate-lint.sh` 12/12 + `l0-ratchet`、`gate-build.sh` 全绿 |
-| 全量单测 | `npm run verify` | `real` | `passed` | 约 900 项单测全绿；本地主检出预存 4 个未跟踪图片及 `.loopx/registry.json` 导致 `native-dispatch.test.js:255` 与 `packaging-install-e2e.test.js:758` 环境隔离断言受本机工作区状态影响（与本纯文档 PR 零关联，CI 干净检出不受影响） |
+| 本地全量单测（主工作区） | `npm run verify` | `real` | `failed` | 退出码 1：仅 2 项本机工作区状态隔离断言失败（`native-dispatch.test.js:255` 检出主工作区预存 4 个未跟踪图片，`packaging-install-e2e.test.js:758` 检出本机既有 `.loopx/registry.json`），其余单测全绿；见下行干净 CI 检出实测结果 |
+| CI 干净检出全量门禁 | GitHub Actions `Four Gates` / `Four Gates (Node 25)` / `Proof Freshness` / `Reviewer Contract (loopx 2.4.4)` | `real` | `passed` | PR `#262` @ `4fd4cde` 干净检出 4/4 CI Checks 全部 `SUCCESS`（修订推送后将由 CI 对新 HEAD 重跑复验） |
 | 文档静态三项 | `node scripts/docs-static-check.js --base origin/main --head HEAD` | `real` | `blocked` | `[2/3] cross_refs PASS`、`[3/3] markdown PASS`；`[1/3] adr_metadata` 仅待 Owner 在 PR 上发布 `adr-accepted: docs/adr/0026-review-governance.md` 与 `adr-accepted: docs/adr/0034-acceptable-tree-and-thin-review-adapter.md`（预期人工断点） |
 | Gate1 契约预检 | `./bin/loopx-flow approve contract review-thin-orchestration-and-coverage --prepare` | `real` | `passed` | `gate1SpecComplete` 通过，`contract_sha` 与 `spec_commit` 已锁定待 Owner 签批 `gate=1` |
 

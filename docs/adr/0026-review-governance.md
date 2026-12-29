@@ -111,7 +111,7 @@ PR #129 曾试图用一行 `AGENTS.md` 规则解决第 4 点，但它在自述�
    - `U` 为当前 PR 精确 HEAD 相对 base 的完整受审变更全集（排除明确剥离并披露的生成物，但绝不排除代码注释、`README.md`、`AGENTS.md`、`skills/**`、`.github/**`）。
    - `V` **严格限定**为「上一轮已完成语义审查、且本轮相关文件 / 1-hop 依赖 / base / 策略均未漂移的有效已审单元」。静态检查（L0/L1/lint/格式）通过仅产出 `static-pass-summary.md` 防止模型重复做 lint 扫描，**绝不得抵扣语义审查覆盖 `V`**。
    - 本轮必审集合定义为：`required_units = (U − V) ∪ 上轮未审且仍适用项 ∪ delta 与 1-hop 失效项 ∪ 未关闭 findings ∪ 跨片整体检查`。
-   - **批准缺口硬门禁**：当 `approval_gap = |required_units \ covered_this_round| > 0` 时，严禁发布 `APPROVE`（fail-closed 阻断或封顶为 `REQUEST_CHANGES`）。
+   - **批准缺口硬门禁（全路径统一）**：当 `approval_gap = |required_units \ covered_this_round| > 0` 时，**所有可发布 `APPROVE` 的语义审查路径**（包括宿主委派 `review --submit` 与同步审查 `lib/workflows/authentic-review.js`）均严禁发布 `APPROVE`（fail-closed 阻断或封顶为 `REQUEST_CHANGES`），杜绝宿主早退后改走同步审查绕过门禁。
 2. **`REQUEST_CHANGES` 早退与精简撰写**：
    - 遵循 `loopx-core` 原生 `review_action_kind` 与早退契约：`unverified` 非阻断性检查不阻塞高价值 `REQUEST_CHANGES` 提前反馈；但 `REQUEST_CHANGES` 报告仍必须记录本轮实际已审单元集合 `covered_units` 与未审缺口 `uncovered_units`（随尾部结构化标记持久化），供次轮精确计算 `U − V`，杜绝首轮早退导致次轮漏审。
 3. **100% 复用 `loopx-core` 五段式与尾部 HTML markers**：
