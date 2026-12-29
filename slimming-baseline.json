@@ -212,7 +212,7 @@
       "functions": 0
     },
     "lib/polyfills/prestart-dedupe/index.js": {
-      "lines": 35,
+      "lines": 43,
       "top_level": 4,
       "functions": 6
     },

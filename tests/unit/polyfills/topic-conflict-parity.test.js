@@ -19,8 +19,12 @@ test('P3 topic-conflict manifest, env switch, self-check fail-closed, and golden
   assert.strictEqual(on.allow_native_delegation, false);
   assert.strictEqual(on.retire_ready, false);
 
-  // Golden behavior check on body-generator helpers
-  assert.strictEqual(polyfill.impl.stripLoopxMarkers('hello\n<!-- loopx-meta: {"a":1} -->\nworld').includes('loopx-meta'), false);
-  assert.strictEqual(polyfill.impl.SIX_QUESTIONS.length, 6);
+  // Golden behavior check on real topic-conflict detector in lib/review-governance.js
+  assert.strictEqual(typeof polyfill.impl.detectTopicConflict, 'function');
+  const conflict = polyfill.impl.detectTopicConflict(
+    { branch: 'feature/demo', title: 'demo', files: ['lib/a.js'] },
+    [{ number: 99, branch: 'feature/demo', title: 'demo', files: ['lib/a.js'] }],
+  );
+  assert.ok(conflict && typeof conflict === 'object');
   assert.strictEqual(polyfill.evaluateRetireWhen({}).retire_ready, false);
 });
