@@ -40,8 +40,6 @@ function write(root, rel, body) {
 
 describe('1. VerifyTree 权威模块与薄兼容壳', () => {
   const verify = require('../../lib/domain/verify-tree');
-  const acceptance = require('../../lib/domain/acceptance-tree');
-  const acceptable = require('../../lib/domain/acceptable-tree');
 
   test('verify-tree.js 导出权威 API', () => {
     for (const name of [
@@ -62,30 +60,11 @@ describe('1. VerifyTree 权威模块与薄兼容壳', () => {
     assert.ok(!/\.\.\/(?:adapters|workflows|review)\//.test(src), 'domain 模块不得依赖上层');
   });
 
-  test('acceptance-tree.js / acceptable-tree.js 保留全部历史别名', () => {
-    assert.strictEqual(acceptance.VERIFY_TREE_NODES, verify.VERIFY_TREE_NODES);
-    assert.strictEqual(acceptance.ACCEPTANCE_TREE_NODES, verify.VERIFY_TREE_NODES);
-    assert.strictEqual(acceptance.ACCEPTABLE_TREE_NODES, verify.VERIFY_TREE_NODES);
-    for (const alias of ['AcceptanceTreeProtocolError', 'AcceptableTreeProtocolError']) {
-      assert.strictEqual(acceptance[alias], verify.VerifyTreeProtocolError);
-      assert.strictEqual(acceptable[alias], verify.VerifyTreeProtocolError);
-    }
-    for (const alias of ['buildAcceptanceTree', 'buildAcceptableTree']) {
-      assert.strictEqual(acceptance[alias], verify.buildVerifyTree);
-      assert.strictEqual(acceptable[alias], verify.buildVerifyTree);
-    }
-    for (const alias of ['observeAcceptanceTree', 'observeAcceptableTree']) {
-      assert.strictEqual(acceptance[alias], verify.observeVerifyTree);
-      assert.strictEqual(acceptable[alias], verify.observeVerifyTree);
-    }
-    assert.strictEqual(acceptable, acceptance, 'acceptable-tree 壳必须导出同一对象');
-  });
-
-  test('两个兼容壳标记 @deprecated', () => {
-    for (const rel of ['lib/domain/acceptance-tree.js', 'lib/domain/acceptable-tree.js']) {
-      const src = fs.readFileSync(path.join(PROJECT_ROOT, rel), 'utf8');
-      assert.match(src, /@deprecated/, `${rel} 必须显式 @deprecated`);
-    }
+  test('Story-S3 delete-first: acceptable-tree.js 已彻底删除；acceptance-tree.js 仅保留单行 @deprecated 重导出待 S4 迁移 mode-a-formal-review-switch.test.js', () => {
+    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'lib/domain/acceptable-tree.js')), false, 'acceptable-tree.js 必须已 delete-first 删除');
+    const src = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/domain/acceptance-tree.js'), 'utf8');
+    assert.match(src, /@deprecated/);
+    assert.match(src, /require\('\.\/verify-tree'\)/);
   });
 
   test('verify-tree-drift-guards 已挂入 L0', () => {
@@ -181,8 +160,6 @@ describe('3. 术语 / committed Proof 纠偏', () => {
     write(root, 'CHANGELOG.md', 'AcceptableTree\n');
     write(root, 'docs/adr/0034-acceptable-tree-and-thin-review-adapter.md', 'AcceptableTree\n');
     write(root, 'tests/unit/fixture.test.js', 'AcceptableTree\n');
-    write(root, 'lib/domain/acceptance-tree.js', '/** @deprecated AcceptableTree */\n');
-    write(root, 'lib/domain/acceptable-tree.js', '/** @deprecated AcceptableTree */\n');
     const r = rules.checkLegacyTreeTerminology(root);
     assert.deepStrictEqual(r.violations, []);
   });

@@ -41,14 +41,9 @@
       "top_level": 3,
       "functions": 16
     },
-    "lib/domain/acceptable-tree.js": {
+    "lib/domain/acceptance-tree.js": {
       "lines": 2,
       "top_level": 2,
-      "functions": 0
-    },
-    "lib/domain/acceptance-tree.js": {
-      "lines": 13,
-      "top_level": 3,
       "functions": 0
     },
     "lib/domain/conductor.js": {
@@ -82,7 +77,7 @@
       "functions": 19
     },
     "lib/domain/verify-tree.js": {
-      "lines": 586,
+      "lines": 584,
       "top_level": 7,
       "functions": 28
     },
@@ -106,8 +101,18 @@
       "top_level": 7,
       "functions": 32
     },
+    "lib/governance/engine.js": {
+      "lines": 52,
+      "top_level": 3,
+      "functions": 1
+    },
+    "lib/governance/index.js": {
+      "lines": 3,
+      "top_level": 3,
+      "functions": 0
+    },
     "lib/infra/acceptance-rules.js": {
-      "lines": 416,
+      "lines": 408,
       "top_level": 28,
       "functions": 45
     },
@@ -141,6 +146,51 @@
       "top_level": 4,
       "functions": 2
     },
+    "lib/packs/generic/index.js": {
+      "lines": 91,
+      "top_level": 8,
+      "functions": 0
+    },
+    "lib/packs/index.js": {
+      "lines": 34,
+      "top_level": 10,
+      "functions": 1
+    },
+    "lib/packs/loopx-workflow/manifest.js": {
+      "lines": 21,
+      "top_level": 3,
+      "functions": 0
+    },
+    "lib/packs/loopx-workflow/nodes.js": {
+      "lines": 6,
+      "top_level": 3,
+      "functions": 0
+    },
+    "lib/packs/loopx-workflow/rules.js": {
+      "lines": 65,
+      "top_level": 6,
+      "functions": 0
+    },
+    "lib/packs/loopx-workflow/tools/docs-static-check.js": {
+      "lines": 178,
+      "top_level": 6,
+      "functions": 8
+    },
+    "lib/packs/loopx-workflow/tools/l0-ratchet.js": {
+      "lines": 249,
+      "top_level": 18,
+      "functions": 18
+    },
+    "lib/packs/loopx-workflow/tools/lint-runner.js": {
+      "lines": 348,
+      "top_level": 7,
+      "functions": 13
+    },
+    "lib/packs/schema.js": {
+      "lines": 39,
+      "top_level": 3,
+      "functions": 1
+    },
     "lib/paths.js": {
       "lines": 667,
       "top_level": 13,
@@ -149,6 +199,46 @@
     "lib/paths.sh": {
       "lines": 202,
       "top_level": 0,
+      "functions": 0
+    },
+    "lib/polyfills/repo-guards/index.js": {
+      "lines": 19,
+      "top_level": 5,
+      "functions": 2
+    },
+    "lib/polyfills/repo-guards/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
+      "functions": 0
+    },
+    "lib/polyfills/verify-tree/index.js": {
+      "lines": 19,
+      "top_level": 5,
+      "functions": 2
+    },
+    "lib/polyfills/verify-tree/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
+      "functions": 0
+    },
+    "lib/polyfills/workflow-docs-spec/index.js": {
+      "lines": 19,
+      "top_level": 5,
+      "functions": 2
+    },
+    "lib/polyfills/workflow-docs-spec/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
+      "functions": 0
+    },
+    "lib/polyfills/write-scope/index.js": {
+      "lines": 19,
+      "top_level": 5,
+      "functions": 2
+    },
+    "lib/polyfills/write-scope/manifest.js": {
+      "lines": 28,
+      "top_level": 3,
       "functions": 0
     },
     "lib/pr-program.js": {
@@ -402,9 +492,9 @@
       "functions": 9
     },
     "scripts/docs-static-check.js": {
-      "lines": 178,
-      "top_level": 6,
-      "functions": 8
+      "lines": 7,
+      "top_level": 1,
+      "functions": 0
     },
     "scripts/gate-build.sh": {
       "lines": 25,
@@ -417,14 +507,14 @@
       "functions": 0
     },
     "scripts/l0-ratchet.js": {
-      "lines": 249,
-      "top_level": 18,
-      "functions": 18
+      "lines": 7,
+      "top_level": 1,
+      "functions": 0
     },
     "scripts/lint-runner.js": {
-      "lines": 348,
-      "top_level": 7,
-      "functions": 13
+      "lines": 7,
+      "top_level": 1,
+      "functions": 0
     },
     "scripts/loopx-skill-readiness.js": {
       "lines": 77,
