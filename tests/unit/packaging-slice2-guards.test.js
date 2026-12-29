@@ -304,7 +304,7 @@ describe('VerifyTree registration and pre-review L0 wiring', () => {
     assert.deepStrictEqual(pkgNode.checker.paths, ['scripts/package-metadata-guard.js']);
     assert.deepStrictEqual(docsNode.checker.paths, ['scripts/user-docs-onboarding-guard.js']);
     assert.strictEqual(l1Node.checker.id, 'lint-runner');
-    assert.deepStrictEqual(l1Node.checker.paths, ['scripts/lint-runner.js']);
+    assert.deepStrictEqual(l1Node.checker.paths, ['scripts/lint-runner.js', 'lib/packs/loopx-workflow/tools/lint-runner.js']);
     for (const ref of ['package.json', 'bin/loopx-flow', 'templates/gitignore.template']) {
       assert.ok(pkgNode.input_refs.includes(ref), `missing input_ref ${ref}`);
     }

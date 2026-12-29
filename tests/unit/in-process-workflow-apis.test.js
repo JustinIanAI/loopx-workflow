@@ -45,12 +45,14 @@ describe('In-process workflow APIs & CLI harness retirement', () => {
     assert.strictEqual(typeof FlowContext.prototype.runShellModule, 'function');
   });
 
-  test('zero require.main === module CLI harnesses remain under lib/', () => {
+  test('zero require.main === module CLI harnesses remain under lib/ (excluding standalone pack tools)', () => {
     const libFiles = walkJs(path.join(PROJECT_ROOT, 'lib'));
     const hits = [];
     for (const file of libFiles) {
+      const rel = path.relative(PROJECT_ROOT, file).replace(/\\/g, '/');
+      if (/^lib\/packs\/[^/]+\/tools\//.test(rel)) continue;
       const src = fs.readFileSync(file, 'utf8');
-      if (/require\.main\s*===\s*module/.test(src)) hits.push(path.relative(PROJECT_ROOT, file));
+      if (/require\.main\s*===\s*module/.test(src)) hits.push(rel);
     }
     assert.deepStrictEqual(hits, [], `lib/ must not contain require.main === module: ${hits.join(', ')}`);
   });

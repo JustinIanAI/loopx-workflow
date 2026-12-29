@@ -29,6 +29,14 @@ function makeSandbox({ git = true } = {}) {
     const src = path.join(PROJECT_ROOT, 'scripts', helper);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(root, 'scripts', helper));
   }
+  // Canonical lint-runner implementation lives in lib/packs/loopx-workflow/tools/ (Story-S3 AC-S3-4).
+  const packToolsSrc = path.join(PROJECT_ROOT, 'lib/packs/loopx-workflow/tools');
+  const packToolsDst = path.join(root, 'lib/packs/loopx-workflow/tools');
+  fs.mkdirSync(packToolsDst, { recursive: true });
+  for (const tool of ['lint-runner.js', 'l0-ratchet.js']) {
+    const src = path.join(packToolsSrc, tool);
+    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(packToolsDst, tool));
+  }
   // lint-runner delegates the L0 acceptance rules to lib/infra (ADR-0034 D1).
   const rulesSrc = path.join(PROJECT_ROOT, 'lib/infra/acceptance-rules.js');
   if (fs.existsSync(rulesSrc)) {
