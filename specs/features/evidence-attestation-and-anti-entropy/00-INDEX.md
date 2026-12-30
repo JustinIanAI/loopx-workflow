@@ -6,8 +6,8 @@
 - **Branch**: `feature/evidence-attestation-and-anti-entropy`
 - **LoopX Goal**: `evidence-attestation-and-anti-entropy-goal`
 - **Phase**: Phase 0–5 — Spec Anchor + S1–S3 Implementation（Gate1 待授权人签批）
-- **Current Status**: DRAFT (Pending Gate1)
-- **Contract Status**: DRAFT (Pending Gate1)
+- **Current Status**: APPROVED (Stage 5 TDD Ready)
+- **Contract Status**: FROZEN & APPROVED
 - **基线提交**: `main` @ `6d51aee`（Goal 1 `S1`–`S6` 与 Goal 2 `S1`–`S4` 已合入）
 - **关联 ADR（修订既有 Active ADR，严守 Active ≤ 12）**:
   - [ADR-0034](../../../docs/adr/0034-acceptable-tree-and-thin-review-adapter.md)（Wave 2 · Goal 3 Proposed Amendment）

@@ -1,6 +1,6 @@
 # Architecture Decisions: evidence-attestation-and-anti-entropy
 
-- **Status**: PROPOSED (Pending Gate1)
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-30 03:07:10)
 - **Associated ADR**: [ADR-0034](../../../docs/adr/0034-acceptable-tree-and-thin-review-adapter.md)（Wave 2 · Goal 3 Proposed Amendment；不新立 ADR 编号以严守 Active ADR `≤12`）
 
 ## D1 — 纯领域外部回执校验与零侵入 `loopx-verify-trees`

@@ -1,6 +1,6 @@
 # Feature Contract & Tasks: evidence-attestation-and-anti-entropy
 
-- **Contract-Status**: DRAFT (Pending Gate1)
+- **Contract-Status**: FROZEN & APPROVED
 - **Feature Branch**: `feature/evidence-attestation-and-anti-entropy`
 - **LoopX Goal**: `evidence-attestation-and-anti-entropy-goal`
 - **Spec Anchors**: `REQ-EVIDENCE-2`, `REQ-EVIDENCE-1`, `REQ-EVIDENCE-FRESH-1`, `REQ-SLIMMING-1`, `ADR-0034`, `ADR-0030`, `ADR-0035`, `ADR-0008`
