@@ -86,3 +86,22 @@
    - **切口 3 · `review --submit` 锚点漂移预检**：在调用原生 `check-result` 与发布前执行确定性 `anchor_gone` 锚点漂移预检与 `U − V` 批准缺口校验（`approval_gap > 0` 拒绝 `APPROVE`），复用 `loopx-core` 五段式模板与 trailing HTML markers。
 3. **不做什么（显式否决边界 R1–R3）**：
    - 严禁在 `loopx-workflow` 内自建 6-Stage 重型审查框架或模型调度器（R1）；严禁硬编码私有仓库名、Lark 通知或固定模型 ID（R2）；严禁在 `docs_or_comment_only` 中豁免代码注释、`README.md`、`AGENTS.md`、`skills/**`、`.github/**`（R3）。
+
+## 修订（Wave 2 · Goal 3 Proposed — 外部回执只读消费、Oracle Kind 防伪、VerifyTree 反孤儿增强与 `/no-prose` 通用 L0 节点 — 2026-12-30）
+
+> **状态注记**：本修订为 Goal 3（`evidence-attestation-and-anti-entropy-goal`）规格锚点，随 Goal 3 `S1`–`S3` 落地；不新立 ADR 编号以严守 Active ADR `≤12` 护栏，待 Gate1/Owner `adr-accepted` 签批生效。
+
+在保留 D1–D4、V1.2.1 `VerifyTree` 边界与 Goal 2 审查薄编排的基础上，补齐 L2/L3 外部回执只读消费、证据防伪与反熵机械守卫：
+
+1. **L2/L3 外部回执只读消费者与四身份隔离（Goal 3 S1）**：
+   - 新增纯领域校验器 `lib/domain/attestation.js`（零 I/O）与只读加载器 `lib/infra/attestation-consumer.js`，消费 `held_out_verify_tree_attestation_v0` 与 `private_verify_tree_mount_v0`。
+   - 强制分离四类身份：`business_repo_sha`（含 `business_repo` 绑定）、`core_version`、`verify_tree_version`、`issuer`；任一身份缺失/失配、错仓/错提交、非 `read_only` 挂载或回执中存在宿主机绝对路径 / 私有 `loopx-verify-trees` 内部路径与凭据泄漏时一律 fail-closed 拒绝。
+   - **零侵入铁律**：`loopx-workflow` 永不写入、修改或直接耦合 `loopx-verify-trees` 仓库；仅通过只读协议读取回执并导出脱敏场景数据源（`exportRedactedScenarios`）。
+   - 在 `doctor`、`close`（`lib/feature-closeout.js`）与 `release-approve`（`lib/workflows/approve.js`）接入可选门禁：未配置时零副作用兼容；显式配置或 `required: true` 时校验失败一律 fail-closed 阻断。
+2. **本地 `Oracle Kind` 防伪、`ocr_block_severity` 配置化与真实反熵投影（Goal 3 S2）**：
+   - `lib/workflows/quality-ingest.js` 新增本地 `Oracle Kind` 分类（`proven | tested | trusted | na`），其中 `proven` 必须由有效实证回执（已校验的 `change-quality` 或 `held_out_verify_tree_attestation_v0` 且绑定精确 `headOid`）佐证；无有效回执自称 `proven` 一律 fail-closed 拒绝（`ORACLE_KIND_UNPROVEN`）。保留 16 字段 `EVIDENCE_FIELDS` 向后兼容，在证据正文与结构化投影中独立披露 `Oracle Kind`。
+   - 支持 `ocr_block_severity` 配置化（CLI `--ocr-block-severity` 或 `loopx-workflow.config.json` `review.ocr_block_severity`，默认 `high+medium` 保持向后兼容，非法枚举值 fail-closed 退出码 2）。
+   - 移除 `quality-ingest.js` 中硬编码的反熵口号，改为由真实 diff/棘轮/守卫实测数据驱动的机械投影（缺失时显式标注 `NOT_MEASURED`，禁止静态自夸）。
+3. **VerifyTree L0 孤儿模块 / 仅测试引用守卫与通用 Pack `/no-prose` L0 节点（Goal 3 S3）**：
+   - 扩展 `lib/infra/acceptance-rules.js`：在原有 VerifyTree 反孤儿覆盖基础上新增生产引用图守卫（`checkProductionModuleReferences`），检出 `lib/**` 中既未被生产代码引用也未被动态注册表/入口引用的孤儿模块，以及**仅被 `tests/**` 引用而无任何生产调用方**的伪活跃模块，接入 `verify-tree-drift-guards` L0 节点。
+   - 将 `scripts/agent-context-audit.mjs` 的通用核心抽离为仓库无关的 `lib/infra/no-prose-audit.js`，作为通用 Pack（`lib/packs/generic/index.js`）与源码仓 Pack（`lib/packs/loopx-workflow/rules.js`）的 `/no-prose` L0 节点（`no-prose-context-audit`）；每条违规报错**必须携带具体替代写法建议**（`suggestion` / `替代写法:`）。
