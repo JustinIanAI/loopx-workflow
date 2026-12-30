@@ -82,7 +82,7 @@
       "functions": 19
     },
     "lib/domain/verify-tree.js": {
-      "lines": 626,
+      "lines": 639,
       "top_level": 7,
       "functions": 28
     },
@@ -361,6 +361,21 @@
       "top_level": 1,
       "functions": 2
     },
+    "lib/prefilter/context-expander.js": {
+      "lines": 159,
+      "top_level": 4,
+      "functions": 0
+    },
+    "lib/prefilter/index.js": {
+      "lines": 76,
+      "top_level": 7,
+      "functions": 2
+    },
+    "lib/prefilter/sharder.js": {
+      "lines": 163,
+      "top_level": 4,
+      "functions": 9
+    },
     "lib/review-governance.js": {
       "lines": 679,
       "top_level": 8,
@@ -402,8 +417,8 @@
       "functions": 11
     },
     "lib/review/host-delegation.js": {
-      "lines": 919,
-      "top_level": 17,
+      "lines": 929,
+      "top_level": 18,
       "functions": 55
     },
     "lib/review/model-runner.js": {

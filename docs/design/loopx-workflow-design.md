@@ -521,6 +521,17 @@ ADR-0028 曾定义 `--async`/`--status`/`--resume` 后台作业、四态句柄�
    - `lib/eval/ablation-pruner.js` 消费 `scripts/agent-context-eval.mjs` 双盲 A/B/C 运行结果，按 `delta_score >= -1.0`、`regressions === 0`、`reps >= 2` 定量裁决 `prune_safe | keep_required | insufficient_evidence`。
    - `lib/workflows/check.js` 新增 `evaluateOcrRetirementGate`，在外部扩展完成对等实证前保留 `run-ocr.sh`，对等实证通过后路由至外部扩展并允许 `delete-first` 退役。
 
+### 8.8 零依赖 Layer 1 审查预筛工具层（Goal 5 · 方案 B）
+
+> **状态注记**：本节为 Goal 5 方案 B（`review-prefilter-tool-layer-goal`，`REQ-REVIEW-9`、ADR-0034 Wave 3 Goal 5 Amendment）的设计契约。
+
+1. **目录与纯 JSON 隔离边界（`lib/prefilter/`）**：
+   - `lib/prefilter/sharder.js`：实现 `<=80KB` 确定性 diff 分片、不可拆超限单元有序续片（`unit_id` / `part_index` / `part_total` / `byte_range` / `sha256`）与无损重组 `reassembleContinuationShards()`，以及 `allowContinuation: false` 时的 `oversized_unit` fail-closed 阻断。
+   - `lib/prefilter/context-expander.js`：实现零外部依赖的 JS/TS 静态 1-hop 依赖扩圈（解析异常保守回退）、新增符号的仓内复用候选检索（产出 `reuse-candidates.md`）与 Precision-over-Recall 三级严重度信号分类（`high | medium | low`）。
+   - `lib/prefilter/index.js`：统一纯 JSON 入口 `runLocalPrefilter()`（`schema_version: loopx_review_prefilter_v1`、`read_only: true`），严禁依赖 `lib/workflows/`，未来可随时无痛抽离为独立外部扩展仓。
+2. **A1 外部扩展优先权接线（`lib/review/host-delegation.js`）**：
+   - `prepareReview` 保持 `invokePrefilterExtension` 优先（已绑定外部扩展故障仍 fail-closed `BLOCK`）；仅在 `prefilter.status === 'degraded_unbound'` 时调用 `runLocalPrefilter()`，写入 `prefilter-manifest.json` / `reuse-candidates.md` 并在顶层返回 `local_prefilter`（不改变 `written.files` 黄金契约键）。
+
 ## 9. 资产
 
 ```
