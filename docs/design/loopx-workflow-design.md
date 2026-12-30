@@ -493,6 +493,21 @@ ADR-0028 曾定义 `--async`/`--status`/`--resume` 后台作业、四态句柄�
 4. **S4 · Q01–Q10 反例与真实 PR 回放**：
    - 落地覆盖 Q01–Q10 反例矩阵的自动化单测与真实 PR 配对回放套件，并在 `loopx-flow close review-thin-orchestration-and-coverage` 终验前归档证据。
 
+### 8.6 外部回执只读消费、Oracle Kind 防伪与反熵守卫（Goal 3）
+
+> **状态注记**：本节为 Goal 3（`evidence-attestation-and-anti-entropy-goal`，`REQ-EVIDENCE-2`、ADR-0034 Wave 2 Goal 3 Amendment）的设计契约，与 Goal 2（§8.5）写域正交。
+
+1. **S1 · L2/L3 外部回执只读消费者与可选门禁**：
+   - `lib/domain/attestation.js`（零 I/O 纯领域模块）实现 `held_out_verify_tree_attestation_v0` 与 `private_verify_tree_mount_v0` 协议校验、四类身份隔离（`business_repo_sha`、`core_version`、`verify_tree_version`、`issuer`）、路径泄漏扫描（拒绝宿主机绝对路径与 `loopx-verify-trees` 内部路径/凭据泄漏）及脱敏场景数据源导出（`exportRedactedScenarios`）。
+   - `lib/infra/attestation-consumer.js` 负责只读加载配置/文件并执行门禁求值，永不写入目标挂载目录；接入 `lib/workflows/doctor.js`、`lib/feature-closeout.js`（`close`）与 `lib/workflows/approve.js`（`release-approve`）可选门禁。
+2. **S2 · `quality-ingest.js` 本地 `Oracle Kind`、`ocr_block_severity` 与机械反熵投影**：
+   - 新增 `ORACLE_KINDS`（`proven | tested | trusted | na`）与 `classifyOracleKind`：无实证回执自称 `proven` 一律 `ORACLE_KIND_UNPROVEN` fail-closed 拒绝；保留 16 字段 `EVIDENCE_FIELDS` 兼容，独立输出 `Oracle Kind` 归因。
+   - `parseOcrBlockSeverities` 解析 `--ocr-block-severity` 或 `loopx-workflow.config.json` `review.ocr_block_severity`（默认 `high+medium`，非法值 fail-closed）。
+   - 删除 `buildEvidenceContent` / `qualityResult.simplification` 中的硬编码反熵口号，改为由真实 diff 统计与机械守卫结果生成的 `buildAntiEntropyProjection` 输出。
+3. **S3 · VerifyTree L0 孤儿/仅测试引用守卫与通用 Pack `/no-prose` L0 节点**：
+   - `lib/infra/acceptance-rules.js` 新增 `checkProductionModuleReferences`，基于静态 `require`/`import` 引用图检出无生产调用方的孤儿模块与仅测试引用的伪活跃生产模块，并入 `verify-tree-drift-guards`。
+   - `lib/infra/no-prose-audit.js` 抽离仓库无关的 `/no-prose` 审计核心（死链、预算超限、机械可检规则重复），每条违规强制附带具体替代写法建议；接入 `lib/packs/generic/index.js`（`generic-no-prose`）、`lib/packs/loopx-workflow/rules.js` 与 `lib/domain/verify-tree.js` L0 节点 `no-prose-context-audit`。
+
 ## 9. 资产
 
 ```
