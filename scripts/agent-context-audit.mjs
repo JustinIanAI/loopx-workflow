@@ -14,8 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const require = createRequire(import.meta.url);
-const { stripFencedCodeBlocks } = require('../lib/domain/markers');
+const require = createRequire(import.meta.url),
+  { stripFencedCodeBlocks } = require('../lib/domain/markers');
 const AGENTS_BUDGET = 600;
 const COLD_START_BUDGET = 2500;
 const SKILL_DESCRIPTION_BUDGET = 320;
