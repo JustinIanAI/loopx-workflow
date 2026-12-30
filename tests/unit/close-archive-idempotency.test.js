@@ -237,7 +237,7 @@ function runClose(dir, extraArgs = []) {
   return h.run(dir, ['close', FEATURE, '--goal-id', GOAL_ID, ...extraArgs], { LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1' });
 }
 
-test('单 PR 已合入且无 pr-program snapshot → close 权威读回并自动归档', () => {
+test('单 PR 已合入且无 pr-program snapshot → close 权威读回并闭环（ADR-0041 不移动胶囊）', () => {
   const sha = h.sha256(contractText());
   const { dir } = setup({
     pages: [[restPr(194)]],
@@ -248,10 +248,10 @@ test('单 PR 已合入且无 pr-program snapshot → close 权威读回并自动
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /单 PR Feature 权威读回成功/);
     assert.match(r.stdout, /delivery_outcome=primary_goal_outcome/);
-    assert.ok(!fs.existsSync(path.join(dir, `specs/features/${FEATURE}`)), '活跃胶囊应已迁移');
-    const archived = path.join(dir, `specs/archive/${FEATURE}/05-evidence.md`);
-    assert.ok(fs.existsSync(archived), '归档胶囊内应存在 05-evidence.md');
-    assert.match(fs.readFileSync(archived, 'utf8'), /owner\/repo#194/);
+    assert.ok(!fs.existsSync(path.join(dir, `specs/archive/${FEATURE}`)), 'ADR-0041: close 不得移动目录到 specs/archive/');
+    const evidence = path.join(dir, `specs/features/${FEATURE}/05-evidence.md`);
+    assert.ok(fs.existsSync(evidence), '胶囊内应存在 05-evidence.md');
+    assert.match(fs.readFileSync(evidence, 'utf8'), /owner\/repo#194/);
   } finally {
     h.cleanup(dir);
   }
@@ -471,7 +471,8 @@ test('F6 Gate2 真实性：授权纪元缺失 → fail-closed；纪元匹配 →
   try {
     const r = runClose(good.dir);
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
-    assert.ok(fs.existsSync(path.join(good.dir, `specs/archive/${FEATURE}/05-evidence.md`)));
+    assert.ok(fs.existsSync(path.join(good.dir, `specs/features/${FEATURE}/05-evidence.md`)));
+    assert.ok(!fs.existsSync(path.join(good.dir, `specs/archive/${FEATURE}`)));
   } finally {
     h.cleanup(good.dir);
   }
@@ -551,7 +552,8 @@ test('F7 Review 精确绑定：非作者 APPROVED 精确绑定当前 head → �
   try {
     const r = runClose(dir);
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
-    assert.ok(fs.existsSync(path.join(dir, `specs/archive/${FEATURE}/05-evidence.md`)));
+    assert.ok(fs.existsSync(path.join(dir, `specs/features/${FEATURE}/05-evidence.md`)));
+    assert.ok(!fs.existsSync(path.join(dir, `specs/archive/${FEATURE}`)));
   } finally {
     h.cleanup(dir);
   }
