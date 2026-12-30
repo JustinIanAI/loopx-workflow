@@ -15,6 +15,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const { buildBlindedBundle, runBlindJudge } = require('../lib/eval/blind-review.js');
+const { evaluateAblationReport, formatAblationPruningPlan } = require('../lib/eval/ablation-pruner.js');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EVAL_DIR = path.join(ROOT, '.loopx/tmp/agent-context-eval');
@@ -417,8 +418,25 @@ try {
       : null;
     grade(onlyKeys);
   } else if (cmd === 'report') report();
-  else {
-    console.error('usage: prepare [--round v3] | run --condition A|B|C --task t1|t2 --rep N | run-all | grade [--only A-t1-1,C-t1-3] | report');
+  else if (cmd === 'prune-report') {
+    const manifest = loadManifest();
+    if (!manifest) throw new Error('run `prepare` first');
+    const runs = [];
+    for (const c of manifest.conditionsList || ['A', 'B', 'C']) {
+      for (const t of manifest.tasksList || ['t1', 't2']) {
+        const meta = manifest.conditions && manifest.conditions[c] && manifest.conditions[c][t];
+        for (const rep of [1, 2, 3]) {
+          const jPath = path.join(manifest.dir, 'runs', `${c}-${t}-${rep}`, 'judge.json');
+          const j = JSON.parse(readIf(jPath) || 'null');
+          if (j && Number.isFinite(j.score)) {
+            runs.push({ condition: c, score: j.score, agents_bytes: meta ? meta.agents_bytes : 0, regressions: j.regressions || 0 });
+          }
+        }
+      }
+    }
+    console.log(formatAblationPruningPlan(evaluateAblationReport({ runs })));
+  } else {
+    console.error('usage: prepare [--round v3] | run --condition A|B|C --task t1|t2 --rep N | run-all | grade [--only A-t1-1,C-t1-3] | report | prune-report');
     process.exit(2);
   }
 } catch (error) {
