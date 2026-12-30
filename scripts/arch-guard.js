@@ -80,10 +80,12 @@ function runArchGuard(root = ROOT) {
   const allProdJs = [...walkJs(root, 'lib'), ...walkJs(root, 'scripts')].sort();
   for (const rel of allProdJs) {
     const src = fs.readFileSync(path.join(root, rel), 'utf8');
-    if (/require\(\s*['"][^'"]*skills\//.test(src)) errors.push(`${rel}: lib/scripts must not import skills/** (unidirectional skills -> lib)`);
+    if (/(?:require|import)\(\s*['"][^'"]*skills\//.test(src)) {
+      errors.push(`${rel}: lib/scripts must not import skills/** (unidirectional skills -> lib)`);
+    }
     if (MAX_LEN_DISABLE_RE.test(src)) errors.push(`${rel}: 禁止 eslint-disable` + ' max-len');
     let longest = 0;
-    for (const line of src.split('\n')) if (line.length > longest) longest = line.length;
+    for (const line of src.split(/\r?\n/)) if (line.length > longest) longest = line.length;
     const explicit = sourceGuards[rel];
     const maxLine = explicit ? explicit.maxLine : (Number(legacyMaxLine[rel]) || DEFAULT_MAX_LINE);
     const maxBytes = explicit ? explicit.maxBytes : DEFAULT_MAX_BYTES;

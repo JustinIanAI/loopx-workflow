@@ -241,7 +241,9 @@ test('VerifyTree slimming-ratchet node declares base-ref args and covers lib dis
   const node = verifyTree.getNode('slimming-ratchet');
   assert.ok(node);
   assert.ok(node.checker.args.includes('--base-ref'));
-  assert.ok(node.input_refs.includes('lib'));
+  assert.ok(node.checker.paths.includes('scripts/l0-ratchet.js'));
+  assert.ok(node.checker.paths.includes('lib/packs/loopx-workflow/tools/l0-ratchet.js'));
+  assert.ok(node.input_refs.includes('lib/workflows'));
   assert.ok(node.input_refs.includes('bin/loopx-flow'));
   assert.ok(node.input_refs.includes('slimming-baseline.json'));
   assert.doesNotThrow(() => verifyTree.validateNode(node));
@@ -252,6 +254,6 @@ test('CI workflow preserves Four Gates name, fetch-depth: 0, and --base-ref on p
   assert.match(ci, /name:\s*Four Gates/);
   const fetchMatches = ci.match(/fetch-depth:\s*0/g) || [];
   assert.ok(fetchMatches.length >= 2, 'both four-gates jobs must keep fetch-depth: 0');
-  const baseRefMatches = ci.match(/npm run lint -- --base-ref "origin\/\$\{\{ github\.base_ref \}\}"/g) || [];
+  const baseRefMatches = ci.match(/npm run lint -- --base-ref "origin\/\$\{GITHUB_BASE_REF\}"/g) || [];
   assert.equal(baseRefMatches.length, 2, 'both four-gates and four-gates-node25 must pass --base-ref on pull_request');
 });

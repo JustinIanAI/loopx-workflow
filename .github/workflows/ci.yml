@@ -42,8 +42,8 @@ jobs:
 
       - name: Lint
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            npm run lint -- --base-ref "origin/${{ github.base_ref }}"
+          if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && [ -n "${GITHUB_BASE_REF:-}" ]; then
+            npm run lint -- --base-ref "origin/${GITHUB_BASE_REF}"
           else
             npm run lint
           fi
@@ -119,8 +119,8 @@ jobs:
 
       - name: Lint
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            npm run lint -- --base-ref "origin/${{ github.base_ref }}"
+          if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && [ -n "${GITHUB_BASE_REF:-}" ]; then
+            npm run lint -- --base-ref "origin/${GITHUB_BASE_REF}"
           else
             npm run lint
           fi
