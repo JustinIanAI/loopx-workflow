@@ -46,6 +46,11 @@
       "top_level": 2,
       "functions": 0
     },
+    "lib/domain/attestation.js": {
+      "lines": 186,
+      "top_level": 8,
+      "functions": 0
+    },
     "lib/domain/conductor.js": {
       "lines": 95,
       "top_level": 2,
@@ -77,7 +82,7 @@
       "functions": 19
     },
     "lib/domain/verify-tree.js": {
-      "lines": 584,
+      "lines": 608,
       "top_level": 7,
       "functions": 28
     },
@@ -87,8 +92,8 @@
       "functions": 0
     },
     "lib/feature-closeout.js": {
-      "lines": 402,
-      "top_level": 9,
+      "lines": 416,
+      "top_level": 10,
       "functions": 24
     },
     "lib/feature-identity.js": {
@@ -112,9 +117,14 @@
       "functions": 0
     },
     "lib/infra/acceptance-rules.js": {
-      "lines": 408,
-      "top_level": 28,
-      "functions": 45
+      "lines": 502,
+      "top_level": 29,
+      "functions": 50
+    },
+    "lib/infra/attestation-consumer.js": {
+      "lines": 150,
+      "top_level": 5,
+      "functions": 4
     },
     "lib/infra/ci-scaffold.js": {
       "lines": 91,
@@ -125,6 +135,11 @@
       "lines": 67,
       "top_level": 3,
       "functions": 4
+    },
+    "lib/infra/no-prose-audit.js": {
+      "lines": 123,
+      "top_level": 6,
+      "functions": 6
     },
     "lib/negotiation/index.js": {
       "lines": 9,
@@ -147,8 +162,8 @@
       "functions": 2
     },
     "lib/packs/generic/index.js": {
-      "lines": 91,
-      "top_level": 8,
+      "lines": 106,
+      "top_level": 9,
       "functions": 0
     },
     "lib/packs/index.js": {
@@ -167,8 +182,8 @@
       "functions": 0
     },
     "lib/packs/loopx-workflow/rules.js": {
-      "lines": 65,
-      "top_level": 6,
+      "lines": 78,
+      "top_level": 7,
       "functions": 0
     },
     "lib/packs/loopx-workflow/tools/blind-review.js": {
@@ -366,6 +381,11 @@
       "top_level": 3,
       "functions": 1
     },
+    "lib/review/coverage.js": {
+      "lines": 137,
+      "top_level": 4,
+      "functions": 11
+    },
     "lib/review/host-delegation.js": {
       "lines": 910,
       "top_level": 13,
@@ -426,13 +446,18 @@
       "top_level": 18,
       "functions": 32
     },
+    "lib/review/thin-cuts.js": {
+      "lines": 183,
+      "top_level": 9,
+      "functions": 10
+    },
     "lib/review/verify-fixes.js": {
       "lines": 641,
       "top_level": 10,
       "functions": 69
     },
     "lib/workflows/approve.js": {
-      "lines": 372,
+      "lines": 381,
       "top_level": 9,
       "functions": 22
     },
@@ -457,7 +482,7 @@
       "functions": 27
     },
     "lib/workflows/doctor.js": {
-      "lines": 503,
+      "lines": 526,
       "top_level": 20,
       "functions": 20
     },
@@ -502,9 +527,9 @@
       "functions": 0
     },
     "lib/workflows/quality-ingest.js": {
-      "lines": 814,
-      "top_level": 23,
-      "functions": 50
+      "lines": 959,
+      "top_level": 19,
+      "functions": 52
     },
     "lib/workflows/respond.js": {
       "lines": 223,
@@ -660,16 +685,6 @@
       "lines": 142,
       "top_level": 0,
       "functions": 0
-    },
-    "lib/review/coverage.js": {
-      "lines": 137,
-      "top_level": 4,
-      "functions": 11
-    },
-    "lib/review/thin-cuts.js": {
-      "lines": 183,
-      "top_level": 9,
-      "functions": 10
     }
   }
 }
