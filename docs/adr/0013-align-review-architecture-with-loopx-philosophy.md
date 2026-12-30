@@ -112,3 +112,15 @@
 1. `meta/test-audit-hints.json` 的 Mock/Skip/空断言扫描复用/扩展 `evidence-builder.js` 既有 Real-vs-Mock 逻辑，禁建第四套独立扫描器。
 2. 第 5 段核验清单与 W6 作者侧 PR 六问共享同一 LoopX 契约源，投影/渲染逻辑只写一份。
 3. `--check-result` 的缓存幂等短路、预检导航、终检发布三处调用收敛为单一封装函数的显式调用点。
+
+## 2026-12-30 修订（Wave 3 · Goal 4 Proposed — 沙箱 V2、独立 Adversary 反例视角、第五段 `approval_blockers` 机械投影、`slow_lane` 并发模板与 L3 双盲消融）
+
+> **状态注记**：本修订为 Goal 4（`adversarial-review-and-l3-ablation-goal`）规格锚点，随 Goal 4 `S1`–`S2` 落地；不新立 ADR 编号以严守 Active ADR `≤12` 护栏，待 Gate1/Owner `adr-accepted` 签批生效。
+
+在保留两阶段解耦与 2026-11-25 增补决策的基础上，正式落地以下五项能力：
+
+1. **沙箱 V2（`lib/review/sandbox-v2.js`）**：在 `runDir/repo/` 通过 `git worktree add --detach` 物化精确 `headRefOid` 只读树；本地对象库命中零网络拉取，未命中执行 `git fetch` 并硬校验 `FETCH_HEAD === headRefOid`（失配或失败一律 `FETCH_HEAD_MISMATCH` / `SANDBOX_FETCH_FAILED` fail-closed）；同步产出 `meta/artifact-index.json` 供按需只读加载。
+2. **独立只读 `adversary` 反例视角（`lib/review/adversary.js`）**：构造只读反例攻击提示词与结构化解析器（`adversary_counterexamples_v0`），仅输入精确 diff 与 `runDir/repo/` 路径（不暴露作者自述或批准草稿），严禁修改工作树或自行批准（`read_only: true`、`can_approve: false`），将有效 P0–P2 反例安全合入 `findings[]`。
+3. **第五段 `approval_blockers` 机械投影（`lib/review/body-format.js`）**：`capVerdictInBody` 在 `approvalBlockers` 非空时，100% 基于原生 `approval_blockers` 机械投影 `### 证据核验清单（LoopX 契约投影）`（含应审/通过/未通过统计与逐项原因）至 `## 我的整体评价` 之前。
+4. **宿主侧 `slow_lane` 并发 Map-Reduce 模板（`lib/review/slow-lane.js`）**：针对 `risk_lane === 'slow_lane'` 提供确定性分片（`<=80KB` + 跨片集成检查 + 独立 `adversary` 分片）与有界并发 Map-Reduce 归约器，归约阶段合并去重 `findings` 并核验 `approval_gap === 0`（任一分片失败 fail-closed）。
+5. **L3 周期性 `/no-prose` 双盲消融定量清洗与 `run-ocr.sh` 对等退役门禁（`lib/eval/ablation-pruner.js` + `lib/workflows/check.js`）**：基于 `agent-context-eval` 双盲 A/B/C 实测分数计算定量裁剪建议（仅在 `delta_score >= -1.0`、`regressions === 0` 且 `reps >= 2` 时判 `prune_safe`，否则 fail-closed 保留）；为 `skills/open-code-review/tools/run-ocr.sh` 建立外部扩展对等退役门禁（`evaluateOcrRetirementGate`），在外部扩展完成对等实证前保留旧轨，对等达标后按 `delete-first` 退役。

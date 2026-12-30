@@ -508,6 +508,19 @@ ADR-0028 曾定义 `--async`/`--status`/`--resume` 后台作业、四态句柄�
    - `lib/infra/acceptance-rules.js` 新增 `checkProductionModuleReferences`，基于静态 `require`/`import` 引用图检出无生产调用方的孤儿模块与仅测试引用的伪活跃生产模块，并入 `verify-tree-drift-guards`。
    - `lib/infra/no-prose-audit.js` 抽离仓库无关的 `/no-prose` 审计核心（死链、预算超限、机械可检规则重复），每条违规强制附带具体替代写法建议；接入 `lib/packs/generic/index.js`（`generic-no-prose`）、`lib/packs/loopx-workflow/rules.js` 与 `lib/domain/verify-tree.js` L0 节点 `no-prose-context-audit`。
 
+### 8.7 对抗性审查沙箱 V2、慢通道并发与 L3 双盲消融（Goal 4）
+
+> **状态注记**：本节为 Goal 4（`adversarial-review-and-l3-ablation-goal`，`REQ-REVIEW-8`、ADR-0013 Wave 3 Goal 4 Amendment）的设计契约。
+
+1. **S1 · 沙箱 V2、独立只读 `adversary` 与第五段机械投影**：
+   - `lib/review/sandbox-v2.js` 实现 `materializeHeadRepo`（精确 40-hex `headRefOid` 校验、本地 `cat-file -e` 命中零拉取、未命中 `git fetch` + `FETCH_HEAD === headRefOid` 硬校验、`git worktree add --detach` 只读树与原子 `cleanup()`）与 `buildArtifactIndex`（`meta/artifact-index.json`）。
+   - `lib/review/adversary.js` 实现独立只读反例视角（`buildAdversaryPrompt`、`parseAdversaryFindings`、`mergeAdversaryFindings`），输出 `adversary_counterexamples_v0` 并强制 `read_only: true` / `can_approve: false`。
+   - `lib/review/body-format.js` 新增 `renderApprovalBlockersChecklist` 并在 `capVerdictInBody` 中将非空 `approval_blockers` 机械投影为 `### 证据核验清单（LoopX 契约投影）` 插入 `## 我的整体评价` 之前。
+2. **S2 · `slow_lane` Map-Reduce、L3 双盲消融定量清洗与 `run-ocr.sh` 退役门禁**：
+   - `lib/review/slow-lane.js` 实现 `planSlowLaneShards` 与 `runSlowLaneMapReduce`（确定性分片 + 独立 `adversary` 与跨片检查分片 + 有界并发 + 确定性去重归约），在 `host-delegation.js` `--prepare` 命中 `risk_lane === 'slow_lane'` 时自动物化 `slow-lane-plan.json`。
+   - `lib/eval/ablation-pruner.js` 消费 `scripts/agent-context-eval.mjs` 双盲 A/B/C 运行结果，按 `delta_score >= -1.0`、`regressions === 0`、`reps >= 2` 定量裁决 `prune_safe | keep_required | insufficient_evidence`。
+   - `lib/workflows/check.js` 新增 `evaluateOcrRetirementGate`，在外部扩展完成对等实证前保留 `run-ocr.sh`，对等实证通过后路由至外部扩展并允许 `delete-first` 退役。
+
 ## 9. 资产
 
 ```
