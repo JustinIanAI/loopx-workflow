@@ -77,5 +77,5 @@ export interface LocalPrefilterResult {
 ## 6. 任务清单 (Tasks)
 
 - [x] 【✓】t1: Phase 0 规格胶囊（`00–05`）+ `ADR-0034` Goal 5 方案 B 修订 + PRD `REQ-REVIEW-9` + Design §8.8
-- [ ] 【 】t2: 实现 `lib/prefilter/{sharder,context-expander,index}.js` 与 `host-delegation.js` / `verify-tree.js` 接线
-- [ ] 【 】t3: 专项测试、黄金契约与四门禁校验、PR 创建、CI 4/4 与本会话 L2 Review
+- [x] 【✓】t2: 实现 `lib/prefilter/{sharder,context-expander,index}.js` 与 `host-delegation.js` / `verify-tree.js` 接线
+- [x] 【✓】t3: 专项测试、黄金契约与四门禁校验、PR 创建、CI 4/4 与本会话 L2 Review
