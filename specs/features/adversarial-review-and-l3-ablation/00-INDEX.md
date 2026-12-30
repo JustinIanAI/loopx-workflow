@@ -6,8 +6,8 @@
 - **Branch**: `feature/adversarial-review-and-l3-ablation`
 - **LoopX Goal**: `adversarial-review-and-l3-ablation-goal`
 - **Phase**: Phase 0–5 — Spec Anchor + S1–S2 Implementation（Gate1 待授权人签批）
-- **Current Status**: DRAFT (Pending Gate1)
-- **Contract Status**: DRAFT (Pending Gate1)
+- **Current Status**: APPROVED (Stage 5 TDD Ready)
+- **Contract Status**: FROZEN & APPROVED
 - **基线提交**: `origin/main` @ `79bf6f4`（Goal 1–3 已合入并归档）
 - **关联 ADR（修订既有 Active ADR，严守 Active ≤ 12）**:
   - [ADR-0013](../../../docs/adr/0013-align-review-architecture-with-loopx-philosophy.md)（2026-12-30 Wave 3 · Goal 4 Proposed Amendment）

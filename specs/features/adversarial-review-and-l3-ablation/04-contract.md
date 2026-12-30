@@ -1,6 +1,6 @@
 # Feature Contract & Tasks: adversarial-review-and-l3-ablation
 
-- **Contract-Status**: DRAFT (Pending Gate1)
+- **Contract-Status**: FROZEN & APPROVED
 - **Feature Branch**: `feature/adversarial-review-and-l3-ablation`
 - **LoopX Goal**: `adversarial-review-and-l3-ablation-goal`
 - **Spec Anchors**: `REQ-REVIEW-8`, `REQ-REVIEW-2`, `REQ-REVIEW-7`, `REQ-SLIMMING-1`, `ADR-0013`, `ADR-0026`, `ADR-0030`, `ADR-0034`, `ADR-0035`

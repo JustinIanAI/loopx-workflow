@@ -1,6 +1,6 @@
 # Architecture Decisions: adversarial-review-and-l3-ablation
 
-- **Status**: PROPOSED (Pending Gate1)
+- **Status**: APPROVED BY HUMAN (JustinIanAI@2026-12-30 05:40:28)
 - **Associated ADR**: [ADR-0013](../../../docs/adr/0013-align-review-architecture-with-loopx-philosophy.md)（2026-12-30 Wave 3 · Goal 4 Proposed Amendment；严守 Active ADR `≤12`）
 
 ## D1 — 沙箱 V2 精确 `headRefOid` 只读树与 `FETCH_HEAD` 硬校验
