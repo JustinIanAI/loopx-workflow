@@ -99,6 +99,6 @@ export interface OcrRetirementGate {
 ## 6. 任务清单 (Tasks)
 
 - [x] 【✓】t1: Phase 0 规格胶囊（`00–05`）+ `ADR-0013` Goal 4 修订 + PRD `REQ-REVIEW-8` + Design §8.7
-- [ ] 【 】t2: `Story-S1` 沙箱 V2（`lib/review/sandbox-v2.js`）+ 独立只读 `adversary`（`lib/review/adversary.js`）+ 第五段 `approval_blockers` 机械投影（`lib/review/body-format.js`）
-- [ ] 【 】t3: `Story-S2` `slow_lane` 并发 Map-Reduce（`lib/review/slow-lane.js`）+ L3 双盲消融定量清洗（`lib/eval/ablation-pruner.js`）+ `run-ocr.sh` 对等退役门禁（`lib/workflows/check.js`）
-- [ ] 【 】t4: 全量 `npm run verify`、`l0-ratchet`、PR 创建、本会话 L2 Review 与 Gate1/Gate2 准备
+- [x] 【✓】t2: `Story-S1` 沙箱 V2（`lib/review/sandbox-v2.js`）+ 独立只读 `adversary`（`lib/review/adversary.js`）+ 第五段 `approval_blockers` 机械投影（`lib/review/body-format.js`）
+- [x] 【✓】t3: `Story-S2` `slow_lane` 并发 Map-Reduce（`lib/review/slow-lane.js`）+ L3 双盲消融定量清洗（`lib/eval/ablation-pruner.js`）+ `run-ocr.sh` 对等退役门禁（`lib/workflows/check.js`）
+- [x] 【✓】t4: 全量 `npm run verify`、`l0-ratchet`、PR 创建、本会话 L2 Review 与 Gate1/Gate2 准备
