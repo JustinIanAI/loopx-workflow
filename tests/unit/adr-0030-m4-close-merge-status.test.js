@@ -224,14 +224,15 @@ test('T13: 多 PR Feature（pr_role=slice / spec_anchor）merge 默认仅合入 
     const calls1 = fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8');
     assert.doesNotMatch(calls1, /goal-lifecycle --goal-id/, 'slice 合入默认不得停机 Goal');
 
-    // 2) 显式 --close-feature：触发停机与归档
+    // 2) 显式 --close-feature：触发停机/退役/同步，按 ADR-0041 不移动胶囊
     const r2 = h.run(dir, ['merge', '42', FEATURE, '--goal-id', GOAL_ID, '--close-feature'], {
       LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1',
     });
     assert.strictEqual(r2.status, 0, r2.stdout + r2.stderr);
     const calls2 = fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8');
     assert.match(calls2, /goal-lifecycle --goal-id/);
-    assert.ok(fs.existsSync(path.join(dir, `specs/archive/${FEATURE}/04-contract.md`)), '--close-feature 必须归档胶囊');
+    assert.ok(fs.existsSync(path.join(dir, `specs/features/${FEATURE}/04-contract.md`)), 'ADR-0041: --close-feature 保持胶囊在 specs/features/');
+    assert.ok(!fs.existsSync(path.join(dir, `specs/archive/${FEATURE}`)), 'ADR-0041: --close-feature 不创建 specs/archive/');
   } finally {
     h.cleanup(dir);
   }
@@ -335,7 +336,7 @@ test('T17: Contract v1 -> v2 按 AC 影响面保鲜：受影响 AC 仍绑定旧 
   }
 });
 
-test('T18: 全部 8 项终验通过 → close 汇总 05-evidence.md、停机/退役/同步并归档胶囊', () => {
+test('T18: 全部 8 项终验通过 → close 汇总 05-evidence.md、停机/退役/同步（ADR-0041 不移动胶囊）', () => {
   const { dir, contractSha, snapshotPath } = setupCloseSandbox({
     snapshot: (sha) => makeProgramSnapshot({
       contractSha: sha,
@@ -356,15 +357,14 @@ test('T18: 全部 8 项终验通过 → close 汇总 05-evidence.md、停机/退
     });
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /delivery_outcome=primary_goal_outcome/);
-    assert.ok(!fs.existsSync(path.join(dir, `specs/features/${FEATURE}`)), '活跃胶囊应已迁移');
-    const archivedEvidence = path.join(dir, `specs/archive/${FEATURE}/05-evidence.md`);
-    assert.ok(fs.existsSync(archivedEvidence), '归档胶囊内应存在汇总 05-evidence.md');
-    const evText = fs.readFileSync(archivedEvidence, 'utf8');
+    assert.ok(!fs.existsSync(path.join(dir, `specs/archive/${FEATURE}`)), 'ADR-0041: close 不应物理迁移到 specs/archive/');
+    const summaryEvidence = path.join(dir, `specs/features/${FEATURE}/05-evidence.md`);
+    assert.ok(fs.existsSync(summaryEvidence), '胶囊内应存在汇总 05-evidence.md');
+    const evText = fs.readFileSync(summaryEvidence, 'utf8');
     assert.match(evText, /PASSING/);
     assert.match(evText, new RegExp(contractSha));
     assert.match(evText, /owner\/repo#101/);
     assert.match(evText, /owner\/repo#102/);
-    assert.ok(fs.existsSync(path.join(dir, `specs/archive/${FEATURE}/ACTIVE_STATE.snapshot.md`)));
     const calls = fs.readFileSync(path.join(dir, 'loopx-calls.log'), 'utf8');
     assert.match(calls, /goal-acceptance verify/);
     assert.match(calls, /goal-lifecycle/);
@@ -392,18 +392,18 @@ test('T19: 终验补偿中断后重跑 close 幂等续跑完成闭环', () => {
     });
     assert.notStrictEqual(r1.status, 0);
     assert.match(r1.stderr, /loopx-flow close multi-pay/);
-    assert.ok(fs.existsSync(path.join(dir, `specs/features/${FEATURE}/04-contract.md`)), '失败时不得提前归档');
+    assert.ok(fs.existsSync(path.join(dir, `specs/features/${FEATURE}/04-contract.md`)));
 
-    // 第二次运行：stop 返回 already stopped (skipped)，sync-global 成功，归档完成
+    // 第二次运行：stop 返回 already stopped (skipped)，sync-global 成功，闭环完成（不移动胶囊）
     const r2 = h.run(dir, ['close', FEATURE, '--goal-id', GOAL_ID, '--snapshot', snapshotPath], {
       LOOPX_FLOW_MERGE_SKIP_GIT_SYNC: '1',
     });
     assert.strictEqual(r2.status, 0, r2.stdout + r2.stderr);
     assert.match(r2.stdout, /stop: skipped/);
     assert.match(r2.stdout, /sync: done/);
-    assert.match(r2.stdout, /archive: done/);
     assert.match(r2.stdout, /delivery_outcome=primary_goal_outcome/);
-    assert.ok(fs.existsSync(path.join(dir, `specs/archive/${FEATURE}/04-contract.md`)));
+    assert.ok(fs.existsSync(path.join(dir, `specs/features/${FEATURE}/04-contract.md`)));
+    assert.ok(!fs.existsSync(path.join(dir, `specs/archive/${FEATURE}`)));
   } finally {
     h.cleanup(dir);
   }

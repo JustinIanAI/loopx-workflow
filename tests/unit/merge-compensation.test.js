@@ -107,7 +107,7 @@ function makeFeature(feature) {
   registerGoal(TEST_REGISTRY, goalId);
 }
 
-test('1. already MERGED: skip merge/readiness, compensate stop/retire/sync/archive', () => {
+test('1. already MERGED: skip merge/readiness, compensate stop/retire/sync without moving capsule (ADR-0041)', () => {
   const feature = 'merge-comp-test-a';
   cleanup(feature); setupMocks(); makeFeature(feature);
   try {
@@ -115,21 +115,18 @@ test('1. already MERGED: skip merge/readiness, compensate stop/retire/sync/archi
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     const calls = fs.readFileSync(CALLS, 'utf8');
     assert.doesNotMatch(calls, /pr merge/);
-    const snap = path.join(PROJECT_ROOT, 'specs/archive', feature, 'ACTIVE_STATE.snapshot.md');
-    assert.strictEqual(fs.existsSync(snap), true, 'archive must emit ACTIVE_STATE.snapshot.md');
-    assert.match(fs.readFileSync(snap, 'utf8'), /historical_snapshot.*true/);
-    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'specs/archive', feature, 'ACTIVE_STATE.md')), false, 'runtime ACTIVE_STATE.md must not remain in archive');
     assert.doesNotMatch(calls, /check-merge-readiness/);
     assert.match(calls, /goal-lifecycle/);
     assert.match(calls, /retire-global-goal/);
     assert.match(calls, /sync-global/);
     assert.match(r.stdout, /已处于 MERGED/);
     assert.match(r.stdout, /闭环完成/);
-    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'specs/archive', feature)), true);
+    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'specs/features', feature)), true, 'ADR-0041: 胶囊保留在 specs/features/ 不做物理移动');
+    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'specs/archive', feature)), false, 'ADR-0041: merge 不得创建 specs/archive/<feature>');
   } finally { cleanup(feature); }
 });
 
-test('2. OPEN + APPROVED: normal merge then archive', () => {
+test('2. OPEN + APPROVED: normal merge then Goal closeout without archive move (ADR-0041)', () => {
   const feature = 'merge-comp-test-b';
   cleanup(feature); setupMocks(); makeFeature(feature);
   try {
@@ -138,7 +135,9 @@ test('2. OPEN + APPROVED: normal merge then archive', () => {
     const calls = fs.readFileSync(CALLS, 'utf8');
     assert.match(calls, /pr merge/);
     assert.match(calls, /check-merge-readiness/);
-    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'specs/archive', feature)), true);
+    assert.match(calls, /goal-lifecycle/);
+    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'specs/features', feature)), true);
+    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'specs/archive', feature)), false);
   } finally { cleanup(feature); }
 });
 
@@ -222,7 +221,7 @@ test('7b. 生产环境不能用 LOOPX_WORKFLOW_CONFIG 缺失路径旁路 Gate2 �
   } finally { cleanup(feature); fs.rmSync(cfg, { force: true }); }
 });
 
-test('8. P0-B：真实 git-sync 归档先 pull main 再 git mv，远端拦截直推 main 时自动建 chore/archive PR 且不留双份目录', () => {
+test('8. ADR-0041：远端 main 受保护拦截直推时，merge 仅做 Goal 收尾，零 git 写入、零 chore/archive PR', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-p0b-archive-'));
   const remote = path.join(root, 'remote.git');
   const seed = path.join(root, 'seed');
@@ -283,15 +282,14 @@ exit 0
       env: { ...sandbox.env, PATH: `${mockBin}:${sandbox.env.PATH}`, LOOPX_REGISTRY: path.join(work, '.loopx/registry.json') },
     });
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
-    assert.match(r.stdout, /已创建归档 PR: https:\/\/github\.com\/owner\/repo\/pull\/999/);
-    assert.match(fs.readFileSync(prLog, 'utf8'), new RegExp(`--head chore/archive-${feature}`));
-    // Local main is reset back to origin/main without leaving duplicate features+archive dirs
+    assert.match(r.stdout, /stop: done/);
+    assert.match(r.stdout, /retire: done/);
+    assert.match(r.stdout, /sync: done/);
+    assert.doesNotMatch(r.stdout, /归档 PR|push:/);
+    assert.strictEqual(fs.existsSync(prLog), false, 'ADR-0041: 不得调用 gh pr create 创建归档 PR');
     assert.strictEqual(fs.existsSync(path.join(work, 'specs/archive', feature)), false);
     const remoteBranches = execSync(`git --git-dir="${remote}" branch`, { encoding: 'utf8' });
-    assert.match(remoteBranches, new RegExp(`chore/archive-${feature}`));
-    const archivedTree = execSync(`git --git-dir="${remote}" ls-tree -r --name-only "chore/archive-${feature}" specs/`, { encoding: 'utf8' });
-    assert.match(archivedTree, new RegExp(`specs/archive/${feature}/ACTIVE_STATE\\.snapshot\\.md`));
-    assert.doesNotMatch(archivedTree, new RegExp(`specs/features/${feature}/`));
+    assert.doesNotMatch(remoteBranches, new RegExp(`chore/archive-${feature}`), '远端不得产生 chore/archive-* 分支');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
