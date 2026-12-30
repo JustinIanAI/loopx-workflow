@@ -6,8 +6,8 @@
 - **Branch**: `feature/review-prefilter-tool-layer`
 - **LoopX Goal**: `review-prefilter-tool-layer-goal`
 - **Phase**: Phase 0–5 — Spec Anchor + Implementation（Gate1 待授权人签批）
-- **Current Status**: DRAFT (Pending Gate1)
-- **Contract Status**: DRAFT (Pending Gate1)
+- **Current Status**: APPROVED (Stage 5 TDD Ready)
+- **Contract Status**: FROZEN & APPROVED
 - **基线提交**: `origin/main` @ `7b21086`（Goal 1–4 均已合入并归档）
 - **关联 ADR（修订既有 Active ADR，严守 Active ≤ 12）**:
   - [ADR-0034](../../../docs/adr/0034-acceptable-tree-and-thin-review-adapter.md)（Wave 3 · Goal 5 方案 B Proposed Amendment）

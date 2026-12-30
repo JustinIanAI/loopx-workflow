@@ -1,6 +1,6 @@
 # Feature Contract & Tasks: review-prefilter-tool-layer
 
-- **Contract-Status**: DRAFT (Pending Gate1)
+- **Contract-Status**: FROZEN & APPROVED
 - **Feature Branch**: `feature/review-prefilter-tool-layer`
 - **LoopX Goal**: `review-prefilter-tool-layer-goal`
 - **Spec Anchors**: `REQ-REVIEW-9`, `REQ-REVIEW-7`, `REQ-SLIMMING-1`, `ADR-0034`, `ADR-0008`, `ADR-0026`, `ADR-0035`
