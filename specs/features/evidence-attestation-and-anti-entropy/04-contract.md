@@ -121,6 +121,6 @@ export interface NoProseViolation {
 ## 6. 任务清单 (Tasks)
 
 - [x] 【✓】t1: Phase 0 规格胶囊（`00–05`）+ `ADR-0034` Goal 3 修订 + PRD `REQ-EVIDENCE-2` + Design §8.6
-- [ ] 【 】t2: `Story-S1` 外部回执只读消费者（`lib/domain/attestation.js` + `lib/infra/attestation-consumer.js`）+ `doctor`/`close`/`release-approve` 可选门禁 + 脱敏场景导出
-- [ ] 【 】t3: `Story-S2` `quality-ingest.js` 本地 `Oracle Kind` 防伪 + `ocr_block_severity` 配置化 + 移除硬编码反熵口号改为机械投影
-- [ ] 【 】t4: `Story-S3` `VerifyTree` L0 孤儿/仅测试引用守卫 + 通用 Pack `/no-prose` L0 节点 + 全量门禁与棘轮验证
+- [x] 【✓】t2: `Story-S1` 外部回执只读消费者（`lib/domain/attestation.js` + `lib/infra/attestation-consumer.js`）+ `doctor`/`close`/`release-approve` 可选门禁 + 脱敏场景导出
+- [x] 【✓】t3: `Story-S2` `quality-ingest.js` 本地 `Oracle Kind` 防伪 + `ocr_block_severity` 配置化 + 移除硬编码反熵口号改为机械投影
+- [x] 【✓】t4: `Story-S3` `VerifyTree` L0 孤儿/仅测试引用守卫 + 通用 Pack `/no-prose` L0 节点 + 全量门禁与棘轮验证
