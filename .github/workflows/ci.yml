@@ -41,7 +41,12 @@ jobs:
         run: npm run typecheck
 
       - name: Lint
-        run: npm run lint
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            npm run lint -- --base-ref "origin/${{ github.base_ref }}"
+          else
+            npm run lint
+          fi
 
       - name: Build
         run: npm run build
@@ -113,7 +118,12 @@ jobs:
         run: npm run typecheck
 
       - name: Lint
-        run: npm run lint
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            npm run lint -- --base-ref "origin/${{ github.base_ref }}"
+          else
+            npm run lint
+          fi
 
       - name: Build
         run: npm run build

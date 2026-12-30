@@ -11,39 +11,51 @@ const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 
-/**
- * @param {string} relDir
- * @returns {string[]}
- */
-function listJs(relDir) {
-  const full = path.join(ROOT, relDir);
+/** @param {string} root @param {string} relDir @returns {string[]} */
+function listJs(root, relDir) {
+  const full = path.join(root, relDir);
   if (!fs.existsSync(full)) return [];
-  return fs.readdirSync(full, { withFileTypes: true })
-    .filter((e) => e.isFile() && e.name.endsWith('.js'))
-    .map((e) => path.posix.join(relDir, e.name));
+  /** @type {string[]} */
+  const out = [];
+  for (const e of fs.readdirSync(full, { withFileTypes: true })) {
+    if (e.isFile() && e.name.endsWith('.js')) out.push(path.posix.join(relDir, e.name));
+  }
+  return out;
 }
 
-/**
- * Recursively list all `.js` files under `relDir` (covers nested subdirs).
- * @param {string} relDir
- * @returns {string[]}
- */
-function walkJs(relDir) {
-  const full = path.join(ROOT, relDir);
+/** @param {string} root @param {string} relDir @returns {string[]} */
+function walkJs(root, relDir) {
+  const full = path.join(root, relDir);
   if (!fs.existsSync(full)) return [];
   /** @type {string[]} */
   const out = [];
   for (const e of fs.readdirSync(full, { withFileTypes: true })) {
     const child = path.posix.join(relDir, e.name);
-    if (e.isDirectory()) out.push(...walkJs(child));
+    if (e.isDirectory()) out.push(...walkJs(root, child));
     else if (e.isFile() && e.name.endsWith('.js')) out.push(child);
   }
   return out;
 }
 
-function main() {
+/** @param {string} [root] */
+function runArchGuard(root = ROOT) {
+  const DEFAULT_MAX_LINE = 150;
+  const DEFAULT_MAX_BYTES = 96 * 1024;
+  const MAX_LEN_DISABLE_RE = new RegExp('eslint-disable\\s+max-len');
+  const DIRECT_SUBPROC_RE = new RegExp(
+    '\\b(?:execFile|execFileSync|spawn|spawnSync|sh)\\(\\s*'
+    + '(?:[\'"](?:gh|loopx)[\'"]|(?:[A-Za-z0-9_$.]*loopx[A-Za-z0-9_$.]*'
+    + '|(?:real)?gh(?:Bin|Cmd|Cli|Path|Resolved(?:\\.bin)?))\\b)',
+    'gi',
+  );
+  /** @type {string[]} */
   const errors = [];
-  const pureFiles = [...listJs('lib/domain'), ...listJs('lib/pr')];
+  const allowPath = path.join(root, 'scripts', 'arch-guard-allowlist.json');
+  const allow = fs.existsSync(allowPath) ? JSON.parse(fs.readFileSync(allowPath, 'utf8')) : {};
+  const legacyExit = new Set(Array.isArray(allow.legacyProcessExit) ? allow.legacyProcessExit : []);
+  const legacySubproc = allow.legacyDirectSubprocess || {};
+  const legacyMaxLine = allow.legacyMaxLine || {};
+  const pureFiles = [...listJs(root, 'lib/domain'), ...listJs(root, 'lib/pr')];
   const forbiddenPure = [
     { re: /require\(\s*['"](?:node:)?fs['"]\s*\)/, msg: 'pure domain/pr module must not import fs' },
     { re: /require\(\s*['"](?:node:)?child_process['"]\s*\)/, msg: 'pure domain/pr module must not import child_process' },
@@ -52,90 +64,62 @@ function main() {
   ];
 
   for (const rel of pureFiles) {
-    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-    for (const rule of forbiddenPure) {
-      if (rule.re.test(src)) errors.push(`${rel}: ${rule.msg}`);
-    }
+    const src = fs.readFileSync(path.join(root, rel), 'utf8');
+    for (const rule of forbiddenPure) if (rule.re.test(src)) errors.push(`${rel}: ${rule.msg}`);
+  }
+  for (const rel of listJs(root, 'lib/adapters')) {
+    const src = fs.readFileSync(path.join(root, rel), 'utf8');
+    if (/require\(\s*['"]\.\.\/workflows\//.test(src)) errors.push(`${rel}: adapter must not import workflows`);
   }
 
-  for (const rel of listJs('lib/adapters')) {
-    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-    if (/require\(\s*['"]\.\.\/workflows\//.test(src)) {
-      errors.push(`${rel}: adapter must not import workflows`);
-    }
-  }
-
-  // Unidirectional dependency: skills/** -> lib/**. Neither lib/** nor scripts/** may depend on skills/**.
-  for (const dir of ['lib', 'lib/domain', 'lib/pr', 'lib/adapters', 'lib/infra', 'lib/workflows', 'lib/eval', 'scripts']) {
-    for (const rel of listJs(dir)) {
-      const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-      if (/require\(\s*['"][^'"]*skills\//.test(src)) {
-        errors.push(`${rel}: lib/scripts must not import skills/** (unidirectional skills -> lib)`);
-      }
-    }
-  }
-
-  // Wave 4 hard guards: dynamically cover ALL lib/workflows/** and lib/review/**
-  // so newly added or split modules cannot bypass adapter/exit boundaries.
-  // Legacy CLI entrypoints that still call process.exit() are pinned in an
-  // explicit shrinking allowlist (Wave 1 S1/S4/S5/S6 retire them).
-  const LEGACY_PROCESS_EXIT_ALLOWLIST = new Set([
-    'lib/workflows/authentic-review.js',
-    'lib/workflows/doctor.js',
-    'lib/workflows/gate-cache.js',
-    'lib/workflows/prove-surface.js',
-    'lib/workflows/quality-ingest.js',
-    'lib/workflows/respond.js',
-    'lib/workflows/status-next.js',
-    'lib/review/budget.js',
-    'lib/review/cache-store.js',
-    'lib/review/cli.js',
-    'lib/review/pipeline-steps.js',
-    'lib/review/pr-body.js',
-    'lib/review/receipt-store.js',
-    'lib/review/state-kernel.js',
-  ]);
-  const workflowFiles = [...walkJs('lib/workflows'), ...walkJs('lib/review')].sort();
-  for (const rel of workflowFiles) {
-    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-    if (/(?:execFile|execFileSync|spawn|spawnSync)\(\s*['"](?:gh|loopx)['"]/.test(src)) {
-      errors.push(`${rel}: workflows must call lib/adapters/{gh,loopx}.js instead of executing gh/loopx directly`);
-    }
-    if (!LEGACY_PROCESS_EXIT_ALLOWLIST.has(rel) && /process\.exit\(/.test(src)) {
-      errors.push(`${rel}: workflows must return an exit code, not call process.exit()`);
-    }
-  }
-  if (fs.existsSync(path.join(ROOT, 'lib/workflows/shell'))) {
-    errors.push('lib/workflows/shell: retired shell workflow directory must not be recreated');
-  }
-
-  // F4 源文件体量/最大行长护栏：禁止 eslint-disable max-len 与以压行换字节。
+  // Unidirectional dependency (skills -> lib) + F4 line-width/byte-cap guards across all lib/** and scripts/**.
   const sourceGuards = {
     'lib/workflows/todo-helpers.js': { maxLine: 150, maxBytes: 11 * 1024 },
     'lib/workflows/todo-project.js': { maxLine: 150, maxBytes: 42 * 1024 },
   };
-  for (const [rel, guard] of Object.entries(sourceGuards)) {
-    const abs = path.join(ROOT, rel);
-    if (!fs.existsSync(abs)) continue;
-    const src = fs.readFileSync(abs, 'utf8');
-    if (/eslint-disable\s+max-len/.test(src)) errors.push(`${rel}: 禁止 eslint-disable max-len`);
-    const longest = Math.max(...src.split('\n').map((line) => line.length));
-    if (longest > guard.maxLine) errors.push(`${rel}: 最大行宽 ${longest} > ${guard.maxLine}`);
+  const allProdJs = [...walkJs(root, 'lib'), ...walkJs(root, 'scripts')].sort();
+  for (const rel of allProdJs) {
+    const src = fs.readFileSync(path.join(root, rel), 'utf8');
+    if (/require\(\s*['"][^'"]*skills\//.test(src)) errors.push(`${rel}: lib/scripts must not import skills/** (unidirectional skills -> lib)`);
+    if (MAX_LEN_DISABLE_RE.test(src)) errors.push(`${rel}: 禁止 eslint-disable` + ' max-len');
+    let longest = 0;
+    for (const line of src.split('\n')) if (line.length > longest) longest = line.length;
+    const explicit = sourceGuards[rel];
+    const maxLine = explicit ? explicit.maxLine : (Number(legacyMaxLine[rel]) || DEFAULT_MAX_LINE);
+    const maxBytes = explicit ? explicit.maxBytes : DEFAULT_MAX_BYTES;
+    if (longest > maxLine) errors.push(`${rel}: 最大行宽 ${longest} > ${maxLine}`);
     const bytes = Buffer.byteLength(src);
-    if (bytes > guard.maxBytes) errors.push(`${rel}: 文件体量 ${bytes} > ${guard.maxBytes} 字节`);
+    if (bytes > maxBytes) errors.push(`${rel}: 文件体量 ${bytes} > ${maxBytes} 字节`);
   }
 
-  // V1.1.2 KR1：单一裁决权威（Approve 真实性）。只有 auth-gate.js 可以定义
-  // reviewGateOk / resolveReviewGate 或直接校验 review-summary / release-authorization 标记。
+  // Dynamic workflow + review boundary guard (direct gh/loopx subprocess wrappers & process.exit).
+  for (const rel of [...walkJs(root, 'lib/workflows'), ...walkJs(root, 'lib/review')].sort()) {
+    const src = fs.readFileSync(path.join(root, rel), 'utf8');
+    const hits = src.match(DIRECT_SUBPROC_RE) || [];
+    const allowedCalls = Number(legacySubproc[rel]) || 0;
+    if (hits.length > allowedCalls) {
+      errors.push(`${rel}: workflows must use lib/adapters/{gh,loopx}.js instead of direct gh/loopx (${hits.length} > ${allowedCalls})`);
+    }
+    if (!legacyExit.has(rel) && /process\.exit\(/.test(src)) errors.push(`${rel}: workflows must return an exit code, not call process.exit()`);
+  }
+  if (fs.existsSync(path.join(root, 'lib/workflows/shell'))) {
+    errors.push('lib/workflows/shell: retired shell workflow directory must not be recreated');
+  }
+
   const { checkSingleApprovalAuthority } = require('../lib/infra/acceptance-rules');
-  const authority = checkSingleApprovalAuthority(ROOT);
-  for (const violation of authority.violations) errors.push(`approval-authority: ${violation}`);
-
-  if (errors.length) {
-    process.stderr.write(errors.map((e) => `[arch-guard] ${e}`).join('\n') + '\n');
-    process.exit(1);
-  }
-  process.stdout.write(`arch-guard: checked ${pureFiles.length} pure domain/pr modules, 0 boundary violations\n`);
+  for (const v of checkSingleApprovalAuthority(root).violations) errors.push(`approval-authority: ${v}`);
+  return { ok: errors.length === 0, errors, checkedPure: pureFiles.length };
 }
 
-main();
+if (require.main === module) {
+  const idx = process.argv.indexOf('--root');
+  const target = idx >= 0 && process.argv[idx + 1] ? path.resolve(process.argv[idx + 1]) : ROOT;
+  const res = runArchGuard(target);
+  if (!res.ok) {
+    for (const e of res.errors) process.stderr.write(`[arch-guard] ${e}\n`);
+    process.exit(1);
+  }
+  process.stdout.write(`arch-guard: checked ${res.checkedPure} pure domain/pr modules, 0 boundary violations\n`);
+}
+
+module.exports = { runArchGuard };
