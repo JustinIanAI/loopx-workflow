@@ -146,6 +146,11 @@
       "top_level": 6,
       "functions": 6
     },
+    "lib/infra/git-index-digest.js": {
+      "lines": 154,
+      "top_level": 6,
+      "functions": 9
+    },
     "lib/infra/io-opts.js": {
       "lines": 37,
       "top_level": 2,
