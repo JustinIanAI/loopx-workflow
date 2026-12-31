@@ -219,7 +219,7 @@ test('summary uses effective capped verdict and prints per-round decisions', () 
 });
 
 
-test('normalizePath & scopesOverlap handle Windows .\\path consistently with lib/domain/scope-match.js', () => {
+test('normalizePath & scopesOverlap handle Windows .\\path consistently with lib/domain/write-scope.js', () => {
   assert.strictEqual(rg.normalizePath('.\\src\\app.js'), 'src/app.js');
   assert.strictEqual(rg.normalizePath('.\\lib\\foo.js'), 'lib/foo.js');
   assert.strictEqual(rg.scopesOverlap('.\\lib\\foo.js', 'lib/foo.js'), true);
