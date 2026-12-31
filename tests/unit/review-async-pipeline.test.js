@@ -9,7 +9,7 @@ const { execFileSync } = require('node:child_process');
 
 const { GhClient } = require('../../lib/adapters/gh');
 const { shAsync, runWithConcurrency } = require('../../lib/review/shell');
-const { runEvidenceCommands } = require('../../lib/review/packet');
+const { runEvidenceCommandsAsync } = require('../../lib/review/packet');
 const hostDelegation = require('../../lib/review/host-delegation');
 const receiptStore = require('../../lib/review/receipt-store');
 const review = require('../../lib/workflows/review');
@@ -161,31 +161,54 @@ describe('prepareReview async concurrency and event-loop liveness', () => {
   });
 });
 
-describe('runEvidenceCommands concurrent execution and ordering', () => {
-  test('runs independent commands concurrently while preserving input order and markdown format', async () => {
-    const cmds = [
-      'sleep 0.18 && echo first',
-      'sleep 0.05 && echo second',
-      'sleep 0.12 && echo third',
-    ];
-    let ticks = 0;
-    const timer = setInterval(() => { ticks += 1; }, 10);
-    const t0 = Date.now();
-    let out;
+describe('runEvidenceCommandsAsync concurrent execution, ordering, and allowlist enforcement', () => {
+  test('runs allowlisted commands concurrently while preserving input order and blocking disallowed payloads', async () => {
+    const binDir = makeTempDir('loopx-evid-async-bin-');
+    const canary = path.join(binDir, 'cmdi-canary.txt');
     try {
-      out = await runEvidenceCommands(cmds, process.env);
-    } finally {
-      clearInterval(timer);
-    }
-    const elapsed = Date.now() - t0;
-    assert.ok(ticks > 0, `expected non-zero event-loop ticks, got ${ticks}`);
-    // Sequential would be ~350ms+; concurrent should finish near max(180ms) + shell overhead.
-    assert.ok(elapsed < 340, `expected concurrent runEvidenceCommands < 340ms, got ${elapsed}ms`);
+      const ghShim = path.join(binDir, 'gh');
+      fs.writeFileSync(
+        ghShim,
+        [
+          '#!/bin/sh',
+          'case "$3" in',
+          '  1) sleep 0.18; echo first ;;',
+          '  2) sleep 0.05; echo second ;;',
+          '  3) sleep 0.12; echo third ;;',
+          'esac',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
+      const cmds = [
+        'gh pr view 1 --repo owner/demo',
+        'gh pr view 2 --repo owner/demo',
+        'gh pr view 3 --repo owner/demo',
+        `gh pr view 4; touch ${canary}`,
+      ];
+      let ticks = 0;
+      const timer = setInterval(() => { ticks += 1; }, 10);
+      const t0 = Date.now();
+      let out;
+      try {
+        out = await runEvidenceCommandsAsync(cmds, { env });
+      } finally {
+        clearInterval(timer);
+      }
+      const elapsed = Date.now() - t0;
+      assert.strictEqual(fs.existsSync(canary), false, 'disallowed shell metacharacter command must not execute');
+      assert.ok(ticks > 0, `expected non-zero event-loop ticks, got ${ticks}`);
+      // Sequential would be ~350ms+; concurrent should finish near max(180ms) + shell overhead.
+      assert.ok(elapsed < 340, `expected concurrent runEvidenceCommandsAsync < 340ms, got ${elapsed}ms`);
 
-    const idxFirst = out.indexOf('### `sleep 0.18 && echo first`\n\n```\nfirst\n```');
-    const idxSecond = out.indexOf('### `sleep 0.05 && echo second`\n\n```\nsecond\n```');
-    const idxThird = out.indexOf('### `sleep 0.12 && echo third`\n\n```\nthird\n```');
-    assert.ok(idxFirst >= 0 && idxSecond > idxFirst && idxThird > idxSecond, `unexpected order in output:\n${out}`);
+      const idxFirst = out.indexOf('### `gh pr view 1 --repo owner/demo`\n\n```\nfirst\n```');
+      const idxSecond = out.indexOf('### `gh pr view 2 --repo owner/demo`\n\n```\nsecond\n```');
+      const idxThird = out.indexOf('### `gh pr view 3 --repo owner/demo`\n\n```\nthird\n```');
+      const idxBlocked = out.indexOf('[BLOCKED] disallowed evidence command:');
+      assert.ok(idxFirst >= 0 && idxSecond > idxFirst && idxThird > idxSecond && idxBlocked > idxThird, `unexpected order in output:\n${out}`);
+    } finally {
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
   });
 });
 
