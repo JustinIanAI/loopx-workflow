@@ -161,6 +161,11 @@
       "top_level": 6,
       "functions": 5
     },
+    "lib/infra/path-containment.js": {
+      "lines": 118,
+      "top_level": 4,
+      "functions": 5
+    },
     "lib/infra/trusted-config.js": {
       "lines": 195,
       "top_level": 8,

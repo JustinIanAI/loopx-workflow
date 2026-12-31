@@ -961,6 +961,87 @@ describe('Round 1 P1/P2/P3 closure', () => {
     assert.strictEqual(fs.existsSync(path.join(danglingDir, 'missing-shared-gitignore')), false);
   });
 
+  test('P3-1b applyGitignoreBlock and loopx-flow init fail closed when .gitignore symlink escapes repository root', () => {
+    const workDir = mkTmp('slice1-symlink-escape-');
+    const canary = path.join(workDir, 'canary.txt');
+    fs.writeFileSync(canary, 'CANARY_ORIGINAL\n');
+
+    // Direct applyGitignoreBlock escape via ../canary.txt
+    const directRepo = path.join(workDir, 'direct-repo');
+    fs.mkdirSync(directRepo, { recursive: true });
+    const directLink = path.join(directRepo, '.gitignore');
+    fs.symlinkSync('../canary.txt', directLink);
+    assert.throws(
+      () => paths.applyGitignoreBlock(directLink, paths.readGitignoreTemplate()),
+      /FAIL-CLOSED.*outside repository root/i,
+    );
+    assert.strictEqual(fs.readFileSync(canary, 'utf8'), 'CANARY_ORIGINAL\n');
+    assert.strictEqual(paths.gitignoreCoversLoopx(directLink), false);
+
+    // Sibling prefix-collision path (e.g., <workDir>/repo-evil/canary.txt when root is <workDir>/repo)
+    const siblingRepo = path.join(workDir, 'repo');
+    const siblingEvil = path.join(workDir, 'repo-evil');
+    fs.mkdirSync(siblingRepo, { recursive: true });
+    fs.mkdirSync(siblingEvil, { recursive: true });
+    const evilCanary = path.join(siblingEvil, 'canary.txt');
+    fs.writeFileSync(evilCanary, 'EVIL_SIBLING_ORIGINAL\n');
+    const siblingLink = path.join(siblingRepo, '.gitignore');
+    fs.symlinkSync(evilCanary, siblingLink);
+    assert.throws(
+      () => paths.applyGitignoreBlock(siblingLink, paths.readGitignoreTemplate()),
+      /FAIL-CLOSED.*outside repository root/i,
+    );
+    assert.strictEqual(fs.readFileSync(evilCanary, 'utf8'), 'EVIL_SIBLING_ORIGINAL\n');
+
+    // End-to-end `loopx-flow init` with .gitignore -> ../canary.txt
+    const cliWork = mkTmp('slice1-cli-escape-');
+    const cliCanary = path.join(cliWork, 'canary.txt');
+    fs.writeFileSync(cliCanary, 'CANARY_ORIGINAL\n');
+    const cliRepo = path.join(cliWork, 'repo');
+    fs.mkdirSync(cliRepo, { recursive: true });
+    git(cliRepo, ['init', '-q', '-b', 'main']);
+    git(cliRepo, ['config', 'user.email', 'slice1@example.test']);
+    git(cliRepo, ['config', 'user.name', 'slice1']);
+    fs.writeFileSync(path.join(cliRepo, 'README.md'), '# fixture\n');
+    writeConfig(cliRepo);
+    fs.symlinkSync('../canary.txt', path.join(cliRepo, '.gitignore'));
+    commitAll(cliRepo, 'initial');
+
+    const r = runCli(cliRepo, ['init']);
+    assert.notStrictEqual(r.status, 0, `${r.stdout}${r.stderr}`);
+    assert.match(`${r.stdout}${r.stderr}`, /FAIL-CLOSED/);
+    assert.strictEqual(fs.readFileSync(cliCanary, 'utf8'), 'CANARY_ORIGINAL\n');
+    assert.strictEqual(fs.lstatSync(path.join(cliRepo, '.gitignore')).isSymbolicLink(), true);
+    assert.strictEqual(fs.readlinkSync(path.join(cliRepo, '.gitignore')), '../canary.txt');
+    for (const rel of ['specs', '.loopx']) {
+      assert.strictEqual(fs.existsSync(path.join(cliRepo, rel)), false, `${rel} must not remain after fail-closed init`);
+    }
+
+    // Linked Git worktree: intra-worktree symlink allowed, external symlink rejected
+    const wtMain = makeRepo('slice1-wt-symlink-main-');
+    writeConfig(wtMain);
+    commitAll(wtMain, 'initial');
+    const wtParent = mkTmp('slice1-wt-symlink-parent-');
+    const wtCanary = path.join(wtParent, 'canary.txt');
+    fs.writeFileSync(wtCanary, 'WT_CANARY_ORIGINAL\n');
+    const wtOk = path.join(wtParent, 'wt-ok');
+    git(wtMain, ['worktree', 'add', '-q', '-b', 'wt-ok-branch', wtOk]);
+    const wtInternalTarget = path.join(wtOk, 'shared.gitignore');
+    fs.writeFileSync(wtInternalTarget, 'dist/\n');
+    fs.symlinkSync('shared.gitignore', path.join(wtOk, '.gitignore'));
+    const rOk = runCli(wtOk, ['init']);
+    assert.strictEqual(rOk.status, 0, `${rOk.stdout}${rOk.stderr}`);
+    assert.match(fs.readFileSync(wtInternalTarget, 'utf8'), /\/\.loopx\//);
+
+    const wtBad = path.join(wtParent, 'wt-bad');
+    git(wtMain, ['worktree', 'add', '-q', '-b', 'wt-bad-branch', wtBad]);
+    fs.symlinkSync('../canary.txt', path.join(wtBad, '.gitignore'));
+    const rBad = runCli(wtBad, ['init']);
+    assert.notStrictEqual(rBad.status, 0, `${rBad.stdout}${rBad.stderr}`);
+    assert.match(`${rBad.stdout}${rBad.stderr}`, /FAIL-CLOSED/);
+    assert.strictEqual(fs.readFileSync(wtCanary, 'utf8'), 'WT_CANARY_ORIGINAL\n');
+  });
+
   test('P3-2 invalid env LOOPX_BIN is EXPLICIT and init fails closed with zero writes', () => {
     const repo = makeRepo('slice1-invalid-env-bin-');
     writeConfig(repo);
