@@ -42,6 +42,11 @@ function packet() {
 
 function sandbox() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'host-gates-'));
+  fs.writeFileSync(path.join(dir, 'loopx-workflow.config.json'), JSON.stringify({
+    schema_version: 'loopx_workflow_config_v0',
+    authorization_mode: 'single_owner',
+    single_owner_risk_acceptance: { accepted_by: 'owner' },
+  }));
   return { dir, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -65,7 +70,7 @@ function makeCtx({ dir, comments = [], tryExec } = {}) {
           isDraft: false,
           body: '',
           files: [],
-          comments: comments.map((body) => ({ body })),
+          comments: comments.map((body) => ({ body, author: { login: 'owner' } })),
           baseRefName: 'main',
         },
       }),
