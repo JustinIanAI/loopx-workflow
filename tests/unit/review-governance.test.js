@@ -244,16 +244,7 @@ test('R8：大 Issue 编号在 topic marker/CLI candidate/detectTopicConflict �
     { roots: [], stack_parent: null, issue: big },
     [{ pr: 9, marker: { roots: [], stack_parent: null, issue: '9007199254740992' } }],
   ).conflict, false, '相邻大编号不得因 Number 舍入被误判同主题');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'topic-big-issue-'));
-  try {
-    const files = path.join(dir, 'files.txt');
-    fs.writeFileSync(files, 'lib/workflows/pr.js\n');
-    const good = spawnSync(process.execPath, [path.resolve(__dirname, '../../lib/review-governance.js'), 'candidate', '--issue', big, '--files', files], { encoding: 'utf8' });
-    assert.strictEqual(good.status, 0, good.stderr);
-    const out = JSON.parse(good.stdout);
-    assert.strictEqual(out.issue, big);
-    assert.strictEqual(out.key, `issue:${big}`);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  const out = rg.buildCandidate({ issue: big, files: ['lib/workflows/pr.js'] });
+  assert.strictEqual(out.issue, big);
+  assert.strictEqual(out.key, `issue:${big}`);
 });

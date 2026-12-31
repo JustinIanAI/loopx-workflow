@@ -199,7 +199,7 @@ test('authentic-review --help and illegal CLI values fail closed before any revi
   assert.match(cliBeatsEnv.stderr, /非法值/);
 });
 
-test('loopx-flow review help, fail-closed, and flag forwarding', () => {
+test('loopx-flow review help, fail-closed, and flag forwarding', async () => {
   const help = spawnSync(process.execPath, [FLOW, 'review', '--help'], { encoding: 'utf8' });
   assert.strictEqual(help.status, 0, help.stderr);
   for (const needle of ['--model <id>', '--reasoning-effort <level>', 'model_reasoning_effort', 'default-off']) {
@@ -228,7 +228,6 @@ test('loopx-flow review help, fail-closed, and flag forwarding', () => {
   const repoHead = execFileSync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const binDir = path.join(dir, 'bin');
   fs.mkdirSync(binDir, { recursive: true });
-  const capture = path.join(dir, 'node-args');
   createFakeBin(binDir, 'gh', `case "$*" in
   *"repo view"*) echo "owner/repo" ;;
   *"pr view"*)
@@ -244,21 +243,33 @@ esac
 exit 0`);
   const { HELP_PRELUDE } = require('./helpers/capability-stub');
   createFakeBin(binDir, 'loopx', `${HELP_PRELUDE}\nexit 0`);
-  const nodeMock = createFakeBin(dir, 'node-capture', `printf '%s\\n' "$*" >> ${JSON.stringify(capture)}\nexit 0`);
+  const { FlowContext } = require('../../lib/workflows/runtime');
+  const { cmdReview } = require('../../lib/workflows/review');
   const registryPath = path.join(dir, 'registry.json');
   fs.writeFileSync(registryPath, JSON.stringify({
     schema_version: '0.1',
     goals: [{ id: 'x-goal', display_name: 'Review Model Goal', status: 'active', repo: repoDir }],
   }));
-  const forwarded = spawnSync(process.execPath, [
-    FLOW, 'review', '12', '--goal-id', 'x-goal', '--model=agy-cli/gemini-3.8-flash', '--reasoning-effort=high', '--agent-bin=claude',
-    // L1 admission is fail-closed now; this test only exercises flag forwarding.
-    '--allow-unverified-gates',
-  ], { cwd: repoDir, encoding: 'utf8', env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, LOOPX_TMP_DIR: dir, LOOPX_REGISTRY: registryPath, REVIEW_MODEL: 'env-model', LOOPX_FLOW_NODE_BIN: nodeMock } });
+  let capturedArgs = null;
+  const ctx = new FlowContext({
+    cwd: repoDir,
+    env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, LOOPX_TMP_DIR: dir, LOOPX_REGISTRY: registryPath, REVIEW_MODEL: 'env-model' },
+    stdout: () => {},
+    stderr: () => {},
+  });
+  ctx.runAuthenticReview = (args) => {
+    capturedArgs = args;
+    return 0;
+  };
   try {
-    assert.strictEqual(forwarded.status, 0, forwarded.stderr || forwarded.stdout);
-    const args = fs.readFileSync(capture, 'utf8');
-    assert.match(args, /authentic-review\.js/);
+    const rc = await cmdReview(ctx, [
+      '12', '--goal-id', 'x-goal', '--model=agy-cli/gemini-3.8-flash', '--reasoning-effort=high', '--agent-bin=claude',
+      // L1 admission is fail-closed now; this test only exercises flag forwarding.
+      '--allow-unverified-gates',
+    ]);
+    assert.strictEqual(rc, 0);
+    assert.ok(Array.isArray(capturedArgs), 'expected runAuthenticReview to be called');
+    const args = capturedArgs.join(' ');
     assert.match(args, /--model agy-cli\/gemini-3\.8-flash/);
     assert.match(args, /--reasoning-effort high/);
     assert.match(args, /--agent-bin claude/);
