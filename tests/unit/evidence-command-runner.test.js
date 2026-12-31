@@ -249,8 +249,9 @@ describe('runHostDelegation hardened evidence runner', () => {
   });
 });
 
-describe('authentic-review.js CLI CMDI regression', () => {
-  test('semicolon-chained payload in packet.json evidence_commands does not create canary file', () => {
+describe('authentic-review.js CMDI regression', () => {
+  test('semicolon-chained payload in packet.json evidence_commands does not create canary file', async () => {
+    const { runAuthenticReview } = require('../../lib/workflows/authentic-review');
     const { dir, head } = initGitRepo('lx-cli-cmdi-');
     const binDir = makeTmp('lx-cli-bin-');
     const tmpDir = makeTmp('lx-cli-tmp-');
@@ -317,8 +318,9 @@ cat <<'JSON'
 JSON
 `);
 
-    const r = spawnSync('node', [
-      path.join(PROJECT_ROOT, 'lib/workflows/authentic-review.js'),
+    let stdout = '';
+    let stderr = '';
+    await runAuthenticReview([
       '--pr', '42',
       '--repo', 'owner/demo',
       '--packet-file', packetFile,
@@ -328,7 +330,6 @@ JSON
       '--no-publish',
     ], {
       cwd: dir,
-      encoding: 'utf8',
       env: {
         ...process.env,
         PATH: `${binDir}:${process.env.PATH}`,
@@ -336,11 +337,13 @@ JSON
         LOOPX_TMP_DIR: tmpDir,
         REVIEW_KEEP_PROMPT: '1',
       },
+      stdout: (s) => { stdout += s; },
+      stderr: (s) => { stderr += s; },
     });
 
-    assert.strictEqual(fs.existsSync(canary), false, `canary file must NOT be created (out=${r.stdout} err=${r.stderr})`);
+    assert.strictEqual(fs.existsSync(canary), false, `canary file must NOT be created (out=${stdout} err=${stderr})`);
     const runDirs = fs.readdirSync(tmpDir).filter((d) => d.startsWith('review-pr42-'));
-    assert.ok(runDirs.length >= 1, `expected review run dir in ${tmpDir}, out=${r.stdout} err=${r.stderr}`);
+    assert.ok(runDirs.length >= 1, `expected review run dir in ${tmpDir}, out=${stdout} err=${stderr}`);
     const evidenceMd = fs.readFileSync(path.join(tmpDir, runDirs[0], 'evidence-output.md'), 'utf8');
     assert.match(evidenceMd, /\[BLOCKED\] disallowed evidence command:/);
   });
