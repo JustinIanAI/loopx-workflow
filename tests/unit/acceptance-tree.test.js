@@ -216,6 +216,35 @@ describe('observeVerifyTree：六态投影', () => {
     assert.strictEqual(obs.nodes[0].state, STATES.UNAVAILABLE);
     assert.strictEqual(isBlocked(obs), true);
   });
+
+  test('单遍扫描 + 按次观测 memo：每个唯一 ref 至多调用 io.readDigest 一次', () => {
+    /** @type {Map<string, number>} */
+    const counts = new Map();
+    const countingIo = {
+      readDigest(ref) {
+        counts.set(ref, (counts.get(ref) || 0) + 1);
+        return `digest:${ref}`;
+      },
+    };
+    const obs = observeVerifyTree({ nodes: VERIFY_TREE_NODES, io: countingIo, receipts: {} });
+    assert.strictEqual(obs.nodes.length, VERIFY_TREE_NODES.length);
+    assert.ok(counts.size > 0, '必须实际读取至少一个 ref');
+    for (const [ref, count] of counts.entries()) {
+      assert.strictEqual(count, 1, `ref ${ref} 在单次 observeVerifyTree 中只应读取一次，实际 ${count} 次`);
+    }
+  });
+
+  test('io.readDigest 抛错 → unavailable 且不中断其它节点', () => {
+    const throwingIo = {
+      readDigest(ref) {
+        if (ref === 'lib/domain/verify-tree.js') throw new Error('boom');
+        return `digest:${ref}`;
+      },
+    };
+    const obs = observeVerifyTree({ nodes, io: throwingIo, receipts: {} });
+    assert.strictEqual(obs.nodes[0].state, STATES.UNAVAILABLE);
+    assert.strictEqual(obs.nodes[0].digest, null);
+  });
 });
 
 describe('testsForChangedFiles：反向测试映射', () => {

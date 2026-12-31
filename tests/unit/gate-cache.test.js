@@ -147,3 +147,142 @@ test('readValidGateReceipt：acceptable_tree_source_digest 命中，lockfile 变
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('createIndexDigestReader：干净工作区零磁盘文件读取且复用 blob OID', () => {
+  const dir = makeRichRepo();
+  const origReadFileSync = fs.readFileSync;
+  let trackedReads = 0;
+  try {
+    const reader = gc.createIndexDigestReader(dir);
+    assert.strictEqual(reader.indexAvailable, true);
+    assert.strictEqual(reader.isClean, true);
+
+    fs.readFileSync = function wrappedReadFileSync(filePath, ...rest) {
+      if (String(filePath).startsWith(dir)) trackedReads += 1;
+      return origReadFileSync.call(fs, filePath, ...rest);
+    };
+
+    const lockDigest = reader.readRefDigest('package-lock.json');
+    const ciDirDigest = reader.readRefDigest('.github');
+    const skillsDirDigest = reader.readRefDigest('skills');
+    const sourceDigest = gc.computeVerifyTreeSourceDigest(dir, undefined, { reader });
+
+    assert.match(String(lockDigest), /^file:blob:[0-9a-f]{40,}$/);
+    assert.match(String(ciDirDigest), /^dir:[0-9a-f]{64}$/);
+    assert.match(String(skillsDirDigest), /^dir:[0-9a-f]{64}$/);
+    assert.match(sourceDigest, /^[0-9a-f]{64}$/);
+    assert.strictEqual(trackedReads, 0, '干净仓库不得读取已跟踪文件的磁盘字节');
+  } finally {
+    fs.readFileSync = origReadFileSync;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('createIndexDigestReader：脏编辑 / 暂存 / 未跟踪文件回退工作区哈希并使收据失效', () => {
+  const dir = makeRichRepo();
+  try {
+    const cleanFileDigest = gc.readRefDigest(dir, 'package-lock.json');
+    const cleanDirDigest = gc.readRefDigest(dir, 'skills');
+    const cleanSourceDigest = gc.computeVerifyTreeSourceDigest(dir);
+
+    writeGreenReceipt(dir, {
+      head: 'b'.repeat(40),
+      verify_tree_source_digest: cleanSourceDigest,
+    });
+    const hit = gc.readValidGateReceipt(dir);
+    assert.strictEqual(hit.hit, true);
+    assert.strictEqual(hit.source_digest, cleanSourceDigest);
+
+    // 1. 工作区未暂存编辑
+    fs.writeFileSync(path.join(dir, 'package-lock.json'), '{"lockfileVersion":3,"dirty":1}\n');
+    const dirtyReader = gc.createIndexDigestReader(dir);
+    assert.strictEqual(dirtyReader.isClean, false);
+    const dirtyFileDigest = dirtyReader.readRefDigest('package-lock.json');
+    assert.match(String(dirtyFileDigest), /^file:wt:[0-9a-f]{64}$/);
+    assert.notStrictEqual(dirtyFileDigest, cleanFileDigest, '脏文件必须改变 ref 摘要');
+    assert.strictEqual(gc.readValidGateReceipt(dir, undefined, { reader: dirtyReader }).hit, false, '脏工作区不得命中门禁收据');
+
+    // 2. 暂存编辑（git add）
+    execFileSync('git', ['-C', dir, 'add', 'package-lock.json']);
+    const stagedReader = gc.createIndexDigestReader(dir);
+    assert.strictEqual(stagedReader.isClean, false);
+    const stagedFileDigest = stagedReader.readRefDigest('package-lock.json');
+    assert.match(String(stagedFileDigest), /^file:wt:[0-9a-f]{64}$/);
+    assert.notStrictEqual(stagedFileDigest, cleanFileDigest, '暂存改动必须改变 ref 摘要');
+
+    // 3. 目录内脏文件编辑
+    fs.writeFileSync(path.join(dir, 'skills/demo/SKILL.md'), '# skill dirty\n');
+    const dirtyDirDigest = gc.createIndexDigestReader(dir).readRefDigest('skills');
+    assert.notStrictEqual(dirtyDirDigest, cleanDirDigest, '目录内脏文件必须改变目录摘要');
+
+    // 4. 未跟踪文件回退工作区 SHA-256
+    fs.writeFileSync(path.join(dir, 'untracked.txt'), 'hello\n');
+    const untrackedDigest = gc.createIndexDigestReader(dir).readRefDigest('untracked.txt');
+    assert.match(String(untrackedDigest), /^file:wt:[0-9a-f]{64}$/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('createIndexDigestReader：删除已跟踪文件标记为 missing 并使收据失效', () => {
+  const dir = makeRichRepo();
+  try {
+    const cleanFileDigest = gc.readRefDigest(dir, 'package-lock.json');
+    const cleanDirDigest = gc.readRefDigest(dir, 'skills');
+
+    // 工作区删除单个已跟踪文件
+    fs.unlinkSync(path.join(dir, 'package-lock.json'));
+    const afterUnlink = gc.createIndexDigestReader(dir);
+    assert.strictEqual(afterUnlink.readRefDigest('package-lock.json'), 'file:missing');
+    assert.notStrictEqual(afterUnlink.readRefDigest('package-lock.json'), cleanFileDigest);
+
+    // 工作区删除目录内已跟踪文件
+    fs.unlinkSync(path.join(dir, 'skills/demo/SKILL.md'));
+    const afterDirUnlink = gc.createIndexDigestReader(dir);
+    assert.notStrictEqual(afterDirUnlink.readRefDigest('skills'), cleanDirDigest);
+
+    // 暂存删除（git rm）后单个文件返回 null（fail-closed）
+    execFileSync('git', ['-C', dir, 'rm', '-q', 'package-lock.json']);
+    const afterGitRm = gc.createIndexDigestReader(dir);
+    assert.strictEqual(afterGitRm.readRefDigest('package-lock.json'), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('createIndexDigestReader：符号链接（mode 120000）回退工作区读取且断链 fail-closed', () => {
+  const dir = makeRichRepo();
+  try {
+    fs.symlinkSync('package-lock.json', path.join(dir, 'lock-link.json'));
+    commit(dir, 'add symlink');
+    const reader = gc.createIndexDigestReader(dir);
+    const linkDigest = reader.readRefDigest('lock-link.json');
+    assert.match(String(linkDigest), /^file:wt:[0-9a-f]{64}$/, '符号链接必须回退工作区读取而非直接返回 blob OID');
+
+    // 破坏符号链接目标 -> missing
+    fs.unlinkSync(path.join(dir, 'package-lock.json'));
+    const brokenReader = gc.createIndexDigestReader(dir);
+    assert.strictEqual(brokenReader.readRefDigest('lock-link.json'), 'file:missing');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('readValidGateReceipt：返回 source_digest 且支持传入共享 reader', () => {
+  const dir = makeRichRepo();
+  try {
+    const reader = gc.createIndexDigestReader(dir);
+    const expectedDigest = gc.computeVerifyTreeSourceDigest(dir, undefined, { reader });
+    writeGreenReceipt(dir, {
+      head: 'b'.repeat(40),
+      verify_tree_source_digest: expectedDigest,
+    });
+    const res = gc.readValidGateReceipt(dir, undefined, { reader });
+    assert.strictEqual(res.hit, true);
+    assert.strictEqual(res.source, 'verify-tree-digest');
+    assert.strictEqual(res.source_digest, expectedDigest);
+    assert.ok(res.head && res.tree_oid);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
