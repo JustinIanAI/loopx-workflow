@@ -428,6 +428,7 @@ test('AC-9: status --next 只读告警收集读取 authority-sources 并投影 d
     const after = collectArtifactAlerts(ctx, { feature: FEATURE, goalId: GOAL, terminal: 'active', prNumber: '101' });
     assert.deepEqual(after, []);
 
+    const { buildStatusNextProjection } = require('../../lib/workflows/status-next');
     const env = {
       PATH: process.env.PATH,
       STATUS_NEXT_CONTEXT: FEATURE,
@@ -435,11 +436,10 @@ test('AC-9: status --next 只读告警收集读取 authority-sources 并投影 d
       STATUS_NEXT_FORMAT: 'json',
       STATUS_NEXT_ARTIFACT_ALERTS: JSON.stringify(missing.slice(0, 2)),
     };
-    const r = spawnSync(process.execPath, [path.join(h.PROJECT_ROOT, 'lib/workflows/status-next.js')], {
-      cwd: fx.dir, env, encoding: 'utf8',
-    });
-    assert.equal(r.status, 0, r.stdout + r.stderr);
-    const projection = JSON.parse(r.stdout);
+    let stdout = '';
+    const status = buildStatusNextProjection(env, { stdout: (s) => { stdout += s; } });
+    assert.equal(status, 0);
+    const projection = JSON.parse(stdout);
     assert.equal(projection.read_only, true);
     assert.ok(Array.isArray(projection.drift_alarms));
     assert.ok(projection.drift_alarms.some((a) => a.kind === 'authority_source_missing' && a.severity === 'WARN'));

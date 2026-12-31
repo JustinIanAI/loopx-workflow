@@ -12,7 +12,7 @@ const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../../..');
-const PATHS_JS = path.join(PROJECT_ROOT, 'lib/paths.js');
+const PATHS_JS = path.join(PROJECT_ROOT, 'scripts/paths-cli.js');
 const paths = require('../../../../lib/paths');
 const { FlowContext } = require('../../../../lib/workflows/runtime');
 const { createFakeBin } = require('../../helpers/fake-adapters');
