@@ -11,6 +11,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const review = require('../../lib/workflows/review');
 const preReview = require('../../lib/workflows/pre-review-check');
@@ -42,11 +43,16 @@ function packet() {
 
 function sandbox() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'host-gates-'));
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir, stdio: 'ignore' });
   fs.writeFileSync(path.join(dir, 'loopx-workflow.config.json'), JSON.stringify({
     schema_version: 'loopx_workflow_config_v0',
     authorization_mode: 'single_owner',
     single_owner_risk_acceptance: { accepted_by: 'owner' },
   }));
+  execFileSync('git', ['add', 'loopx-workflow.config.json'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['commit', '-qm', 'init'], { cwd: dir, stdio: 'ignore' });
   return { dir, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 

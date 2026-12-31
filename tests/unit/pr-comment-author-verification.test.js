@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const auth = require('../../lib/workflows/auth-gate');
 const review = require('../../lib/workflows/review');
@@ -22,9 +23,16 @@ const SHA3 = '3'.repeat(40);
 function withTempRepo(config, fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lx-comment-auth-'));
   try {
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir, stdio: 'ignore' });
     if (config !== null) {
       fs.writeFileSync(path.join(dir, 'loopx-workflow.config.json'), JSON.stringify(config, null, 2));
+    } else {
+      fs.writeFileSync(path.join(dir, 'README.md'), '# empty\n');
     }
+    execFileSync('git', ['add', '-A'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-qm', 'init'], { cwd: dir, stdio: 'ignore' });
     return fn(dir);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
