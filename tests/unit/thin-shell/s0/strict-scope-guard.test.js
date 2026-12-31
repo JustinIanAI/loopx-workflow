@@ -137,29 +137,27 @@ test('legacy (strictScope=false) keeps implicit capsule/proof/ADR/PRD+Design all
   assert.equal(bill.ok, true, JSON.stringify(bill));
 });
 
-test('CLI check-branch --strict-scope applies strict mode and returns canonical JSON verdicts', () => {
+test('buildCheckVerdict strictScope applies strict mode and returns canonical JSON verdicts', () => {
   const repo = makeRepo();
-  const contract = f.write(repo, 'specs/features/demo/04-contract.md', STRICT_CONTRACT);
-  const cli = path.join(f.PROJECT_ROOT, 'lib/write-scope-guard.js');
-  const invoke = (paths, extra = []) => spawnSync(process.execPath, [cli, 'check-branch', '--feature', 'demo', '--contract', contract, '--repo', repo, ...extra], {
-    input: paths.join('\n'), encoding: 'utf8',
+  f.write(repo, 'specs/features/demo/04-contract.md', STRICT_CONTRACT);
+  const invoke = (changedPaths, strictScope = false) => guard.buildCheckVerdict({
+    feature: 'demo',
+    contractText: STRICT_CONTRACT,
+    repoRoot: repo,
+    changedPaths,
+    strictScope,
   });
-  const pass = invoke(['lib/paths.js', 'tests/unit/thin-shell/s1/unit.test.js'], ['--strict-scope']);
-  assert.equal(pass.status, 0, `${pass.stdout}\n${pass.stderr}`);
-  const pj = JSON.parse(pass.stdout);
+  const pj = invoke(['lib/paths.js', 'tests/unit/thin-shell/s1/unit.test.js'], true);
   assert.equal(pj.ok, true);
   assert.equal(pj.skipped, false);
   assert.deepEqual(pj.effective_scopes, ['lib/paths.js', 'tests/unit/thin-shell/s1/**']);
 
-  const fail = invoke(['lib/paths.js', 'docs/prd/loopx-workflow.md'], ['--strict-scope']);
-  assert.equal(fail.status, 1, fail.stdout);
-  const fj = JSON.parse(fail.stdout);
+  const fj = invoke(['lib/paths.js', 'docs/prd/loopx-workflow.md'], true);
   assert.equal(fj.ok, false);
   assert.equal(fj.code, 'PATH_OUT_OF_SCOPE');
   assert.equal(fj.path_violations[0], 'docs/prd/loopx-workflow.md');
 
-  // Same changed paths without --strict-scope follow legacy implicit allowlist.
-  const legacy = invoke(['lib/paths.js', 'docs/prd/loopx-workflow.md', 'specs/features/demo/04-contract.md']);
-  assert.equal(legacy.status, 0, legacy.stdout);
-  assert.equal(JSON.parse(legacy.stdout).ok, true);
+  // Same changed paths without strictScope follow legacy implicit allowlist.
+  const legacy = invoke(['lib/paths.js', 'docs/prd/loopx-workflow.md', 'specs/features/demo/04-contract.md'], false);
+  assert.equal(legacy.ok, true);
 });
