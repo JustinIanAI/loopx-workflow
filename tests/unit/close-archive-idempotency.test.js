@@ -157,7 +157,33 @@ function setup({
   ];
   const fixtures = path.join(dir, 'fixtures');
   fs.mkdirSync(fixtures, { recursive: true });
-  fs.writeFileSync(path.join(fixtures, 'pulls.json'), JSON.stringify(pages));
+  const toSearchNode = (p) => ({
+    number: p.number,
+    title: p.title,
+    state: p.merged_at ? 'MERGED' : (p.state === 'open' ? 'OPEN' : 'CLOSED'),
+    isDraft: Boolean(p.draft),
+    url: p.html_url,
+    headRefName: p.head.ref,
+    headRefOid: p.head.sha,
+    baseRefName: p.base.ref,
+    mergedAt: p.merged_at,
+    body: p.body || '',
+  });
+  const exactHeadPulls = flat.filter((p) => p.head && p.head.ref === `feature/${FEATURE}`);
+  const sliceSearchPulls = flat.filter((p) => p.head && String(p.head.ref || '').startsWith(`feature/${FEATURE}/`));
+  const metaSearchPulls = flat.filter((p) => String(p.body || '').includes('loopx-meta') && String(p.body || '').includes(FEATURE));
+  const searchPayload = (list) => JSON.stringify({
+    data: {
+      search: {
+        issueCount: list.length,
+        pageInfo: { hasNextPage: false, endCursor: null },
+        nodes: list.map(toSearchNode),
+      },
+    },
+  });
+  fs.writeFileSync(path.join(fixtures, 'pulls.json'), JSON.stringify([exactHeadPulls]));
+  fs.writeFileSync(path.join(fixtures, 'search-slice.json'), searchPayload(sliceSearchPulls));
+  fs.writeFileSync(path.join(fixtures, 'search-meta.json'), searchPayload(metaSearchPulls));
   fs.writeFileSync(path.join(fixtures, 'prlist.json'), JSON.stringify(legacyPrList || flat.map(legacyPr)));
   fs.writeFileSync(path.join(fixtures, 'comments.json'), JSON.stringify(gqlComments));
   fs.writeFileSync(path.join(fixtures, 'reviews.json'), JSON.stringify(reviews));
@@ -220,9 +246,13 @@ function setup({
     'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "owner"; exit 0; fi',
     'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
     'if [[ "$1" == "pr" && "$2" == "list" ]]; then cat ' + q('prlist.json') + '; exit 0; fi',
-    'if [[ "$1" == "api" && "$2" == "graphql" ]]; then cat ' + q('graphql.json') + '; exit 0; fi',
+    'if [[ "$1" == "api" && "$2" == "graphql" ]]; then',
+    '  if [[ "$*" == *"head:feature/"* ]]; then cat ' + q('search-slice.json') + '; exit 0; fi',
+    '  if [[ "$*" == *"in:body"* ]]; then cat ' + q('search-meta.json') + '; exit 0; fi',
+    '  cat ' + q('graphql.json') + '; exit 0',
+    'fi',
     'if [[ "$1" == "api" ]]; then',
-    '  if [[ "$*" == *"/pulls?state=all"* ]]; then cat ' + q('pulls.json') + '; exit 0; fi',
+    '  if [[ "$*" == *"/pulls?state=all&head="* ]]; then cat ' + q('pulls.json') + '; exit 0; fi',
     '  if [[ "$*" == *"/comments"* ]]; then cat ' + q('comments.json') + '; exit 0; fi',
     '  if [[ "$*" == *"/reviews"* ]]; then cat ' + q('reviews.json') + '; exit 0; fi',
     '  if [[ "$*" == *"/check-runs"* ]]; then cat ' + q('checks.json') + '; exit 0; fi',

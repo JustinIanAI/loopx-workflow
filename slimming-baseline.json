@@ -16,6 +16,11 @@
       "top_level": 0,
       "functions": 0
     },
+    "lib/adapters/gh-feature-pulls.js": {
+      "lines": 157,
+      "top_level": 7,
+      "functions": 7
+    },
     "lib/adapters/gh.js": {
       "lines": 585,
       "top_level": 8,
