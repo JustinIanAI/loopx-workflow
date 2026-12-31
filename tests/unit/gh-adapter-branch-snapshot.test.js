@@ -160,6 +160,26 @@ test('fallbackPrView single-field headRefName read does not split on percent', (
   assert.strictEqual(snap.pr.isDraft, false);
 });
 
+test('fallbackPrView preserves legacy 3-field headRefOid%headRefName%isDraft non-JSON double', () => {
+  for (const draft of [false, true]) {
+    const gh = createGhClient({
+      cwd: process.cwd(),
+      repo: 'owner/repo',
+      execGh: (args) => {
+        if (args[0] === 'pr' && args[1] === 'view') {
+          return { status: 0, stdout: `${SHA}%feature/legacy-gate2%${draft}\n` };
+        }
+        return { status: 0, stdout: '' };
+      },
+    });
+    const snap = gh.getPrSnapshot('1', { fresh: true });
+    assert.strictEqual(snap.ok, true);
+    assert.strictEqual(snap.pr.headRefOid, SHA);
+    assert.strictEqual(snap.pr.headRefName, 'feature/legacy-gate2');
+    assert.strictEqual(snap.pr.isDraft, draft);
+  }
+});
+
 test('getFileContent URL-encodes ? and # in ADR paths and encodes ref', () => {
   const calls = [];
   const headSha = 'a'.repeat(40);
