@@ -9,6 +9,8 @@ const { spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const auth = require(path.join(ROOT, 'lib/workflows/auth-gate'));
+const statusChecks = require(path.join(ROOT, 'lib/domain/status-checks'));
+const review = require(path.join(ROOT, 'lib/workflows/review'));
 const { compareProtection } = require(path.join(ROOT, 'lib/workflows/branch-protection'));
 const { evaluatePreReview } = require(path.join(ROOT, 'lib/workflows/pre-review-check'));
 
@@ -161,4 +163,119 @@ test('issue-241: evaluatePreReview source B accepts custom remote requiredChecks
     },
   });
   assert.equal(failRes.ok, false);
+});
+
+test('issue-241: buildRemoteGateEvidence requires exact check name match and rejects prefix bypass', () => {
+  const head = 'a'.repeat(40);
+  const prefixOnly = statusChecks.buildRemoteGateEvidence(
+    [{ name: 'CI / docs', head_sha: head, status: 'completed', conclusion: 'success' }],
+    head,
+    { required_status_checks: ['CI'] },
+    review.checkRunState,
+  );
+  assert.equal(prefixOnly.requiredChecks.allPassed, false);
+  assert.equal(statusChecks.isRemoteSourceBPassed(prefixOnly, head), false);
+
+  const exactMatch = statusChecks.buildRemoteGateEvidence(
+    [
+      { name: 'CI / docs', head_sha: head, status: 'completed', conclusion: 'success' },
+      { name: 'CI', head_sha: head, status: 'completed', conclusion: 'success' },
+    ],
+    head,
+    { required_status_checks: ['CI'] },
+    review.checkRunState,
+  );
+  assert.equal(exactMatch.requiredChecks.allPassed, true);
+  assert.equal(statusChecks.isRemoteSourceBPassed(exactMatch, head), true);
+});
+
+test('issue-241: fetchRemoteGateEvidence paginates check runs via --paginate --slurp', () => {
+  const head = 'b'.repeat(40);
+  const calls = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-241-page-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'loopx-workflow.config.json'), JSON.stringify(baseConfig({ required_status_checks: ['CI'] })));
+    const ctx = {
+      projectRoot: dir,
+      gh: {
+        getRepo: () => ({ ok: true, repo: 'JustinIanAI/loopx-workflow' }),
+        tryExec: (args) => {
+          calls.push(args);
+          return {
+            ok: true,
+            status: 0,
+            stdout: JSON.stringify([
+              { total_count: 2, check_runs: [{ name: 'CI / docs', head_sha: head, status: 'completed', conclusion: 'success' }] },
+              { total_count: 2, check_runs: [{ name: 'CI', head_sha: head, status: 'completed', conclusion: 'success' }] },
+            ]),
+            stderr: '',
+          };
+        },
+      },
+    };
+    const ev = review.fetchRemoteGateEvidence(ctx, 241, head);
+    assert.ok(calls[0].includes('--paginate') && calls[0].includes('--slurp'), JSON.stringify(calls[0]));
+    assert.equal(ev.requiredChecks.allPassed, true);
+    assert.equal(statusChecks.isRemoteSourceBPassed(ev, head), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('issue-241: branch-protection enforces per-check strictness across classic protection and multiple rulesets', () => {
+  const classicNonStrict = {
+    required_status_checks: { strict: false, contexts: ['Four Gates'] },
+    required_pull_request_reviews: { required_approving_review_count: 0, require_code_owner_reviews: false },
+    enforce_admins: { enabled: true },
+    allow_force_pushes: { enabled: false },
+    allow_deletions: { enabled: false },
+  };
+  const unrelatedStrictRules = [
+    {
+      type: 'required_status_checks',
+      parameters: {
+        strict_required_status_checks_policy: true,
+        required_status_checks: [{ context: 'other-check' }],
+      },
+    },
+  ];
+
+  // Unrelated strict ruleset must NOT suppress status_check_not_strict for Four Gates.
+  const bypassRes = runCompareHelper(classicNonStrict, ['single_owner', 'main', JSON.stringify(unrelatedStrictRules), 'false']);
+  assert.equal(bypassRes.status, 1);
+  assert.equal(bypassRes.json.ok, false);
+  assert.ok(bypassRes.json.reasons.includes('status_check_not_strict'), JSON.stringify(bypassRes.json.reasons));
+
+  // Multiple rulesets: strict ruleset for other-check + non-strict ruleset for Four Gates must fail.
+  const mixedRules = [
+    ...unrelatedStrictRules,
+    {
+      type: 'required_status_checks',
+      parameters: {
+        strict_required_status_checks_policy: false,
+        required_status_checks: [{ context: 'Four Gates' }],
+      },
+    },
+  ];
+  const mixedRes = runCompareHelper(classicNonStrict, ['single_owner', 'main', JSON.stringify(mixedRules), 'false']);
+  assert.equal(mixedRes.status, 1);
+  assert.ok(mixedRes.json.reasons.includes('status_check_not_strict'), JSON.stringify(mixedRes.json.reasons));
+
+  // Ruleset-only with two strict rulesets covering separate expected checks passes.
+  const splitStrictRules = [
+    { type: 'pull_request', parameters: { required_approving_review_count: 0, require_code_owner_review: false } },
+    { type: 'non_fast_forward' },
+    { type: 'deletion' },
+    {
+      type: 'required_status_checks',
+      parameters: { strict_required_status_checks_policy: true, required_status_checks: [{ context: 'ci / test' }] },
+    },
+    {
+      type: 'required_status_checks',
+      parameters: { strict_required_status_checks_policy: true, required_status_checks: [{ context: 'lint' }] },
+    },
+  ];
+  const splitOk = runCompareHelper(null, ['single_owner', 'main', JSON.stringify(splitStrictRules), 'false', JSON.stringify(['ci / test', 'lint'])]);
+  assert.equal(splitOk.status, 0, JSON.stringify(splitOk.json.reasons));
+  assert.equal(splitOk.json.ok, true);
 });
