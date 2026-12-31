@@ -27,6 +27,7 @@ exit 0`);
   fs.writeFileSync(path.join(dir, 'loopx-workflow.config.json'), JSON.stringify({
     schema_version: 'loopx_workflow_config_v0',
     authorization_mode: 'single_owner',
+    single_owner_risk_acceptance: { accepted_by: 'owner' },
     review: { max_rounds: 3 },
   }));
   const git = (args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim();
@@ -54,9 +55,9 @@ test('第 4 轮 review 直接拒绝并提示 --summary', () => {
   git(['add', '-A']);
   git(['commit', '-qm', 'init']);
   const comments = JSON.stringify([
-    '<!-- loopx-flow:review:12@aaaaaaa -->',
-    '<!-- loopx-flow:review:12@bbbbbbb -->',
-    '<!-- loopx-flow:review:12@ccccccc -->',
+    { id: 1, user: { login: 'owner' }, body: '<!-- loopx-flow:review:12@aaaaaaa -->' },
+    { id: 2, user: { login: 'owner' }, body: '<!-- loopx-flow:review:12@bbbbbbb -->' },
+    { id: 3, user: { login: 'owner' }, body: '<!-- loopx-flow:review:12@ccccccc -->' },
   ]);
   fs.writeFileSync(path.join(dir, 'comments.json'), comments);
   // P2 Round 3: PR headRefOid must equal the local HEAD for `review` to reach
