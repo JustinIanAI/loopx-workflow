@@ -352,3 +352,228 @@ describe('6. HeyDeer review regressions: fail-closed duplicate-key impact, 4+ fe
     assert.strictEqual(fenceRes.ok, true, fenceRes.violations.join('; '));
   });
 });
+
+describe('7. CommonMark fence hardening across decisions, review-governance, and verify-fixes', () => {
+  const HEAD = 'cccccccccccccccccccccccccccccccccccccccc';
+  const SHA = '0'.repeat(64);
+  const GATE1_MARKER = `<!-- loopx-flow:approve-contract:demo@${HEAD} -->`;
+  const GATE2_MARKER = `<!-- loopx-flow:release-approve:42@${HEAD} -->`;
+  const gate1Opts = {
+    marker: GATE1_MARKER,
+    idMode: 'eq',
+    idLogin: 'maintainer',
+    selfKey: 'principal',
+    need: { gate: '1', mode: 'single_owner', contract_sha: SHA },
+  };
+  const gate2Opts = {
+    marker: GATE2_MARKER,
+    idMode: 'eq',
+    idLogin: 'maintainer',
+    selfKey: 'principal',
+    need: { gate: '2', mode: 'single_owner', contract_sha: SHA },
+  };
+  const gate1Lines = [
+    GATE1_MARKER,
+    'gate=1',
+    'mode=single_owner',
+    'principal=maintainer',
+    `contract_sha=${SHA}`,
+  ].join('\n');
+  const gate2Lines = [
+    GATE2_MARKER,
+    'gate=2',
+    'mode=single_owner',
+    'principal=maintainer',
+    `contract_sha=${SHA}`,
+  ].join('\n');
+
+  test('CommonMark 0-3 leading spaces open/close fences while 4+ spaces or leading tab do not', () => {
+    // Up to 3 leading spaces open and close a fence
+    const threeSpaceFence = [
+      '   ```markdown',
+      GATE2_MARKER,
+      '   ```   ',
+    ].join('\n');
+    assert.strictEqual(markers.stripFencedCodeBlocks(threeSpaceFence).trim(), '');
+
+    // A 4-space-indented or tab-indented ``` inside a fenced block must NOT close the fence
+    const indentedInnerClose = [
+      '```markdown',
+      '    ```',
+      gate2Lines,
+      '```',
+    ].join('\n');
+    assert.strictEqual(markers.stripFencedCodeBlocks(indentedInnerClose).trim(), '');
+    assert.strictEqual(
+      decisions.matchGateCommentAuthor([{ user: { login: 'maintainer' }, body: indentedInnerClose }], gate2Opts),
+      null,
+    );
+
+    const tabInnerClose = [
+      '```markdown',
+      '\t```',
+      gate2Lines,
+      '```',
+    ].join('\n');
+    assert.strictEqual(markers.stripFencedCodeBlocks(tabInnerClose).trim(), '');
+
+    // A 4-space-indented ``` outside a fence is an indented code block, not an opening fence to EOF
+    const fourSpaceNotOpen = [
+      '    ```',
+      gate2Lines,
+    ].join('\n');
+    assert.strictEqual(
+      decisions.matchGateCommentAuthor([{ user: { login: 'maintainer' }, body: fourSpaceNotOpen }], gate2Opts),
+      'maintainer',
+    );
+  });
+
+  test('decisions.matchGateCommentAuthor ignores Gate 1 and Gate 2 templates in 4-backtick, 4-tilde, and unclosed fences, and accepts markers immediately before/after valid fences', () => {
+    for (const [label, lines, opts] of [
+      ['Gate 1', gate1Lines, gate1Opts],
+      ['Gate 2', gate2Lines, gate2Opts],
+    ]) {
+      const fourBacktick = [
+        'Example template (do not execute):',
+        '````markdown',
+        '```',
+        lines,
+        '```',
+        '````',
+      ].join('\n');
+      assert.strictEqual(
+        decisions.matchGateCommentAuthor([{ user: { login: 'maintainer' }, body: fourBacktick }], opts),
+        null,
+        `${label}: 4-backtick nested fence must return null`,
+      );
+
+      const fourTilde = [
+        '~~~~markdown',
+        '~~~',
+        lines,
+        '~~~',
+        '~~~~',
+      ].join('\n');
+      assert.strictEqual(
+        decisions.matchGateCommentAuthor([{ user: { login: 'maintainer' }, body: fourTilde }], opts),
+        null,
+        `${label}: 4-tilde nested fence must return null`,
+      );
+
+      const unclosed = [
+        'Example:',
+        '```markdown',
+        lines,
+      ].join('\n');
+      assert.strictEqual(
+        decisions.matchGateCommentAuthor([{ user: { login: 'maintainer' }, body: unclosed }], opts),
+        null,
+        `${label}: unclosed fence must return null`,
+      );
+
+      const beforeFence = [
+        lines,
+        '````markdown',
+        '```',
+        'quoted example',
+        '```',
+        '````',
+      ].join('\n');
+      assert.strictEqual(
+        decisions.matchGateCommentAuthor([{ user: { login: 'maintainer' }, body: beforeFence }], opts),
+        'maintainer',
+        `${label}: legitimate marker immediately before valid fence must match`,
+      );
+
+      const afterFence = [
+        '````markdown',
+        '```',
+        'quoted example',
+        '```',
+        '````',
+        lines,
+      ].join('\n');
+      assert.strictEqual(
+        decisions.matchGateCommentAuthor([{ user: { login: 'maintainer' }, body: afterFence }], opts),
+        'maintainer',
+        `${label}: legitimate marker immediately after valid fence must match`,
+      );
+    }
+  });
+
+  test('review-governance.hasMarker, countReviewRounds, and parseFindingsMarker ignore markers in 4-backtick, 4-tilde, and unclosed fences', () => {
+    const reviewTag = `<!-- loopx-flow:review:42@${HEAD} -->`;
+    const findingsTag = rg.buildFindingsMarker({
+      pr: 42,
+      head: HEAD,
+      verdict: 'APPROVE',
+      findings: [],
+      p3: [],
+    });
+
+    const cases = [
+      ['4-backtick nested', ['````markdown', '```', reviewTag, findingsTag, '```', '````'].join('\n')],
+      ['4-tilde nested', ['~~~~markdown', '~~~', reviewTag, findingsTag, '~~~', '~~~~'].join('\n')],
+      ['unclosed fence', ['```markdown', reviewTag, findingsTag].join('\n')],
+      ['4-space inner close', ['```markdown', '    ```', reviewTag, findingsTag, '```'].join('\n')],
+    ];
+
+    for (const [name, body] of cases) {
+      assert.strictEqual(rg.hasMarker([body], reviewTag), false, `${name}: hasMarker must be false`);
+      assert.strictEqual(rg.countReviewRounds([body], 42), 0, `${name}: countReviewRounds must be 0`);
+      assert.strictEqual(rg.parseFindingsMarker(body), null, `${name}: parseFindingsMarker must be null`);
+    }
+
+    const beforeAndAfter = [
+      reviewTag,
+      '````markdown',
+      '```',
+      `<!-- loopx-flow:review:42@${'a'.repeat(40)} -->`,
+      '```',
+      '````',
+      findingsTag,
+    ].join('\n');
+    assert.strictEqual(rg.hasMarker([beforeAndAfter], reviewTag), true);
+    assert.strictEqual(rg.countReviewRounds([beforeAndAfter], 42), 1);
+    assert.strictEqual(rg.parseFindingsMarker(beforeAndAfter).head, HEAD);
+  });
+
+  test('verify-fixes.parseVerifyFlowMarkers, parseReviewVerifyMarker, and stripFencedCodeBlocks ignore markers in 4-backtick, 4-tilde, and unclosed fences', () => {
+    const flowTag = `<!-- loopx-flow:review-verify:42@${HEAD} -->`;
+    const verifyTag = verifyFixes.buildReviewVerifyMarker({
+      pr: 42,
+      head: HEAD,
+      verify_cycle: 1,
+      manifest_hash: 'deadbeef',
+      receipt_id: 'rec-42',
+      verdict: 'APPROVE',
+      items: [],
+      new_p0_p1: [],
+    });
+
+    const cases = [
+      ['4-backtick nested', ['````markdown', '```', flowTag, verifyTag, '```', '````'].join('\n')],
+      ['4-tilde nested', ['~~~~markdown', '~~~', flowTag, verifyTag, '~~~', '~~~~'].join('\n')],
+      ['unclosed fence', ['```markdown', flowTag, verifyTag].join('\n')],
+      ['4-space inner close', ['```markdown', '    ```', flowTag, verifyTag, '```'].join('\n')],
+    ];
+
+    for (const [name, body] of cases) {
+      assert.deepStrictEqual(verifyFixes.parseVerifyFlowMarkers([body], 42), [], `${name}: parseVerifyFlowMarkers must be []`);
+      assert.strictEqual(verifyFixes.parseReviewVerifyMarker(body), null, `${name}: parseReviewVerifyMarker must be null`);
+      assert.strictEqual(verifyFixes.stripFencedCodeBlocks(body).trim(), '', `${name}: stripFencedCodeBlocks must strip fence`);
+    }
+
+    const beforeAndAfter = [
+      flowTag,
+      '````markdown',
+      '```',
+      `<!-- loopx-flow:review-verify:42@${'b'.repeat(40)} -->`,
+      '```',
+      '````',
+      verifyTag,
+    ].join('\n');
+    assert.deepStrictEqual(verifyFixes.parseVerifyFlowMarkers([beforeAndAfter], 42), [HEAD]);
+    assert.strictEqual(verifyFixes.parseReviewVerifyMarker(beforeAndAfter).head, HEAD);
+  });
+});
