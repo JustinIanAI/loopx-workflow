@@ -71,6 +71,11 @@
       "top_level": 2,
       "functions": 5
     },
+    "lib/domain/scope-match.js": {
+      "lines": 73,
+      "top_level": 2,
+      "functions": 5
+    },
     "lib/domain/skill-readiness.js": {
       "lines": 112,
       "top_level": 4,
@@ -357,9 +362,9 @@
       "functions": 9
     },
     "lib/review-governance.js": {
-      "lines": 929,
+      "lines": 895,
       "top_level": 8,
-      "functions": 74
+      "functions": 71
     },
     "lib/review/adversary.js": {
       "lines": 120,
@@ -632,9 +637,9 @@
       "functions": 13
     },
     "lib/write-scope-guard.js": {
-      "lines": 392,
+      "lines": 326,
       "top_level": 6,
-      "functions": 26
+      "functions": 21
     },
     "scripts/agent-context-audit.mjs": {
       "lines": 343,

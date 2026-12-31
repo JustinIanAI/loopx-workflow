@@ -219,6 +219,14 @@ test('summary uses effective capped verdict and prints per-round decisions', () 
 });
 
 
+test('normalizePath & scopesOverlap handle Windows .\\path consistently with lib/domain/scope-match.js', () => {
+  assert.strictEqual(rg.normalizePath('.\\src\\app.js'), 'src/app.js');
+  assert.strictEqual(rg.normalizePath('.\\lib\\foo.js'), 'lib/foo.js');
+  assert.strictEqual(rg.scopesOverlap('.\\lib\\foo.js', 'lib/foo.js'), true);
+  assert.strictEqual(rg.scopesOverlap('.\\lib\\foo.js', 'lib/*.js'), true);
+  assert.strictEqual(rg.scopesOverlap('.\\lib\\sub\\foo.js', 'lib/*.js'), false);
+});
+
 test('R8：大 Issue 编号在 topic marker/CLI candidate/detectTopicConflict 中保持精度不舍入', () => {
   const { spawnSync } = require('node:child_process');
   const fs = require('node:fs');
