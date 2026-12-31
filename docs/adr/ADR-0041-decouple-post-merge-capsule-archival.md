@@ -1,6 +1,6 @@
 # ADR 0041：合入与终验解耦物理胶囊归档，废除收尾型 Archive PR
 
-- **状态**：Proposed
+- **状态**：Accepted（2026-12-31，由 Owner `JustinIanAI` 在 PR `#280` 授权接受，详见 PR 评论）
 - **日期**：2026-12-30
 - **关联**：[ADR-0002](archive/0002-merge-compensation.md)（合入后补偿，已由 ADR-0030 吸收）、[ADR-0030](0030-feature-object-model-and-multi-pr-delivery.md)（Feature 对象模型与多 PR 交付）、[ADR-0035](0035-slimming-guardrails-and-retirement.md)（精简硬化与 delete-first 退役）
 - **需求锚点**：`REQ-CAPSULE-1`、`REQ-GOAL-1`、`REQ-FAILCLOSED-1`、`REQ-FEATURE-FINAL-ACCEPTANCE-1`、`REQ-STATUS-NEXT-1`
@@ -22,9 +22,8 @@
    - `merge` / `close` 执行后不再向 Git 仓库产生任何额外提交或收尾 PR，也不要求工作区为切回 `main` 而洁净。
 2. **以可观测权威状态判定已交付闭环（零额外状态文件）**：
    - 不再以目录是否迁移到 `specs/archive/` 作为唯一的已交付判定依据，也不在 Git 中写入任何收尾标记文件。
-   - `status --next` 与 `close` 幂等重入优先以可观测权威状态判定特性已交付闭环：
-     - 历史已迁移至 `specs/archive/<feature>/` 的目录保持只读兼容（`terminal = 'archived'`）；
-     - 目录仍在 `specs/features/<feature>/` 时，若绑定 Goal 在 LoopX 权威状态中已处于非活跃终态（`stopped` / `retired` / `completed` / `archived` / `closed` / `inactive`），或（在无 Goal 阻塞下）其唯一归属主 PR 已 `MERGED` 且 Goal 已停机/退役，则判定为已交付完成（`delivered` / `archived` 终态，`command = null`，`exitCode = 0`）。
+   - `status --next` 在**全部必需权威源可读、无阻塞、无 OPEN PR 且无活跃 Todo** 的前提下，若绑定 Goal 在 LoopX 权威状态中已处于关闭终态（`stopped` / `retired` / `completed` / `closed` / `archived`，不含未激活态 `inactive`），则判定为已交付完成（`stage: "delivered"`、`command: null`、`exitCode: 0`）；任意权威源不可读或存在未完成工作时仍 fail-closed。
+   - 历史已迁移至 `specs/archive/<feature>/` 的目录保持只读兼容（`terminal = 'archived'`）；`close` 仅对历史已归档目录跳过 8 项终验，留在 `specs/features/<feature>/` 的胶囊每次 `close` 均完整核验 8 项终验（本身幂等）。
 3. **保留历史 `specs/archive/` 只读兼容与手动 `loopx-flow archive` 命令**：
    - 历史已归档的 `specs/archive/<feature>/` 目录继续保留只读兼容（`gate verify`、`status`、`prove-surface`、`check`、`review` 等现有读取路径不破坏）。
    - `loopx-flow archive <feature>` 保留为纯手动清理命令，仅在维护者主动整理旧目录时显式调用，不再由 `merge` 或 `close` 自动触发。

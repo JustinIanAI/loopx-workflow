@@ -70,7 +70,7 @@ Accepted 之前，不要把对应行为写进契约并开始实现。模板中�
 | 0038 | <a href="ADR%2D0038-thin-shell-capability-adapter.md">薄接入壳与能力自适应适配契约</a> | 薄接入壳、能力协商、Polyfill 载体与仓库 pack 治理边界（Phase 0 Spec Anchor） | Proposed |
 | 0039 | <a href="ADR%2D0039-loopx-2-4-4-anchor-and-rev28-evidence-contract.md">LoopX 2.4.4 锚点升级与 revision 28 证据契约</a> | 2.4.4 锚点、动作专属帮助签名与 effect_check 证据适配 | Proposed |
 | 0040 | <a href="ADR%2D0040-loopx-2x-compatible-range-and-schema-negotiation.md">LoopX 2.x 小版本升级无感化</a> | 兼容区间、schema 协商与薄适配层 | Accepted |
-| 0041 | <a href="ADR%2D0041-decouple-post-merge-capsule-archival.md">合入与终验解耦物理胶囊归档，废除收尾型 Archive PR</a> | 取消 merge/close 物理目录移动与 chore/archive-* 收尾 PR，改由权威状态判定交付闭环 | Proposed |
+| 0041 | <a href="ADR%2D0041-decouple-post-merge-capsule-archival.md">合入与终验解耦物理胶囊归档，废除收尾型 Archive PR</a> | 取消 merge/close 物理目录移动与 chore/archive-* 收尾 PR，改由权威状态判定交付闭环 | Accepted |
 
 > 说明：Phase 0 历史时期 Active 热读索引曾为 12/12 满额，本区保留 `ADR-` 前缀文件登记。**Wave 0.4 已归档 `0021`/`0022`，当前 Active 为 10/12（已腾出 2 个名额供 `0037`/`0038` 转正）**；`0040` 已在 PR `#239` 获 Owner 接受并标为 `Accepted`，暂留本区仅等待 `NNNN-` 文件名迁移与合并入 `0038`。Gate1 接受 `0037`/`0038` 时由授权人签批转正。
 >
