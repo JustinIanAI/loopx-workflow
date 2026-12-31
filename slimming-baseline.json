@@ -501,6 +501,11 @@
       "top_level": 13,
       "functions": 19
     },
+    "lib/workflows/comment-auth.js": {
+      "lines": 167,
+      "top_level": 6,
+      "functions": 18
+    },
     "lib/workflows/core.js": {
       "lines": 563,
       "top_level": 12,
