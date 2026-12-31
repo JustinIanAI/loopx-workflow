@@ -82,7 +82,7 @@ test("7. Key Code Explanations: buildBody explains changes per file rather than 
 test("8. Response Safety & Native Format Reuse: cmd_respond delegates to respond-report.js without leaking raw test logs", () => {
   const flowCode = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/review.js'), 'utf8');
   assert.doesNotMatch(flowCode, /All unit suites passed 100% green/, "cmdRespond must not hardcode a static verification matrix");
-  assert.match(flowCode, /lib\/workflows\/respond\.js/, "cmdRespond must reuse the native respond workflow");
+  assert.match(flowCode, /require\(['"]\.\/respond['"]\)/, "cmdRespond must reuse the native respond workflow");
   assert.match(flowCode, /resolveReviewCacheDir/, "cmdRespond must read the native review cache");
 });
 
@@ -116,7 +116,7 @@ test("12. Multi-Severity Native Response: respond-report recognizes P0-P3 severi
   const helper = fs.readFileSync(RESPOND_IMPL, "utf8");
   assert.match(helper, /P0|P1|P2|P3/i, "respond-report must map native P0-P3 severities");
   const flowCode = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/review.js'), 'utf8');
-  assert.match(flowCode, /lib\/workflows\/respond\.js/, "cmdRespond must delegate to respond workflow");
+  assert.match(flowCode, /require\(['"]\.\/respond['"]\)/, "cmdRespond must delegate to respond workflow");
 });
 
 test("13. PR Submission Generator: loopx-flow pr exists, displays help and enforces fail-closed branch guard", () => {

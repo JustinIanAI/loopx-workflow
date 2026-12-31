@@ -120,7 +120,7 @@ describe('doctor 控制面与 API 预算检查契约（REQ-ENV-1/2）', () => {
 
   test('doctor 调用 cmdDoctor 且包含四类控制面检查', () => {
     assert.match(script, /async function cmdDoctor/, '应定义 cmdDoctor');
-    assert.match(script, /lib\/workflows\/doctor\.js/, 'doctor 主流程应委托给 lib/workflows/doctor.js');
+    assert.match(script, /require\(['"]\.\/doctor['"]\)/, 'doctor 主流程应委托给 lib/workflows/doctor.js');
     assert.match(doctorSrc, /runtime root 不一致/, '应检查 route 一致性');
     assert.match(doctorSrc, /半迁移残留/, '应检查 ~/.loopx 半迁移残留');
     assert.match(doctorSrc, /缺 state_file/, '应检查 registry goal 完整性');
@@ -147,16 +147,21 @@ describe('doctor 控制面与 API 预算检查契约（REQ-ENV-1/2）', () => {
     assert.match(doctorSrc, /validateAuthConfig/, '授权配置必须校验后才宣称合法');
   });
 
-  test('doctor 在 preflight 失败时 fail-closed（非 0 + 诊断）', () => {
+  test('doctor 在 preflight 失败时 fail-closed（非 0 + 诊断）', async () => {
     const dir = h.makeSandbox('doctor-preflight-');
     try {
-      const r = spawnSync(process.execPath, [path.join(dir, 'lib/workflows/doctor.js')], {
-        cwd: dir,
-        encoding: 'utf8',
+      const { runDoctor } = require('../../lib/workflows/doctor');
+      let out = '';
+      let err = '';
+      const status = await runDoctor({
+        projectRoot: dir,
+        workflowRoot: dir,
         env: { ...process.env, HOME: dir, LOOPX_REGISTRY: '', LOOPX_BIN: '/nonexistent/loopx-bin' },
+        stdout: (s) => { out += s; },
+        stderr: (s) => { err += s; },
       });
-      assert.notStrictEqual(r.status, 0, 'preflight 失败时 doctor 必须非 0');
-      assert.match(r.stdout + r.stderr, /Preflight 前置体检失败/);
+      assert.notStrictEqual(status, 0, 'preflight 失败时 doctor 必须非 0');
+      assert.match(out + err, /Preflight 前置体检失败/);
     } finally {
       h.cleanup(dir);
     }
