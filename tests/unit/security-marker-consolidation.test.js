@@ -20,6 +20,8 @@ const contractBinding = require('../../lib/contract-binding');
 const featureIdentity = require('../../lib/feature-identity');
 const hostDelegation = require('../../lib/review/host-delegation');
 const resultNormalizer = require('../../lib/review/result-normalizer');
+const prImpactMarkers = require('../../lib/workflows/pr-impact-markers');
+const preReviewCheck = require('../../lib/workflows/pre-review-check');
 const archGuard = require('../../scripts/arch-guard');
 
 const tmpDirs = [];
@@ -248,5 +250,105 @@ describe('5. Architecture guard rejects duplicate definitions outside canonical 
     const violations = archGuard.checkDuplicateDefinitions(dir);
     assert.ok(violations.some((v) => v.includes('isolatedGateEnv') && v.includes('lib/workflows/runtime.js')));
     assert.ok(violations.some((v) => v.includes('protectedCodeRanges') && v.includes('lib/domain/markers.js')));
+  });
+
+  test('checkDuplicateDefinitions catches unparenthesized single-arg sync/async arrow functions while allowing canonical re-exports', () => {
+    const dir = makeTmpDir();
+    fs.mkdirSync(path.join(dir, 'lib', 'workflows'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'lib', 'workflows', 'arrow-rogue.js'),
+      [
+        "'use strict';",
+        'const writeScope = require("../domain/write-scope");',
+        'const isScopeCoveredBy = writeScope.isScopeCoveredBy;',
+        'const normalizePath = raw => String(raw || "");',
+        'const stripFencedCodeBlocks = async text => String(text || "");',
+      ].join('\n'),
+    );
+    const violations = archGuard.checkDuplicateDefinitions(dir);
+    assert.ok(violations.some((v) => v.includes('normalizePath') && v.includes('lib/domain/write-scope.js')));
+    assert.ok(violations.some((v) => v.includes('stripFencedCodeBlocks') && v.includes('lib/domain/markers.js')));
+    assert.ok(!violations.some((v) => v.includes('isScopeCoveredBy')), 'direct canonical reference must pass');
+  });
+});
+
+describe('6. HeyDeer review regressions: fail-closed duplicate-key impact, 4+ fences, and pre-review loopx-meta', () => {
+  test('duplicate-key or malformed loopx-impact in issue body fails closed with INVALID: instead of undeclared', () => {
+    const dupBody = 'Issue summary\n<!-- loopx-impact: {"level":"R1","level":"R2"} -->\n';
+    const res = prImpactMarkers.issueImpactFromBody(dupBody);
+    assert.ok(res.startsWith('INVALID:'), `expected INVALID:, got ${res}`);
+
+    const policyRes = impactPolicy.parseIssueImpactFromBody(dupBody);
+    assert.strictEqual(policyRes.valid, false);
+    assert.strictEqual(policyRes.explicit, true);
+    assert.ok(policyRes.level.startsWith('INVALID:'));
+
+    const malformedBody = '<!-- loopx-impact: {not valid json} -->\n';
+    assert.ok(prImpactMarkers.issueImpactFromBody(malformedBody).startsWith('INVALID:'));
+
+    // Duplicate-key example inside a fenced code block must remain ignored (undeclared).
+    const fencedDup = '```markdown\n<!-- loopx-impact: {"level":"R1","level":"R2"} -->\n```\n';
+    assert.strictEqual(prImpactMarkers.issueImpactFromBody(fencedDup), '');
+  });
+
+  test('4+ backtick and 4+ tilde fences protect nested 3-backtick/3-tilde marker examples', () => {
+    const fourBacktick = [
+      '````markdown',
+      '```json',
+      '<!-- loopx-impact: {"level":"R0"} -->',
+      '```',
+      '````',
+    ].join('\n');
+    assert.deepStrictEqual(markers.extractAllHtmlCommentJson(fourBacktick, 'loopx-impact'), []);
+    assert.strictEqual(markers.stripFencedCodeBlocks(fourBacktick).trim(), '');
+    assert.strictEqual(markers.stripProtectedCode(fourBacktick).trim(), '');
+    assert.strictEqual(prImpactMarkers.issueImpactFromBody(fourBacktick), '');
+
+    const fourTilde = [
+      '~~~~',
+      '~~~html',
+      '<!-- loopx-meta: {"goal_id":"fake"} -->',
+      '~~~',
+      '~~~~',
+      '<!-- loopx-meta: {"goal_id":"real"} -->',
+    ].join('\n');
+    assert.deepStrictEqual(markers.extractAllHtmlCommentJson(fourTilde, 'loopx-meta'), [{ goal_id: 'real' }]);
+    assert.strictEqual(markers.stripFencedCodeBlocks(fourTilde).trim(), '<!-- loopx-meta: {"goal_id":"real"} -->');
+
+    // Closing fence with trailing text must not terminate the outer fence.
+    const trailingOnClose = [
+      '```markdown',
+      '```json',
+      '<!-- loopx-impact: {"level":"R0"} -->',
+      '```',
+    ].join('\n');
+    assert.deepStrictEqual(markers.extractAllHtmlCommentJson(trailingOnClose, 'loopx-impact'), []);
+  });
+
+  test('pre-review runPrStructuredCheck uses canonical loopx-meta parser (accepts } --> in string, rejects duplicate keys)', () => {
+    const dir = makeTmpDir();
+    fs.mkdirSync(path.join(dir, 'lib', 'workflows'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'lib', 'workflows', 'pr.js'), 'const a = "loopx-meta"; const b = "loopx-impact";\n');
+    fs.writeFileSync(path.join(dir, 'lib', 'review-governance.js'), 'function parseTopicMarker() {}\n');
+
+    const withEmbeddedClose = '<!-- loopx-meta: {"goal_id":"g1","note":"contains } --> safely"} -->\n';
+    const okRes = preReviewCheck.runPrStructuredCheck(dir, { prBody: withEmbeddedClose });
+    assert.strictEqual(okRes.ok, true, okRes.violations.join('; '));
+
+    const withDupKey = '<!-- loopx-meta: {"goal_id":"g1","goal_id":"g2"} -->\n';
+    const dupKeyRes = preReviewCheck.runPrStructuredCheck(dir, { prBody: withDupKey });
+    assert.strictEqual(dupKeyRes.ok, false);
+    assert.ok(dupKeyRes.violations.some((v) => /合法 JSON/.test(v)), dupKeyRes.violations.join('; '));
+
+    const withFourFence = [
+      '<!-- loopx-meta: {"goal_id":"g1"} -->',
+      '````markdown',
+      '```html',
+      '<!-- loopx-meta: {"goal_id":"example"} -->',
+      '```',
+      '````',
+    ].join('\n');
+    const fenceRes = preReviewCheck.runPrStructuredCheck(dir, { prBody: withFourFence });
+    assert.strictEqual(fenceRes.ok, true, fenceRes.violations.join('; '));
   });
 });

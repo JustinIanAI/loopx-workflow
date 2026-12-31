@@ -67,7 +67,10 @@ function checkDuplicateDefinitions(rootDir = ROOT) {
     name,
     canonical,
     allowed: ALLOWED_IMPL_MODULES[canonical] || new Set([canonical]),
-    re: new RegExp(`\\bfunction\\s+${name}\\s*\\(|\\b(?:const|let|var)\\s+${name}\\s*=\\s*(?:async\\s*)?(?:function|\\()`),
+    re: new RegExp(
+      `\\bfunction\\s+${name}\\s*\\(|`
+      + `\\b(?:const|let|var)\\s+${name}\\s*=\\s*(?:(?:async\\s*)?(?:function\\b|\\()|(?:async\\s+)?[A-Za-z_$][\\w$]*\\s*=>)`,
+    ),
   }));
   const files = [...walkCode(rootDir, 'lib'), ...walkCode(rootDir, 'scripts')].sort();
   for (const rel of files) {
