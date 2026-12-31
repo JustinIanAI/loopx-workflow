@@ -170,6 +170,27 @@ test('checkSliceSubset 严格校验 Slice Scope ⊆ Contract Allowed Write Scope
   assert.deepEqual(checkSliceSubset(['lib/**'], ['lib/sub/**']), { ok: false, violations: ['lib/**'] });
 });
 
+test('shared write-scope: Windows .\\path normalization & segment-level wildcard consistency with review-governance', () => {
+  const writeScope = require('../../lib/domain/write-scope.js');
+  const rg = require('../../lib/review-governance.js');
+  const wsg = require('../../lib/write-scope-guard.js');
+
+  assert.equal(writeScope.normalizePath('.\\src\\app.js'), 'src/app.js');
+  assert.equal(rg.normalizePath('.\\src\\app.js'), 'src/app.js');
+  assert.equal(wsg.isScopeCoveredBy('.\\src\\app.js', 'src/app.js'), true);
+  assert.deepEqual(matchScopes(['.\\lib\\foo.js'], ['lib/*.js']), { ok: true, violations: [] });
+  assert.deepEqual(checkSliceSubset(['.\\lib\\foo.js'], ['lib/*.js']), { ok: true, violations: [] });
+  assert.equal(rg.scopesOverlap('.\\lib\\foo.js', 'lib/*.js'), true);
+
+  assert.equal(writeScope.segmentCoveredBy('foo-*.js', '*.js'), true);
+  assert.equal(writeScope.segmentCoveredBy('*.js', 'foo-*.js'), false);
+  assert.equal(wsg.isScopeCoveredBy('lib/foo-*.js', 'lib/*.js'), true);
+  assert.equal(wsg.isScopeCoveredBy('lib/*.js', 'lib/foo-*.js'), false);
+  assert.equal(wsg.isScopeCoveredBy('lib/*/*.js', 'lib/*.js'), false);
+  assert.equal(rg.scopesOverlap('lib/foo-*.js', 'lib/*.js'), true);
+  assert.equal(rg.scopesOverlap('lib/a/*.js', 'lib/b/*.js'), false);
+});
+
 test('extractContractWriteScopes 优先读取 Allowed Write Scope，兼容历史 Story 执行表', () => {
   const modern = extractContractWriteScopes('# Contract\n- **Allowed Write Scope**: `lib/**`, `bin/loopx-flow`\n');
   assert.equal(modern.ok, true);
