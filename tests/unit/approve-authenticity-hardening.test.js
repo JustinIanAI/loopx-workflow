@@ -784,3 +784,72 @@ describe('review-verify R2-F3：items evidence / 分级证据必须 fail-closed'
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Mode B docs-static marker 授权收口：仅 accepted_by 非围栏评论有效
+// ---------------------------------------------------------------------------
+
+describe('Mode B docs-static 授权：仅接受 accepted_by 非围栏 marker', () => {
+  const DOCS_FILES = [{ path: 'docs/guide.md' }];
+  const DOCS_MARKER = `<!-- loopx-flow:docs-static:${PR}@${HEAD} -->`;
+
+  test('非 owner 的 PR 作者自发 docs-static marker → fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        author: 'external-contributor',
+        files: DOCS_FILES,
+        comments: [row('external-contributor', `${DOCS_MARKER}\ndocs ok`), releaseComment()],
+      });
+      assert.strictEqual(auth.prMarkerAuthorOk(ctx, PR, DOCS_MARKER, 'owner'), false);
+      const gate = auth.resolveReviewGate(ctx, PR, HEAD);
+      assert.strictEqual(gate.ok, false, JSON.stringify(gate));
+      assert.strictEqual(gate.source, 'none');
+      assert.strictEqual(auth.reviewGateOk(ctx, PR, HEAD), false);
+      const inspected = auth.inspectApprovalAuthenticity(ctx, PR, HEAD, { contractSha: CONTRACT_SHA });
+      assert.strictEqual(inspected.ok, false);
+      assert.strictEqual(inspected.status, 'INVALID_OR_UNVERIFIED');
+    });
+  });
+
+  test('未授权评论发 marker + accepted_by 在 Markdown 代码围栏内引用 → fail-closed', () => {
+    withRepo({}, (dir) => {
+      const ctx = makeCtx(dir, {
+        author: 'external-contributor',
+        files: DOCS_FILES,
+        comments: [
+          row('untrusted-commenter', `${DOCS_MARKER}\nforged docs-static`),
+          row('owner', `请勿伪造：\n\`\`\`markdown\n${DOCS_MARKER}\n\`\`\`\n`),
+          releaseComment(),
+        ],
+      });
+      assert.strictEqual(auth.prMarkerAuthorOk(ctx, PR, DOCS_MARKER, 'owner'), false);
+      const gate = auth.resolveReviewGate(ctx, PR, HEAD);
+      assert.strictEqual(gate.ok, false, JSON.stringify(gate));
+      assert.strictEqual(gate.source, 'none');
+      const inspected = auth.inspectApprovalAuthenticity(ctx, PR, HEAD, { contractSha: CONTRACT_SHA });
+      assert.strictEqual(inspected.ok, false);
+      assert.strictEqual(inspected.status, 'INVALID_OR_UNVERIFIED');
+    });
+  });
+
+  test('accepted_by 发布非围栏 docs-static marker（含大小写归一化）→ docs_static 放行', () => {
+    withRepo({}, (dir) => {
+      const upperHead = HEAD.toUpperCase();
+      const ctx = makeCtx(dir, {
+        author: 'external-contributor',
+        head: upperHead,
+        files: DOCS_FILES,
+        comments: [row('Owner', `<!-- loopx-flow:docs-static:${PR}@${upperHead} -->\n静态三项通过`), releaseComment(upperHead)],
+      });
+      assert.strictEqual(auth.prMarkerAuthorOk(ctx, PR, DOCS_MARKER, 'owner'), true);
+      const gate = auth.resolveReviewGate(ctx, PR, upperHead);
+      assert.strictEqual(gate.ok, true, JSON.stringify(gate));
+      assert.strictEqual(gate.source, 'docs_static');
+      assert.strictEqual(gate.reviewedHead, HEAD);
+      const inspected = auth.inspectApprovalAuthenticity(ctx, PR, upperHead, { contractSha: CONTRACT_SHA });
+      assert.strictEqual(inspected.ok, true);
+      assert.strictEqual(inspected.status, 'VERIFIED_EXACT_APPROVE');
+      assert.strictEqual(inspected.review.source, 'docs_static');
+    });
+  });
+});
