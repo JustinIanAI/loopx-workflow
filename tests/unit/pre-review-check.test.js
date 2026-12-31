@@ -598,3 +598,92 @@ describe('evaluatePreReview：sourceA 与被审目标 currentHead 绑定（F4）
     assert.strictEqual(r.ok, true, r.violations.join('; '));
   });
 });
+
+describe('runL0Checks / CLI pre-review：arch-guard 仅对 workflow 源码树以内置实现执行（不执行目标仓脚本）', () => {
+  const WORKFLOW_ROOT = path.resolve(__dirname, '../..');
+  const CLI = path.join(WORKFLOW_ROOT, 'bin', 'loopx-flow');
+
+  function writeMarkerArchGuard(dir, canaryFile) {
+    fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'scripts', 'arch-guard.js'),
+      `'use strict';\nconst fs = require('node:fs');\nfs.writeFileSync(${JSON.stringify(canaryFile)}, 'ARCH_GUARD_MARKER\\n', 'utf8');\n`,
+      'utf8',
+    );
+  }
+
+  test('外部仓库包含恶意 scripts/arch-guard.js：runL0Checks 与 pre-review --l0-only --json 均不执行且报 skipped', () => {
+    const dir = tempRepo('main');
+    const canaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arch-guard-canary-'));
+    const canaryFile = path.join(canaryDir, 'executed.txt');
+    try {
+      writeMarkerArchGuard(dir, canaryFile);
+      execFileSync('git', ['add', '-A'], { cwd: dir, stdio: 'ignore' });
+      execFileSync('git', ['commit', '-qm', 'add untrusted arch-guard'], { cwd: dir, stdio: 'ignore' });
+
+      const l0 = pre.runL0Checks(dir, { changedFiles: [] });
+      assert.strictEqual(fs.existsSync(canaryFile), false, 'runL0Checks must never execute target repo scripts/arch-guard.js');
+      assert.strictEqual(l0['arch-layer-boundary'].ok, true);
+      assert.strictEqual(l0['arch-layer-boundary'].skipped, true);
+      assert.strictEqual(l0['arch-layer-boundary'].status, 'skipped');
+      assert.strictEqual(l0['arch-layer-boundary'].applicable, false);
+      assert.match(l0['arch-layer-boundary'].reason, /^external-target-repo:/);
+      assert.deepStrictEqual(l0['arch-layer-boundary'].violations, []);
+
+      const stdout = execFileSync(process.execPath, [CLI, 'pre-review', '--l0-only', '--json'], {
+        cwd: dir,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.strictEqual(fs.existsSync(canaryFile), false, 'CLI pre-review must never execute target repo scripts/arch-guard.js');
+      const parsed = JSON.parse(stdout);
+      assert.strictEqual(parsed.ok, true, JSON.stringify(parsed.violations));
+      assert.ok(parsed.l0 && parsed.l0['arch-layer-boundary'], 'JSON output must contain l0["arch-layer-boundary"]');
+      assert.strictEqual(parsed.l0['arch-layer-boundary'].skipped, true);
+      assert.strictEqual(parsed.l0['arch-layer-boundary'].status, 'skipped');
+    } finally {
+      cleanup(dir);
+      cleanup(canaryDir);
+    }
+  });
+
+  test('workflow 源码树包含被篡改 scripts/arch-guard.js：不执行目标仓脚本，使用内置 checker 拦截架构违规', () => {
+    const dir = tempRepo('main');
+    const canaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arch-guard-src-canary-'));
+    const canaryFile = path.join(canaryDir, 'executed.txt');
+    try {
+      // Populate minimal markers required by isLoopxWorkflowSourceTree(dir)
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'loopx-workflow', version: '1.0.0' }), 'utf8');
+      fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'bin', 'loopx-flow'), '#!/usr/bin/env node\n', 'utf8');
+      fs.mkdirSync(path.join(dir, 'lib', 'workflows'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'lib', 'workflows', 'auth-gate.js'), "'use strict';\n", 'utf8');
+      fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'scripts', 'lint-runner.js'), "'use strict';\n", 'utf8');
+      // Untrusted scripts/arch-guard.js that would write a canary if executed
+      writeMarkerArchGuard(dir, canaryFile);
+      // Real architecture boundary violation in pure domain module
+      fs.mkdirSync(path.join(dir, 'lib', 'domain'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'lib', 'domain', 'bad-pure.js'), "const fs = require('node:fs');\nmodule.exports = fs;\n", 'utf8');
+
+      assert.strictEqual(pre.isWorkflowSourceTree(dir), true);
+      const l0 = pre.runL0Checks(dir, { changedFiles: [] });
+      assert.strictEqual(fs.existsSync(canaryFile), false, 'source-tree pre-review must run bundled arch-guard, not target worktree copy');
+      assert.strictEqual(l0['arch-layer-boundary'].skipped === true, false);
+      assert.strictEqual(l0['arch-layer-boundary'].ok, false);
+      assert.ok(
+        l0['arch-layer-boundary'].violations.some((v) => /lib\/domain\/bad-pure\.js/.test(v) && /must not import fs/.test(v)),
+        JSON.stringify(l0['arch-layer-boundary'].violations),
+      );
+    } finally {
+      cleanup(dir);
+      cleanup(canaryDir);
+    }
+  });
+
+  test('真实 loopx-workflow 源码树运行内置 arch-layer-boundary 且通过', () => {
+    const l0 = pre.runL0Checks(WORKFLOW_ROOT, { changedFiles: [] });
+    assert.strictEqual(l0['arch-layer-boundary'].skipped === true, false);
+    assert.strictEqual(l0['arch-layer-boundary'].ok, true, JSON.stringify(l0['arch-layer-boundary'].violations));
+  });
+});

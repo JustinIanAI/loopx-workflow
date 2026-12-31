@@ -529,13 +529,13 @@ describe('external repo doctor and L0 pre-review across lightweight repositories
       assert.strictEqual(result.status, 'passed');
       assert.deepStrictEqual(
         result.skipped_l0.map((x) => x.id).sort(),
-        ['governance-invariants-lint', 'package-metadata-guard', 'user-docs-onboarding-guard', 'verify-tree-drift-guards'],
+        ['arch-layer-boundary', 'governance-invariants-lint', 'package-metadata-guard', 'user-docs-onboarding-guard', 'verify-tree-drift-guards'],
       );
       for (const item of result.skipped_l0) {
         assert.strictEqual(item.status, 'skipped');
         assert.match(item.reason, /^external-target-repo:/);
       }
-      for (const id of ['package-metadata-guard', 'user-docs-onboarding-guard']) {
+      for (const id of ['arch-layer-boundary', 'package-metadata-guard', 'user-docs-onboarding-guard']) {
         assert.strictEqual(result.l0[id].ok, true, `${id} must be non-blocking externally`);
         assert.strictEqual(result.l0[id].skipped, true, `${id} must be explicitly skipped externally`);
         assert.strictEqual(result.l0[id].status, 'skipped');

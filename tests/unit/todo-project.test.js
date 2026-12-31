@@ -104,11 +104,12 @@ function setup(opts = {}) {
   sandboxes.push(dir);
   const feature = opts.feature || 'proj-demo';
   const goalId = opts.goalId || 'proj-demo-goal';
+  h.writeConfig(dir, 'single_owner', { accepted_by: 'owner', accepted_at: '2026-12-04T00:00:00Z' });
+  try { execSync('git add loopx-workflow.config.json && git commit -qm "chore: base config"', { cwd: dir, stdio: 'ignore' }); } catch (_) {}
   try { execSync(`git checkout -qb feature/${feature}`, { cwd: dir, stdio: 'ignore' }); } catch (_) {}
   const contract = opts.contract || CONTRACT_FROZEN.replace(/proj-demo-goal/g, goalId).replace(/proj-demo/g, feature);
   const capsule = h.writeCapsule(dir, feature, { contract, stories: opts.stories || STORIES });
   const sha = h.sha256(contract);
-  h.writeConfig(dir, 'single_owner', { accepted_by: 'owner', accepted_at: '2026-12-04T00:00:00Z' });
   if (opts.lockSha !== undefined) h.registryWithGoal(dir, goalId, opts.lockSha);
   try { execSync('git remote remove origin', { cwd: dir, stdio: 'ignore' }); } catch (_) {}
   if (opts.remote !== false) execSync(`git remote add origin ${opts.remoteUrl || 'https://github.com/acme/demo.git'}`, { cwd: dir });
