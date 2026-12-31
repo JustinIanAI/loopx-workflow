@@ -7,31 +7,21 @@
  * Enforces zero-I/O on pure domain/PR modules and unidirectional dependencies.
  */
 const fs = require('node:fs'), path = require('node:path');
-const dupGuard = fs.existsSync(path.join(__dirname, 'arch-guard-duplicates.js')) ? require('./arch-guard-duplicates') : null;
+const dupPath = path.join(__dirname, 'arch-guard-duplicates.js');
+/** @type {typeof import('./arch-guard-duplicates') | null} */
+const dupGuard = fs.existsSync(dupPath) ? require(dupPath) : null;
 
 const ROOT = path.resolve(__dirname, '..');
 
-/** @param {string} root @param {string} relDir @returns {string[]} */
-function listJs(root, relDir) {
-  const full = path.join(root, relDir);
-  if (!fs.existsSync(full)) return [];
-  /** @type {string[]} */
-  const out = [];
-  for (const e of fs.readdirSync(full, { withFileTypes: true })) {
-    if (e.isFile() && e.name.endsWith('.js')) out.push(path.posix.join(relDir, e.name));
-  }
-  return out;
-}
-
-/** @param {string} root @param {string} relDir @returns {string[]} */
-function walkJs(root, relDir) {
+/** @param {string} root @param {string} relDir @param {boolean} [recursive] @returns {string[]} */
+function walkJs(root, relDir, recursive = true) {
   const full = path.join(root, relDir);
   if (!fs.existsSync(full)) return [];
   /** @type {string[]} */
   const out = [];
   for (const e of fs.readdirSync(full, { withFileTypes: true })) {
     const child = path.posix.join(relDir, e.name);
-    if (e.isDirectory()) out.push(...walkJs(root, child));
+    if (recursive && e.isDirectory()) out.push(...walkJs(root, child, true));
     else if (e.isFile() && e.name.endsWith('.js')) out.push(child);
   }
   return out;
@@ -55,7 +45,7 @@ function runArchGuard(root = ROOT) {
   const legacyExit = new Set(Array.isArray(allow.legacyProcessExit) ? allow.legacyProcessExit : []);
   const legacySubproc = allow.legacyDirectSubprocess || {};
   const legacyMaxLine = allow.legacyMaxLine || {};
-  const pureFiles = [...listJs(root, 'lib/domain'), ...listJs(root, 'lib/pr')];
+  const pureFiles = [...walkJs(root, 'lib/domain', false), ...walkJs(root, 'lib/pr', false)];
   const forbiddenPure = [
     { re: /require\(\s*['"](?:node:)?fs['"]\s*\)/, msg: 'pure domain/pr module must not import fs' },
     { re: /require\(\s*['"](?:node:)?child_process['"]\s*\)/, msg: 'pure domain/pr module must not import child_process' },
@@ -67,7 +57,7 @@ function runArchGuard(root = ROOT) {
     const src = fs.readFileSync(path.join(root, rel), 'utf8');
     for (const rule of forbiddenPure) if (rule.re.test(src)) errors.push(`${rel}: ${rule.msg}`);
   }
-  for (const rel of listJs(root, 'lib/adapters')) {
+  for (const rel of walkJs(root, 'lib/adapters', false)) {
     const src = fs.readFileSync(path.join(root, rel), 'utf8');
     if (/require\(\s*['"]\.\.\/workflows\//.test(src)) errors.push(`${rel}: adapter must not import workflows`);
   }
@@ -114,6 +104,9 @@ function runArchGuard(root = ROOT) {
   return { ok: errors.length === 0, errors, checkedPure: pureFiles.length };
 }
 
+/** @param {string} [root] @returns {{ ok: boolean, violations: string[] }} */
+function runArchGuardCheck(root = ROOT) { const res = runArchGuard(root); return { ok: res.ok, violations: res.errors }; }
+
 if (require.main === module) {
   const idx = process.argv.indexOf('--root');
   const target = idx >= 0 && process.argv[idx + 1] ? path.resolve(process.argv[idx + 1]) : ROOT;
@@ -125,4 +118,4 @@ if (require.main === module) {
   process.stdout.write(`arch-guard: checked ${res.checkedPure} pure domain/pr modules, 0 boundary violations\n`);
 }
 
-module.exports = { runArchGuard, runArchGuardCheck: runArchGuard, ...(dupGuard || {}) };
+module.exports = { runArchGuard, runArchGuardCheck, ...(dupGuard || {}) };

@@ -404,10 +404,10 @@ describe('direct Node OCR orchestration (lib/workflows/ocr.js)', () => {
       projectRoot: repo,
       env: { ...process.env, LOOPX_KEEP_TMP: '0' },
       runDir: () => runDir,
-      runNodeModule: (rel, args) => {
-        ingestCall = { rel, args };
+      runQualityIngest: (args, opts) => {
+        ingestCall = { args, opts };
         observedFallback = JSON.parse(fs.readFileSync(path.join(runDir, 'ocr-audit-report.json'), 'utf8'));
-        return { status: 0, stdout: 'ok', stderr: '' };
+        return 0;
       },
       out: () => {},
       errt: () => {},
@@ -432,7 +432,7 @@ describe('direct Node OCR orchestration (lib/workflows/ocr.js)', () => {
     assert.ok(ocrCall.args.includes('origin/main'));
     assert.deepEqual(observedFallback, { comments: [] });
     assert.equal(fs.existsSync(runDir), false, 'runDir must be cleaned up on success');
-    assert.equal(ingestCall.rel, 'lib/workflows/quality-ingest.js');
+    assert.ok(ingestCall, 'runQualityIngest must be called');
     assert.ok(ingestCall.args.includes('--feature'));
     assert.ok(ingestCall.args.includes('demo-feat'));
     assert.ok(ingestCall.args.includes('--slice'));
@@ -445,7 +445,7 @@ describe('direct Node OCR orchestration (lib/workflows/ocr.js)', () => {
       ...ctx,
       env: { ...process.env, LOOPX_KEEP_TMP: '1' },
       runDir: () => keepDir,
-      runNodeModule: () => ({ status: 0, stdout: 'ok', stderr: '' }),
+      runQualityIngest: () => 0,
     }, {
       baseRef: 'origin/main',
       ocrBin: '/fake/ocr',
@@ -463,7 +463,7 @@ describe('direct Node OCR orchestration (lib/workflows/ocr.js)', () => {
       projectRoot: repo,
       env: { ...process.env },
       runDir: () => runDir,
-      runNodeModule: () => { throw new Error('must not ingest after timeout'); },
+      runQualityIngest: () => { throw new Error('must not ingest after timeout'); },
       out: () => {},
       errt: (s) => errs.push(s),
     };
@@ -488,7 +488,7 @@ describe('direct Node OCR orchestration (lib/workflows/ocr.js)', () => {
       projectRoot: repo,
       env: { PATH: emptyPath, HOME: emptyPath },
       runDir: () => runDir,
-      runNodeModule: () => { throw new Error('must not ingest when ocr missing'); },
+      runQualityIngest: () => { throw new Error('must not ingest when ocr missing'); },
       out: () => {},
       errt: (s) => errs.push(s),
     };

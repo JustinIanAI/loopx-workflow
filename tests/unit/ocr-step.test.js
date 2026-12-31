@@ -19,12 +19,12 @@ test('runOcrStep invokes direct Node OCR workflow and quality-ingest without run
       projectRoot: dir,
       env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH || ''}`, LOOPX_TMP_DIR: path.join(dir, '.loopx/tmp') },
       runDir: () => path.join(dir, 'run-ocr'),
-      runNodeModule: (rel, args) => { capturedIngest = { rel, args }; return { status: 0, stdout: 'ingested', stderr: '' }; },
+      runQualityIngest: (args, opts) => { capturedIngest = { args, opts }; return 0; },
       out: () => {}, errt: () => {},
     };
     fs.mkdirSync(path.join(dir, 'run-ocr'), { recursive: true });
     assert.strictEqual(runOcrStep(ctx, 'origin/main', 'feat', '/tmp/gates.json'), 0);
-    assert.strictEqual(capturedIngest.rel, 'lib/workflows/quality-ingest.js');
+    assert.ok(capturedIngest, 'runQualityIngest should be invoked');
     assert.ok(capturedIngest.args.includes('--base-ref'));
     assert.ok(capturedIngest.args.includes('origin/main'));
     assert.ok(capturedIngest.args.includes('--feature'));
