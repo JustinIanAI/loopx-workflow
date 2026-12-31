@@ -289,6 +289,21 @@ test('adapter boundary: noisy feasibility/readiness JSON is parsed and negotiate
   assert.match(r.advisory, /schema_additive_field/);
 });
 
+test('assert-schema: noisy prefixed braces succeed while empty and invalid JSON fail closed', () => {
+  const noisy = '[WARN] {not-json} {"ok":true,"schema_version":"loopx_coordination_todo_claim_result_v0"} trailing\n';
+  const ok = runModule(['assert-schema', '--consumer', 'todo.claim'], noisy);
+  assert.strictEqual(ok.status, 0, ok.stderr);
+  assert.strictEqual(ok.stdout.trim(), 'loopx_coordination_todo_claim_result_v0');
+
+  const empty = runModule(['assert-schema', '--consumer', 'todo.claim'], '');
+  assert.strictEqual(empty.status, 1);
+  assert.match(empty.stderr, /升级契约差异诊断卡/);
+
+  const invalid = runModule(['assert-schema', '--consumer', 'todo.claim'], '[WARN] {not-json} plain text');
+  assert.strictEqual(invalid.status, 1);
+  assert.match(invalid.stderr, /升级契约差异诊断卡/);
+});
+
 test('T3: unknown schema_version fails closed with the diagnostic card', () => {
   const payload = JSON.stringify({ ok: true, schema_version: 'loopx_coordination_todo_claim_result_v9' });
   const bad = runModule(['assert-schema', '--consumer', 'todo.claim'], payload);
