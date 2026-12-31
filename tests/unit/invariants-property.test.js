@@ -153,7 +153,7 @@ test('V4 counterexample: gate_comment_author rejects duplicate contract_sha key 
 });
 
 test('V6 counterexample: re-entrant archive never nests specs/archive/<f>/<f>', () => {
-  const { runGoalCloseoutAndArchive } = require('../../lib/workflows/merge');
+  const { cmdArchive } = require('../../lib/workflows/core');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v6-archive-'));
   const feature = 'v6-nest';
   try {
@@ -161,23 +161,21 @@ test('V6 counterexample: re-entrant archive never nests specs/archive/<f>/<f>', 
     fs.writeFileSync(path.join(dir, 'specs/features', feature, '00-INDEX.md'), '# src\n');
     fs.mkdirSync(path.join(dir, 'specs/archive', feature), { recursive: true });
     fs.writeFileSync(path.join(dir, 'specs/archive', feature, '00-INDEX.md'), '# archived\n');
-    const prev = process.env.LOOPX_FLOW_MERGE_SKIP_GIT_SYNC;
-    process.env.LOOPX_FLOW_MERGE_SKIP_GIT_SYNC = '1';
     const ctx = {
       projectRoot: dir,
       featurePath: (f) => path.join(dir, 'specs/features', f),
       archivedFeaturePath: (f) => path.join(dir, 'specs/archive', f),
+      branch: () => `feature/${feature}`,
+      featureFromBranch: () => feature,
       out: () => {}, errt: () => {},
       git: () => ({ status: 0, stdout: '', stderr: '' }),
       loopx: { available: false },
     };
     assert.throws(
-      () => runGoalCloseoutAndArchive(ctx, { feature, goalId: '', baseBranch: 'main', reason: 'x', originalBranch: '', archivePrBody: 'x', retryCmd: 'retry', doneMsg: 'done' }),
-      /archive target already exists|未闭环/,
+      () => cmdArchive(ctx, [feature]),
+      /同时存在|拒绝嵌套覆盖/,
     );
     assert.strictEqual(fs.existsSync(path.join(dir, 'specs/archive', feature, feature)), false);
-    if (prev === undefined) delete process.env.LOOPX_FLOW_MERGE_SKIP_GIT_SYNC;
-    else process.env.LOOPX_FLOW_MERGE_SKIP_GIT_SYNC = prev;
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
