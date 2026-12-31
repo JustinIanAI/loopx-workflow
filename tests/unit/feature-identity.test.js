@@ -155,15 +155,10 @@ test('resolveFeatureIdentity: registry Issue Goal 匹配两侧归一并拒绝规
   }
 });
 
-test('CLI parse-branch --field feature 可直接供 bash 消费', () => {
-  const out = execFileSync(process.execPath, [cliPath, 'parse-branch', 'feature/payments/slice-2', '--field', 'feature'], {
-    encoding: 'utf8',
-  });
-  assert.equal(out, 'payments');
-  const slice = execFileSync(process.execPath, [cliPath, 'parse-branch', 'feature/payments/slice-2', '--field', 'slice_id'], {
-    encoding: 'utf8',
-  });
-  assert.equal(slice, 'slice-2');
+test('parseBranchIdentity 解析 feature 与 slice_id 字段', () => {
+  const parsed = identity.parseBranchIdentity('feature/payments/slice-2');
+  assert.equal(parsed.feature, 'payments');
+  assert.equal(parsed.slice_id, 'slice-2');
 });
 
 

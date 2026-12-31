@@ -87,7 +87,7 @@ function makeCtx(repo) {
     runDir: () => runDir,
     git: (args) => git(repo, args),
     readLoopxJson: () => ({ status: 0, payload: { ok: true, status: 'ok' } }),
-    runNodeModule: () => ({ status: 0, stdout: '', stderr: '' }),
+    runQualityIngest: () => 0,
     out: () => {},
     errt: () => {},
     runDirPath: runDir,

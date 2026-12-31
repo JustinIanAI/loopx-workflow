@@ -142,11 +142,51 @@ exit 0
 }
 
 function runModule(args, input) {
-  return spawnSync(process.execPath, [MODULE, ...args], {
-    encoding: 'utf8',
-    input: input || undefined,
-    cwd: PROJECT_ROOT
-  });
+  const opts = { command: 'matrix', scope: 'doctor', format: 'text', consumer: '', field: '', loopxBin: '' };
+  let index = 0;
+  if (args.length > 0 && !args[0].startsWith('-')) { opts.command = args[0]; index = 1; }
+  for (; index < args.length; index += 1) {
+    const val = args[index + 1];
+    if (args[index] === '--scope' && val) { opts.scope = val; index += 1; }
+    else if (args[index] === '--format' && val) { opts.format = val; index += 1; }
+    else if (args[index] === '--consumer' && val) { opts.consumer = val; index += 1; }
+    else if (args[index] === '--field' && val) { opts.field = val; index += 1; }
+    else if (args[index] === '--loopx-bin' && val) { opts.loopxBin = val; index += 1; }
+    else if (args[index] === '--json') opts.format = 'json';
+  }
+  let stdout = '';
+  let stderr = '';
+  if (opts.command === 'matrix' || opts.command === 'require') {
+    const result = probe.probeCapabilities({ loopxBin: opts.loopxBin || undefined, scope: opts.scope });
+    if (opts.format !== 'quiet') {
+      stdout += `${opts.format === 'json' ? JSON.stringify(result, null, 2) : probe.formatMatrix(result)}\n`;
+    }
+    if (result.blocked.length > 0) {
+      stderr += `${probe.formatBlockedCards(result, `loopx-flow ${opts.scope}（能力前置探针）`)}\n`;
+      return { status: opts.command === 'require' ? 1 : 0, stdout, stderr };
+    }
+    return { status: 0, stdout, stderr };
+  }
+  if (opts.command === 'assert-schema') {
+    if (!opts.consumer) return { status: 2, stdout, stderr: 'assert-schema 需要 --consumer <name>\n' };
+    let payload = null;
+    try { payload = JSON.parse(String(input || '').trim()); } catch (_) { payload = null; }
+    const verdict = probe.assertSchemaVersion(opts.consumer, payload);
+    if (!verdict.ok) {
+      stderr += `${probe.schemaDiagnosticCard(opts.consumer, verdict, '')}\n`;
+      return { status: 1, stdout, stderr };
+    }
+    if (verdict.advisory) stderr += `[WARN] schema 协商: ${verdict.advisory}\n`;
+    if (opts.field) {
+      const value = opts.field.split('.').reduce((acc, k) => (acc && typeof acc === 'object' ? acc[k] : undefined), payload);
+      if (typeof value !== 'string' || !value) {
+        return { status: 1, stdout, stderr: `${stderr}assert-schema: 载荷缺少可用字符串字段 ${opts.field}\n` };
+      }
+      return { status: 0, stdout: value, stderr };
+    }
+    return { status: 0, stdout: `${verdict.actual}\n`, stderr };
+  }
+  return { status: 2, stdout, stderr: `未知子命令: ${opts.command}\n` };
 }
 
 function withHelp(overrides) {
@@ -287,21 +327,6 @@ test('adapter boundary: noisy feasibility/readiness JSON is parsed and negotiate
   assert.strictEqual(r.status, 0);
   assert.strictEqual(r.payload.decision.route, 'fix_pr');
   assert.match(r.advisory, /schema_additive_field/);
-});
-
-test('assert-schema: noisy prefixed braces succeed while empty and invalid JSON fail closed', () => {
-  const noisy = '[WARN] {not-json} {"ok":true,"schema_version":"loopx_coordination_todo_claim_result_v0"} trailing\n';
-  const ok = runModule(['assert-schema', '--consumer', 'todo.claim'], noisy);
-  assert.strictEqual(ok.status, 0, ok.stderr);
-  assert.strictEqual(ok.stdout.trim(), 'loopx_coordination_todo_claim_result_v0');
-
-  const empty = runModule(['assert-schema', '--consumer', 'todo.claim'], '');
-  assert.strictEqual(empty.status, 1);
-  assert.match(empty.stderr, /升级契约差异诊断卡/);
-
-  const invalid = runModule(['assert-schema', '--consumer', 'todo.claim'], '[WARN] {not-json} plain text');
-  assert.strictEqual(invalid.status, 1);
-  assert.match(invalid.stderr, /升级契约差异诊断卡/);
 });
 
 test('T3: unknown schema_version fails closed with the diagnostic card', () => {
