@@ -5,11 +5,10 @@
 /**
  * package-metadata-guard: permanent L0 guard for publishable package metadata,
  * CLI executable bit/shebang and npm pack runtime whitelist (no test/docs leakage).
- * Pure local, no network; uses an isolated temp HOME/npm cache for `npm pack --dry-run`.
+ * Pure local, no network; resolves package.json#files and ignore rules in-process.
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 
 const REQUIRED_ENGINE = '>=22.22.3';
 const REQUIRED_BIN = 'bin/loopx-flow';
@@ -97,11 +96,12 @@ function guardViolations(root) {
     if (!fs.existsSync(path.join(root, tpl))) violations.push(`缺少模板文件: ${tpl}`);
   }
 
-  const packed = inspectPack(root);
-  if (packed.error) {
-    violations.push(packed.error);
-  } else {
-    const files = packed.files || [];
+  /** @type {string[] | null} */
+  let files = null;
+  try { files = resolvePackFiles(root, pkg); } catch (err) {
+    violations.push(`npm pack 清单解析异常: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (files) {
     for (const required of REQUIRED_FILES) {
       if (!files.includes(required)) violations.push(`npm pack 清单缺少必需运行时文件: ${required}`);
     }
@@ -113,107 +113,107 @@ function guardViolations(root) {
     }
     const leaked = files.filter((file) => FORBIDDEN_PREFIXES.some((prefix) => file.startsWith(prefix)));
     if (leaked.length) violations.push(`npm pack 清单泄漏禁止打包前缀路径: ${leaked.slice(0, 20).join(', ')}${leaked.length > 20 ? ` 等 ${leaked.length} 项` : ''}`);
-    const outside = files.filter((file) => {
-      if (ALLOWED_PACK_EXACT.has(file)) return false;
-      return !ALLOWED_PACK_PREFIX.test(file);
-    });
+    const outside = files.filter((file) => !ALLOWED_PACK_EXACT.has(file) && !ALLOWED_PACK_PREFIX.test(file));
     if (outside.length) violations.push(`npm pack 清单包含运行时白名单之外的路径: ${outside.slice(0, 20).join(', ')}${outside.length > 20 ? ` 等 ${outside.length} 项` : ''}`);
   }
   return violations;
 }
 
-/** @returns {Array<{ command: string, prefix: string[] }>} */
-function npmCandidates() {
-  /** @type {Array<{ command: string, prefix: string[] }>} */
-  const candidates = [{ command: 'npm', prefix: [] }];
-  const execPath = process.env.npm_execpath;
-  if (execPath && fs.existsSync(execPath) && /\.(?:c?js)$/i.test(execPath)) {
-    candidates.push({ command: process.execPath, prefix: [execPath] });
-  }
-  try {
-    const sibling = path.join(path.dirname(process.execPath), process.platform === 'win32' ? 'npm.cmd' : 'npm');
-    if (fs.existsSync(sibling)) {
-      const real = fs.realpathSync(sibling);
-      if (/\.(?:c?js)$/i.test(real) && !candidates.some((candidate) => candidate.prefix[0] === real)) {
-        candidates.push({ command: process.execPath, prefix: [real] });
-      }
-    }
-  } catch (_) {}
-  return candidates;
+/** @param {string} raw @param {string} baseRel @param {boolean} [forceAnchored] */
+function compileGlobRule(raw, baseRel, forceAnchored = false) {
+  let line = raw.replace(/\r$/, '').trim();
+  if (!line || line.startsWith('#')) return null;
+  const negated = line.startsWith('!');
+  if (negated) line = line.slice(1).trim();
+  const dirOnly = line.endsWith('/');
+  line = line.replace(/\/+$/, '');
+  let anchored = forceAnchored || line.startsWith('/');
+  line = line.replace(/^\/+/, '').replace(/^\.\//, '');
+  if (!line) return null;
+  if (line.includes('/')) anchored = true;
+  const esc = line.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\//g, '\x01').replace(/\/\*\*/g, '\x02').replace(/\*\*/g, '\x03');
+  const glob = esc.replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replace(/\x01/g, '(?:.*/)?').replace(/\x02/g, '(?:/.*)?').replace(/\x03/g, '.*');
+  const prefix = baseRel ? `${baseRel.replace(/[.+^${}()|[\]\\]/g, '\\$&')}/` : '';
+  return { re: new RegExp(anchored ? `^${prefix}${glob}(?:/.*)?$` : `^${prefix}(?:.*/)?${glob}(?:/.*)?$`), negated, dirOnly };
 }
 
-/** @param {import('node:child_process').SpawnSyncReturns<string>} res @returns {string[] | null} */
-function parsePackFiles(res) {
-  const raw = String(res.stdout || '').trim();
-  let parsed = null;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (_) {
-    const start = raw.indexOf('[');
-    const end = raw.lastIndexOf(']');
-    if (start >= 0 && end > start) {
-      try { parsed = JSON.parse(raw.slice(start, end + 1)); } catch (_) {}
+/** @param {string} dir @param {string} baseRel @param {Array<{ re: RegExp, negated: boolean, dirOnly: boolean }>} inherited */
+function loadDirRules(dir, baseRel, inherited) {
+  const rules = inherited.slice();
+  const npmIgn = path.join(dir, '.npmignore');
+  const ign = fs.existsSync(npmIgn) ? npmIgn : (fs.existsSync(path.join(dir, '.gitignore')) ? path.join(dir, '.gitignore') : '');
+  if (ign) {
+    for (const line of fs.readFileSync(ign, 'utf8').split('\n')) {
+      const rule = compileGlobRule(line, baseRel);
+      if (rule) rules.push(rule);
     }
   }
-  if (!Array.isArray(parsed) || !parsed[0] || !Array.isArray(parsed[0].files)) return null;
-  return parsed[0].files.map((entry) => String((entry && (entry.path || entry.name)) || '').replace(/\\/g, '/')).filter(Boolean);
+  return rules;
 }
 
-/** @param {string} root @returns {{ files?: string[], error?: string }} */
-function inspectPack(root) {
-  const base = process.env.LOOPX_TMP_DIR || process.env.TMPDIR || process.env.TEMP || '/tmp';
-  let tmpDir = '';
-  try {
-    fs.mkdirSync(base, { recursive: true });
-    tmpDir = fs.mkdtempSync(path.join(base, 'loopx-pkg-guard-'));
-    const homeDir = path.join(tmpDir, 'home');
-    const cacheDir = path.join(tmpDir, 'npm-cache');
-    fs.mkdirSync(homeDir, { recursive: true });
-    fs.mkdirSync(cacheDir, { recursive: true });
-    const env = {
-      ...process.env,
-      HOME: homeDir,
-      USERPROFILE: homeDir,
-      npm_config_cache: cacheDir,
-      npm_config_userconfig: path.join(tmpDir, 'empty-npmrc'),
-      npm_config_update_notifier: 'false',
-      npm_config_audit: 'false',
-      npm_config_fund: 'false',
-      npm_config_offline: 'true',
-    };
-    let lastError = '';
-    for (const candidate of npmCandidates()) {
-      const res = spawnSync(candidate.command, [...candidate.prefix, 'pack', '--dry-run', '--json', '--ignore-scripts'], {
-        cwd: root,
-        env,
-        encoding: 'utf8',
-        timeout: 60000,
-        maxBuffer: 16 * 1024 * 1024,
-      });
-      if (res.error) {
-        lastError = `npm pack --dry-run 执行失败: ${res.error.message}`;
-        continue;
-      }
-      if (res.status !== 0) {
-        const detail = `${res.stderr || ''}${res.stdout || ''}`.trim().split('\n').slice(-5).join(' | ');
-        lastError = `npm pack --dry-run 退出码 ${res.status}: ${detail}`;
-        continue;
-      }
-      const files = parsePackFiles(res);
-      if (!files) {
-        lastError = 'npm pack --dry-run 输出无法解析为文件清单 JSON';
-        continue;
-      }
-      return { files };
+/**
+ * @param {string} root @param {string} dir @param {Set<string>} out
+ * @param {Array<{ re: RegExp, negated: boolean, dirOnly: boolean }>} inherited
+ * @param {RegExp | null} [filterRe]
+ */
+function walkPackDir(root, dir, inherited, out, filterRe = null) {
+  const skipRe = /^(?:\.git|node_modules|\.npmrc|\.DS_Store|CVS|\.svn|\.hg|\.lock-wscript|npm-debug\.log|\.(?:git|npm)ignore|\._.*|\..*\.swp|\.wafpickle-.*)$/;
+  const baseRel = path.relative(root, dir).replace(/\\/g, '/');
+  const rules = loadDirRules(dir, baseRel, inherited);
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (skipRe.test(ent.name)) continue;
+    const full = path.join(dir, ent.name);
+    const rel = baseRel ? `${baseRel}/${ent.name}` : ent.name;
+    let isDir = ent.isDirectory(), isFile = ent.isFile();
+    if (ent.isSymbolicLink()) {
+      try { const st = fs.statSync(full); isDir = st.isDirectory(); isFile = st.isFile(); } catch (_) { continue; }
     }
-    return { error: lastError || 'npm pack --dry-run 输出无法解析为文件清单 JSON' };
-  } catch (err) {
-    return { error: `npm pack --dry-run 检查异常: ${err instanceof Error ? err.message : String(err)}` };
-  } finally {
-    if (tmpDir) {
-      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
+    let ignored = false;
+    for (const rule of rules) {
+      if ((!rule.dirOnly || isDir) && rule.re.test(rel)) ignored = !rule.negated;
     }
+    if (ignored) continue;
+    if (isDir) walkPackDir(root, full, rules, out, filterRe);
+    else if (isFile && (!filterRe || filterRe.test(rel))) out.add(rel);
   }
+}
+
+/** @param {string} root @param {Record<string, any>} [pkgInput] @returns {string[]} */
+function resolvePackFiles(root, pkgInput) {
+  const pkg = pkgInput || JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  /** @type {Set<string>} */
+  const included = new Set();
+  /** @type {Set<string>} */
+  const defaultRoot = new Set();
+  for (const ent of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!/^(?:package\.json|(?:readme|licen[cs]e)(?:\..+)?)$/i.test(ent.name)) continue;
+    try { if (fs.statSync(path.join(root, ent.name)).isFile()) { included.add(ent.name); defaultRoot.add(ent.name); } } catch (_) {}
+  }
+  if (!Array.isArray(pkg.files)) {
+    walkPackDir(root, root, [], included);
+    return Array.from(included).sort();
+  }
+  const rootRules = loadDirRules(root, '', []);
+  /** @type {RegExp[]} */
+  const negations = [];
+  for (const rawEntry of pkg.files) {
+    if (typeof rawEntry !== 'string') continue;
+    const trimmed = rawEntry.trim().replace(/\\/g, '/');
+    if (!trimmed) continue;
+    if (trimmed.startsWith('!')) { const neg = compileGlobRule(trimmed.slice(1), '', true); if (neg) negations.push(neg.re); continue; }
+    const clean = trimmed.replace(/^\.\//, '').replace(/^\/+/, '').replace(/\/+$/, '');
+    if (!clean) continue;
+    if (/[*?[\]]/.test(clean)) { const rule = compileGlobRule(clean, '', true); if (rule) walkPackDir(root, root, [], included, rule.re); continue; }
+    try {
+      const st = fs.statSync(path.join(root, clean));
+      if (st.isFile()) included.add(clean);
+      else if (st.isDirectory()) walkPackDir(root, path.join(root, clean), rootRules, included);
+    } catch (_) {}
+  }
+  for (const negRe of negations) {
+    for (const rel of Array.from(included)) if (!defaultRoot.has(rel) && negRe.test(rel)) included.delete(rel);
+  }
+  return Array.from(included).sort();
 }
 
 /** @param {string} [root] */
@@ -243,4 +243,5 @@ module.exports = {
   runPackageMetadataGuard,
   checkPackageMetadata: runPackageMetadataGuard,
   guardViolations,
+  resolvePackFiles,
 };

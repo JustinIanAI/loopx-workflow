@@ -178,6 +178,66 @@ describe('package-metadata-guard', () => {
     assert.strictEqual(result2.ok, false);
     assert.ok(result2.violations.some((v) => /shebang/.test(v)), JSON.stringify(result2.violations));
   });
+
+  test('in-process resolver matches npm pack --dry-run --json --ignore-scripts on repository root', () => {
+    const tmpDir = mkTmp('slice2-npm-parity-');
+    const homeDir = path.join(tmpDir, 'home');
+    const cacheDir = path.join(tmpDir, 'npm-cache');
+    fs.mkdirSync(homeDir, { recursive: true });
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const res = spawnSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+      cwd: PROJECT_ROOT,
+      encoding: 'utf8',
+      timeout: 60000,
+      maxBuffer: 16 * 1024 * 1024,
+      env: {
+        ...process.env,
+        HOME: homeDir,
+        USERPROFILE: homeDir,
+        npm_config_cache: cacheDir,
+        npm_config_userconfig: path.join(tmpDir, 'empty-npmrc'),
+        npm_config_update_notifier: 'false',
+        npm_config_audit: 'false',
+        npm_config_fund: 'false',
+        npm_config_offline: 'true',
+      },
+    });
+    assert.strictEqual(res.status, 0, res.stderr || res.stdout);
+    const parsed = JSON.parse(res.stdout.trim());
+    assert.ok(Array.isArray(parsed) && parsed[0] && Array.isArray(parsed[0].files));
+    const npmFiles = parsed[0].files.map((entry) => String(entry.path || entry.name).replace(/\\/g, '/')).sort();
+    const resolved = packageGuard.resolvePackFiles(PROJECT_ROOT);
+    assert.deepStrictEqual(resolved, npmFiles);
+  });
+
+  test('in-process resolver enforces .git/node_modules/.gitignore/.npmignore exclusions while keeping explicit files', () => {
+    const root = makePackageFixture();
+    writeFile(root, '.gitignore', '*.log\nignored-dir/\n');
+    writeFile(root, 'lib/debug.log', 'should be ignored\n');
+    writeFile(root, 'lib/ignored-dir/hidden.js', 'should be ignored\n');
+    writeFile(root, 'lib/.git/config', 'should be ignored\n');
+    writeFile(root, 'lib/node_modules/dep/index.js', 'should be ignored\n');
+    writeFile(root, 'templates/keep.log', 'explicitly listed\n');
+    const pkgPath = path.join(root, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    pkg.files.push('templates/keep.log');
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
+
+    const files = packageGuard.resolvePackFiles(root);
+    assert.ok(files.includes('package.json'));
+    assert.ok(files.includes('README.md'));
+    assert.ok(files.includes('LICENSE'));
+    assert.ok(files.includes('templates/keep.log'), 'explicitly named file must be kept');
+    assert.ok(!files.includes('lib/debug.log'));
+    assert.ok(!files.includes('lib/ignored-dir/hidden.js'));
+    assert.ok(!files.includes('lib/.git/config'));
+    assert.ok(!files.includes('lib/node_modules/dep/index.js'));
+
+    writeFile(root, '.npmignore', 'lib/workflows/ocr.js\n');
+    const withNpmIgnore = packageGuard.resolvePackFiles(root);
+    assert.ok(!withNpmIgnore.includes('lib/workflows/ocr.js'), '.npmignore pattern must exclude file');
+    assert.ok(withNpmIgnore.includes('lib/debug.log'), '.npmignore overrides .gitignore at same directory');
+  });
 });
 
 describe('user-docs-onboarding-guard', () => {
