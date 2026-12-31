@@ -522,8 +522,8 @@
       "functions": 20
     },
     "lib/workflows/evidence-attach.js": {
-      "lines": 670,
-      "top_level": 10,
+      "lines": 671,
+      "top_level": 11,
       "functions": 48
     },
     "lib/workflows/evidence-builder.js": {
