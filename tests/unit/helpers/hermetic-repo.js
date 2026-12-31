@@ -187,6 +187,24 @@ function createHermeticRepo(options = {}) {
     const configPath = path.join(root, 'loopx-workflow.config.json');
     if (options.config === 'none') {
       fs.rmSync(configPath, { force: true });
+      const tmpIdx = path.join(root, '.git', `hermetic-none-index-${process.pid}-${sequence}`);
+      try {
+        const envIdx = { ...process.env, GIT_INDEX_FILE: tmpIdx };
+        execFileSync('git', ['-C', root, 'read-tree', 'origin/main'], { env: envIdx, stdio: 'ignore' });
+        execFileSync('git', ['-C', root, 'update-index', '--force-remove', 'loopx-workflow.config.json'], { env: envIdx, stdio: 'ignore' });
+        const tree = execFileSync('git', ['-C', root, 'write-tree'], { env: envIdx, encoding: 'utf8' }).trim();
+        const noCfgCommit = execFileSync(
+          'git',
+          ['-C', root, 'commit-tree', tree, '-p', tpl.head, '-m', 'test: remove config on hermetic base'],
+          { encoding: 'utf8' }
+        ).trim();
+        execFileSync('git', ['-C', root, 'update-ref', 'refs/remotes/origin/main', noCfgCommit], { stdio: 'ignore' });
+        execFileSync('git', ['-C', root, 'update-ref', 'refs/remotes/origin/master', noCfgCommit], { stdio: 'ignore' });
+        execFileSync('git', ['-C', root, 'update-ref', 'refs/heads/main', noCfgCommit], { stdio: 'ignore' });
+        execFileSync('git', ['-C', root, 'reset', '--soft', '-q', noCfgCommit], { stdio: 'ignore' });
+      } finally {
+        try { fs.rmSync(tmpIdx, { force: true }); } catch (_) {}
+      }
     }
 
     /** @type {Record<string, string | undefined>} */

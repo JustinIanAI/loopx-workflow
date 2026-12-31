@@ -166,6 +166,11 @@
       "top_level": 4,
       "functions": 5
     },
+    "lib/infra/trusted-config.js": {
+      "lines": 195,
+      "top_level": 8,
+      "functions": 10
+    },
     "lib/negotiation/index.js": {
       "lines": 9,
       "top_level": 5,
