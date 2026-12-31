@@ -252,7 +252,7 @@ test('AC-9: 文件 SHA / 契约锁定 / 旧 head 漂移更新 freshness 与 stal
   } finally { h.cleanup(fx.dir); }
 });
 
-test('R1-F1: 无 PR 上下文钩子保留既有 current PR/review，不误降 stale', () => {
+test('R1-F1: 无 PR 上下文钩子保留既有 current PR/review，不误降 stale', async () => {
   const fx = setup();
   try {
     assert.equal(fx.runAttach(['--pr', '101', '--execute']).status, 0);
@@ -276,7 +276,7 @@ test('R1-F1: 无 PR 上下文钩子保留既有 current PR/review，不误降 st
       stdout: () => {},
       stderr: () => {},
     });
-    const res = safeProjectEvidence(ctx, { feature: FEATURE, autoPr: false });
+    const res = await safeProjectEvidence(ctx, { feature: FEATURE, autoPr: false });
     assert.equal(res.ok, true, JSON.stringify(res));
     assert.equal(res.changed, false, '无 PR 上下文且无文档变化时不得产生 stale 写动作');
     const stateAfter = fx.readState();
@@ -344,7 +344,7 @@ test('R1-F4: 同 HEAD 下 05-evidence 内容变更经 update 刷新 evidence rev
   } finally { h.cleanup(fx.dir); }
 });
 
-test('AC-9: 原生写失败 fail-closed；非阻断钩子仅 WARN 且不改退出语义', () => {
+test('AC-9: 原生写失败 fail-closed；非阻断钩子仅 WARN 且不改退出语义', async () => {
   const fx = setup();
   try {
     const bad = fx.runAttach(['--execute'], { FAKE_AUTH_FAIL: 'register-authority-source' });
@@ -369,7 +369,7 @@ test('AC-9: 原生写失败 fail-closed；非阻断钩子仅 WARN 且不改退�
       stderr: (s) => { errText += s; },
       stdout: () => {},
     });
-    const res = safeProjectEvidence(ctx, { feature: FEATURE, pr: '101', autoPr: false });
+    const res = await safeProjectEvidence(ctx, { feature: FEATURE, pr: '101', autoPr: false });
     assert.equal(res.ok, false);
     assert.match(res.warning || '', /FAIL-CLOSED/);
     assert.match(errText, /\[WARN\].*不阻断/);
@@ -392,7 +392,7 @@ test('AC-9: 原生写失败 fail-closed；非阻断钩子仅 WARN 且不改退�
       stderr: (s) => { errText += s; },
       stdout: () => {},
     });
-    const res = safeProjectEvidence(ctx, { feature: FEATURE, autoPr: false });
+    const res = await safeProjectEvidence(ctx, { feature: FEATURE, autoPr: false });
     assert.deepEqual(res, { ok: false, skipped: true, reason: 'unsupported' });
     assert.equal(errText, '', '旧形状不支持时钩子静默跳过，不污染既有输出');
     assert.deepEqual(collectArtifactAlerts(ctx, { feature: FEATURE, goalId: GOAL, terminal: 'active' }), []);
@@ -456,5 +456,94 @@ test('AC-9: 原生读回暴露未脱敏 source_ref 时 fail-closed', () => {
     assert.notEqual(r.status, 0, '读回出现 raw source_ref 必须 fail-closed');
     assert.match(r.stderr + r.stdout, /未脱敏 source_ref|FAIL-CLOSED/);
     assert.equal(r.stdout.includes('"executed": true'), false, '不得打印成功结果');
+  } finally { h.cleanup(fx.dir); }
+});
+
+test('PERF-1: 零操作 --execute 仅调用 1 次 authority-sources（跳过尾部冗余读回）', () => {
+  const fx = setup();
+  try {
+    assert.equal(fx.runAttach(['--execute']).status, 0);
+    const beforeCalls = fx.readState().calls.length;
+    const r2 = fx.runAttach(['--execute']);
+    assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+    const out2 = JSON.parse(r2.stdout);
+    assert.equal(out2.executed, true);
+    assert.equal(out2.changed, false);
+    assert.equal(out2.planned_changes, 0);
+    const delta = fx.readState().calls.slice(beforeCalls);
+    assert.equal(delta.length, 1, `零操作仅应有 1 次 loopx 调用，实际 ${delta.length}: ${JSON.stringify(delta)}`);
+    assert.equal(delta[0].cmd, 'authority-sources');
+  } finally { h.cleanup(fx.dir); }
+});
+
+test('PERF-2: --dry-run 预检有界并发 (<=4) 且实写严格串行保序', () => {
+  const fx = setup();
+  try {
+    const r = fx.runAttach(['--execute'], { FAKE_AUTH_DELAY_MS: '60' });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.planned_changes, 6);
+    const state = fx.readState();
+    assert.ok(state.max_concurrent_dry_run >= 2, `预检应并发执行，实际最大并发=${state.max_concurrent_dry_run}`);
+    assert.ok(state.max_concurrent_dry_run <= 4, `预检并发不得超过默认上限 4，实际=${state.max_concurrent_dry_run}`);
+    assert.equal(state.max_concurrent_writes, 1, `实写必须严格串行，实际最大并发=${state.max_concurrent_writes}`);
+    assert.deepEqual(
+      state.writes.map((w) => w.source_id),
+      out.operations.map((op) => op.source_id),
+      '实写顺序必须与 ops 顺序完全一致',
+    );
+  } finally { h.cleanup(fx.dir); }
+});
+
+test('PERF-3: 并发预检多处失败时确定性报告最小索引失败项且零实写', () => {
+  const fx = setup();
+  try {
+    const prdId = `wf.${FEATURE}.prd`;
+    const designId = `wf.${FEATURE}.design`;
+    // Make index 1 (design) fail much faster than index 0 (prd); must still report index 0 (prd).
+    const r = fx.runAttach(['--execute'], {
+      FAKE_AUTH_FAIL_SOURCE: `${prdId},${designId}`,
+      FAKE_AUTH_DELAY_MAP: JSON.stringify({ [prdId]: 120, [designId]: 10 }),
+    });
+    assert.notEqual(r.status, 0, '预检失败必须非 0');
+    assert.match(r.stderr + r.stdout, new RegExp(`原生 register 预检失败 \\(${prdId.replace(/\./g, '\\.')}, exit 1\\)`));
+    assert.equal(fx.readState().writes.length, 0, '任何预检失败都不得触发实写');
+    assert.equal(fx.readState().sources.length, 0);
+  } finally { h.cleanup(fx.dir); }
+});
+
+test('PERF-4: LoopxAdapter.runAsync 与 FlowContext.loopxRunAsync 保持与同步 run 一致返回形状', async () => {
+  const fx = setup();
+  try {
+    const { FlowContext } = require('../../lib/workflows/runtime');
+    const ctx = new FlowContext({
+      cwd: fx.dir,
+      env: { ...process.env, LOOPX_REGISTRY: path.join(fx.dir, '.loopx/registry.json'), FAKE_AUTH_STATE: fx.statePath },
+      loopxBin: path.join(fx.dir, '.mockbin/loopx'),
+      stdout: () => {},
+      stderr: () => {},
+    });
+    const okRes = await ctx.loopxRunAsync(['--format', 'json', 'authority-sources', '--goal-id', GOAL]);
+    assert.equal(okRes.status, 0);
+    assert.equal(okRes.error, undefined);
+    assert.equal(JSON.parse(okRes.stdout).ok, true);
+
+    const failRes = await ctx.loopxRunAsync(
+      ['register-authority-source', '--goal-id', GOAL, '--source-id', 'invalid:id'],
+    );
+    assert.equal(failRes.status, 1);
+    assert.equal(failRes.error, undefined);
+    assert.match(failRes.stderr, /source_id/);
+
+    const badCtx = new FlowContext({
+      cwd: fx.dir,
+      env: process.env,
+      loopxBin: '/nonexistent/loopx-binary-does-not-exist',
+      stdout: () => {},
+      stderr: () => {},
+    });
+    const errRes = await badCtx.loopxRunAsync(['--version']);
+    assert.equal(errRes.status, null);
+    assert.ok(errRes.error instanceof Error);
   } finally { h.cleanup(fx.dir); }
 });
