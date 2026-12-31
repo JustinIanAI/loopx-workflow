@@ -492,7 +492,7 @@
       "functions": 61
     },
     "lib/workflows/authentic-review.js": {
-      "lines": 468,
+      "lines": 471,
       "top_level": 35,
       "functions": 30
     },
@@ -587,7 +587,7 @@
       "functions": 0
     },
     "lib/workflows/quality-ingest.js": {
-      "lines": 956,
+      "lines": 959,
       "top_level": 18,
       "functions": 52
     },

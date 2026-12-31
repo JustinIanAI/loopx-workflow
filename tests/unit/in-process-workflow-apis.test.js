@@ -351,4 +351,106 @@ describe('In-process workflow APIs & CLI harness retirement', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test('runQualityIngest honors injected env.LOOPX_TMP_DIR and cleans up runDir in-process (Finding #10 follow-up)', () => {
+    const { runQualityIngest } = require('../../lib/workflows/quality-ingest');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qi-tmpdir-'));
+    const repoDir = path.join(tmpDir, 'repo');
+    const customTmp = path.join(tmpDir, 'custom-tmp');
+    const fakeBinDir = path.join(tmpDir, 'bin');
+    fs.mkdirSync(repoDir, { recursive: true });
+    fs.mkdirSync(fakeBinDir, { recursive: true });
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+    fs.writeFileSync(path.join(repoDir, 'a.txt'), 'v1\n');
+    execFileSync('git', ['add', 'a.txt'], { cwd: repoDir });
+    execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: repoDir });
+    fs.writeFileSync(path.join(repoDir, 'a.txt'), 'v2\n');
+    execFileSync('git', ['add', 'a.txt'], { cwd: repoDir });
+    execFileSync('git', ['commit', '-q', '-m', 'change'], { cwd: repoDir });
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim();
+    const baseCommit = execFileSync('git', ['rev-parse', 'HEAD~1'], { cwd: repoDir, encoding: 'utf8' }).trim();
+    const gateFile = path.join(tmpDir, 'gate-results.json');
+    fs.writeFileSync(gateFile, JSON.stringify({
+      schema_version: 'loopx_flow_gate_results_v0',
+      ok: true,
+      head,
+      gates: [
+        { name: 'typecheck', status: 'passed', exit_code: 0, command: 'npm run typecheck' },
+        { name: 'lint', status: 'passed', exit_code: 0, command: 'npm run lint' },
+        { name: 'build', status: 'passed', exit_code: 0, command: 'npm run build' },
+        { name: 'test', status: 'passed', exit_code: 0, command: 'npm run test' },
+      ],
+    }));
+    const fakeLoopx = path.join(fakeBinDir, 'loopx');
+    fs.writeFileSync(
+      fakeLoopx,
+      `#!/usr/bin/env bash
+if [ "$1" = "change-quality" ] && [ "$2" = "prepare" ]; then
+  echo '{"ok":true,"scope_fingerprint":"abc1234567890","base_ref":"HEAD~1","base_commit":"${baseCommit}","qualification_enabled":true}'
+  exit 0
+fi
+if [ "$1" = "change-quality" ] && [ "$2" = "record" ]; then
+  echo '{"ok":true}'
+  exit 0
+fi
+if [ "$1" = "change-quality" ] && [ "$2" = "verify" ]; then
+  echo '{"ok":true}'
+  exit 0
+fi
+exit 0
+`,
+      { mode: 0o755 },
+    );
+
+    try {
+      let stdoutText = '';
+      const rc = runQualityIngest(
+        ['--feature', 'demo', '--goal-id', 'G-1', '--base-ref', 'HEAD~1', '--gate-results', gateFile],
+        {
+          cwd: repoDir,
+          env: { ...process.env, LOOPX_BIN: fakeLoopx, LOOPX_TMP_DIR: customTmp, LOOPX_KEEP_TMP: '0' },
+          stdout: (s) => { stdoutText += s; },
+          stderr: () => {},
+        },
+      );
+      assert.strictEqual(rc, 0);
+      const match = stdoutText.match(/Generated standardized quality payload:\s*(.+)/);
+      assert.ok(match, 'expected quality payload path in stdout');
+      const payloadPath = match[1].trim();
+      assert.ok(
+        payloadPath.startsWith(path.resolve(customTmp)),
+        `Expected quality payload under ${path.resolve(customTmp)}, got ${payloadPath}`,
+      );
+      assert.strictEqual(
+        fs.existsSync(path.dirname(payloadPath)),
+        false,
+        'runQualityIngest must clean up runDir in finally on exit 0',
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('gates() does not leak host process.env.AUTHENTIC_REVIEW_GATES_BIN when opts.env omits it', () => {
+    const { gates } = require('../../lib/review/receipt-store');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gates-env-leak-'));
+    const markerFile = path.join(tmpDir, 'host-bin-called.txt');
+    const hostBin = path.join(tmpDir, 'host-npm.sh');
+    fs.writeFileSync(hostBin, `#!/usr/bin/env bash\necho leaked > ${JSON.stringify(markerFile)}\nexit 0\n`, { mode: 0o755 });
+    const prevHostBin = process.env.AUTHENTIC_REVIEW_GATES_BIN;
+    process.env.AUTHENTIC_REVIEW_GATES_BIN = hostBin;
+    try {
+      const cleanEnv = { ...process.env, PATH: path.join(tmpDir, 'empty-bin') };
+      delete cleanEnv.AUTHENTIC_REVIEW_GATES_BIN;
+      const res = gates({ cwd: tmpDir, env: cleanEnv, noCache: true });
+      assert.strictEqual(fs.existsSync(markerFile), false, 'host AUTHENTIC_REVIEW_GATES_BIN must not leak into opts.env');
+      assert.notStrictEqual(res.typecheck, 'PASSED');
+    } finally {
+      if (prevHostBin === undefined) delete process.env.AUTHENTIC_REVIEW_GATES_BIN;
+      else process.env.AUTHENTIC_REVIEW_GATES_BIN = prevHostBin;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
