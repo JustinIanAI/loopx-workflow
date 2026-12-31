@@ -17,12 +17,12 @@
       "functions": 0
     },
     "lib/adapters/gh.js": {
-      "lines": 585,
+      "lines": 563,
       "top_level": 8,
       "functions": 17
     },
     "lib/adapters/loopx.js": {
-      "lines": 104,
+      "lines": 79,
       "top_level": 4,
       "functions": 1
     },
@@ -532,9 +532,9 @@
       "functions": 20
     },
     "lib/workflows/evidence-attach.js": {
-      "lines": 671,
+      "lines": 627,
       "top_level": 11,
-      "functions": 48
+      "functions": 40
     },
     "lib/workflows/evidence-builder.js": {
       "lines": 864,
@@ -547,7 +547,7 @@
       "functions": 16
     },
     "lib/workflows/gate1-contract.js": {
-      "lines": 382,
+      "lines": 375,
       "top_level": 14,
       "functions": 39
     },
@@ -617,9 +617,14 @@
       "functions": 51
     },
     "lib/workflows/runtime.js": {
-      "lines": 221,
+      "lines": 218,
       "top_level": 11,
       "functions": 1
+    },
+    "lib/workflows/status-next-probes.js": {
+      "lines": 260,
+      "top_level": 5,
+      "functions": 21
     },
     "lib/workflows/status-next.js": {
       "lines": 399,
@@ -627,9 +632,9 @@
       "functions": 24
     },
     "lib/workflows/status.js": {
-      "lines": 236,
+      "lines": 208,
       "top_level": 8,
-      "functions": 11
+      "functions": 9
     },
     "lib/workflows/sync.js": {
       "lines": 64,
