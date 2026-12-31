@@ -122,3 +122,103 @@ test('gate1PublicationPreflight accepts a branch-name snapshot with number/url',
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('getPrSnapshot(branchName) preserves percent characters in headRefName and baseRefName', () => {
+  const branch = 'feature/demo%MARKER_BASE';
+  const gh = createGhClient({
+    cwd: process.cwd(),
+    repo: 'owner/repo',
+    execGh: ghViewStub({ headRefName: branch, baseRefName: 'release/prod' }),
+  });
+  const snap = gh.getPrSnapshot(branch, { fresh: true });
+  assert.strictEqual(snap.ok, true);
+  assert.strictEqual(snap.source, 'rest-fallback');
+  assert.strictEqual(snap.pr.headRefName, branch);
+  assert.strictEqual(snap.pr.baseRefName, 'release/prod');
+});
+
+test('fallbackPrView single-field headRefName read does not split on percent', () => {
+  const branch = 'feature/demo%MARKER_BASE';
+  const gh = createGhClient({
+    cwd: process.cwd(),
+    repo: 'owner/repo',
+    execGh: (args) => {
+      if (args[0] === 'pr' && args[1] === 'view') {
+        const jsonIdx = args.indexOf('--json');
+        const field = jsonIdx >= 0 ? String(args[jsonIdx + 1] || '') : '';
+        if (field === 'headRefName') return { status: 0, stdout: `${branch}\n` };
+        if (field === 'headRefOid') return { status: 0, stdout: `${SHA}\n` };
+        if (field === 'isDraft') return { status: 0, stdout: 'false\n' };
+      }
+      return { status: 0, stdout: '' };
+    },
+  });
+  const snap = gh.getPrSnapshot(branch, { fresh: true });
+  assert.strictEqual(snap.ok, true);
+  assert.strictEqual(snap.pr.headRefName, branch);
+  assert.strictEqual(snap.pr.headRefOid, SHA);
+  assert.strictEqual(snap.pr.isDraft, false);
+});
+
+test('fallbackPrView preserves legacy 3-field headRefOid%headRefName%isDraft non-JSON double', () => {
+  for (const draft of [false, true]) {
+    const gh = createGhClient({
+      cwd: process.cwd(),
+      repo: 'owner/repo',
+      execGh: (args) => {
+        if (args[0] === 'pr' && args[1] === 'view') {
+          return { status: 0, stdout: `${SHA}%feature/legacy-gate2%${draft}\n` };
+        }
+        return { status: 0, stdout: '' };
+      },
+    });
+    const snap = gh.getPrSnapshot('1', { fresh: true });
+    assert.strictEqual(snap.ok, true);
+    assert.strictEqual(snap.pr.headRefOid, SHA);
+    assert.strictEqual(snap.pr.headRefName, 'feature/legacy-gate2');
+    assert.strictEqual(snap.pr.isDraft, draft);
+  }
+});
+
+test('getFileContent URL-encodes ? and # in ADR paths and encodes ref', () => {
+  const calls = [];
+  const headSha = 'a'.repeat(40);
+  const gh = createGhClient({
+    cwd: process.cwd(),
+    repo: 'owner/repo',
+    execGh: (args) => {
+      calls.push(args);
+      return { status: 0, stdout: 'Status: Accepted\n' };
+    },
+  });
+  const res = gh.getFileContent('docs/adr/0001-existing.md?ref=MARKER_REF#.md', headSha);
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(res.content, 'Status: Accepted\n');
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0][0], 'api');
+  const parsed = new URL(`https://api.github.com/${calls[0][1]}`);
+  assert.strictEqual(
+    parsed.pathname,
+    '/repos/owner/repo/contents/docs/adr/0001-existing.md%3Fref%3DMARKER_REF%23.md',
+  );
+  assert.strictEqual(parsed.searchParams.get('ref'), headSha);
+});
+
+test('getFileContent rejects empty, leading-slash, dot, and parent-traversal path segments', () => {
+  let called = false;
+  const gh = createGhClient({
+    cwd: process.cwd(),
+    repo: 'owner/repo',
+    execGh: () => {
+      called = true;
+      return { status: 0, stdout: 'should not run' };
+    },
+  });
+  for (const bad of ['', '/docs/adr/0001.md', 'docs/adr/', 'docs//adr/0001.md', 'docs/../secret.md', 'docs/./0001.md']) {
+    const res = gh.getFileContent(bad, SHA);
+    assert.strictEqual(res.ok, false, `expected ${JSON.stringify(bad)} to be rejected`);
+    assert.strictEqual(res.content, '');
+    assert.ok(res.error);
+  }
+  assert.strictEqual(called, false);
+});
