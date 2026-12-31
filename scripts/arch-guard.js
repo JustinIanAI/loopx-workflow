@@ -6,8 +6,8 @@
  * Mechanical architecture boundary guard (wired into `npm run lint`).
  * Enforces zero-I/O on pure domain/PR modules and unidirectional dependencies.
  */
-const fs = require('node:fs');
-const path = require('node:path');
+const fs = require('node:fs'), path = require('node:path');
+const dupGuard = fs.existsSync(path.join(__dirname, 'arch-guard-duplicates.js')) ? require('./arch-guard-duplicates') : null;
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -110,10 +110,11 @@ function runArchGuard(root = ROOT) {
 
   const { checkSingleApprovalAuthority } = require('../lib/infra/acceptance-rules');
   for (const v of checkSingleApprovalAuthority(root).violations) errors.push(`approval-authority: ${v}`);
+  if (dupGuard) for (const v of dupGuard.checkDuplicateDefinitions(root)) errors.push(`duplicate-definition: ${v}`);
   return { ok: errors.length === 0, errors, checkedPure: pureFiles.length };
 }
 
-function main() {
+if (require.main === module) {
   const idx = process.argv.indexOf('--root');
   const target = idx >= 0 && process.argv[idx + 1] ? path.resolve(process.argv[idx + 1]) : ROOT;
   const res = runArchGuard(target);
@@ -124,6 +125,4 @@ function main() {
   process.stdout.write(`arch-guard: checked ${res.checkedPure} pure domain/pr modules, 0 boundary violations\n`);
 }
 
-if (require.main === module) main();
-
-module.exports = { runArchGuard, runArchGuardCheck: runArchGuard };
+module.exports = { runArchGuard, runArchGuardCheck: runArchGuard, ...(dupGuard || {}) };
