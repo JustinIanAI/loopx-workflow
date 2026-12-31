@@ -511,6 +511,11 @@
       "top_level": 35,
       "functions": 30
     },
+    "lib/workflows/branch-protection-cache.js": {
+      "lines": 139,
+      "top_level": 9,
+      "functions": 9
+    },
     "lib/workflows/branch-protection.js": {
       "lines": 393,
       "top_level": 13,
