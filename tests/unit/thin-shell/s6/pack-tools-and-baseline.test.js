@@ -17,8 +17,6 @@ test('S6 migrated pack tools exist and thin wrappers delegate identically', () =
     'lib/packs/loopx-workflow/tools/prove-surface.js',
     'lib/packs/loopx-workflow/tools/prove-freshness.js',
     'lib/packs/loopx-workflow/tools/blind-review.js',
-    'lib/packs/loopx-workflow/tools/branch-protection.js',
-    'lib/packs/loopx-workflow/tools/setup-branch-protection.sh',
   ];
   for (const rel of toolFiles) {
     assert.strictEqual(fs.existsSync(path.join(ROOT, rel)), true, `missing migrated tool: ${rel}`);
@@ -33,23 +31,20 @@ test('S6 migrated pack tools exist and thin wrappers delegate identically', () =
     require(path.join(ROOT, 'lib/eval/blind-review.js')),
     require(path.join(ROOT, 'lib/packs/loopx-workflow/tools/blind-review.js')),
   );
-  assert.strictEqual(
-    require(path.join(ROOT, 'scripts/branch-protection.js')),
-    require(path.join(ROOT, 'lib/packs/loopx-workflow/tools/branch-protection.js')),
-  );
 });
 
-test('S6 migrated setup-branch-protection.sh preserves strict bash security invariants', () => {
-  const packScript = path.join(ROOT, 'lib/packs/loopx-workflow/tools/setup-branch-protection.sh');
-  const wrapperScript = path.join(ROOT, 'scripts/setup-branch-protection.sh');
-  for (const scriptPath of [wrapperScript, packScript]) {
-    const stat = fs.statSync(scriptPath);
-    assert.ok((stat.mode & 0o111) !== 0, `${scriptPath} must be executable`);
-    const text = fs.readFileSync(scriptPath, 'utf8');
-    assert.match(text, /^#!\/usr\/bin\/env bash/m, `${scriptPath} must declare bash shebang`);
-    assert.match(text, /set -euo pipefail/, `${scriptPath} must enable strict bash mode`);
-    assert.doesNotMatch(text, /(^|[^\w])eval\s+/, `${scriptPath} must not use eval`);
+test('branch-protection scripts are retired and consolidated into lib/workflows/branch-protection.js', () => {
+  for (const rel of [
+    'scripts/branch-protection.js',
+    'scripts/setup-branch-protection.sh',
+    'lib/packs/loopx-workflow/tools/branch-protection.js',
+    'lib/packs/loopx-workflow/tools/setup-branch-protection.sh',
+  ]) {
+    assert.strictEqual(fs.existsSync(path.join(ROOT, rel)), false, `${rel} must be retired`);
   }
+  const bp = require(path.join(ROOT, 'lib/workflows/branch-protection.js'));
+  assert.strictEqual(typeof bp.checkBranchProtection, 'function');
+  assert.strictEqual(typeof bp.applyBranchProtection, 'function');
 });
 
 test('S6 final 05-evidence.md records Wave 1 S0-S6 rollup and audit_scope', () => {

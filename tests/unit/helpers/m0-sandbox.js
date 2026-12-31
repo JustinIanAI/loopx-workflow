@@ -22,7 +22,17 @@ function getTemplateSandbox() {
   fs.mkdirSync(path.join(dir, 'specs/archive'), { recursive: true });
   fs.mkdirSync(path.join(dir, '.loopx'), { recursive: true });
   fs.mkdirSync(path.join(dir, '.mockbin'), { recursive: true });
-  copyWorkflowRuntime(PROJECT_ROOT, dir);
+  copyWorkflowRuntime(PROJECT_ROOT, dir, {
+    extraFiles: [
+      'skills/workflow-conductor/SKILL.md',
+      'skills/spec-capsule/SKILL.md',
+      'skills/tdd-anti-entropy/SKILL.md',
+      'skills/systematic-debugging/SKILL.md',
+      'skills/verification-harness/SKILL.md',
+      'skills/code-review/SKILL.md',
+      'skills/open-code-review/SKILL.md',
+    ],
+  });
   fs.writeFileSync(path.join(dir, 'README.md'), '# sandbox\n');
   // 替身 CLI 与 HOME 是测试夹具，不属于被测工作区；check 现在要求工作区干净。
   fs.writeFileSync(path.join(dir, '.gitignore'), '.loopx/\n.mockbin/\n.home/\n');

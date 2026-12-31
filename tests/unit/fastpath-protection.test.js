@@ -15,7 +15,8 @@ const PROJECT_ROOT = sandbox.root;
 const REAL_ROOT = path.resolve(__dirname, '../..');
 const RATCHET_SCRIPT = path.join(REAL_ROOT, 'scripts/l0-ratchet.js');
 const FAST_FIX_SCRIPT = path.join(PROJECT_ROOT, 'scripts/fast-fix-push.sh');
-const SETUP_SCRIPT = path.join(PROJECT_ROOT, 'scripts/setup-branch-protection.sh');
+const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
+const BRANCH_PROTECTION_MODULE = path.join(PROJECT_ROOT, 'lib/workflows/branch-protection.js');
 const CONFIG_PATH = path.join(PROJECT_ROOT, 'loopx-workflow.config.json');
 const PROOF_FRESHNESS_WORKFLOW = path.join(PROJECT_ROOT, '.github/workflows/proof-freshness.yml');
 
@@ -131,7 +132,7 @@ function runCheck(options) {
   if (options.protectionFile) {
     env.MOCK_PROTECTION_FILE = options.protectionFile;
   }
-  return spawnSync('bash', [SETUP_SCRIPT, '--check'], {
+  return spawnSync(process.execPath, [LOOPX_FLOW, 'branch-protection', '--check'], {
     cwd: PROJECT_ROOT,
     encoding: 'utf8',
     env
@@ -243,14 +244,12 @@ test('1b. Issue R0/R1/R2 仅经 loopx-flow issue + pr create --issue 交付，�
   }
 });
 
-test('2. setup-branch-protection.sh 存在、可执行且无 eval', () => {
-  assert.strictEqual(fs.existsSync(SETUP_SCRIPT), true, '脚本必须存在');
-  const stat = fs.statSync(SETUP_SCRIPT);
-  assert.strictEqual(Boolean(stat.mode & 0o111), true, '脚本必须可执行');
-  const content = fs.readFileSync(SETUP_SCRIPT, 'utf8');
-  assert.strictEqual(content.startsWith('#!/usr/bin/env bash'), true, '必须使用 bash shebang');
-  assert.strictEqual(content.includes('set -euo pipefail'), true, '必须启用 set -euo pipefail');
-  assert.strictEqual(content.includes('eval'), false, '不得使用 eval');
+test('2. lib/workflows/branch-protection.js 存在且已替代退役的 setup-branch-protection.sh', () => {
+  assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'scripts/setup-branch-protection.sh')), false, 'setup-branch-protection.sh 已退役');
+  assert.strictEqual(fs.existsSync(BRANCH_PROTECTION_MODULE), true, 'Node 分支保护模块必须存在');
+  const content = fs.readFileSync(BRANCH_PROTECTION_MODULE, 'utf8');
+  assert.strictEqual(content.includes('eval('), false, '不得使用 eval');
+  assert.match(content, /cmdBranchProtection/);
 });
 
 test('3. independent 模式 + 合规保护 JSON → --check 退出 0 且 ok=true', () => {

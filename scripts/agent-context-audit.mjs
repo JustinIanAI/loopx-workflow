@@ -320,12 +320,12 @@ function check(files) {
     if (!dirs.includes(m[1])) errors.push(`skills/README.md: lists missing skill ${m[1]}`);
   }
 
-  const preflight = read('scripts/preflight-check.sh');
-  const coreBlock = preflight.match(/CORE_SKILLS=\(([\s\S]*?)\n\)/);
+  const preflight = read('lib/workflows/preflight.js');
+  const coreBlock = preflight.match(/CORE_SKILLS\s*=\s*\[([\s\S]*?)\]/);
   if (!coreBlock) {
-    errors.push('scripts/preflight-check.sh: CORE_SKILLS block missing');
+    errors.push('lib/workflows/preflight.js: CORE_SKILLS block missing');
   } else {
-    const core = Array.from(coreBlock[1].matchAll(/"([^"]+)"/g), (m) => m[1]).sort();
+    const core = Array.from(coreBlock[1].matchAll(/['"]([^'"]+)['"]/g), (m) => m[1]).sort();
     if (core.join(',') !== dirs.join(',')) {
       errors.push(`preflight CORE_SKILLS [${core.join(', ')}] != skills/ [${dirs.join(', ')}]`);
     }

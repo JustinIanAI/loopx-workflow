@@ -141,65 +141,57 @@ function runMerge(ctx, feature, envExtra = {}) {
   });
 }
 
-test('1. main pre-commit 拒绝归档提交时进入 archive-PR fallback 并退出 0', () => {
+test('1. ADR-0041: main pre-commit 存在时 merge 不切分支、不建归档 PR、仅完成 Goal 收尾并退出 0', () => {
   const feature = 'issue156-hook-reject';
   const ctx = buildRepo(feature, 'main');
   try {
     const r = runMerge(ctx, feature);
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
-    assert.match(r.stdout, /拒绝直提/);
-    assert.match(r.stdout, /push: pr_created/);
-    assert.doesNotMatch(r.stdout + r.stderr, /push failed/);
-    assert.match(fs.readFileSync(ctx.prLog, 'utf8'), new RegExp(`--head chore/archive-${feature}`));
-    // 本地 main 已回到 origin/main，不留 features+archive 双份目录
+    assert.match(r.stdout, /stop: done/);
+    assert.match(r.stdout, /retire: done/);
+    assert.match(r.stdout, /sync: done/);
+    assert.doesNotMatch(r.stdout, /push: pr_created|归档 PR/);
+    assert.strictEqual(fs.existsSync(ctx.prLog), false, 'ADR-0041: 不得创建 chore/archive-* PR');
     assert.strictEqual(fs.existsSync(path.join(ctx.work, 'specs/archive', feature)), false);
     const branches = execSync(`git --git-dir="${ctx.remote}" branch`, { encoding: 'utf8' });
-    assert.match(branches, new RegExp(`chore/archive-${feature}`));
-    const archivedTree = execSync(
-      `git --git-dir="${ctx.remote}" ls-tree -r --name-only "chore/archive-${feature}" specs/`,
-      { encoding: 'utf8' });
-    assert.match(archivedTree, new RegExp(`specs/archive/${feature}/ACTIVE_STATE\\.snapshot\\.md`));
-    assert.doesNotMatch(archivedTree, new RegExp(`specs/features/${feature}/`));
-    const snapshot = execSync(
-      `git --git-dir="${ctx.remote}" show "chore/archive-${feature}:specs/archive/${feature}/ACTIVE_STATE.snapshot.md"`,
-      { encoding: 'utf8' });
-    assert.doesNotMatch(snapshot, /generated_at\*\*: ``|undefined/);
-    assert.match(snapshot, /generated_at\*\*: `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+    assert.doesNotMatch(branches, new RegExp(`chore/archive-${feature}`));
   } finally {
     fs.rmSync(ctx.root, { recursive: true, force: true });
   }
 });
 
-test('2. 归档快照时间戳稳定：重复 merge 不产生新 diff，重跑幂等', () => {
+test('2. 手动 archive 快照时间戳稳定：重复手动 archive 幂等且快照逐字节一致', () => {
   const feature = 'issue156-idempotent';
   const ctx = buildRepo(feature, 'none');
   try {
-    const first = runMerge(ctx, feature);
+    const first = runFlow(path.join(ctx.work, 'bin/loopx-flow'), ['archive', feature], {
+      cwd: ctx.work,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${ctx.mockBin}:${process.env.PATH}`, LOOPX_REGISTRY: path.join(ctx.work, '.loopx/registry.json') },
+      timeout: 60000,
+    });
     assert.strictEqual(first.status, 0, first.stdout + first.stderr);
-    assert.match(first.stdout, /push: done/);
-    const snapRel = `specs/archive/${feature}/ACTIVE_STATE.snapshot.md`;
-    const snapAfterFirst = execSync(`git --git-dir="${ctx.remote}" show main:${snapRel}`, { encoding: 'utf8' });
+    const snapPath = path.join(ctx.work, `specs/archive/${feature}/ACTIVE_STATE.snapshot.md`);
+    const snapAfterFirst = fs.readFileSync(snapPath, 'utf8');
     const generatedAt = snapAfterFirst.match(/- \*\*generated_at\*\*: `([^`]+)`/);
     assert.ok(generatedAt, '快照必须写入 generated_at 行');
     assert.match(generatedAt[1], /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})|not_recorded)$/,
       `generated_at 必须是稳定的真实时间戳或 not_recorded，实际为 ${generatedAt[1]}`);
 
-    const second = runMerge(ctx, feature);
+    const second = runFlow(path.join(ctx.work, 'bin/loopx-flow'), ['archive', feature], {
+      cwd: ctx.work,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${ctx.mockBin}:${process.env.PATH}`, LOOPX_REGISTRY: path.join(ctx.work, '.loopx/registry.json') },
+      timeout: 60000,
+    });
     assert.strictEqual(second.status, 0, second.stdout + second.stderr);
-    assert.match(second.stdout, /push: skipped \(no archive diff\)/);
-    assert.doesNotMatch(second.stdout + second.stderr, /push failed/);
-    const snapAfterSecond = execSync(`git --git-dir="${ctx.remote}" show main:${snapRel}`, { encoding: 'utf8' });
-    assert.strictEqual(snapAfterSecond, snapAfterFirst, '快照内容必须逐字节稳定');
-    assert.strictEqual(run('git status --porcelain', ctx.work), '', '重跑后工作区必须干净');
-    const archiveCommits = execSync(`git --git-dir="${ctx.remote}" log --format=%s main`, { encoding: 'utf8' })
-      .split('\n').filter((line) => line.includes('archive capsule after merge'));
-    assert.strictEqual(archiveCommits.length, 1, '重跑不得追加第二个归档提交');
+    assert.strictEqual(fs.readFileSync(snapPath, 'utf8'), snapAfterFirst, '快照内容必须逐字节稳定');
   } finally {
     fs.rmSync(ctx.root, { recursive: true, force: true });
   }
 });
 
-test('3. 快照 goal_status 采用 activation 停机态，而不是遗留的顶层 status', () => {
+test('3. 手动 archive 快照 goal_status 采用 activation 停机态，而不是遗留的顶层 status', () => {
   const feature = 'issue156-goal-status';
   const ctx = buildRepo(feature, 'none');
   try {
@@ -212,47 +204,42 @@ test('3. 快照 goal_status 采用 activation 停机态，而不是遗留的顶�
         activation: { schema_version: 'loopx_goal_activation_v1', state: 'stopped' },
       }],
     }, null, 2));
-    const r = runMerge(ctx, feature);
+    const r = runFlow(path.join(ctx.work, 'bin/loopx-flow'), ['archive', feature], {
+      cwd: ctx.work,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${ctx.mockBin}:${process.env.PATH}`, LOOPX_REGISTRY: path.join(ctx.work, '.loopx/registry.json') },
+      timeout: 60000,
+    });
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
-    const snap = execSync(
-      `git --git-dir="${ctx.remote}" show main:specs/archive/${feature}/ACTIVE_STATE.snapshot.md`,
-      { encoding: 'utf8' });
+    const snap = fs.readFileSync(path.join(ctx.work, `specs/archive/${feature}/ACTIVE_STATE.snapshot.md`), 'utf8');
     assert.match(snap, /goal_status.*`stopped`/, '快照不得报告与补偿日志矛盾的遗留 active 状态');
   } finally {
     fs.rmSync(ctx.root, { recursive: true, force: true });
   }
 });
 
-test('4. 归档分支提交也失败时 fail-closed 非 0 且不建 PR', () => {
-  const feature = 'issue156-hard-fail';
+test('4. ADR-0041: 即使存在始终拒绝提交的 pre-commit 钩子，merge 也不触发 git commit 且正常闭环', () => {
+  const feature = 'issue156-no-git-write';
   const ctx = buildRepo(feature, 'always');
   try {
     const r = runMerge(ctx, feature);
-    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
-    assert.match(r.stdout, /push: failed \(archive branch commit failed\)/);
-    assert.match(r.stdout + r.stderr, /未闭环/);
-    assert.strictEqual(fs.existsSync(ctx.prLog), false, '失败路径不得创建归档 PR');
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.strictEqual(fs.existsSync(ctx.prLog), false, '不得创建归档 PR');
+    assert.match(r.stdout, /闭环完成/);
   } finally {
     fs.rmSync(ctx.root, { recursive: true, force: true });
   }
 });
 
-test('5. 归档 PR 已存在时 fallback 重跑复用，不重复创建也不报 already exists', () => {
-  const feature = 'issue156-pr-reuse';
+test('5. ADR-0041: 重复执行 merge 幂等完成且不触发任何 gh pr create', () => {
+  const feature = 'issue156-idempotent-merge';
   const ctx = buildRepo(feature, 'main');
   try {
     const first = runMerge(ctx, feature);
     assert.strictEqual(first.status, 0, first.stdout + first.stderr);
-    assert.match(first.stdout, /push: pr_created/);
-    assert.strictEqual(fs.readFileSync(ctx.prLog, 'utf8').trim().split('\n').length, 1);
-
     const second = runMerge(ctx, feature);
     assert.strictEqual(second.status, 0, second.stdout + second.stderr);
-    assert.match(second.stdout, /push: pr_reused/);
-    assert.match(second.stdout, /归档 PR 已存在，复用/);
-    assert.doesNotMatch(second.stdout + second.stderr, /already exists|push failed/);
-    assert.strictEqual(fs.readFileSync(ctx.prLog, 'utf8').trim().split('\n').length, 1,
-      '第二次必须复用既有 PR，不得再次调用 gh pr create');
+    assert.strictEqual(fs.existsSync(ctx.prLog), false, '两次 merge 均不得调用 gh pr create');
   } finally {
     fs.rmSync(ctx.root, { recursive: true, force: true });
   }
