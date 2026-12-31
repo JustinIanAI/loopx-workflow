@@ -15,11 +15,15 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createFakeBin, runFlow } = require('./helpers/fake-adapters');
 const {
+  normalizePath,
+  scopeToRegExp,
+  isScopeCoveredBy,
   matchScopes,
   checkSliceSubset,
   extractContractWriteScopes,
   buildCheckVerdict
 } = require('../../lib/write-scope-guard.js');
+const { scopesOverlap } = require('../../lib/review-governance.js');
 const { fixtureGoalRecord } = require('./helpers/m0-sandbox');
 
 const flow = path.resolve(__dirname, '../../bin/loopx-flow');
@@ -347,4 +351,94 @@ test('向后兼容：未声明 Allowed Write Scope 的历史 Story 执行表胶�
   const r = run(['check', 'legacy-demo']);
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /越出|越界/);
+});
+
+test('path traversal / absolute / dot-segment inputs fail closed across normalizePath, isScopeCoveredBy, scopeToRegExp, checkSliceSubset, matchScopes, buildCheckVerdict, and scopesOverlap', () => {
+  const maliciousInputs = [
+    'src/../docs/**',
+    'src/../docs/SCOPE_ESCAPE_MARKER.md',
+    '../secret',
+    '/etc/passwd',
+    '\\etc\\passwd',
+    'src/./../docs/**',
+    'src/./a.js',
+    '.',
+    '..',
+    './',
+    'src/a\0b.js',
+  ];
+
+  for (const bad of maliciousInputs) {
+    assert.equal(normalizePath(bad), '', `normalizePath must reject ${JSON.stringify(bad)}`);
+    assert.equal(scopeToRegExp(bad), null, `scopeToRegExp must reject ${JSON.stringify(bad)}`);
+    assert.equal(isScopeCoveredBy(bad, 'src/**'), false, `isScopeCoveredBy(${JSON.stringify(bad)}, src/**) must be false`);
+    assert.equal(isScopeCoveredBy(bad, '**'), false, `isScopeCoveredBy(${JSON.stringify(bad)}, **) must be false`);
+    assert.equal(scopesOverlap(bad, 'src/**'), false, `scopesOverlap(${JSON.stringify(bad)}, src/**) must be false`);
+    assert.equal(scopesOverlap('src/**', bad), false, `scopesOverlap(src/**, ${JSON.stringify(bad)}) must be false`);
+
+    const subset = checkSliceSubset([bad], ['src/**']);
+    assert.equal(subset.ok, false, `checkSliceSubset must reject ${JSON.stringify(bad)}`);
+    assert.deepEqual(subset.violations, [bad.trim()]);
+
+    const matched = matchScopes([bad], ['src/**']);
+    assert.equal(matched.ok, false, `matchScopes must reject ${JSON.stringify(bad)}`);
+    assert.deepEqual(matched.violations, [bad.trim()]);
+  }
+
+  // Valid relative paths, repeated ./, duplicate slashes, and filenames containing '..' inside a segment remain valid
+  assert.equal(normalizePath('lib/**'), 'lib/**');
+  assert.equal(normalizePath('lib/**/*.js'), 'lib/**/*.js');
+  assert.equal(normalizePath('./lib/a.js'), 'lib/a.js');
+  assert.equal(normalizePath('././lib//a.js'), 'lib/a.js');
+  assert.equal(normalizePath('bin/loopx-flow'), 'bin/loopx-flow');
+  assert.equal(normalizePath('src/foo..bar.js'), 'src/foo..bar.js');
+  assert.equal(normalizePath('lib/.env'), 'lib/.env');
+  assert.equal(isScopeCoveredBy('src/foo..bar.js', 'src/**'), true);
+  assert.deepEqual(matchScopes(['src/foo..bar.js', '././src//ok.js'], ['src/**']), { ok: true, violations: [] });
+  assert.deepEqual(checkSliceSubset(['./src/foo..bar.js'], ['src/**']), { ok: true, violations: [] });
+
+  // buildCheckVerdict must fail closed on traversal sliceScopes (even with empty changedPaths) and traversal changedPaths
+  const contractText = '# Contract\n- **Allowed Write Scope**: `src/**`\n';
+  for (const strictScope of [false, true]) {
+    const badSlice = buildCheckVerdict({
+      feature: 'demo',
+      contractText,
+      repoRoot: repo,
+      sliceScopes: ['src/../docs/**'],
+      changedPaths: [],
+      strictScope,
+    });
+    assert.equal(badSlice.ok, false);
+    assert.equal(badSlice.code, 'SLICE_SCOPE_EXCEEDS_CONTRACT');
+    assert.deepEqual(badSlice.slice_violations, ['src/../docs/**']);
+
+    const badSliceAndPath = buildCheckVerdict({
+      feature: 'demo',
+      contractText,
+      repoRoot: repo,
+      sliceScopes: ['src/../docs/**'],
+      changedPaths: ['src/../docs/SCOPE_ESCAPE_MARKER.md'],
+      strictScope,
+    });
+    assert.equal(badSliceAndPath.ok, false);
+    assert.equal(badSliceAndPath.code, 'SLICE_SCOPE_EXCEEDS_CONTRACT');
+    assert.deepEqual(badSliceAndPath.slice_violations, ['src/../docs/**']);
+
+    const badPath = buildCheckVerdict({
+      feature: 'demo',
+      contractText,
+      repoRoot: repo,
+      sliceScopes: ['src/**'],
+      changedPaths: ['src/../docs/SCOPE_ESCAPE_MARKER.md'],
+      strictScope,
+    });
+    assert.equal(badPath.ok, false);
+    assert.equal(badPath.code, 'PATH_OUT_OF_SCOPE');
+    assert.deepEqual(badPath.path_violations, ['src/../docs/SCOPE_ESCAPE_MARKER.md']);
+  }
+
+  // CLI check must reject traversal --write-scope arguments with non-zero exit
+  const rTraversal = run(['check', 'demo', '--write-scope', 'lib/demo/../docs/**']);
+  assert.notEqual(rTraversal.status, 0);
+  assert.match(rTraversal.stderr, /Slice Scope 超出|Allowed Write Scope/);
 });
