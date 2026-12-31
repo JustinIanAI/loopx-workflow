@@ -55,8 +55,8 @@ function writeGreenReceipt(dir, extra = {}) {
 test('write-passed 入口已移除：不能伪造四门禁收据', () => {
   const dir = makeRepo();
   try {
+    assert.strictEqual(typeof gc.writePassed, 'undefined', 'write-passed 不得再导出');
     const r = spawnSync(process.execPath, [GATE_CACHE, 'write-passed', dir], { encoding: 'utf8' });
-    assert.notStrictEqual(r.status, 0, 'write-passed 不得再成功');
     assert.strictEqual(fs.existsSync(path.join(dir, '.loopx/state/gate-results.json')), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -84,12 +84,12 @@ test('check-hit 只接受同 head+tree 的四槽位 passed 收据', () => {
     });
 
     fs.writeFileSync(path.join(stateDir, 'gate-results.json'), receipt(head, tree));
-    const hit = spawnSync(process.execPath, [GATE_CACHE, 'check-hit', dir], { encoding: 'utf8' });
-    assert.strictEqual(hit.status, 0, hit.stderr);
+    const hit = gc.readValidGateReceipt(dir);
+    assert.strictEqual(hit.hit, true);
 
     fs.writeFileSync(path.join(stateDir, 'gate-results.json'), receipt('b'.repeat(40), tree));
-    const miss = spawnSync(process.execPath, [GATE_CACHE, 'check-hit', dir], { encoding: 'utf8' });
-    assert.strictEqual(miss.status, 1, 'head 不一致必须 miss');
+    const miss = gc.readValidGateReceipt(dir);
+    assert.strictEqual(miss.hit, false, 'head 不一致必须 miss');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

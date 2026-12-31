@@ -56,7 +56,7 @@ test('生产入口真的调用分包 / 归一化 / 预检 / 微修回环 / host-
     /precheckResult\(\{ result: payload, packet, reviewBody: payload\.review_body, priorFindings \}\)/,
     /microRepairLoop\(\{/,
     /hostDelegation\.publishReviewComment\(\{/,
-    /runNativeCheckResult\(resultPath, packetPath, loopxResolved\.bin\)/,
+    /runNativeCheckResult\(resultPath, packetPath, loopxResolved\.bin(?:, runEnv)?\)/,
   ];
   for (const re of callSites) assert.match(src, re, `missing production call site: ${re}`);
 });
