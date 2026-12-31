@@ -23,7 +23,7 @@ const { spawnSync, execFileSync } = require('node:child_process');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../..');
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
-const PATHS_SH = path.join(PROJECT_ROOT, 'lib/paths.sh');
+const PATHS_JS = path.join(PROJECT_ROOT, 'lib/paths.js');
 const INGEST = path.join(PROJECT_ROOT, 'skills/code-review/scripts/ingest-to-loopx-quality.js');
 const RESPOND = path.join(PROJECT_ROOT, 'skills/code-review/scripts/respond-report.js');
 const { allocateTempArtifactPath, resolveTmpDir } = require(INGEST);
@@ -171,21 +171,13 @@ test('3. 生产 temp 分配器并行生成唯一路径且互不覆写', async ()
 
 test('4. loopx-flow init 创建项目本地沙箱，PR 正文不再回退系统 /tmp', () => {
   const initSection = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/core.js'), 'utf8');
-  const pathsSh = fs.readFileSync(PATHS_SH, 'utf8');
+  const pathsJs = fs.readFileSync(PATHS_JS, 'utf8');
   const flowModules = fs.readdirSync(path.join(PROJECT_ROOT, 'lib/workflows')).filter((f) => f.endsWith('.js'))
     .map((f) => fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows', f), 'utf8')).join('\n');
   assert.match(initSection, /\.loopx\/tmp/, 'loopx-flow init 必须创建 .loopx/tmp/');
-  assert.match(pathsSh, /LOOPX_TMP_DIR="\$\{LOOPX_TMP_DIR:-\$EFFECTIVE_ROOT\/\.loopx\/tmp\}"/, 'lib/paths.sh 应支持 LOOPX_TMP_DIR 覆盖沙箱目录');
+  assert.match(pathsJs, /LOOPX_TMP_DIR/, 'lib/paths.js 应支持 LOOPX_TMP_DIR 覆盖沙箱目录');
   assert.strictEqual(flowModules.includes('${TMPDIR:-/tmp}'), false, 'PR 正文临时文件不得回退到系统 /tmp');
   assert.match(fs.readFileSync(path.join(PROJECT_ROOT, 'lib/adapters/gh.js'), 'utf8'), /'--body-file',\s*'-'/, 'PR 正文发布应优先走 stdin 流式传递而非临时文件');
-
-  // BSD mktemp (macOS) 要求模板末尾必须以 X 结尾，不能带 .log / .md 后缀。
-  for (const [label, src] of [['lib/paths.sh', pathsSh]]) {
-    const badTemplates = [...src.matchAll(/mktemp\s+(?:-d\s+)?["']([^"']*XXXXXX[^"']+)["']/g)]
-      .map((m) => m[1])
-      .filter((tpl) => !tpl.endsWith('X'));
-    assert.deepStrictEqual(badTemplates, [], `${label} 的 mktemp 模板必须以 X 结尾以兼容 macOS BSD mktemp`);
-  }
 
   const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bsd-mktemp-probe-'));
   try {
@@ -272,13 +264,16 @@ exit 0
     assert.deepStrictEqual(fs.readdirSync(sentinelTmp), [], 'TMPDIR 哨兵目录必须保持完全为空');
     assert.deepStrictEqual(fs.readdirSync(flowTmp), [], '成功路径下 LOOPX_TMP_DIR 必须自动清理为空');
 
-    const initScript = path.join(PROJECT_ROOT, 'scripts/workflow-init.sh');
-    const initRes = runFlow(initScript, [], { cwd: subDir, env, encoding: 'utf8' });
-    assert.strictEqual(initRes.status, 0, `含空格子目录 workflow-init 必须成功: ${initRes.stdout}\n${initRes.stderr}`);
+    fs.writeFileSync(path.join(repo, 'loopx-workflow.config.json'), JSON.stringify({
+      schema_version: 'loopx_workflow_config_v0',
+      authorization_mode: 'independent',
+    }, null, 2) + '\n');
+    const initRes = runFlow(LOOPX_FLOW, ['init'], { cwd: subDir, env, encoding: 'utf8' });
+    assert.strictEqual(initRes.status, 0, `含空格子目录 loopx-flow init 必须成功: ${initRes.stdout}\n${initRes.stderr}`);
     const skillsDir = path.join(fakeHome, '.codex', 'skills');
     assert.strictEqual(fs.existsSync(skillsDir), false, '未传 --link-global-skills 时不得默认写入 $HOME/.codex/skills');
-    assert.match(fs.readFileSync(initScript, 'utf8'), /--link-global-skills/, 'workflow-init.sh 必须将全局 skills 挂载改为 --link-global-skills opt-in');
-    assert.deepStrictEqual(fs.readdirSync(sentinelTmp), [], 'workflow-init 后 TMPDIR 哨兵目录仍必须保持为空');
+    assert.match(fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/init-scaffold.js'), 'utf8'), /linkGlobalSkills/, 'init-scaffold.js 必须将全局 skills 挂载改为 --link-global-skills opt-in');
+    assert.deepStrictEqual(fs.readdirSync(sentinelTmp), [], 'loopx-flow init 后 TMPDIR 哨兵目录仍必须保持为空');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

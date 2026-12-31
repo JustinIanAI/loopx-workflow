@@ -98,7 +98,7 @@
   - 新增 §13「精简与硬化护栏」，记录棘轮、shortcut、worktree/分支守卫、ADR 归档与三条退役边界；
   - §8.2 增补 `prove:freshness` legacy 退役后的命令面与退出码；
   - §8.4 增补 `--async` 的退役计划与零退化黄金测试要求。
-- **退役**：ADR-0028 在 Wave 3 改为 `Superseded by ADR-0035`；`scripts/fast-fix-push.sh` 在 Wave 1 删除；`prove-freshness` legacy 模式在 Wave 2 删除。
+- **退役**：ADR-0028 在 Wave 3 改为 `Superseded by ADR-0035`；`scripts/fast-fix-push.sh` 在 Wave 1 删除；`prove-freshness` legacy 模式在 Wave 2 删除；Wave 1 同步将剩余 8 个冗余 Shell/shim 编排脚本（`lib/paths.sh`、`scripts/setup-branch-protection.sh`、`scripts/branch-protection.js`、`scripts/preflight-check.sh`、`scripts/workflow-init.sh`、`scripts/loopx-skill-readiness.js`、`scripts/run-ocr-audit.sh`、`skills/open-code-review/tools/run-ocr.sh`）收敛至进程内 Node 模块（`lib/workflows/{branch-protection,preflight,init-scaffold,ocr}.js`）与 `loopx-flow branch-protection` / `init --link-global-skills` CLI，并由 `l0-ratchet` 禁止回流。
 
 ## 不做什么
 
