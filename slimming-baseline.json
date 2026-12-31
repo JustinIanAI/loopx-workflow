@@ -17,7 +17,7 @@
       "functions": 0
     },
     "lib/adapters/gh.js": {
-      "lines": 585,
+      "lines": 581,
       "top_level": 8,
       "functions": 17
     },
@@ -381,6 +381,11 @@
       "top_level": 4,
       "functions": 5
     },
+    "lib/review/async-shell.js": {
+      "lines": 205,
+      "top_level": 6,
+      "functions": 22
+    },
     "lib/review/body-format.js": {
       "lines": 251,
       "top_level": 4,
@@ -427,12 +432,12 @@
       "functions": 1
     },
     "lib/review/packet.js": {
-      "lines": 327,
+      "lines": 320,
       "top_level": 9,
       "functions": 37
     },
     "lib/review/pipeline-steps.js": {
-      "lines": 547,
+      "lines": 546,
       "top_level": 18,
       "functions": 33
     },
@@ -452,9 +457,9 @@
       "functions": 29
     },
     "lib/review/receipt-store.js": {
-      "lines": 239,
+      "lines": 233,
       "top_level": 8,
-      "functions": 31
+      "functions": 29
     },
     "lib/review/result-normalizer.js": {
       "lines": 484,
@@ -502,7 +507,7 @@
       "functions": 60
     },
     "lib/workflows/authentic-review.js": {
-      "lines": 471,
+      "lines": 469,
       "top_level": 35,
       "functions": 30
     },
@@ -607,9 +612,9 @@
       "functions": 18
     },
     "lib/workflows/review.js": {
-      "lines": 884,
+      "lines": 872,
       "top_level": 20,
-      "functions": 51
+      "functions": 50
     },
     "lib/workflows/runtime.js": {
       "lines": 221,
