@@ -305,7 +305,11 @@ describe('6. 反孤儿映射补齐：此前 0 单测模块的真实行为', () =
     assert.deepStrictEqual(safeParseJson('{"a":1}'), { a: 1 });
     assert.strictEqual(safeParseJson('not json', 'fallback'), 'fallback');
     assert.deepStrictEqual(extractFirstJsonObject('noise {"a":{"b":2}} tail'), { a: { b: 2 } });
+    assert.deepStrictEqual(extractFirstJsonObject('[WARN] {not-json} {"a":{"b":2}} tail'), { a: { b: 2 } });
     assert.strictEqual(extractFirstJsonObject('none'), null);
+    assert.strictEqual(extractFirstJsonObject(null), null);
+    assert.strictEqual(extractFirstJsonObject(undefined), null);
+    assert.strictEqual(extractFirstJsonObject(''), null);
     assert.strictEqual(jsonPathGet({ a: { b: [{ c: 3 }] } }, 'a.b.0.c'), 3);
     assert.strictEqual(jsonPathGet(null, 'a'), undefined);
   });
