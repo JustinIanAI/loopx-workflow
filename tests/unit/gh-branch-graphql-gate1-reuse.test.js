@@ -333,3 +333,44 @@ exit 1
     }
   });
 }
+
+test('fallbackPrView preserves legacy number,url,state + separate body/files mocks without short-circuiting', () => {
+  const gh = createGhClient({
+    cwd: process.cwd(),
+    repo: 'owner/repo',
+    execGh: (args) => {
+      if (args[0] === 'api' && args[1] === 'graphql') return { status: 1, stderr: 'disabled' };
+      const joined = args.join(' ');
+      if (args[0] === 'pr' && args[1] === 'view') {
+        if (joined.includes('number,url,state')) {
+          return {
+            status: 0,
+            stdout: JSON.stringify({
+              number: 115,
+              url: PR_URL,
+              state: 'OPEN',
+              mergedAt: null,
+              headRefOid: HEAD_SHA,
+              headRefName: 'fix/issue-49',
+              baseRefName: 'main',
+              files: [],
+              body: '',
+            }),
+          };
+        }
+        if (joined.includes('--json body')) return { status: 0, stdout: '<!-- loopx-meta: {"goal_id":"issue-49-goal"} -->\n' };
+        if (joined.includes('--json files')) return { status: 0, stdout: 'lib/workflows/pr.js\n' };
+        return { status: 0, stdout: '' };
+      }
+      if (args[0] === 'api' && String(args[1]).includes('/files')) return { status: 0, stdout: '[]' };
+      return { status: 0, stdout: '' };
+    },
+  });
+
+  const snap = gh.getPrSnapshot(115);
+  assert.equal(snap.ok, true);
+  assert.equal(snap.source, 'rest-fallback');
+  assert.match(snap.pr.body, /issue-49-goal/);
+  assert.deepEqual(snap.pr.files, [{ path: 'lib/workflows/pr.js' }]);
+});
+
