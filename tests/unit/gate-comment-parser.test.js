@@ -8,7 +8,10 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const SOURCE = fs.readFileSync(path.join(__dirname, '../../lib/workflows/auth-gate.js'), 'utf8');
+const SOURCE = [
+  fs.readFileSync(path.join(__dirname, '../../lib/workflows/auth-gate.js'), 'utf8'),
+  fs.readFileSync(path.join(__dirname, '../../lib/workflows/gate1-contract.js'), 'utf8'),
+].join('\n');
 function occurrences(needle) { return SOURCE.split(needle).length - 1; }
 
 test('三个 Gate 授权路径都调用共享 helper，且 helper 只定义一次', () => {
