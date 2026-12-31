@@ -271,7 +271,8 @@ export function planParallelBatches(files, totalJobs) {
     Math.max(2, Math.floor(totalJobs / 2)),
     MAX_HARNESS_JOBS,
   );
-  return { buckets, totalJobs, harnessJobs, harnessFiles, otherFiles, files };
+  const otherJobs = Math.max(1, totalJobs - harnessJobs);
+  return { buckets, totalJobs, harnessJobs, otherJobs, harnessFiles, otherFiles, files };
 }
 
 export function loadSerialOnlySet(rootDir) {
@@ -393,7 +394,7 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
       if (plan.buckets) {
         batches.push({
           buckets: [
-            [`--test-concurrency=${plan.totalJobs}`, ...extraArgs, ...reporterArgs, ...plan.otherFiles],
+            [`--test-concurrency=${plan.otherJobs}`, ...extraArgs, ...reporterArgs, ...plan.otherFiles],
             [`--test-concurrency=${plan.harnessJobs}`, ...extraArgs, ...reporterArgs, ...plan.harnessFiles],
           ],
         });
@@ -409,37 +410,33 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
   // Issue #184: the machine-wide slot directory stays on the established
   // checkout-local runtime path so concurrent runners still share admission.
   const slotsBase = process.env.LOOPX_TMP_DIR || path.join(repoRoot, '.loopx', 'tmp');
-  // Every test child runs against a private runtime: temp HOME, registry,
-  // runtime root and tmp dir, all removed once the last batch finishes so no
-  // assertion can leak into the developer's real $HOME/.loopx or registry.
-  const sandbox = hermetic.createHermeticRepo({ prefix: 'loopx-unit-runner-' });
-  const sharedCapCache = path.join(sandbox.tmp, `loopx-unit-cap-cache-${process.pid}.json`);
-  const baseEnv = {
-    ...(options.env || sandbox.env),
-    HOME: sandbox.home,
-    LOOPX_RUNTIME_ROOT: sandbox.runtime,
-    LOOPX_REGISTRY: sandbox.registry,
-    LOOPX_TMP_DIR: sandbox.tmp,
-  };
-  const batchEnv = baseEnv.LOOPX_CAPABILITY_CACHE
-    ? baseEnv
-    : { ...baseEnv, LOOPX_CAPABILITY_CACHE: sharedCapCache, LOOPX_CAPABILITY_CACHE_BY_CONTENT: '1' };
+  const sharedTemplates = hermetic.prepareSharedTemplates(options.env || process.env);
+  let sandbox = null, sharedCapCache = null, slot = null;
   const bucketRunner = fileURLToPath(new URL('./run-parallel-buckets.mjs', import.meta.url));
-  // ADR-0034 D1: machine-wide admission. Wait up to 60s for one of 10 global
-  // slots; if none frees up we proceed unslotted rather than hang forever.
-  const slot = acquireGlobalSlot(path.join(slotsBase, 'test-slots'));
   try {
+    // Every test child runs against a private runtime: temp HOME, registry,
+    // runtime root and tmp dir, all removed once the last batch finishes so no
+    // assertion can leak into the developer's real $HOME/.loopx or registry.
+    sandbox = hermetic.createHermeticRepo({ prefix: 'loopx-unit-runner-', templateDir: sharedTemplates.hermeticTemplate });
+    sharedCapCache = path.join(sandbox.tmp, `loopx-unit-cap-cache-${process.pid}.json`);
+    const baseEnv = {
+      ...(options.env || sandbox.env), ...sharedTemplates.env,
+      HOME: sandbox.home, LOOPX_RUNTIME_ROOT: sandbox.runtime,
+      LOOPX_REGISTRY: sandbox.registry, LOOPX_TMP_DIR: sandbox.tmp,
+    };
+    const batchEnv = baseEnv.LOOPX_CAPABILITY_CACHE
+      ? baseEnv
+      : { ...baseEnv, LOOPX_CAPABILITY_CACHE: sharedCapCache, LOOPX_CAPABILITY_CACHE_BY_CONTENT: '1' };
+    // ADR-0034 D1: machine-wide admission. Wait up to 60s for one of 10 global
+    // slots; if none frees up we proceed unslotted rather than hang forever.
+    slot = acquireGlobalSlot(path.join(slotsBase, 'test-slots'));
     for (const batch of batches) {
       const result = batch.buckets
         ? spawnSync(process.execPath, [bucketRunner, JSON.stringify({ buckets: batch.buckets })], {
-            stdio: options.stdio || 'inherit',
-            cwd: options.cwd,
-            env: batchEnv,
+            stdio: options.stdio || 'inherit', cwd: options.cwd, env: batchEnv,
           })
         : spawnSync(process.execPath, ['--test', ...batch.args], {
-            stdio: options.stdio || 'inherit',
-            cwd: options.cwd,
-            env: batchEnv,
+            stdio: options.stdio || 'inherit', cwd: options.cwd, env: batchEnv,
           });
       if (result.error) {
         stderr.write(`run-unit-tests: failed to spawn node --test: ${result.error.message}\n`);
@@ -456,8 +453,9 @@ export function runUnitTests(rootDir, extraArgs = [], options = {}) {
       }
     }
   } finally {
-    try { fs.rmSync(sharedCapCache, { force: true }); } catch (_) {}
-    sandbox.cleanup();
+    if (sharedCapCache) { try { fs.rmSync(sharedCapCache, { force: true }); } catch (_) {} }
+    if (sandbox) sandbox.cleanup();
+    sharedTemplates.cleanup();
     releaseGlobalSlot(slot);
   }
 

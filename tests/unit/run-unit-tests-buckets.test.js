@@ -55,6 +55,100 @@ test('planParallelBatches isolates verification-harness files into a second buck
   ]);
   assert.strictEqual(plan.totalJobs, 4);
   assert.strictEqual(plan.harnessJobs, 2, 'harness bucket is capped by totalJobs / 2');
+  assert.strictEqual(plan.otherJobs, 2, 'other bucket receives remaining worker budget');
+  assert.ok(plan.otherJobs + plan.harnessJobs <= plan.totalJobs);
+});
+
+test('planParallelBatches caps combined bucket workers at totalJobs for 4, 6, and 8 jobs', async () => {
+  const { planParallelBatches } = await loadRunner();
+  const files = [
+    '/tmp/other-a.test.js',
+    '/tmp/other-b.test.js',
+    '/tmp/other-c.test.js',
+    '/tmp/other-d.test.js',
+    '/tmp/verification-harness-alpha.test.js',
+    '/tmp/verification-harness-beta.test.js',
+    '/tmp/verification-harness-gamma.test.js',
+  ];
+
+  for (const totalJobs of [4, 6, 8]) {
+    const plan = planParallelBatches(files, totalJobs);
+    assert.strictEqual(plan.buckets, true, `totalJobs=${totalJobs} should split into two buckets`);
+    assert.strictEqual(plan.totalJobs, totalJobs);
+    assert.ok(plan.otherJobs >= 1, `totalJobs=${totalJobs}: otherJobs must be >= 1`);
+    assert.ok(
+      plan.otherJobs + plan.harnessJobs <= plan.totalJobs,
+      `totalJobs=${totalJobs}: combined workers (${plan.otherJobs} + ${plan.harnessJobs}) must not exceed totalJobs (${plan.totalJobs})`,
+    );
+    assert.strictEqual(plan.otherJobs, Math.max(1, totalJobs - plan.harnessJobs));
+  }
+
+  const singleHarness = planParallelBatches(
+    ['/tmp/other-a.test.js', '/tmp/verification-harness-alpha.test.js'],
+    4,
+  );
+  assert.strictEqual(singleHarness.harnessJobs, 1);
+  assert.strictEqual(singleHarness.otherJobs, 3);
+  assert.ok(singleHarness.otherJobs + singleHarness.harnessJobs <= singleHarness.totalJobs);
+});
+
+test('runUnitTests exports shared template paths and cleans up owned templates on exit', async () => {
+  const { runUnitTests } = await loadRunner();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'unit-shared-tpls-'));
+  const reportFile = path.join(root, 'reported-env.json');
+  const stderrChunks = [];
+
+  try {
+    writeFile(
+      root,
+      'inspect-env.test.js',
+      [
+        "'use strict';",
+        "const fs = require('node:fs');",
+        "const { test } = require('node:test');",
+        "test('records shared template env vars', () => {",
+        '  const payload = {',
+        '    sandbox: process.env.LOOPX_TEST_SANDBOX_TEMPLATE || "",',
+        '    hermetic: process.env.LOOPX_TEST_HERMETIC_TEMPLATE || "",',
+        '    sandboxExists: Boolean(process.env.LOOPX_TEST_SANDBOX_TEMPLATE && fs.existsSync(process.env.LOOPX_TEST_SANDBOX_TEMPLATE)),',
+        '    hermeticExists: Boolean(process.env.LOOPX_TEST_HERMETIC_TEMPLATE && fs.existsSync(process.env.LOOPX_TEST_HERMETIC_TEMPLATE)),',
+        '  };',
+        `  fs.writeFileSync(${JSON.stringify(reportFile)}, JSON.stringify(payload));`,
+        '});',
+        '',
+      ].join('\n'),
+    );
+
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    delete env.LOOPX_TEST_SANDBOX_TEMPLATE;
+    delete env.LOOPX_TEST_HERMETIC_TEMPLATE;
+
+    const code = runUnitTests(root, [], {
+      stdio: 'pipe',
+      env,
+      stderr: { write: (chunk) => stderrChunks.push(String(chunk)) },
+    });
+
+    assert.strictEqual(code, 0, stderrChunks.join(''));
+    const reported = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+    assert.ok(reported.sandbox, 'LOOPX_TEST_SANDBOX_TEMPLATE must be exported to child batches');
+    assert.ok(reported.hermetic, 'LOOPX_TEST_HERMETIC_TEMPLATE must be exported to child batches');
+    assert.strictEqual(reported.sandboxExists, true, 'shared sandbox template must exist during test run');
+    assert.strictEqual(reported.hermeticExists, true, 'shared hermetic template must exist during test run');
+    assert.strictEqual(
+      fs.existsSync(reported.sandbox),
+      false,
+      'owned shared sandbox template must be cleaned up after runUnitTests exits',
+    );
+    assert.strictEqual(
+      fs.existsSync(reported.hermetic),
+      false,
+      'owned shared hermetic template must be cleaned up after runUnitTests exits',
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('planParallelBatches keeps a single bucket when a split cannot pay off', async () => {

@@ -108,8 +108,26 @@ function assertRealProjectUnchanged(before) {
   }
 }
 
-function getHermeticTemplate() {
-  if (templateRepo && fs.existsSync(templateRepo.root)) return templateRepo;
+function readSharedHermeticTemplate(sharedRoot) {
+  const bareOrigin = path.join(sharedRoot, '.git', 'hermetic-origin.git');
+  const metaPath = path.join(sharedRoot, '.git', 'hermetic-template.json');
+  if (fs.existsSync(metaPath)) {
+    try {
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      if (meta && typeof meta.head === 'string' && meta.head) {
+        return {
+          root: sharedRoot,
+          head: meta.head,
+          bareOrigin: typeof meta.bareOrigin === 'string' && meta.bareOrigin ? meta.bareOrigin : bareOrigin,
+        };
+      }
+    } catch (_) {}
+  }
+  const head = execFileSync('git', ['-C', sharedRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  return { root: sharedRoot, head, bareOrigin };
+}
+
+function buildHermeticTemplate() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `loopx-hermetic-tpl-${process.pid}-`));
   try {
     const head = execFileSync('git', ['-C', REAL_PROJECT_ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
@@ -151,10 +169,64 @@ function getHermeticTemplate() {
     fs.mkdirSync(path.join(root, '.home'), { recursive: true });
     fs.mkdirSync(path.join(root, '.loopx/tmp'), { recursive: true });
     fs.mkdirSync(path.join(root, '.loopx/cache/reviews'), { recursive: true });
-    templateRepo = { root, head, bareOrigin };
-    return templateRepo;
+    fs.writeFileSync(
+      path.join(root, '.git', 'hermetic-template.json'),
+      JSON.stringify({ head, bareOrigin }) + '\n',
+    );
+    return { root, head, bareOrigin };
   } catch (error) {
     try { fs.rmSync(root, { recursive: true, force: true }); } catch (_) {}
+    throw error;
+  }
+}
+
+function getHermeticTemplate(templateDirOverride) {
+  const shared = templateDirOverride || process.env.LOOPX_TEST_HERMETIC_TEMPLATE;
+  if (shared && fs.existsSync(shared) && fs.existsSync(path.join(shared, '.git'))) {
+    return readSharedHermeticTemplate(shared);
+  }
+  if (templateRepo && fs.existsSync(templateRepo.root)) return templateRepo;
+  templateRepo = buildHermeticTemplate();
+  return templateRepo;
+}
+
+function prepareSharedTemplates(inheritedEnv = process.env) {
+  const env = inheritedEnv || process.env;
+  const inheritedSandbox = env.LOOPX_TEST_SANDBOX_TEMPLATE || '';
+  const inheritedHermetic = env.LOOPX_TEST_HERMETIC_TEMPLATE || '';
+  let ownedSandbox = null;
+  let ownedHermetic = null;
+  try {
+    const sandboxTemplate = inheritedSandbox && fs.existsSync(inheritedSandbox)
+      ? inheritedSandbox
+      : (ownedSandbox = require('./m0-sandbox').buildTemplateSandbox());
+    const hermeticTemplate = inheritedHermetic && fs.existsSync(inheritedHermetic)
+      && fs.existsSync(path.join(inheritedHermetic, '.git'))
+      ? inheritedHermetic
+      : (ownedHermetic = buildHermeticTemplate().root);
+    return {
+      sandboxTemplate,
+      hermeticTemplate,
+      env: {
+        LOOPX_TEST_SANDBOX_TEMPLATE: sandboxTemplate,
+        LOOPX_TEST_HERMETIC_TEMPLATE: hermeticTemplate,
+      },
+      cleanup() {
+        if (ownedSandbox) {
+          try { fs.rmSync(ownedSandbox, { recursive: true, force: true }); } catch (_) {}
+        }
+        if (ownedHermetic) {
+          try { fs.rmSync(ownedHermetic, { recursive: true, force: true }); } catch (_) {}
+        }
+      },
+    };
+  } catch (error) {
+    if (ownedSandbox) {
+      try { fs.rmSync(ownedSandbox, { recursive: true, force: true }); } catch (_) {}
+    }
+    if (ownedHermetic) {
+      try { fs.rmSync(ownedHermetic, { recursive: true, force: true }); } catch (_) {}
+    }
     throw error;
   }
 }
@@ -165,7 +237,7 @@ function createHermeticRepo(options = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}${process.pid}-${sequence}-`));
   activeRoots.add(root);
   try {
-    const tpl = getHermeticTemplate();
+    const tpl = getHermeticTemplate(options.templateDir);
     fastCopyDir(tpl.root, root);
     const bareOrigin = path.join(root, '.git', 'hermetic-origin.git');
     const gitConfigPath = path.join(root, '.git', 'config');
@@ -241,6 +313,9 @@ function createHermeticRepo(options = {}) {
 
 module.exports = {
   REAL_PROJECT_ROOT,
+  buildHermeticTemplate,
+  getHermeticTemplate,
+  prepareSharedTemplates,
   createHermeticRepo,
   snapshotRealProject,
   diffSnapshots,
