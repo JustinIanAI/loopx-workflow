@@ -25,7 +25,7 @@ function makeSandbox({ git = true } = {}) {
   const gate = path.join(root, 'scripts/gate-lint.sh');
   fs.copyFileSync(GATE_LINT, gate);
   fs.chmodSync(gate, 0o755);
-  for (const helper of ['lint-runner.js', 'arch-guard.js']) {
+  for (const helper of ['lint-runner.js', 'arch-guard.js', 'arch-guard-allowlist.json']) {
     const src = path.join(PROJECT_ROOT, 'scripts', helper);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(root, 'scripts', helper));
   }
@@ -48,7 +48,11 @@ function makeSandbox({ git = true } = {}) {
 }
 
 function runGate(root) {
-  return spawnSync(path.join(root, 'scripts/gate-lint.sh'), [], { cwd: root, encoding: 'utf8' });
+  const env = { ...process.env };
+  delete env.GITHUB_BASE_REF;
+  delete env.GITHUB_EVENT_NAME;
+  delete env.LOOPX_RATCHET_BASE_REF;
+  return spawnSync(path.join(root, 'scripts/gate-lint.sh'), [], { cwd: root, encoding: 'utf8', env });
 }
 
 function withSandbox(opts, fn) {

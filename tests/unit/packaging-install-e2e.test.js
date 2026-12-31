@@ -207,8 +207,10 @@ function sourceFixtureFiles() {
     'bin/loopx-flow': '#!/usr/bin/env node\n\'use strict\';\n',
     'lib/workflows/auth-gate.js': '\'use strict\';\nfunction inspectApprovalAuthenticity() { return { ok: true }; }\nfunction resolveReviewGate() { return true; }\nmodule.exports = { inspectApprovalAuthenticity, resolveReviewGate };\n',
     'scripts/lint-runner.js': '\'use strict\';\n',
-    'scripts/workflow-init.sh': '#!/usr/bin/env bash\nexit 0\n',
-    'scripts/preflight-check.sh': '#!/usr/bin/env bash\nexit 0\n',
+    'lib/workflows/init-scaffold.js': '\'use strict\';\nmodule.exports = {};\n',
+    'lib/workflows/preflight.js': '\'use strict\';\nmodule.exports = {};\n',
+    'lib/workflows/branch-protection.js': '\'use strict\';\nmodule.exports = {};\n',
+    'lib/workflows/ocr.js': '\'use strict\';\nmodule.exports = {};\n',
     'scripts/git-hooks/pre-commit': '#!/usr/bin/env bash\nexit 0\n',
     'templates/gitignore.template': '/.loopx/\n',
     'templates/ci.yml.template': 'name: CI\n',
@@ -335,7 +337,8 @@ describe('packaged distribution', () => {
     for (const required of [
       'package.json', 'README.md', 'LICENSE', 'bin/loopx-flow',
       'lib/workflows/pipeline.js', 'lib/workflows/pre-review-check.js',
-      'scripts/workflow-init.sh', 'scripts/preflight-check.sh',
+      'lib/workflows/init-scaffold.js', 'lib/workflows/preflight.js',
+      'lib/workflows/branch-protection.js', 'lib/workflows/ocr.js',
       'scripts/git-hooks/pre-commit', 'templates/gitignore.template',
       'skills/workflow-conductor/SKILL.md',
     ]) assert.ok(files.includes(required), `tarball missing ${required}`);

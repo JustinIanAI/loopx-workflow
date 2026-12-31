@@ -15,8 +15,11 @@ function setup(opts = {}) {
   const capsule = h.writeCapsule(dir, FEATURE);
   const contractSha = capsule.contractSha;
   h.writeConfig(dir, mode, mode === 'single_owner' ? RISK : undefined);
-  createFakeBin(path.join(dir, 'scripts'), 'setup-branch-protection.sh', 'exit $(cat "$_d/../bp-exit" 2>/dev/null || echo 0)');
   fs.writeFileSync(path.join(dir, 'bp-exit'), String(opts.bpExit || 0));
+  const bpJson = mode === 'single_owner'
+    ? { required_status_checks: { strict: true, contexts: ['Four Gates', 'Proof Freshness'] }, required_pull_request_reviews: { required_approving_review_count: 0, require_code_owner_reviews: false }, enforce_admins: { enabled: true }, allow_force_pushes: { enabled: false }, allow_deletions: { enabled: false } }
+    : { required_status_checks: { strict: true, contexts: ['Four Gates', 'Proof Freshness'] }, required_pull_request_reviews: { required_approving_review_count: 1, dismiss_stale_reviews: true, require_last_push_approval: true }, enforce_admins: { enabled: true }, allow_force_pushes: { enabled: false }, allow_deletions: { enabled: false } };
+  fs.writeFileSync(path.join(dir, 'bp.json'), JSON.stringify(bpJson));
 
   const head = opts.head || HEAD;
   const headRef = opts.headRef || ('feature/' + FEATURE);
@@ -79,7 +82,10 @@ function setup(opts = {}) {
 
   const gh = [
     'source "$_d/../gh-vars.sh"',
+    'if [[ "$1" == "auth" && "$2" == "status" ]]; then exit 0; fi',
     'if [[ "$1" == "repo" && "$2" == "view" ]]; then echo "owner/repo"; exit 0; fi',
+    'if [[ "$1" == "api" && "$2" == *"/branches/"*"/protection" ]]; then if [[ "$(cat "$_d/../bp-exit" 2>/dev/null || echo 0)" != "0" ]]; then echo "HTTP 404 Not Found" >&2; exit 1; fi; cat "$_d/../bp.json"; exit 0; fi',
+    'if [[ "$1" == "api" && "$2" == *"/rules/branches/"* ]]; then echo "[]"; exit 0; fi',
     'if [[ "$1" == "issue" && "$2" == "view" ]]; then cat "$_d/../issue-body.txt"; exit 0; fi',
     'if [[ "$1" == "api" && "$2" == "user" ]]; then echo "$GH_LOGIN"; exit 0; fi',
     'if [[ "$1" == "pr" && "$2" == "view" ]]; then',

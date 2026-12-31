@@ -5,4 +5,4 @@ description: "Optional advisory OCR scan feeding LoopX change-quality."
 
 # open-code-review
 
-Run `skills/open-code-review/tools/run-ocr.sh` when `--with-ocr` is requested.
+Run `loopx-flow check --with-ocr` when `--with-ocr` is requested.

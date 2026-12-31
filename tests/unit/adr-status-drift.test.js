@@ -95,8 +95,7 @@ describe('doctor 集成：ADR 漂移只 WARN，不阻断退出码', () => {
     const dir = h.makeSandbox('adr-drift-doctor-');
     const adrDir = path.join(dir, 'docs', 'adr');
     try {
-      h.mockLoopx(dir, 'exit 0');
-      createFakeBin(path.join(dir, 'scripts'), 'preflight-check.sh', 'exit 0\n');
+      h.mockLoopx(dir, 'if [[ "$*" == *"doctor --format json"* ]]; then echo \'{"checks":[{"id":"installed_required_skills","ok":true,"applicable":false},{"id":"installed_required_skill_routes","ok":true,"applicable":false}]}\'; fi; exit 0');
       fs.mkdirSync(adrDir, { recursive: true });
       fs.writeFileSync(path.join(adrDir, '0001-accepted.md'), '- **状态**：Accepted\n');
       fs.writeFileSync(path.join(adrDir, '0002-drift.md'), '- **状态**：Proposed（待 Gate2 签批）\n');

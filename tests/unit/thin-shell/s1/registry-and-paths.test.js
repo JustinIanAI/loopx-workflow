@@ -13,7 +13,6 @@ const { execFileSync, spawnSync } = require('node:child_process');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../../..');
 const PATHS_JS = path.join(PROJECT_ROOT, 'scripts/paths-cli.js');
-const PATHS_SH = path.join(PROJECT_ROOT, 'lib/paths.sh');
 const paths = require('../../../../lib/paths');
 const { FlowContext } = require('../../../../lib/workflows/runtime');
 const { createFakeBin } = require('../../helpers/fake-adapters');
@@ -208,7 +207,7 @@ describe('S1 TR-REGISTRY-1: resolveLoopxDefaultRegistry & fail-closed FlowContex
   });
 });
 
-describe('S1 lib/paths.js CLI exports & lib/paths.sh thin-shell delegation', () => {
+describe('S1 lib/paths.js CLI exports & retirement of lib/paths.sh', () => {
   test('--resolve-loopx returns executable path and JSON payload; fails closed when invalid', () => {
     const binDir = mkTmp('s1-bin-');
     const fakeLoopx = createFakeBin(binDir, 'loopx', 'exit 0\n');
@@ -236,67 +235,27 @@ describe('S1 lib/paths.js CLI exports & lib/paths.sh thin-shell delegation', () 
     assert.match(bad.stderr, /fail-closed/i);
   });
 
-  test('lib/paths.sh delegates worktree & registry checks to lib/paths.js and leaves LOOPX_REGISTRY_PATH empty when absent', () => {
+  test('lib/paths.sh is retired and lib/paths.js handles worktree & explicit missing registry state', () => {
+    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'lib/paths.sh')), false, 'lib/paths.sh must be retired');
     const base = mkTmp('s1-sh-');
     const mainRepo = makeRepo(path.join(base, 'main'));
     const wtRepo = path.join(base, 'wt');
     execFileSync('git', ['worktree', 'add', '-q', '-b', 'wt-sh', wtRepo], { cwd: mainRepo });
     const wtReal = fs.realpathSync(wtRepo);
 
-    const script = [
-      'set -euo pipefail',
-      `source ${JSON.stringify(PATHS_SH)}`,
-      'wf_init_paths',
-      'printf "REG=%s\\n" "$LOOPX_REGISTRY_PATH"',
-      'printf "CANON=%s\\n" "$WF_CANONICAL_PROJECT_ROOT"',
-      'if wf_is_linked_worktree "$REPO_ROOT"; then echo "LINKED=1"; else echo "LINKED=0"; fi',
-    ].join('\n');
+    assert.strictEqual(paths.isLinkedWorktree(mainRepo), false);
+    assert.strictEqual(paths.isLinkedWorktree(wtReal), true);
+    assert.strictEqual(paths.resolveCanonicalProjectRoot(wtReal), mainRepo);
 
-    const rMain = spawnSync('bash', ['-c', script], {
-      cwd: mainRepo,
-      env: { ...process.env, LOOPX_REGISTRY: '' },
-      encoding: 'utf8',
-    });
-    assert.strictEqual(rMain.status, 0, rMain.stderr);
-    assert.match(rMain.stdout, /^REG=$/m);
-    assert.match(rMain.stdout, /^LINKED=0$/m);
-
-    const rWt = spawnSync('bash', ['-c', script], {
-      cwd: wtReal,
-      env: { ...process.env, LOOPX_REGISTRY: '' },
-      encoding: 'utf8',
-    });
-    assert.strictEqual(rWt.status, 0, rWt.stderr);
-    assert.match(rWt.stdout, new RegExp(`^CANON=${mainRepo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
-    assert.match(rWt.stdout, /^LINKED=1$/m);
-
-    const shSource = fs.readFileSync(PATHS_SH, 'utf8');
-    assert.ok(shSource.includes('--is-linked-worktree'));
-    assert.ok(shSource.includes('--main-checkout-root'));
-    assert.strictEqual(shSource.includes('--canonical-project-root'), true);
-    assert.strictEqual(shSource.includes('--loopx-default-registry'), true);
-    assert.strictEqual(shSource.includes('--resolve-registry-state'), true);
-    assert.strictEqual(shSource.includes('worktree list --porcelain'), false, 'paths.sh must not duplicate git worktree parsing');
-    assert.strictEqual(shSource.includes('assert-schema --consumer status'), false, 'paths.sh must not duplicate status schema parsing');
-
-    // Explicit missing registry in a linked worktree must NOT populate REGISTRY_BOOTSTRAP_ARGS
+    // Explicit missing registry in a linked worktree must NOT populate bootstrapArgs
     const missingExplicit = path.join(base, 'dir with space', 'missing.json');
-    const scriptExp = [
-      'set -euo pipefail',
-      `source ${JSON.stringify(PATHS_SH)}`,
-      `wf_init_paths ${JSON.stringify(missingExplicit)}`,
-      'printf "EXPLICIT=%s\\n" "$LOOPX_REGISTRY_EXPLICIT"',
-      'printf "REG_ARGS=%s\\n" "${#REGISTRY_ARGS[@]}"',
-      'printf "BOOT_ARGS=%s\\n" "${#REGISTRY_BOOTSTRAP_ARGS[@]}"',
-    ].join('\n');
-    const rExp = spawnSync('bash', ['-c', scriptExp], {
-      cwd: wtReal,
-      env: { ...process.env, LOOPX_REGISTRY: '' },
-      encoding: 'utf8',
+    const st = paths.resolveRegistryState({
+      projectRoot: wtReal,
+      isGitRepo: true,
+      explicitRegistry: missingExplicit,
     });
-    assert.strictEqual(rExp.status, 0, rExp.stderr);
-    assert.match(rExp.stdout, /^EXPLICIT=1$/m);
-    assert.match(rExp.stdout, /^REG_ARGS=0$/m);
-    assert.match(rExp.stdout, /^BOOT_ARGS=0$/m);
+    assert.strictEqual(st.registryExplicit, true);
+    assert.deepStrictEqual(st.registryArgs, []);
+    assert.deepStrictEqual(st.bootstrapArgs, []);
   });
 });

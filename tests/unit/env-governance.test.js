@@ -140,28 +140,23 @@ describe('doctor 控制面与 API 预算检查契约（REQ-ENV-1/2）', () => {
   });
 
   test('doctor 恢复 preflight / change-quality / 分支保护诊断（REQ-ENV-1/2）', () => {
-    assert.match(doctorSrc, /preflight-check\.sh/, 'doctor 必须执行 preflight 哨兵');
+    assert.match(doctorSrc, /runPreflight/, 'doctor 必须执行 preflight 哨兵');
     assert.match(doctorSrc, /Preflight 前置体检失败/, 'preflight 失败必须 fail-closed');
     assert.match(doctorSrc, /change-quality 资格/, '必须诊断 change-quality 资格');
-    assert.match(doctorSrc, /setup-branch-protection\.sh/, '必须检查分支保护');
+    assert.match(doctorSrc, /checkBranchProtection/, '必须检查分支保护');
     assert.match(doctorSrc, /validateAuthConfig/, '授权配置必须校验后才宣称合法');
   });
 
   test('doctor 在 preflight 失败时 fail-closed（非 0 + 诊断）', async () => {
     const dir = h.makeSandbox('doctor-preflight-');
     try {
-      fs.writeFileSync(
-        path.join(dir, 'scripts/preflight-check.sh'),
-        '#!/usr/bin/env bash\necho PREFLIGHT_BROKEN >&2\nexit 3\n',
-        { mode: 0o755 },
-      );
       const { runDoctor } = require('../../lib/workflows/doctor');
       let out = '';
       let err = '';
       const status = await runDoctor({
         projectRoot: dir,
         workflowRoot: dir,
-        env: { ...process.env, HOME: dir, LOOPX_REGISTRY: '' },
+        env: { ...process.env, HOME: dir, LOOPX_REGISTRY: '', LOOPX_BIN: '/nonexistent/loopx-bin' },
         stdout: (s) => { out += s; },
         stderr: (s) => { err += s; },
       });

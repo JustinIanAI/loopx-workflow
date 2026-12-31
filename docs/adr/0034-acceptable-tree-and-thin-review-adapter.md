@@ -105,3 +105,18 @@
 3. **VerifyTree L0 孤儿模块 / 仅测试引用守卫与通用 Pack `/no-prose` L0 节点（Goal 3 S3）**：
    - 扩展 `lib/infra/acceptance-rules.js`：在原有 VerifyTree 反孤儿覆盖基础上新增生产引用图守卫（`checkProductionModuleReferences`），检出 `lib/**` 中既未被生产代码引用也未被动态注册表/入口引用的孤儿模块，以及**仅被 `tests/**` 引用而无任何生产调用方**的伪活跃模块，接入 `verify-tree-drift-guards` L0 节点。
    - 将 `scripts/agent-context-audit.mjs` 的通用核心抽离为仓库无关的 `lib/infra/no-prose-audit.js`，作为通用 Pack（`lib/packs/generic/index.js`）与源码仓 Pack（`lib/packs/loopx-workflow/rules.js`）的 `/no-prose` L0 节点（`no-prose-context-audit`）；每条违规报错**必须携带具体替代写法建议**（`suggestion` / `替代写法:`）。
+
+## 修订（Wave 3 · Goal 5 方案 B Proposed — 零依赖 Layer 1 审查预筛工具层 `lib/prefilter/` 与外部扩展优先覆写 — 2026-12-30）
+
+> **状态注记**：本修订为 Goal 5 方案 B（`review-prefilter-tool-layer-goal`）规格锚点；在无独立对外运营计划阶段，将确定性 Layer 1 预筛工具层内聚于 `lib/prefilter/`（零外部依赖、纯 JSON 契约、与 `lib/workflows/` 零耦合，随时可无痛抽离为独立扩展仓），同时永久保留外部扩展 `loopx-ext-review-prefilter` 的 A1 优先覆写权；不新立 ADR 编号以严守 Active ADR `≤12` 护栏。
+
+1. **受控 `<=80KB` 分片、有序续片与 `oversized_unit` Fail-Closed（`lib/prefilter/sharder.js`）**：
+   - 按文件/hunk 边界切分为 `<=80KB`（默认 `81920` 字节）的确定性分片；
+   - 对不可再按语义边界拆分的超限单元（如 100KB 单字面量）默认执行**确定性有序续片协议**（携带 `unit_id`、`part_index`、`part_total`、`byte_range`、`sha256`）并支持无损重组（`reassembleContinuationShards`）；当策略禁止续片（`allowContinuation: false`）时显式 fail-closed 返回 `oversized_unit`，严禁静默跳过或截断。
+2. **轻量 1-hop 扩圈、复用候选与 Precision-over-Recall 三级分级（`lib/prefilter/context-expander.js`）**：
+   - 零外部依赖解析 JS/TS 相对静态导入与反向 1-hop 调用方，解析异常时保守回退（`fallback: true`）且绝不丢弃变更文件；
+   - 抽取新增导出/函数符号并在仓内生产模块检索同名复用候选，生成 `reuse-candidates.md`；
+   - 采用精度优先于召回（Precision-over-Recall）的三级严重度（`high | medium | low`）输出高信号预筛提示。
+3. **纯 JSON 边界与 A1 外部扩展优先权（`lib/prefilter/index.js` + `lib/review/host-delegation.js`）**：
+   - `runLocalPrefilter()` 仅依赖标准 JSON 入参/出参（`loopx_review_prefilter_v1`、`read_only: true`），严禁依赖 `lib/workflows/`；
+   - `prepareReview` 仍优先执行 A1 `invokePrefilterExtension`：已绑定外部扩展时外部扩展拥有最高优先权（故障仍 fail-closed `BLOCK`）；仅当外部扩展未绑定（`degraded_unbound`）时自动启用本地 `lib/prefilter/` 工具层并将结果置于顶层 `local_prefilter`（不改动 `written.files` 黄金契约键）。

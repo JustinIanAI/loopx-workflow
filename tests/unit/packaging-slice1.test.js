@@ -16,8 +16,8 @@ const h = require('./helpers/m0-sandbox');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
-const WORKFLOW_INIT = path.join(PROJECT_ROOT, 'scripts/workflow-init.sh');
-const PREFLIGHT = path.join(PROJECT_ROOT, 'scripts/preflight-check.sh');
+const { runInitScaffold } = require('../../lib/workflows/init-scaffold');
+const { runPreflight: runPreflightNode } = require('../../lib/workflows/preflight');
 const paths = require('../../lib/paths');
 const probe = require('../../lib/capability-probe');
 const { FlowContext } = require('../../lib/workflows/runtime');
@@ -115,12 +115,25 @@ function runCli(repo, args, env = cleanEnv()) {
 }
 
 function runInitScript(repo, args = [], env = cleanEnv()) {
-  return spawnSync('/bin/bash', [WORKFLOW_INIT, ...args], {
-    cwd: repo,
-    env,
-    encoding: 'utf8',
-    timeout: 60000,
-  });
+  const stdout = [];
+  const stderr = [];
+  let status = 0;
+  try {
+    runInitScaffold({
+      projectRoot: repo,
+      workflowRoot: PROJECT_ROOT,
+      env,
+      out: (s) => stdout.push(s),
+      errt: (s) => stderr.push(`${s}\n`),
+    }, {
+      noGitignore: args.includes('--no-gitignore'),
+      linkGlobalSkills: args.includes('--link-global-skills'),
+    });
+  } catch (err) {
+    status = (err && typeof err.exitCode === 'number') ? err.exitCode : 1;
+    stderr.push(`${err && err.message ? err.message : String(err)}\n`);
+  }
+  return { status, stdout: stdout.join(''), stderr: stderr.join('') };
 }
 
 function writeConfig(repo) {
@@ -174,7 +187,8 @@ describe('D1 package metadata and version command', () => {
     const files = info.files.map((f) => f.path);
     for (const expected of [
       'package.json', 'bin/loopx-flow', 'lib/workflows/pipeline.js',
-      'scripts/workflow-init.sh', 'scripts/preflight-check.sh',
+      'lib/workflows/init-scaffold.js', 'lib/workflows/preflight.js',
+      'lib/workflows/branch-protection.js', 'lib/workflows/ocr.js',
       'templates/gitignore.template', 'skills/workflow-conductor/SKILL.md',
     ]) assert.ok(files.includes(expected), `tarball must include ${expected}`);
     assert.ok(!files.includes('.gitignore'), 'source-tree .gitignore must not be packed');
@@ -430,9 +444,9 @@ describe('D2 loopx-flow init (cmdInit)', () => {
     const r = runCli(repo, ['init']);
     assert.notStrictEqual(r.status, 0);
     const out = `${r.stdout}${r.stderr}`;
-    assert.match(out, /workflow-init\.sh 初始化失败 \(exit=/);
+    assert.match(out, /init 初始化失败/);
     assert.match(out, /修复指令: 按上方输出修复后重试 loopx-flow init/);
-    assert.strictEqual((out.match(/mkdir:/g) || []).length, 1, 'workflow-init stderr must not be printed twice');
+    assert.strictEqual((out.match(/init 初始化失败/g) || []).length, 1, 'init failure stderr must not be printed twice');
     assert.strictEqual(fs.readFileSync(ignore, 'utf8'), original);
     assert.strictEqual(fs.readFileSync(cfg, 'utf8'), cfgBefore);
     for (const rel of ['specs', 'specs/features', 'specs/archive', '.loopx']) {
@@ -494,7 +508,12 @@ describe('D2 lightweight preflight and gh severity', () => {
   }
 
   function runPreflight(repo, args = [], env = cleanEnv()) {
-    return spawnSync('/bin/bash', [PREFLIGHT, ...args], { cwd: repo, env, encoding: 'utf8', timeout: 60000 });
+    return runPreflightNode({
+      projectRoot: repo,
+      env,
+      autoFix: args.includes('--fix'),
+      strict: args.includes('--strict'),
+    });
   }
 
   test('Python-only repo: missing package.json is WARN, --fix creates only required dirs', () => {
@@ -820,9 +839,6 @@ describe('Round 1 P1/P2/P3 closure', () => {
     copyRuntime(PROJECT_ROOT, installed, {
       extraFiles: [
         'templates/gitignore.template',
-        'scripts/preflight-check.sh',
-        'scripts/loopx-skill-readiness.js',
-        'scripts/setup-branch-protection.sh',
       ],
     });
     return installed;
@@ -983,11 +999,10 @@ exit 27
     fs.mkdirSync(path.join(condaPrefix, 'bin'), { recursive: true });
     const condaBin = createFakeBin(path.join(condaPrefix, 'bin'), 'loopx', body);
 
+    const runPreflightLocal = (env) => runPreflightNode({ projectRoot: repo, env });
+
     // LOOPX_BIN wins even when not on PATH
-    const rBin = spawnSync('/bin/bash', [PREFLIGHT], {
-      cwd: repo, encoding: 'utf8', timeout: 60000,
-      env: cleanEnv({ PATH: hostToolDir(), LOOPX_BIN: envBin }),
-    });
+    const rBin = runPreflightLocal(cleanEnv({ PATH: hostToolDir(), LOOPX_BIN: envBin }));
     const outBin = `${rBin.stdout}${rBin.stderr}`;
     assert.strictEqual(rBin.status, 0, outBin);
     assert.match(outBin, /推荐工具 loopx: .*INSTALLED/);
@@ -995,10 +1010,7 @@ exit 27
     assert.match(outBin, /skills\/routes\/新鲜度: .*PASS/);
 
     // Active CONDA_PREFIX supplies loopx when PATH does not
-    const rConda = spawnSync('/bin/bash', [PREFLIGHT], {
-      cwd: repo, encoding: 'utf8', timeout: 60000,
-      env: cleanEnv({ PATH: hostToolDir(), CONDA_PREFIX: condaPrefix }),
-    });
+    const rConda = runPreflightLocal(cleanEnv({ PATH: hostToolDir(), CONDA_PREFIX: condaPrefix }));
     const outConda = `${rConda.stdout}${rConda.stderr}`;
     assert.strictEqual(rConda.status, 0, outConda);
     assert.match(outConda, /推荐工具 loopx: .*INSTALLED/);
@@ -1007,10 +1019,7 @@ exit 27
 
     // Invalid LOOPX_BIN fails closed and does not fall back to CONDA_PREFIX
     const missingBin = path.join(envBinDir, 'missing-loopx');
-    const rInvalid = spawnSync('/bin/bash', [PREFLIGHT], {
-      cwd: repo, encoding: 'utf8', timeout: 60000,
-      env: cleanEnv({ PATH: hostToolDir(), CONDA_PREFIX: condaPrefix, LOOPX_BIN: missingBin }),
-    });
+    const rInvalid = runPreflightLocal(cleanEnv({ PATH: hostToolDir(), CONDA_PREFIX: condaPrefix, LOOPX_BIN: missingBin }));
     const outInvalid = `${rInvalid.stdout}${rInvalid.stderr}`;
     assert.match(outInvalid, /推荐工具 loopx: .*NOT FOUND/);
     assert.match(outInvalid, /LOOPX_BIN/);

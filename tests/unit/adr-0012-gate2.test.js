@@ -65,7 +65,7 @@ test('T6 分支保护失配 → merge 非 0 并给修复指令', () => {
     const r = h.run(dir, ['merge', '1', FEATURE]);
     assert.strictEqual(r.status, 1, r.stdout + r.stderr);
     assert.match(r.stderr + r.stdout, /分支保护/);
-    assert.match(r.stderr + r.stdout, /setup-branch-protection.sh --apply/);
+    assert.match(r.stderr + r.stdout, /branch-protection --apply/);
   } finally { h.cleanup(dir); }
 });
 

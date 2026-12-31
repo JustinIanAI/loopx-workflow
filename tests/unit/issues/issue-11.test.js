@@ -9,11 +9,8 @@ const { spawnSync, execFileSync } = require('node:child_process');
 const { createFakeBin } = require('../helpers/fake-adapters');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../..');
-const PREFLIGHT = path.join(PROJECT_ROOT, 'scripts/preflight-check.sh');
-const WORKFLOW_INIT = path.join(PROJECT_ROOT, 'scripts/workflow-init.sh');
-const LOOPX_FLOW = path.join(PROJECT_ROOT, 'bin/loopx-flow');
-const READINESS = path.join(PROJECT_ROOT, 'scripts/loopx-skill-readiness.js');
-const { evaluateDoctorPayload } = require(READINESS);
+const { evaluateDoctorPayload } = require(path.join(PROJECT_ROOT, 'lib/domain/skill-readiness'));
+const { runPreflight: runPreflightNode } = require(path.join(PROJECT_ROOT, 'lib/workflows/preflight'));
 
 function readyPayload(patch = {}) {
   return {
@@ -219,9 +216,8 @@ function runPreflight(env) {
   for (const key of ['LOOPX_BIN', 'CONDA_PREFIX', 'CONDA_EXE', 'VIRTUAL_ENV', 'MAMBA_ROOT_PREFIX', 'LOOPX_DOCTOR_FIXTURE', 'LOOPX_DOCTOR_EXIT']) {
     delete base[key];
   }
-  return spawnSync('/bin/bash', [PREFLIGHT], {
-    cwd: PROJECT_ROOT,
-    encoding: 'utf8',
+  return runPreflightNode({
+    projectRoot: PROJECT_ROOT,
     env: { ...base, ...env },
   });
 }
@@ -305,24 +301,35 @@ test('preflight：没有 loopx 时只告警，不把缺 CLI 升级为阻断', ()
   assert.doesNotMatch(output, /skills\/routes\/新鲜度/);
 });
 
-test('workflow-init 与 loopx-flow init 传播 preflight 的非零退出', () => {
-  const init = fs.readFileSync(WORKFLOW_INIT, 'utf8');
-  assert.match(init, /set -euo pipefail/);
-  assert.match(init, /preflight-check\.sh" --fix/);
-  assert.doesNotMatch(init, /preflight-check\.sh[^\n]*\|\| true/);
+test('init-scaffold 与 loopx-flow init 传播 preflight 的非零退出', () => {
+  const initScaffold = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/init-scaffold.js'), 'utf8');
+  assert.match(initScaffold, /runPreflight\(/);
+  assert.match(initScaffold, /if \(pre\.status !== 0\)/);
+  assert.match(initScaffold, /throw new FlowFailure/);
 
   const flow = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/core.js'), 'utf8');
-  assert.match(flow, /workflow-init\.sh/);
-  assert.doesNotMatch(flow, /workflow-init\.sh[^\n]*\|\| true/);
+  assert.match(flow, /runInitScaffold/);
+  assert.doesNotMatch(flow, /workflow-init\.sh/);
 });
 
-test('CLI：无法解析的 doctor stdout 非零退出并给出修复指令', () => {
-  const res = spawnSync(process.execPath, [READINESS], {
-    input: 'not-json',
-    encoding: 'utf8',
-  });
-  assert.strictEqual(res.status, 1);
-  assert.match(res.stderr, /FAIL-CLOSED/);
-  assert.match(res.stderr, /不是 JSON 对象/);
-  assert.match(res.stderr, /loopx doctor --format json/);
+test('skill-readiness：无法解析的 doctor stdout 给出 FAIL-CLOSED 诊断并附修复指令', () => {
+  const { checkLoopxSkillReadiness } = require(path.join(PROJECT_ROOT, 'lib/workflows/preflight'));
+  const loopxDir = fs.mkdtempSync(path.join(os.tmpdir(), 'issue-11-badjson-'));
+  try {
+    const fakeBin = createFakeBin(loopxDir, 'loopx', 'printf "not-json"');
+    let stdout = '';
+    let stderr = '';
+    const ok = checkLoopxSkillReadiness({
+      cwd: PROJECT_ROOT,
+      env: { ...process.env, LOOPX_BIN: fakeBin },
+      out: (s) => { stdout += s; },
+      err: (s) => { stderr += s; },
+    });
+    assert.strictEqual(ok, false);
+    assert.match(stderr + stdout, /FAIL-CLOSED/);
+    assert.match(stderr + stdout, /不是 JSON 对象/);
+    assert.match(stderr + stdout, /loopx doctor --format json/);
+  } finally {
+    fs.rmSync(loopxDir, { recursive: true, force: true });
+  }
 });

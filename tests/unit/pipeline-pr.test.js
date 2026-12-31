@@ -340,10 +340,12 @@ test('PR Pipeline End-to-End Simulation: Feature -> Approval -> Review -> Merge 
     assert.strictEqual(mergeRes.stdout.includes('GitHub 审查决议确认: APPROVED'), true);
     assert.strictEqual(mergeRes.stdout.includes('GitHub PR 已成功 Squash 合入主干'), true);
 
-    // Verify atomic archival: feature moved from specs/features/ to specs/archive/
-    assert.strictEqual(fs.existsSync(featureDir), false, 'Feature directory must be moved away from specs/features/');
-    assert.strictEqual(fs.existsSync(archiveDir), true, 'Feature directory must be archived into specs/archive/');
-    assert.strictEqual(fs.existsSync(path.join(archiveDir, '00-INDEX.md')), true, 'Archived capsule must be complete');
+    // Verify ADR 0041 closeout: Goal stopped/retired/synced, capsule stays in specs/features/ without archive move
+    assert.strictEqual(mergeRes.stdout.includes('stop: done'), true);
+    assert.strictEqual(mergeRes.stdout.includes('sync: done'), true);
+    assert.strictEqual(fs.existsSync(featureDir), true, 'ADR 0041: Feature directory stays in specs/features/');
+    assert.strictEqual(fs.existsSync(archiveDir), false, 'ADR 0041: merge must not move capsule into specs/archive/');
+    assert.strictEqual(fs.existsSync(path.join(featureDir, '00-INDEX.md')), true, 'Feature capsule must remain complete');
 
     console.log('[Test E2E] 6. End-to-end PR Review & Merge pipeline simulation completed successfully!');
   } finally {

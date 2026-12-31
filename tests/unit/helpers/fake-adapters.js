@@ -18,7 +18,9 @@ const BIN_DISPATCHER = path.join(__dirname, 'fake-bin-dispatch.sh');
 const NODE_DISPATCHER = path.join(__dirname, 'fake-node-dispatch.sh');
 
 /**
- * Fast directory copy: uses APFS copy-on-write (`cp -cR`) on macOS with fallback to `fs.cpSync`.
+ * Fast directory copy: uses APFS copy-on-write (`cp -cR`) on macOS and
+ * `cp -a --reflink=auto` on Linux, falling back to `fs.cpSync` with a filter
+ * callback (avoiding Node 22's racy C++ `cpSyncCopyDir` fast path on `.git/objects`).
  *
  * @param {string} src
  * @param {string} dst
@@ -28,8 +30,12 @@ function fastCopyDir(src, dst) {
     fs.rmSync(dst, { recursive: true, force: true });
     const r = spawnSync('cp', ['-cR', src, dst], { stdio: 'ignore' });
     if (r.status === 0) return;
+  } else if (process.platform === 'linux') {
+    fs.rmSync(dst, { recursive: true, force: true });
+    const r = spawnSync('cp', ['-a', '--reflink=auto', src, dst], { stdio: 'ignore' });
+    if (r.status === 0) return;
   }
-  fs.cpSync(src, dst, { recursive: true });
+  fs.cpSync(src, dst, { recursive: true, filter: () => true });
 }
 
 /**

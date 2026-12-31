@@ -18,7 +18,6 @@ const REAL_PROJECT_ROOT = path.resolve(__dirname, '../../..');
 const TRACKED_SNAPSHOT_FILES = [
   'bin/loopx-flow',
   'lib/paths.js',
-  'lib/paths.sh',
   'scripts/run-unit-tests.mjs',
   'package.json',
 ];
