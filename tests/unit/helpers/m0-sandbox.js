@@ -14,51 +14,60 @@ const { copyWorkflowRuntime } = require('./copy-workflow-runtime');
 const { createFakeBin, runFlow, fastCopyDir } = require('./fake-adapters');
 
 let _templateDir = null;
-function getTemplateSandbox() {
-  if (_templateDir && fs.existsSync(_templateDir)) return _templateDir;
+let _templateExitRegistered = false;
+
+function buildTemplateSandbox() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'm0-tpl-'));
-  fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
-  fs.mkdirSync(path.join(dir, 'specs/features'), { recursive: true });
-  fs.mkdirSync(path.join(dir, 'specs/archive'), { recursive: true });
-  fs.mkdirSync(path.join(dir, '.loopx'), { recursive: true });
-  fs.mkdirSync(path.join(dir, '.mockbin'), { recursive: true });
-  copyWorkflowRuntime(PROJECT_ROOT, dir, {
-    extraFiles: [
-      'skills/workflow-conductor/SKILL.md',
-      'skills/spec-capsule/SKILL.md',
-      'skills/tdd-anti-entropy/SKILL.md',
-      'skills/systematic-debugging/SKILL.md',
-      'skills/verification-harness/SKILL.md',
-      'skills/code-review/SKILL.md',
-      'skills/open-code-review/SKILL.md',
-    ],
-  });
-  fs.writeFileSync(path.join(dir, 'README.md'), '# sandbox\n');
-  // 替身 CLI 与 HOME 是测试夹具，不属于被测工作区；check 现在要求工作区干净。
-  fs.writeFileSync(path.join(dir, '.gitignore'), '.loopx/\n.mockbin/\n.home/\n');
-  fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
-  execSync('git init -q && git config user.email sandbox@example.com && git config user.name sandbox && git add -A && git commit -qm sandbox-init', { cwd: dir, stdio: 'ignore' });
-  _templateDir = dir;
-  process.once('exit', () => {
-    try { if (_templateDir) fs.rmSync(_templateDir, { recursive: true, force: true }); } catch (_) {}
-  });
-  return dir;
+  try {
+    fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'specs/features'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'specs/archive'), { recursive: true });
+    fs.mkdirSync(path.join(dir, '.loopx'), { recursive: true });
+    fs.mkdirSync(path.join(dir, '.mockbin'), { recursive: true });
+    copyWorkflowRuntime(PROJECT_ROOT, dir, {
+      extraFiles: [
+        'skills/workflow-conductor/SKILL.md',
+        'skills/spec-capsule/SKILL.md',
+        'skills/tdd-anti-entropy/SKILL.md',
+        'skills/systematic-debugging/SKILL.md',
+        'skills/verification-harness/SKILL.md',
+        'skills/code-review/SKILL.md',
+        'skills/open-code-review/SKILL.md',
+      ],
+    });
+    fs.writeFileSync(path.join(dir, 'README.md'), '# sandbox\n');
+    // 替身 CLI 与 HOME 是测试夹具，不属于被测工作区；check 现在要求工作区干净。
+    fs.writeFileSync(path.join(dir, '.gitignore'), '.loopx/\n.mockbin/\n.home/\n');
+    fs.writeFileSync(path.join(dir, '.loopx/registry.json'), JSON.stringify({ schema_version: '0.1', goals: [] }, null, 2));
+    execSync('git init -q && git config user.email sandbox@example.com && git config user.name sandbox && git add -A && git commit -qm sandbox-init', { cwd: dir, stdio: 'ignore' });
+    return dir;
+  } catch (error) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+    throw error;
+  }
+}
+
+function getTemplateSandbox() {
+  const shared = process.env.LOOPX_TEST_SANDBOX_TEMPLATE;
+  if (shared && fs.existsSync(shared)) return shared;
+  if (_templateDir && fs.existsSync(_templateDir)) return _templateDir;
+  _templateDir = buildTemplateSandbox();
+  if (!_templateExitRegistered) {
+    _templateExitRegistered = true;
+    process.once('exit', () => {
+      try { if (_templateDir) fs.rmSync(_templateDir, { recursive: true, force: true }); } catch (_) {}
+    });
+  }
+  return _templateDir;
 }
 
 function makeSandbox(prefix = 'm0-sandbox-') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  if (process.platform === 'darwin') {
-    fastCopyDir(getTemplateSandbox(), dir);
-  } else {
-    // Copying the template's live `.git` tree is racy under parallel test
-    // processes on Linux (Node 22 `fs.cpSync` can observe a partially vanished
-    // `.git/objects`). Re-create the baseline commit in the copy instead.
-    fs.cpSync(getTemplateSandbox(), dir, {
-      recursive: true,
-      filter: (src) => path.basename(src) !== '.git',
-    });
-    execSync('git init -q && git config user.email sandbox@example.com && git config user.name sandbox && git add -A && git commit -qm sandbox-init', { cwd: dir, stdio: 'ignore' });
-  }
+  // The template directory is strictly read-only after creation, so copying
+  // its `.git` tree via fastCopyDir (`cp -cR` on macOS, `cp -a --reflink=auto`
+  // on Linux, `fs.cpSync` fallback) is safe under parallel workers and avoids
+  // running `git init`/`git add`/`git commit` on every sandbox creation.
+  fastCopyDir(getTemplateSandbox(), dir);
   return dir;
 }
 
@@ -188,7 +197,7 @@ function publishSpecPackage(dir, feature) {
   return { bare, branch, head: headSha(dir) };
 }
 
-function prViewJson(dir, { number = 7, state = 'OPEN', isDraft = true, url = 'https://example.test/pr/7', head } = {}) {
+function prViewJson(dir, { number = 7, state = 'OPEN', isDraft = true, url = 'https://example.test/pr/7', head = '' } = {}) {
   return JSON.stringify({ number, state, isDraft, url, headRefOid: head || headSha(dir) });
 }
 
@@ -272,7 +281,7 @@ function gate1Evidence({ mode = 'single_owner', sha, spec = 'b'.repeat(40), feat
 }
 
 // independent Gate1 的 gh 替身：返回执行者 login + 一条有效 gate=1 评论（可关闭）+ 可读 PR
-function ghGate1Mock(dir, { feature, sha, approver = 'approver1', login = 'executor', includeComment = true, pr } = {}) {
+function ghGate1Mock(dir, { feature = '', sha = '', approver = 'approver1', login = 'executor', includeComment = true, pr = undefined } = {}) {
   const specCommit = execSync('git rev-parse HEAD', { cwd: dir, encoding: 'utf8' }).trim();
   const comments = includeComment ? [{
     body: '<!-- loopx-flow:gate1-authorization:' + feature + '@' + sha + ' -->\n' +
@@ -298,6 +307,8 @@ module.exports = {
   publishSpecPackage,
   prViewJson,
   ghGate1Mock,
+  buildTemplateSandbox,
+  getTemplateSandbox,
   makeSandbox,
   sha256,
   lockedContractText,
