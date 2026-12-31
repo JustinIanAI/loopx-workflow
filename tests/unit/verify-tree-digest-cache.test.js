@@ -278,6 +278,7 @@ describe('check.js and pre-review-check.js scoped digest reader integration', ()
         }
       },
       readLoopxJson: () => ({ status: 0, payload: { ok: true, status: 'ok' } }),
+      runQualityIngest: () => 0,
       runNodeModule: () => ({ status: 0, stdout: '', stderr: '' }),
       out: () => {},
       errt: () => {},

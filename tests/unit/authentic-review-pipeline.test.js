@@ -751,6 +751,7 @@ describe('P0-A1 gates env isolation', () => {
         noCache: true,
         env: {
           ...sandbox.env,
+          AUTHENTIC_REVIEW_GATES_BIN: mockNpm,
           REVIEW_SHORTCIRCUIT: '1',
           REVIEW_DEBOUNCE_SECONDS: '60',
           REVIEW_UPSERT_PUBLISH: '1',

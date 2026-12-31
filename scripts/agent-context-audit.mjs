@@ -14,7 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const require = createRequire(import.meta.url);
+const require = createRequire(import.meta.url),
+  { stripFencedCodeBlocks } = require('../lib/domain/markers');
 const AGENTS_BUDGET = 600;
 const COLD_START_BUDGET = 2500;
 const SKILL_DESCRIPTION_BUDGET = 320;
@@ -129,7 +130,7 @@ function statementAudit(files) {
   ));
   const items = [];
   for (const rel of target) {
-    const body = stripFences(read(rel).replace(/^---\n[\s\S]*?\n---\n?/, ''));
+    const body = stripFencedCodeBlocks(read(rel).replace(/^---\n[\s\S]*?\n---\n?/, ''));
     const lines = body.split('\n');
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i].trim();
@@ -144,10 +145,6 @@ function statementAudit(files) {
     }
   }
   return items;
-}
-
-function stripFences(text) {
-  return text.replace(/```[\s\S]*?```/g, '');
 }
 
 function relativeLinks(text) {
@@ -165,7 +162,7 @@ function relativeLinks(text) {
 function backtickedPaths(text) {
   const out = [];
   const repoPrefix = /^(?:docs|skills|scripts|tests|specs|bin|lib|types|\.github|\.loopx)\//;
-  for (const line of stripFences(text).split('\n')) {
+  for (const line of stripFencedCodeBlocks(text).split('\n')) {
     if (/(?:未落地|未生效|规划中|planned)/u.test(line)) continue;
     for (const m of line.matchAll(/`([^`\n]+)`/g)) {
       const raw = m[1].trim();
