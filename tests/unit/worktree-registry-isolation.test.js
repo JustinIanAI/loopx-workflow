@@ -92,8 +92,11 @@ test('doctor 报告 linked worktree 的本地 registry 影子', () => {
       schema_version: '0.1',
       goals: []
     }, null, 2));
-    createFakeBin(path.join(mainRepo, 'scripts'), 'preflight-check.sh', 'exit 0\n');
     h.mockLoopx(mainRepo, [
+      'if [[ "$*" == *"doctor --format json"* ]]; then',
+      '  printf \'%s\' \'{"checks":[{"id":"installed_required_skills","ok":true,"applicable":false},{"id":"installed_required_skill_routes","ok":true,"applicable":false}]}\'',
+      '  exit 0',
+      'fi',
       'if [[ "$*" == *"--format json status"* ]]; then',
       `  printf '%s' '{"projection_envelope":{"schema_version":"loopx_projection_envelope_v0"},"registry":"${mainReg}","runtime_root":"${mainRepo}/.loopx-runtime"}'`,
       '  exit 0',

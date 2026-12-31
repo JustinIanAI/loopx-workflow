@@ -18,8 +18,8 @@ const REQUIRED_FILES = [
   'README.md',
   'LICENSE',
   'bin/loopx-flow',
-  'scripts/workflow-init.sh',
-  'scripts/preflight-check.sh',
+  'lib/workflows/init-scaffold.js', 'lib/workflows/preflight.js',
+  'lib/workflows/branch-protection.js', 'lib/workflows/ocr.js',
   'scripts/git-hooks/pre-commit', 'templates/gitignore.template', 'templates/ci.yml.template',
 ];
 const REQUIRED_PREFIX_FILES = [

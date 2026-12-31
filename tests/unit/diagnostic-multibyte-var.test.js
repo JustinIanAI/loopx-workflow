@@ -8,7 +8,7 @@ const ROOT = path.resolve(__dirname, '../..');
 
 test('Issue #160: remaining shell scripts have no unbraced $var followed by non-ASCII chars and bash -uc prints diagnostic', () => {
   const bad = [];
-  const shells = ['lib/paths.sh', ...fs.readdirSync(path.join(ROOT, 'scripts')).filter((f) => f.endsWith('.sh')).map((f) => `scripts/${f}`)];
+  const shells = fs.readdirSync(path.join(ROOT, 'scripts')).filter((f) => f.endsWith('.sh')).map((f) => `scripts/${f}`);
   for (const rel of shells) {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     src.split('\n').forEach((line, idx) => {

@@ -46,8 +46,10 @@ function makePackageFixture() {
   fs.chmodSync(path.join(root, 'bin/loopx-flow'), 0o755);
   writeFile(root, 'lib/workflows/pipeline.js', "'use strict';\nmodule.exports = {};\n");
   for (const rel of [
-    'scripts/workflow-init.sh',
-    'scripts/preflight-check.sh',
+    'lib/workflows/init-scaffold.js',
+    'lib/workflows/preflight.js',
+    'lib/workflows/branch-protection.js',
+    'lib/workflows/ocr.js',
     'scripts/git-hooks/pre-commit',
     'templates/gitignore.template',
     'templates/ci.yml.template',
@@ -313,7 +315,8 @@ describe('VerifyTree registration and pre-review L0 wiring', () => {
     }
     for (const ref of [
       'package.json', 'bin/loopx-flow', 'templates/gitignore.template',
-      'scripts/workflow-init.sh', 'scripts/preflight-check.sh',
+      'lib/workflows/init-scaffold.js', 'lib/workflows/preflight.js',
+      'lib/workflows/branch-protection.js', 'lib/workflows/ocr.js',
       'lib/workflows/pipeline.js', 'lib/workflows/core.js', 'lib/workflows/runtime.js',
       'lib/workflows/pre-review-check.js', 'lib/workflows/prove-surface.js',
       'lib/paths.js', 'README.md', 'docs/QUICKSTART.md',

@@ -9,7 +9,7 @@ const { spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const auth = require(path.join(ROOT, 'lib/workflows/auth-gate'));
-const { compareProtection } = require(path.join(ROOT, 'scripts/branch-protection'));
+const { compareProtection } = require(path.join(ROOT, 'lib/workflows/branch-protection'));
 const { evaluatePreReview } = require(path.join(ROOT, 'lib/workflows/pre-review-check'));
 
 function baseConfig(extra = {}) {
@@ -25,12 +25,17 @@ function baseConfig(extra = {}) {
 }
 
 function runCompareHelper(protectionObj, args) {
-  const r = spawnSync(
-    process.execPath,
-    [path.join(ROOT, 'scripts/branch-protection.js'), 'compare', ...args],
-    { input: JSON.stringify(protectionObj), encoding: 'utf8' },
-  );
-  return { status: r.status, json: JSON.parse(r.stdout.trim()) };
+  const [mode, branch, rulesetsJson = '[]', requireProofFreshnessStr = 'false', requiredChecksJson = ''] = args;
+  const rules = JSON.parse(rulesetsJson);
+  const expectedChecks = requiredChecksJson ? JSON.parse(requiredChecksJson) : undefined;
+  const json = compareProtection(protectionObj, {
+    mode,
+    branch,
+    rules,
+    requireProofFreshness: requireProofFreshnessStr === 'true',
+    expectedChecks,
+  });
+  return { status: json.ok ? 0 : 1, json };
 }
 
 test('issue-241: validateAuthConfig accepts valid required_status_checks and rejects invalid values fail-closed', () => {
@@ -93,8 +98,8 @@ test('issue-241: branch-protection compare respects custom required_status_check
   assert.equal(typeof compareProtection, 'function');
 });
 
-test('issue-241: setup-branch-protection.sh fails closed (exit 2) when required_status_checks in config is invalid', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-241-sh-'));
+test('issue-241: loopx-flow branch-protection fails closed (exit 2) when required_status_checks in config is invalid', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loopx-241-bp-'));
   try {
     spawnSync('git', ['init', '-q'], { cwd: dir });
     fs.writeFileSync(
@@ -102,8 +107,8 @@ test('issue-241: setup-branch-protection.sh fails closed (exit 2) when required_
       JSON.stringify(baseConfig({ required_status_checks: [] })),
     );
     const r = spawnSync(
-      'bash',
-      [path.join(ROOT, 'scripts/setup-branch-protection.sh'), '--check', '--mode', 'single_owner', '--branch', 'main'],
+      process.execPath,
+      [path.join(ROOT, 'bin/loopx-flow'), 'branch-protection', '--check', '--mode', 'single_owner', '--branch', 'main'],
       { cwd: dir, encoding: 'utf8' },
     );
     assert.equal(r.status, 2, `expected exit 2, got ${r.status}: ${r.stderr}`);

@@ -37,6 +37,7 @@ function sandbox() {
     '  [[ -f "' + files.statusExit1 + '" ]] && exit 1',
     '  exit 0',
     'fi',
+    'if [[ "$1" == "doctor" ]]; then echo \'{"checks":[{"id":"installed_required_skills","ok":true,"applicable":false},{"id":"installed_required_skill_routes","ok":true,"applicable":false}]}\'; exit 0; fi',
     'if [[ "$1" == "todo" && "$2" == "list" ]]; then echo \'{"goals":[]}\'; exit 0; fi',
     'exit 0',
   ].join('\n'));
@@ -189,8 +190,6 @@ test('G. doctor：本地缺失但 LoopX 自报可核验 → 显示生效 registr
   try {
     dropLocalRegistry(dir);
     setStatus(files, files.globalRegistry);
-    // doctor 的 [1/3] 是前置哨兵脚本；沙箱只放一个通过桩，聚焦控制面一致性这一段。
-    createFakeBin(path.join(dir, 'scripts'), 'preflight-check.sh', 'exit 0\n');
     const r = h.run(dir, ['doctor'], { LOOPX_REGISTRY: '' });
     assert.match(r.stdout + r.stderr, /生效 registry = LoopX 自报/, 'doctor 必须复用同一解析口径');
     assert.doesNotMatch(r.stdout + r.stderr, /本地 LoopX registry 缺失/, '能解析出 registry 时不得再报缺失');
@@ -203,7 +202,6 @@ test('J. doctor：显式 registry 不存在 → 告警「显式指定」且不�
   const { dir, files } = sandbox();
   try {
     setStatus(files, files.globalRegistry);
-    createFakeBin(path.join(dir, 'scripts'), 'preflight-check.sh', 'exit 0\n');
     const missing = path.join(dir, 'nowhere', 'registry.json');
     const r = h.run(dir, ['doctor'], { LOOPX_REGISTRY: missing });
     assert.match(r.stdout + r.stderr, /显式指定的 LoopX registry 不存在/);
@@ -225,7 +223,6 @@ test('K. doctor：registry goal 扫描使用 LoopX 自报的生效文件，而�
       schema_version: '0.1',
       goals: [{ id: 'broken-goal', display_name: 'broken' }],
     }, null, 2));
-    createFakeBin(path.join(dir, 'scripts'), 'preflight-check.sh', 'exit 0\n');
     const r = h.run(dir, ['doctor'], { LOOPX_REGISTRY: '', HOME: dir });
     assert.match(r.stdout + r.stderr, /registry 存在缺 state_file 的 goal/);
     assert.match(r.stdout + r.stderr, new RegExp(files.globalRegistry + '#broken-goal'));
@@ -253,7 +250,6 @@ test('L. doctor：runtime root 与生效 registry 声明不一致 → WARN；无
       registry: files.globalRegistry,
       runtime_root: actualRoot,
     }));
-    createFakeBin(path.join(dir, 'scripts'), 'preflight-check.sh', 'exit 0\n');
     const r = h.run(dir, ['doctor'], { LOOPX_REGISTRY: '', HOME: dir });
     assert.match(r.stdout + r.stderr, /runtime root 不一致/);
     assert.match(r.stdout + r.stderr, new RegExp('生效=.*' + actualRoot));

@@ -94,10 +94,10 @@ describe('S3 AC-S3-2: tool thin wrappers, preflight --resolve-loopx, and delete-
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
   });
 
-  test('scripts/preflight-check.sh deletes resolve_loopx_bin and delegates to lib/paths.js --resolve-loopx', () => {
-    const src = fs.readFileSync(path.join(PROJECT_ROOT, 'scripts/preflight-check.sh'), 'utf8');
-    assert.strictEqual(src.includes('resolve_loopx_bin()'), false, 'preflight-check.sh must delete duplicate resolve_loopx_bin');
-    assert.ok(src.includes('--resolve-loopx'), 'preflight-check.sh must reuse S1 Node resolver');
+  test('scripts/preflight-check.sh is retired and lib/workflows/preflight.js reuses lib/paths.js resolver', () => {
+    assert.strictEqual(fs.existsSync(path.join(PROJECT_ROOT, 'scripts/preflight-check.sh')), false, 'preflight-check.sh must be retired');
+    const src = fs.readFileSync(path.join(PROJECT_ROOT, 'lib/workflows/preflight.js'), 'utf8');
+    assert.ok(src.includes('resolveLoopxAvailability'), 'preflight.js must reuse S1 Node resolver from lib/paths.js');
   });
 
   test('dead shim acceptable-tree.js is deleted; acceptance-tree.js is a 1-line deprecated re-export pending S4', () => {

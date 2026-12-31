@@ -77,26 +77,18 @@ test('2. Core AI-Native Prompt & Review skills integrity check', () => {
 });
 
 test('3. Pipeline scripts syntax and executable permissions', () => {
-  const scripts = [
-    'scripts/preflight-check.sh',
-    'scripts/workflow-init.sh',
-    'skills/open-code-review/tools/run-ocr.sh',
-    'bin/loopx-flow'
-  ];
-
-  for (const script of scripts) {
+  const execScripts = ['bin/loopx-flow'];
+  for (const script of execScripts) {
     const fullPath = path.join(PROJECT_ROOT, script);
     assert.strictEqual(fs.existsSync(fullPath), true, `Script must exist: ${script}`);
-    
-    // Check executable bit
     const stats = fs.statSync(fullPath);
     assert.strictEqual(Boolean(stats.mode & 0o111), true, `Script must be executable: ${script}`);
-    
-    // Check syntax with the language the entry point actually uses.
-    assert.doesNotThrow(() => {
-      if (script === 'bin/loopx-flow') execSync(`node --check "${fullPath}"`);
-      else execSync(`bash -n "${fullPath}"`);
-    }, `Script syntax must be valid: ${script}`);
+    assert.doesNotThrow(() => execSync(`node --check "${fullPath}"`), `Script syntax must be valid: ${script}`);
+  }
+  for (const mod of ['lib/workflows/preflight.js', 'lib/workflows/init-scaffold.js', 'lib/workflows/branch-protection.js', 'lib/workflows/ocr.js']) {
+    const fullPath = path.join(PROJECT_ROOT, mod);
+    assert.strictEqual(fs.existsSync(fullPath), true, `Workflow module must exist: ${mod}`);
+    assert.doesNotThrow(() => execSync(`node --check "${fullPath}"`), `Module syntax must be valid: ${mod}`);
   }
 
   // Check code review quality ingestion script
