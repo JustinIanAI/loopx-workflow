@@ -33,10 +33,23 @@ function withoutSandboxConfig(fn) {
   const cfg = path.join(PROJECT_ROOT, 'loopx-workflow.config.json');
   const bak = cfg + '.test-bak';
   const had = fs.existsSync(cfg);
+  const prevOriginMain = execSync('git rev-parse refs/remotes/origin/main', { cwd: PROJECT_ROOT, encoding: 'utf8' }).trim();
+  const prevOriginMaster = execSync('git rev-parse refs/remotes/origin/master', { cwd: PROJECT_ROOT, encoding: 'utf8' }).trim();
+  const tmpIdx = path.join(PROJECT_ROOT, '.git', `without-cfg-idx-${process.pid}-${Date.now()}`);
   if (had) fs.renameSync(cfg, bak);
   try {
+    const envIdx = { ...process.env, GIT_INDEX_FILE: tmpIdx };
+    execSync('git read-tree refs/remotes/origin/main', { cwd: PROJECT_ROOT, env: envIdx, stdio: 'ignore' });
+    execSync('git update-index --force-remove loopx-workflow.config.json', { cwd: PROJECT_ROOT, env: envIdx, stdio: 'ignore' });
+    const tree = execSync('git write-tree', { cwd: PROJECT_ROOT, env: envIdx, encoding: 'utf8' }).trim();
+    const noCfg = execSync(`git commit-tree ${tree} -p ${prevOriginMain} -m "test: strip config"`, { cwd: PROJECT_ROOT, encoding: 'utf8' }).trim();
+    execSync(`git update-ref refs/remotes/origin/main ${noCfg}`, { cwd: PROJECT_ROOT, stdio: 'ignore' });
+    execSync(`git update-ref refs/remotes/origin/master ${noCfg}`, { cwd: PROJECT_ROOT, stdio: 'ignore' });
     return fn();
   } finally {
+    try { fs.rmSync(tmpIdx, { force: true }); } catch (_) {}
+    execSync(`git update-ref refs/remotes/origin/main ${prevOriginMain}`, { cwd: PROJECT_ROOT, stdio: 'ignore' });
+    execSync(`git update-ref refs/remotes/origin/master ${prevOriginMaster}`, { cwd: PROJECT_ROOT, stdio: 'ignore' });
     if (had && fs.existsSync(bak)) fs.renameSync(bak, cfg);
   }
 }
