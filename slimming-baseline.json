@@ -161,6 +161,11 @@
       "top_level": 6,
       "functions": 5
     },
+    "lib/infra/syntax-check.js": {
+      "lines": 111,
+      "top_level": 8,
+      "functions": 10
+    },
     "lib/infra/trusted-config.js": {
       "lines": 195,
       "top_level": 8,
