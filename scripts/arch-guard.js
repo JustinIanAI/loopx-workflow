@@ -113,7 +113,7 @@ function runArchGuard(root = ROOT) {
   return { ok: errors.length === 0, errors, checkedPure: pureFiles.length };
 }
 
-if (require.main === module) {
+function main() {
   const idx = process.argv.indexOf('--root');
   const target = idx >= 0 && process.argv[idx + 1] ? path.resolve(process.argv[idx + 1]) : ROOT;
   const res = runArchGuard(target);
@@ -124,4 +124,6 @@ if (require.main === module) {
   process.stdout.write(`arch-guard: checked ${res.checkedPure} pure domain/pr modules, 0 boundary violations\n`);
 }
 
-module.exports = { runArchGuard };
+if (require.main === module) main();
+
+module.exports = { runArchGuard, runArchGuardCheck: runArchGuard };

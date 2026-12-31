@@ -51,6 +51,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Verify npm pack parity
+        run: node scripts/package-metadata-guard.js --verify-npm-pack
+
       - name: Test
         run: npm run test
   reviewer-contract-loopx24:
@@ -127,6 +130,9 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Verify npm pack parity
+        run: node scripts/package-metadata-guard.js --verify-npm-pack
 
       - name: Test
         run: npm run test

@@ -681,6 +681,11 @@
       "top_level": 1,
       "functions": 0
     },
+    "scripts/package-manifest-eval.js": {
+      "lines": 176,
+      "top_level": 8,
+      "functions": 10
+    },
     "scripts/package-metadata-guard.js": {
       "lines": 219,
       "top_level": 14,

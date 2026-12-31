@@ -178,6 +178,79 @@ describe('package-metadata-guard', () => {
     assert.strictEqual(result2.ok, false);
     assert.ok(result2.violations.some((v) => /shebang/.test(v)), JSON.stringify(result2.violations));
   });
+
+  test('in-process evaluator and verifyNpmPack:true produce identical pass/fail outcomes on repo root and leak fixtures', () => {
+    const repoFast = packageGuard.runPackageMetadataGuard(PROJECT_ROOT);
+    const repoPack = packageGuard.runPackageMetadataGuard(PROJECT_ROOT, { verifyNpmPack: true });
+    assert.strictEqual(repoFast.ok, true, JSON.stringify(repoFast.violations));
+    assert.strictEqual(repoPack.ok, true, JSON.stringify(repoPack.violations));
+    assert.deepStrictEqual(repoFast.violations, repoPack.violations);
+
+    const cliVerify = spawnSync(
+      process.execPath,
+      [path.join(PROJECT_ROOT, 'scripts/package-metadata-guard.js'), '--root', PROJECT_ROOT, '--verify-npm-pack'],
+      { encoding: 'utf8', timeout: 60000 },
+    );
+    assert.strictEqual(cliVerify.status, 0, cliVerify.stderr);
+    assert.match(cliVerify.stdout, /package-metadata-guard PASS/);
+
+    const leakRoot = makePackageFixture();
+    const leakPkgPath = path.join(leakRoot, 'package.json');
+    const leakPkg = JSON.parse(fs.readFileSync(leakPkgPath, 'utf8'));
+    leakPkg.files.push('tests', 'specs', 'templates/extra.txt');
+    fs.writeFileSync(leakPkgPath, JSON.stringify(leakPkg, null, 2) + '\n');
+    writeFile(leakRoot, 'tests/secret.test.js', 'secret\n');
+    writeFile(leakRoot, 'specs/feature/04-contract.md', 'secret\n');
+    writeFile(leakRoot, 'templates/extra.txt', 'extra\n');
+
+    const leakFast = packageGuard.runPackageMetadataGuard(leakRoot);
+    const leakPack = packageGuard.runPackageMetadataGuard(leakRoot, { verifyNpmPack: true });
+    assert.strictEqual(leakFast.ok, false);
+    assert.strictEqual(leakPack.ok, false);
+    assert.deepStrictEqual(leakFast.violations, leakPack.violations);
+
+    const ignoreRoot = makePackageFixture();
+    writeFile(ignoreRoot, 'lib/.npmignore', 'ignored-secret.js\n');
+    writeFile(ignoreRoot, 'lib/ignored-secret.js', '// should be excluded\n');
+    const ignFast = packageGuard.runPackageMetadataGuard(ignoreRoot);
+    const ignPack = packageGuard.runPackageMetadataGuard(ignoreRoot, { verifyNpmPack: true });
+    assert.strictEqual(ignFast.ok, ignPack.ok);
+    assert.deepStrictEqual(ignFast.violations, ignPack.violations);
+  });
+
+  test('runL0Checks executes arch-guard and package-metadata-guard without spawning npm or child node processes', () => {
+    const probeScript = [
+      "const cp = require('node:child_process');",
+      'const calls = [];',
+      "for (const fn of ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'exec', 'execSync']) {",
+      '  const orig = cp[fn];',
+      '  cp[fn] = function wrapped(cmd, args, ...rest) {',
+      '    calls.push({ fn, cmd: String(cmd || ""), args: Array.isArray(args) ? args.map(String) : [] });',
+      '    return orig.call(this, cmd, args, ...rest);',
+      '  };',
+      '}',
+      "const pre = require('./lib/workflows/pre-review-check');",
+      'const res = pre.runL0Checks(process.cwd(), { changedFiles: [] });',
+      "process.stdout.write(JSON.stringify({ archOk: res['arch-layer-boundary'].ok, pkgOk: res['package-metadata-guard'].ok, calls }));",
+    ].join('\n');
+    const run = spawnSync(process.execPath, ['-e', probeScript], {
+      cwd: PROJECT_ROOT,
+      encoding: 'utf8',
+      timeout: 30000,
+    });
+    assert.strictEqual(run.status, 0, run.stderr);
+    const data = JSON.parse(run.stdout);
+    assert.strictEqual(data.archOk, true);
+    assert.strictEqual(data.pkgOk, true);
+    const badCalls = data.calls.filter((c) => {
+      const joined = `${c.cmd} ${c.args.join(' ')}`;
+      return /\bnpm\b|npm-cli\.c?js/i.test(joined)
+        || c.cmd === process.execPath
+        || /(?:^|\/)node(?:\.exe)?$/i.test(c.cmd)
+        || /arch-guard\.js|package-metadata-guard\.js/.test(joined);
+    });
+    assert.deepStrictEqual(badCalls, [], `unexpected npm/node child spawns in default L0: ${JSON.stringify(badCalls)}`);
+  });
 });
 
 describe('user-docs-onboarding-guard', () => {
