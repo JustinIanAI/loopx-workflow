@@ -27,7 +27,7 @@
       "functions": 1
     },
     "lib/capability-probe.js": {
-      "lines": 647,
+      "lines": 648,
       "top_level": 20,
       "functions": 55
     },
@@ -137,9 +137,9 @@
       "functions": 6
     },
     "lib/infra/io-opts.js": {
-      "lines": 34,
+      "lines": 37,
       "top_level": 2,
-      "functions": 11
+      "functions": 13
     },
     "lib/infra/json.js": {
       "lines": 67,
@@ -427,7 +427,7 @@
       "functions": 33
     },
     "lib/review/pr-body.js": {
-      "lines": 89,
+      "lines": 90,
       "top_level": 10,
       "functions": 4
     },
@@ -592,7 +592,7 @@
       "functions": 52
     },
     "lib/workflows/respond.js": {
-      "lines": 204,
+      "lines": 209,
       "top_level": 6,
       "functions": 18
     },
