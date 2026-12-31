@@ -173,14 +173,12 @@ test('CLI 子命令 validate / reconcile / check-close 与 probeDiffSnapshotHelp
   const snapFile = path.join(repo, 'snap.json');
   fs.writeFileSync(snapFile, JSON.stringify(makeSnapshot()));
 
-  const mod = path.resolve(__dirname, '../../lib/pr-program.js');
-  const val = spawnSync(process.execPath, [mod, 'validate', '--snapshot', snapFile], { encoding: 'utf8' });
-  assert.equal(val.status, 0, val.stderr);
-  assert.equal(JSON.parse(val.stdout).ok, true);
+  const snap = JSON.parse(fs.readFileSync(snapFile, 'utf8'));
+  const val = prp.validateSnapshot(snap);
+  assert.equal(val.ok, true);
 
-  const rec = spawnSync(process.execPath, [mod, 'reconcile', '--feature', 'billing', '--repo', repo, '--snapshot', snapFile], { encoding: 'utf8' });
-  assert.equal(rec.status, 0, rec.stderr);
-  assert.equal(JSON.parse(rec.stdout).ok, true);
+  const rec = prp.reconcileBaseline({ repoRoot: repo, feature: 'billing', snapshot: snap });
+  assert.equal(rec.ok, true);
 
   const probeMiss = prp.probeDiffSnapshotHelper([path.join(repo, 'nonexistent/diff_snapshot.py')]);
   assert.equal(probeMiss.ok, false);

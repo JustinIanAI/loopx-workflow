@@ -199,10 +199,10 @@ test('R6：cmdReview 主入口在本地 feature 分支审查 Issue PR 时向模�
     ctx.git = (args) => (args[0] === 'rev-parse' && args[1] === 'HEAD'
       ? { status: 0, stdout: `${HEAD}\n`, stderr: '' }
       : { status: 0, stdout: '', stderr: '' });
-    ctx.runNodeModule = (file, args) => { modelCall = { file, args }; return { status: 0, stdout: '', stderr: '' }; };
+    ctx.runAuthenticReview = (args) => { modelCall = { args }; return 0; };
     const code = await review.cmdReview(ctx, ['196']);
     assert.strictEqual(code, 0);
-    assert.ok(modelCall && modelCall.file === 'lib/workflows/authentic-review.js');
+    assert.ok(modelCall && Array.isArray(modelCall.args));
     const args = modelCall.args;
     const gi = args.indexOf('--goal-id');
     assert.ok(gi >= 0 && args[gi + 1] === 'issue-49-goal', `模型管线 Goal 错误: ${args.join(' ')}`);

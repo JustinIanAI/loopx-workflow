@@ -211,12 +211,6 @@ test('T04（Fake CLI 契约验证）：cmd_approve 在声明 Allowed Write Scope
 
   try {
     initGitRepo(repo);
-    assert.equal(spawnSync('git', ['init', '--bare', '-q', bare]).status, 0);
-    assert.equal(spawnSync('git', ['-C', repo, 'remote', 'add', 'origin', bare]).status, 0);
-    assert.equal(spawnSync('git', ['-C', repo, 'push', '-q', '-u', 'origin', 'main']).status, 0);
-    assert.equal(spawnSync('git', ['-C', repo, 'checkout', '-q', '-b', 'feature/zero-story']).status, 0);
-
-    fs.mkdirSync(binDir, { recursive: true });
     fs.writeFileSync(
       path.join(repo, 'loopx-workflow.config.json'),
       JSON.stringify({
@@ -228,6 +222,14 @@ test('T04（Fake CLI 契约验证）：cmd_approve 在声明 Allowed Write Scope
         },
       }, null, 2)
     );
+    assert.equal(spawnSync('git', ['-C', repo, 'add', 'loopx-workflow.config.json']).status, 0);
+    assert.equal(spawnSync('git', ['-C', repo, 'commit', '-qm', 'chore: base config']).status, 0);
+    assert.equal(spawnSync('git', ['init', '--bare', '-q', bare]).status, 0);
+    assert.equal(spawnSync('git', ['-C', repo, 'remote', 'add', 'origin', bare]).status, 0);
+    assert.equal(spawnSync('git', ['-C', repo, 'push', '-q', '-u', 'origin', 'main']).status, 0);
+    assert.equal(spawnSync('git', ['-C', repo, 'checkout', '-q', '-b', 'feature/zero-story']).status, 0);
+
+    fs.mkdirSync(binDir, { recursive: true });
     const specDir = path.join(repo, 'specs/features/zero-story');
     fs.mkdirSync(specDir, { recursive: true });
     fs.writeFileSync(

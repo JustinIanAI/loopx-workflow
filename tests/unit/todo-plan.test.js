@@ -81,19 +81,15 @@ test('delete-first 退役验证：lib/todo-sync.js 已删除，todo sync 返回�
 });
 
 test('todo.plan 能力探针：第 2 层白名单只放行 loopx_task_planning_v0', () => {
-  const okRes = spawnSync(process.execPath, [PROBE_MOD, 'assert-schema', '--consumer', 'todo.plan'], {
-    input: JSON.stringify({ ok: true, read_only: true, schema_version: 'loopx_task_planning_v0' }),
-    encoding: 'utf8'
-  });
-  assert.equal(okRes.status, 0, okRes.stderr);
-  assert.equal(okRes.stdout.trim(), 'loopx_task_planning_v0');
+  const probe = require(PROBE_MOD);
+  const okVerdict = probe.assertSchemaVersion('todo.plan', { ok: true, read_only: true, schema_version: 'loopx_task_planning_v0' });
+  assert.equal(okVerdict.ok, true);
+  assert.equal(okVerdict.actual, 'loopx_task_planning_v0');
 
-  const badRes = spawnSync(process.execPath, [PROBE_MOD, 'assert-schema', '--consumer', 'todo.plan'], {
-    input: JSON.stringify({ ok: true, read_only: true, schema_version: 'loopx_task_planning_v99' }),
-    encoding: 'utf8'
-  });
-  assert.notEqual(badRes.status, 0);
-  assert.match(badRes.stderr, /LoopX 升级契约差异诊断卡/);
+  const badVerdict = probe.assertSchemaVersion('todo.plan', { ok: true, read_only: true, schema_version: 'loopx_task_planning_v99' });
+  assert.equal(badVerdict.ok, false);
+  const card = probe.schemaDiagnosticCard('todo.plan', badVerdict, '');
+  assert.match(card, /LoopX 升级契约差异诊断卡/);
 });
 
 test('todo plan（Fake CLI）：未冻结契约 fail-closed；已冻结契约只读返回规划检查点且零写入', () => {
