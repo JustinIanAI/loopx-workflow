@@ -56,13 +56,40 @@ function configContent(mode) {
   return JSON.stringify(config, null, 2) + '\n';
 }
 
-// 临时写入仓库根配置；无论成功与否都恢复原状（不存在则删除）
+function withBaseTreeOverride(fn, mutator) {
+  const prevMain = execFileSync('git', ['-C', PROJECT_ROOT, 'rev-parse', 'refs/remotes/origin/main'], { encoding: 'utf8' }).trim();
+  const prevMaster = execFileSync('git', ['-C', PROJECT_ROOT, 'rev-parse', 'refs/remotes/origin/master'], { encoding: 'utf8' }).trim();
+  const tmpIdx = path.join(PROJECT_ROOT, '.git', `fp-idx-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+  try {
+    const envIdx = { ...process.env, GIT_INDEX_FILE: tmpIdx };
+    execFileSync('git', ['-C', PROJECT_ROOT, 'read-tree', prevMain], { env: envIdx, stdio: 'ignore' });
+    mutator(envIdx);
+    const tree = execFileSync('git', ['-C', PROJECT_ROOT, 'write-tree'], { env: envIdx, encoding: 'utf8' }).trim();
+    const commit = execFileSync(
+      'git',
+      ['-C', PROJECT_ROOT, 'commit-tree', tree, '-p', prevMain, '-m', 'test: base override'],
+      { encoding: 'utf8' }
+    ).trim();
+    execFileSync('git', ['-C', PROJECT_ROOT, 'update-ref', 'refs/remotes/origin/main', commit], { stdio: 'ignore' });
+    execFileSync('git', ['-C', PROJECT_ROOT, 'update-ref', 'refs/remotes/origin/master', commit], { stdio: 'ignore' });
+    return fn();
+  } finally {
+    try { fs.rmSync(tmpIdx, { force: true }); } catch (_) {}
+    execFileSync('git', ['-C', PROJECT_ROOT, 'update-ref', 'refs/remotes/origin/main', prevMain], { stdio: 'ignore' });
+    execFileSync('git', ['-C', PROJECT_ROOT, 'update-ref', 'refs/remotes/origin/master', prevMaster], { stdio: 'ignore' });
+  }
+}
+
+// 临时写入仓库根配置及可信基线 origin/main；无论成功与否都恢复原状
 function withConfig(mode, fn) {
   const existed = fs.existsSync(CONFIG_PATH);
   const original = existed ? fs.readFileSync(CONFIG_PATH, 'utf8') : null;
   fs.writeFileSync(CONFIG_PATH, configContent(mode));
   try {
-    return fn();
+    return withBaseTreeOverride(fn, (envIdx) => {
+      const blob = execFileSync('git', ['-C', PROJECT_ROOT, 'hash-object', '-w', CONFIG_PATH], { encoding: 'utf8' }).trim();
+      execFileSync('git', ['-C', PROJECT_ROOT, 'update-index', '--add', '--cacheinfo', `100644,${blob},loopx-workflow.config.json`], { env: envIdx, stdio: 'ignore' });
+    });
   } finally {
     try {
       if (existed && original !== null) {
@@ -107,13 +134,15 @@ function createMockGh(protection) {
   return { dir, protectionFile };
 }
 
-// 构造一个不含 gh 的 PATH：仅提供脚本所需 bash / dirname / node
+// 构造一个不含 gh 的 PATH：仅提供脚本所需 bash / dirname / git / node
 function createPathWithoutGh() {
   const dir = makeTempDir('loopx-nogh-bin-');
   const bashPath = fs.existsSync('/bin/bash') ? '/bin/bash' : '/usr/bin/bash';
   const dirnamePath = fs.existsSync('/usr/bin/dirname') ? '/usr/bin/dirname' : '/bin/dirname';
+  const gitPath = fs.existsSync('/usr/bin/git') ? '/usr/bin/git' : '/bin/git';
   fs.symlinkSync(bashPath, path.join(dir, 'bash'));
   fs.symlinkSync(dirnamePath, path.join(dir, 'dirname'));
+  fs.symlinkSync(gitPath, path.join(dir, 'git'));
   fs.symlinkSync(process.execPath, path.join(dir, 'node'));
   return dir;
 }
@@ -387,12 +416,17 @@ test('7. P3-0: Proof Freshness required-context drift is detected when proof-fre
       assert.strictEqual(both.status, 0, 'both required contexts must pass: ' + both.stdout + both.stderr);
       assert.strictEqual(stdoutJsonLines(both)[0].ok, true);
 
-      // 7c. Workflow absent from the checked tree (pre-merge main shape) → the
+      // 7c. Workflow absent from the trusted base branch (pre-merge main shape) → the
       //     legacy `Four Gates` baseline alone must still be accepted, no false red.
       fs.rmSync(PROOF_FRESHNESS_WORKFLOW);
       const fourGatesProtectionFile = path.join(mock.dir, 'protection-four-gates.json');
       fs.writeFileSync(fourGatesProtectionFile, JSON.stringify(fourGatesOnly));
-      const absentRes = runCheck({ mockDir: mock.dir, protectionFile: fourGatesProtectionFile });
+      const absentRes = withBaseTreeOverride(
+        () => runCheck({ mockDir: mock.dir, protectionFile: fourGatesProtectionFile }),
+        (envIdx) => {
+          execFileSync('git', ['-C', PROJECT_ROOT, 'update-index', '--force-remove', '.github/workflows/proof-freshness.yml'], { env: envIdx, stdio: 'ignore' });
+        }
+      );
       assert.strictEqual(absentRes.status, 0, 'without the workflow the legacy baseline must pass: ' + absentRes.stdout + absentRes.stderr);
       assert.strictEqual(stdoutJsonLines(absentRes)[0].ok, true);
     } finally {

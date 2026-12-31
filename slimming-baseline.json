@@ -166,6 +166,11 @@
       "top_level": 6,
       "functions": 5
     },
+    "lib/infra/trusted-config.js": {
+      "lines": 195,
+      "top_level": 8,
+      "functions": 10
+    },
     "lib/negotiation/index.js": {
       "lines": 9,
       "top_level": 5,
@@ -415,6 +420,11 @@
       "lines": 127,
       "top_level": 4,
       "functions": 11
+    },
+    "lib/review/evidence-runner.js": {
+      "lines": 210,
+      "top_level": 9,
+      "functions": 6
     },
     "lib/review/host-delegation.js": {
       "lines": 928,
