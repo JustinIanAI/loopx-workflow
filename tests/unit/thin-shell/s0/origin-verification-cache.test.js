@@ -22,6 +22,8 @@ cp.execFileSync = function patchedExecFileSync(file, args, opts) {
 const f = require('./fixture');
 const binding = require('../../../../lib/contract-binding');
 const preReview = require('../../../../lib/workflows/pre-review-check');
+const { FlowContext } = require('../../../../lib/workflows/runtime');
+const { cmdPr } = require('../../../../lib/workflows/pr');
 
 const dirs = [];
 let world;
@@ -227,4 +229,107 @@ test('zero global mutable state and cache keying by (repoRoot, originUrl)', () =
   ));
   assert.equal(againstB.result, '');
   assert.equal(againstB.baselineCalls.length, 1, 'changing originUrl must trigger a fresh ls-remote lookup');
+});
+
+test('originSnapshot option works directly across contract-binding helpers and FlowContext isolates per-run snapshots', () => {
+  const clone = makeFreshClone('s0-origin-snapshot-api-');
+  f.commitFile(clone, 'lib/paths.js', 'module.exports = { snapshotApi: true };\n');
+
+  const snapshot = {};
+  const trace = withLsRemoteTrace(() => {
+    const r1 = binding.baselineRefRejection(clone, 'origin/HEAD', `feature/${world.feature}/S1`, { originSnapshot: snapshot });
+    const r2 = binding.defaultBaselineRejection(clone, `feature/${world.feature}/S1`, { originSnapshot: snapshot });
+    const r3 = binding.resolveScopeContract({
+      repoRoot: clone,
+      feature: world.feature,
+      branch: `feature/${world.feature}/S1`,
+      cliSlice: 'S1',
+      cliRole: 'slice',
+      approvedBaseRevision: world.P,
+      frozenAnchorDigests: world.digests,
+      originSnapshot: snapshot,
+    });
+    const r4 = binding.resolveLiveBinding({
+      repoRoot: clone,
+      feature: world.feature,
+      branch: `feature/${world.feature}/S1`,
+      cliSlice: 'S1',
+      cliRole: 'slice',
+      goalId: world.goal,
+      originSnapshot: snapshot,
+    });
+    return { r1, r2, r3, r4 };
+  });
+
+  assert.equal(trace.result.r1, '');
+  assert.equal(trace.result.r2, '');
+  assert.equal(trace.result.r3.ok, true, JSON.stringify(trace.result.r3));
+  assert.equal(trace.result.r4.selection.ok, true, JSON.stringify(trace.result.r4.selection));
+  assert.equal(trace.baselineCalls.length, 1, `expected 1 baseline ls-remote across 4 helper calls, got ${JSON.stringify(trace.baselineCalls)}`);
+  assert.deepEqual(trace.baselineCalls[0].slice(-3), ['--symref', 'origin', 'HEAD']);
+
+  // Two FlowContext instances must have distinct per-run originSnapshot objects.
+  const ctxA = new FlowContext({ cwd: clone, stdout: () => {}, stderr: () => {} });
+  const ctxB = new FlowContext({ cwd: clone, stdout: () => {}, stderr: () => {} });
+  assert.ok(ctxA.originSnapshot && typeof ctxA.originSnapshot === 'object');
+  assert.notEqual(ctxA.originSnapshot, ctxB.originSnapshot);
+});
+
+test('pr create on a feature branch with an active capsule reuses FlowContext.originSnapshot across resolveLiveBinding and runPreReviewCheck', async () => {
+  const clone = makeFreshClone('s0-origin-snapshot-pr-create-');
+  f.commitFile(clone, 'lib/paths.js', 'module.exports = { prCreateSnapshot: true };\n');
+  const capturePrBody = path.join(clone, '.loopx/pr-body.md');
+  f.makeMocks(clone, {
+    feature: world.feature,
+    goal: world.goal,
+    contractSha: world.contractSha,
+    specCommit: world.P,
+    capturePrBody,
+  });
+
+  let stdout = '';
+  let stderr = '';
+  const ctx = new FlowContext({
+    cwd: clone,
+    env: {
+      ...process.env,
+      PATH: `${path.join(clone, '.mockbin')}:${process.env.PATH || ''}`,
+      HOME: path.join(clone, '.home'),
+      LOOPX_REGISTRY: path.join(clone, '.loopx/registry.json'),
+      LOOPX_CHECK_CLI_SURFACE: '0',
+    },
+    stdout: (s) => { stdout += s; },
+    stderr: (s) => { stderr += s; },
+  });
+
+  const calls = [];
+  recordedLsRemote = calls;
+  let exitCode;
+  try {
+    exitCode = await cmdPr(ctx, [
+      'create', world.feature,
+      '--slice', 'S1',
+      '--role', 'slice',
+      '--covers-ac', 'AC-S1-ANCHOR',
+      '--write-scope', 'lib/paths.js',
+    ]);
+  } finally {
+    recordedLsRemote = null;
+  }
+
+  assert.equal(exitCode, 0, `cmdPr failed:\nstdout=${stdout}\nstderr=${stderr}`);
+  assert.match(stdout, /PR 创建成功/);
+  const baselineCalls = calls.filter((args) => !isFreezeRefLsRemote(args));
+  assert.equal(
+    baselineCalls.length,
+    1,
+    `expected exactly 1 baseline ls-remote call across pr create (resolveLiveBinding + runPreReviewCheck + createPr), got ${JSON.stringify(baselineCalls)}`,
+  );
+  assert.deepEqual(baselineCalls[0].slice(-3), ['--symref', 'origin', 'HEAD']);
+  assert.equal(
+    baselineCalls.some((args) => args.includes('refs/heads/main')),
+    false,
+    `refs/heads/main must not be queried separately: ${JSON.stringify(baselineCalls)}`,
+  );
+  assert.ok(Object.keys(ctx.originSnapshot).length >= 1, 'FlowContext.originSnapshot should record the remote verification result');
 });
