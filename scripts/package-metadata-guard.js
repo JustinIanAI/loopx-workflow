@@ -32,8 +32,8 @@ const ALLOWED_FILES_ENTRY = /^(?:package\.json|README\.md|LICENSE|bin(?:\/.*)?|l
 const ALLOWED_PACK_EXACT = new Set(['package.json', 'README.md', 'LICENSE', 'templates/gitignore.template', 'templates/ci.yml.template']);
 const ALLOWED_PACK_PREFIX = /^(?:bin|lib|scripts|skills)\//;
 
-/** @param {string} root @returns {string[]} */
-function guardViolations(root) {
+/** @param {string} root @param {{ verifyNpmPack?: boolean }} [opts] @returns {string[]} */
+function guardViolations(root, opts = {}) {
   /** @type {string[]} */
   const violations = [];
   const pkgPath = path.join(root, 'package.json');
@@ -97,7 +97,9 @@ function guardViolations(root) {
     if (!fs.existsSync(path.join(root, tpl))) violations.push(`缺少模板文件: ${tpl}`);
   }
 
-  const packed = inspectPack(root);
+  const packed = opts && opts.verifyNpmPack
+    ? inspectPack(root)
+    : require('./package-manifest-eval').evaluatePackManifest(root, pkg);
   if (packed.error) {
     violations.push(packed.error);
   } else {
@@ -216,21 +218,22 @@ function inspectPack(root) {
   }
 }
 
-/** @param {string} [root] */
-function runPackageMetadataGuard(root = path.resolve(__dirname, '..')) {
-  const violations = guardViolations(root);
+/** @param {string} [root] @param {{ verifyNpmPack?: boolean }} [opts] */
+function runPackageMetadataGuard(root = path.resolve(__dirname, '..'), opts = {}) {
+  const violations = guardViolations(root, opts);
   return { ok: violations.length === 0, violations };
 }
 
 function main() {
-  let root = process.cwd();
+  let root = process.cwd(), verifyNpmPack = false;
   const args = process.argv.slice(2);
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--root' && args[i + 1]) root = path.resolve(args[++i]);
+    else if (args[i] === '--verify-npm-pack') verifyNpmPack = true;
   }
-  const result = runPackageMetadataGuard(root);
+  const result = runPackageMetadataGuard(root, { verifyNpmPack });
   if (!result.ok) {
-    for (const violation of result.violations) process.stderr.write(`[-] [FAIL-CLOSED] package-metadata-guard: ${violation}\n`);
+    for (const v of result.violations) process.stderr.write(`[-] [FAIL-CLOSED] package-metadata-guard: ${v}\n`);
     process.exit(1);
   }
   process.stdout.write('[✓] package-metadata-guard PASS\n');
@@ -239,8 +242,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = {
-  runPackageMetadataGuard,
-  checkPackageMetadata: runPackageMetadataGuard,
-  guardViolations,
-};
+module.exports = { runPackageMetadataGuard, checkPackageMetadata: runPackageMetadataGuard, guardViolations };
