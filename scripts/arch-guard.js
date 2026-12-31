@@ -6,8 +6,9 @@
  * Mechanical architecture boundary guard (wired into `npm run lint`).
  * Enforces zero-I/O on pure domain/PR modules and unidirectional dependencies.
  */
-const fs = require('node:fs');
-const path = require('node:path');
+const fs = require('node:fs'), path = require('node:path');
+const dupPath = path.join(__dirname, 'arch-guard-duplicates.js');
+const dupGuard = fs.existsSync(dupPath) ? require(dupPath) : null;
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -110,6 +111,7 @@ function runArchGuard(root = ROOT) {
 
   const { checkSingleApprovalAuthority } = require('../lib/infra/acceptance-rules');
   for (const v of checkSingleApprovalAuthority(root).violations) errors.push(`approval-authority: ${v}`);
+  if (dupGuard) for (const v of dupGuard.checkDuplicateDefinitions(root)) errors.push(`duplicate-definition: ${v}`);
   return { ok: errors.length === 0, errors, checkedPure: pureFiles.length };
 }
 
@@ -124,4 +126,4 @@ if (require.main === module) {
   process.stdout.write(`arch-guard: checked ${res.checkedPure} pure domain/pr modules, 0 boundary violations\n`);
 }
 
-module.exports = { runArchGuard };
+module.exports = { runArchGuard, ...(dupGuard || {}) };
